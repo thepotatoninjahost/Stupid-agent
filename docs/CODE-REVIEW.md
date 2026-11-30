@@ -398,12 +398,26 @@ A-43. **Daos.kt:75-81 + Entities.kt:54 + MemoryScreen.kt:103** — `Skill.level`
 
 A-44. **Computer.kt:47,51-53 + ComputerTool.kt:78** — the quota check is `home.hasRoomFor(estimatedBytes, quotaBytes)` with `estimatedBytes` defaulting to 0, and the only caller (`computer.run("js", code, budget)`) never passes it. The check therefore only refuses a run when the tree is *already* over 512 MB; a run that writes a large tree is never refused for what it is about to add, contrary to the class promise that it "refuses work that would push the workspace past quota". Latent today only because the one wired engine (JS) cannot write files.
 
-The existing findings for the files read in this pass were re-checked against the current source and all are still present: #1, #2, #19-#23, #49-#71, #74, #83 and #146-#153. For this batch, #3, #10-#18 and #27 were re-checked and still hold. A-40..A-44 were then re-checked against the source: all five hold, and A-40/A-41 were reworded for precision.
+A-45. **ForgeProbe.kt:40-44** — the Runtime gate sets `ok = runtime.isFile && runtime.canExecute()` but its detail is `if (runtime.isFile) "ready" else "runtime missing from the APK"`. A launcher that exists without the executable bit therefore produces `Gate(ok = false, detail = "ready")`, and `readinessError` reports "Forge not ready: Runtime — ready". The detail must be derived from the same `canExecute()` test as `ok`, not from `isFile` alone.
+
+A-46. **ToolchainManifest.kt:8-12 + ForgeCompiler.kt:55-67** — the manifest KDoc promises that "nothing in [ForgeCompiler] executes a byte that this class has not verified", but `ForgeCompiler.toolchainProblems()` only checks `isFile`, and `compileAndDex` calls it before building argv. `ToolchainManifest.verify` has one caller, `ForgeProbe.kt:90`; `ForgeProbe.readinessError` is called from `SelfFixTool.kt:196` and `ComputerProbe.kt:32`, but not from `BuildAppTool.kt:58-59`, `PhoneBuilder.build`, or the crash-repair path (`MainActivity.kt:575`). `HealingAgent.compileInApp` (`HealingAgent.kt:510-545`) and `PhoneBuilder.build` call `ForgeRuntime.provision()`, which checks existence (`androidJar`, compiler, d8, apksigner, `lib/modules`) but never hashes. A corrupted or replaced compiler/disassembler jar in `filesDir/forge/tools` therefore passes every check on those paths and is executed; the hash inventory is advisory, not an enforcement point. Verify the manifest inside `ForgeCompiler` (or make every entry point run `ForgeProbe.readinessError`) before starting the JVM.
+
+A-47. **HealingAgent.kt:162-164,302,590-598** — three paths swallow `CancellationException`, despite `callLlm` explicitly rethrowing it at `:748`. `modify`'s `catch (e: Exception)` after the timeout catch converts a user STOP into `HealResult(false, ...)`; `runCatching { onConsent(proposal) }.getOrDefault(false)` turns cancellation of the consent wait into "user denied the patch"; and `produceDiagnosticBundle`'s `runCatching` around `withTimeout(180_000)` catches caller cancellation as an "analysis failed" log and then keeps writing the bundle. The kernel's tool wrapper rethrows cancellation (`CognitiveKernel.kt:460-465`), but it never sees it because the healer has already converted it to a result. Rethrow `CancellationException` before each catch/`runCatching`; the diagnostic bundle can keep its own 180 s timeout via `withTimeoutOrNull` while rethrowing external cancellation.
+
+A-48. **HealingAgent.kt:600-610,700-703 (also 124-130)** — the diagnostic bundle writes `stackTrace.take(MAX_STACK_CHARS)` (4,000) and `bootTrace.take(MAX_TRACE_CHARS)` (1,000) under headings that say "STACK TRACE" and "BOOT TRACE", with no marker that the text was cut; the analysis prompt applies the same `take` at 700-703, and the fix path truncates the crash stack again at `:127` before building its prompt. On a long trace the tail — where `Caused by:` and the deepest app frame usually are — is lost, while the owner and the model are shown a document that presents the fragment as the whole trace. `capWithMarker` is already imported and used for compiler errors at 560; use it here or state the cut.
+
+A-49. **HealingAgent.kt:504-508,525-529,551,559-560** — `compileInApp` creates `filesDir/forge/work/heal_<millis>` at 525-529. The success path deletes it at 551, but `failed(...)` returns at 507 without deleting it, and the `Result.Failed` branch at 559-560 goes through `failed`. Every failed compile therefore leaves the generated source, `classes/` and `dex/` behind, and three attempts per heal plus repeated heals accumulate them. `CompiledPatch.cleanup()` at 407 only deletes `stagedFiles`, but every construction passes `emptyList()`, so the deny/registration-failure cleanup is a no-op too. Delete the work tree in `failed()` (after the error is captured) and give `cleanup()` the actual directory, or make `ForgeCompiler` own and remove its work tree on failure.
+
+A-50. **PatchVerifier.kt:185-194** — `patched.fields.associate { it.name to it.type }` and the comparison loop keep only name and type, so `Modifier.isStatic` is dropped. `Class.getFields()` includes static fields, and a patch may turn a public `static` field into an instance field of the same name and type and still pass. App code compiled against the original then executes `getstatic`/`putstatic` against an instance field and fails with `IncompatibleClassChangeError` after the patch has been signed and applied. The L-4 comment above the loop says fields are compared by name and type, but static-ness is part of field linkage; compare it (and report the mismatch) alongside the type.
+
+A-51. **FixPlan.kt:125-141 + SelfFixTool.kt:270 + MainActivity.kt:558** — `PlanStore.decide` returns `false` when the plan cannot be read or the decision cannot be written, but every caller ignores the result. On the approval path both `SelfFixTool` and `MainActivity` immediately execute the plan: `SelfFixTool` runs its steps and `MainActivity` starts the heal. If the write fails (disk full, file removed, unreadable JSON), the plan file still says `"proposed"` (or is missing) while the code it authorized runs, and a later `recordStep` may write outcomes into that same document. The audit record then has no approved decision for an executed plan. Check the return and stop before executing (the denied paths should also surface that the denial was not persisted), or record the decision somewhere that cannot fail silently.
+
+The existing findings for the files read in this pass were re-checked against the current source and all are still present: #1, #2, #19-#23, #49-#71, #74, #83 and #146-#153. For this batch, #3, #10-#18 and #27 were re-checked and still hold. A-40..A-44 were then re-checked against the source: all five hold, and A-40/A-41 were reworded for precision. The forge/ and healer/ pass added A-45..A-51; the code findings on those files (#34, #37-#48, #75-#82, #232 and #233) were re-read against the source and still hold.
 
 ## Part III — Coverage ledger
 
 
-334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 49 read, 285 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
+334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 65 read, 269 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
 
 | # | file | lines | status |
 |---:|---|---:|---|
@@ -442,22 +456,22 @@ The existing findings for the files read in this pass were re-checked against th
 | 33 | `app/src/main/java/host/vorv/data/dao/KnowledgeGraphDao.kt` | 85 | read |
 | 34 | `app/src/main/java/host/vorv/data/entity/Entities.kt` | 192 | read |
 | 35 | `app/src/main/java/host/vorv/data/entity/KnowledgeEntities.kt` | 87 | read |
-| 36 | `app/src/main/java/host/vorv/forge/ForgeCompiler.kt` | 176 | pending |
-| 37 | `app/src/main/java/host/vorv/forge/ForgePaths.kt` | 53 | pending |
-| 38 | `app/src/main/java/host/vorv/forge/ForgeProbe.kt` | 118 | pending |
-| 39 | `app/src/main/java/host/vorv/forge/ForgeRuntime.kt` | 157 | pending |
-| 40 | `app/src/main/java/host/vorv/forge/PhoneBuilder.kt` | 231 | pending |
-| 41 | `app/src/main/java/host/vorv/forge/ToolchainArgs.kt` | 95 | pending |
-| 42 | `app/src/main/java/host/vorv/forge/ToolchainManifest.kt` | 100 | pending |
-| 43 | `app/src/main/java/host/vorv/healer/CrashParser.kt` | 65 | pending |
-| 44 | `app/src/main/java/host/vorv/healer/CrashRepair.kt` | 102 | pending |
-| 45 | `app/src/main/java/host/vorv/healer/CrashText.kt` | 66 | pending |
-| 46 | `app/src/main/java/host/vorv/healer/DeathEvidence.kt` | 123 | pending |
-| 47 | `app/src/main/java/host/vorv/healer/FixPlan.kt` | 213 | pending |
-| 48 | `app/src/main/java/host/vorv/healer/HealerApi.kt` | 100 | pending |
-| 49 | `app/src/main/java/host/vorv/healer/HealingAgent.kt` | 781 | pending |
-| 50 | `app/src/main/java/host/vorv/healer/NativeCrashHistory.kt` | 136 | pending |
-| 51 | `app/src/main/java/host/vorv/healer/PatchVerifier.kt` | 221 | pending |
+| 36 | `app/src/main/java/host/vorv/forge/ForgeCompiler.kt` | 176 | read |
+| 37 | `app/src/main/java/host/vorv/forge/ForgePaths.kt` | 53 | read |
+| 38 | `app/src/main/java/host/vorv/forge/ForgeProbe.kt` | 118 | read |
+| 39 | `app/src/main/java/host/vorv/forge/ForgeRuntime.kt` | 157 | read |
+| 40 | `app/src/main/java/host/vorv/forge/PhoneBuilder.kt` | 231 | read |
+| 41 | `app/src/main/java/host/vorv/forge/ToolchainArgs.kt` | 95 | read |
+| 42 | `app/src/main/java/host/vorv/forge/ToolchainManifest.kt` | 100 | read |
+| 43 | `app/src/main/java/host/vorv/healer/CrashParser.kt` | 65 | read |
+| 44 | `app/src/main/java/host/vorv/healer/CrashRepair.kt` | 102 | read |
+| 45 | `app/src/main/java/host/vorv/healer/CrashText.kt` | 66 | read |
+| 46 | `app/src/main/java/host/vorv/healer/DeathEvidence.kt` | 123 | read |
+| 47 | `app/src/main/java/host/vorv/healer/FixPlan.kt` | 213 | read |
+| 48 | `app/src/main/java/host/vorv/healer/HealerApi.kt` | 100 | read |
+| 49 | `app/src/main/java/host/vorv/healer/HealingAgent.kt` | 781 | read |
+| 50 | `app/src/main/java/host/vorv/healer/NativeCrashHistory.kt` | 136 | read |
+| 51 | `app/src/main/java/host/vorv/healer/PatchVerifier.kt` | 221 | read |
 | 52 | `app/src/main/java/host/vorv/kernel/CitationStripper.kt` | 77 | pending |
 | 53 | `app/src/main/java/host/vorv/kernel/CognitiveKernel.kt` | 847 | pending |
 | 54 | `app/src/main/java/host/vorv/kernel/ConversationPrompt.kt` | 82 | pending |
@@ -744,4 +758,4 @@ The existing findings for the files read in this pass were re-checked against th
 
 ## Next
 
-At the time of writing, `brain/`, `learn/`, `data/`, `agent/ConsentGate.kt`, `computer/`, `tools/SystemTools.kt` and `tools/ShellTool.kt` have been read in full. The next batch is `forge/` and `healer/`.
+At the time of writing, `brain/`, `learn/`, `data/`, `agent/ConsentGate.kt`, `computer/`, `tools/SystemTools.kt`, `tools/ShellTool.kt`, `forge/` and `healer/` have been read in full. The next batch is `kernel/` (rows 52-58), then `knowledge/` and `llm/`.
