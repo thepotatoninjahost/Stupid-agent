@@ -346,10 +346,54 @@ A-16. **FileTools.kt:110-117, 141** — `MAX_READ_BYTES` is compared with `total
 A-17. **FileTools.kt:262-265** — `listBounded` sets `truncatedByDepth = true` and returns **before** calling `listFiles()`, so an empty directory at the depth limit is reported as a truncation. (The entries+depth combined case is already #88.)
 A-18. **FileTools.kt:33,92,180,181** — `input.get("path")?.asString` / `content?.asString` handle an absent member but not an explicit JSON null; `JsonNull.asString` throws. Same class as #139/#140, new call sites.
 
+A-19. **CharBrain.kt:157-166** — `generate` pads a short seed with NULs but never trims a long one: the window at 163 is `IntArray(context) { i -> ids.elementAt(i) }`, i.e. the FIRST `context` characters of `ids`. A seed longer than 8 characters is answered from its opening characters, not from the text just before the continuation, so `generate("the quick brown fox jumps", n)` conditions on "the quic" and ignores "fox jumps". The `while (ids.size < context) addFirst` at 161 only covers the short side.
+
+A-20. **CharBrain.kt:146** — `rng.nextInt(ids.size - context - 1)` yields starts `0 .. N-context-2`, so the window that predicts the last character (start `N-context-1`) is never drawn and `ids[N-1]` can never be a target. The final character of every corpus is silently excluded from training; the bound should be `ids.size - context`.
+
+A-21. **LearningLedger.kt:180-190** — `prune` never drops `Kind.CORRECTION` rows, but `dropCount = rows.size - keep` counts all rows and only non-corrections are candidates. With more than `MAX_ROWS` corrections, or corrections plus fewer than `dropCount` other rows, `dropIndexes.size < dropCount` and the function returns more than `keep` rows, so `ingest`'s `MAX_ROWS` cap is not enforced and the ledger can grow without bound.
+
+A-22. **LearningLedger.kt:83-97** — the "same work, different wording" test compares the new user text with the previous ASSISTANT text (`b = words(previousAssistant.lowercase())`), not with the previous user request. A genuine re-ask in new words ("make it green" after "I made it red") shares almost no words and is not a correction, while a follow-up that echoes the assistant's wording scores 100% and is. `CORRECTION_WEIGHT` is the highest weight in the ledger, so those mislabels become the strongest training signal.
+
+A-23. **PromotionGate.kt:77-88** — the gate compares only pass RATES (`Report.rate`), never the number of probes behind them. A candidate reporting one probe per kind (1/1 = 100%) is "not worse" than a champion measured 28/30 (93%) and can be promoted, so a bundle that measured almost nothing beats one that measured everything. `GpuImport` only requires `total[kind] > 0`, so a GPU manifest can reach this.
+
+A-24. **SpeedRecord.kt:78,100-114** — `allowedDrop` is a parameter, but the accepted and refused sentences hard-code "inside the 20% allowed" and "A drop above 20% is a regression". Any caller that passes another tolerance (a test, a future per-rung policy) gets a sentence that states the opposite of the decision that was made.
+
+A-25. **SystemTools.kt:79-86** — the `NotificationIds` KDoc says the ids are "derived from a random start + AtomicInteger, never from a truncated timestamp", and the L-10 note above repeats it. The seed at 84 is `System.currentTimeMillis() % 1_000_000L + 1000` — exactly a truncated timestamp. The counter is still collision-free inside the process, but the recorded fix is not the one in the code, and a reader who trusts the comment will not look for a time-based collision across processes.
+
+A-26. **SystemTools.kt:128,131,233,234; ShellTool.kt:85** — new call sites of the unguarded primitive read. `input.get("action")?.asString`, `data?.asString`, `title?.asString` and `text?.asString` handle an absent member but not an explicit JSON null (`JsonNull.asString` throws `UnsupportedOperationException`), and `ShellTool`'s `timeout_ms` `.asInt` handles null but throws `NumberFormatException` on a non-numeric value. All escape `run()` instead of returning the tool's "missing …" failure. Same class as #139/#140, A-7, A-12 and A-18.
+
+A-27. **SystemTools.kt:57,71** — `DialGuard.validate` checks `jpMobile` before the premium list, and `^(\+81[ -]?)?0?[789]0\d{8}$` also matches a German 0900 premium number: "0900" plus eight digits is 0, 9, 0 then eight digits, exactly the pattern, so `validate("09001234567")` returns null (acceptable) although the tool description promises "Premium-rate numbers are refused outright". The confirmation dialog is the only guard left for that shape.
+
+A-28. **SecretsStore.kt:138-147,149-160** — the writers have no failure path. `prefs` lazily builds `EncryptedSharedPreferences` and can throw on a Keystore reset or a corrupted file — the exact condition `_readError` exists to report — but `setProviderKey`/`removeProviderKey` let that exception escape to the caller. `_readError` is only set by the constructor's seed read and cleared on a successful save, so after a mid-session Keystore failure "Save" crashes or shows a raw exception, never the honest "the encrypted key store could not be opened".
+
+A-29. **SecretsStore.kt:144,154,203** — the in-memory map is updated with `_keys.value = _keys.value ± …`, a read-modify-write with no lock. Two saves that resume on different threads (both passed the `withContext` suspension) can read the same map, and the later write drops the other key from memory until the next process start. Disk keeps both; the running process disagrees with it. (#2 covers the seed-vs-save race; this is writer-vs-writer.)
+
+A-30. **Trainer.kt:82,113,313 + TrainingWorker.kt:50,70-71** — `TrainingWorker` passes `ledger.rows()` — every stored row — and `Trainer` builds the corpus and the training windows from that list without consulting `LearningLedger.Kind.isTrainingTarget` or `Row.weight`. Tool output, build results, raw user turns and research notes are therefore trained as next-token text, including the tool dumps the ledger calls "evidence, not a dump", and the whole weighting system (CORRECTION_WEIGHT 2.0 … CHAT_WEIGHT 0.6) never reaches the optimiser: `Example.weight` is used only by `exportJsonl`. The ledger's central rule — only answerable kinds may be a training target — is bypassed on the phone path.
+
+A-31. **Trainer.kt:177,183** — `previousReport` is `previous?.let { evalRecord(it.id) }`, and `evalRecord` returns null when the champion's `eval.json` is missing, unreadable, or from another suite version. `PromotionGate.decide(candidate, null)` then takes its first-generation branch and promotes any candidate whose `total` sums above zero (#65). A champion with a lost or old eval record silently turns the next run into an automatic promotion instead of "no comparable evidence".
+
+A-32. **Trainer.kt:391** — `Regex("\"valLoss\"\\s*:\\s*([0-9.]+)")` does not accept an exponent. `writeEval` writes `Double.toString`, which uses scientific notation below 1e-3, so a stored `"valLoss": 4.5E-4` is read back as **4.5** — a champion loss three orders of magnitude too large, used as the comparison for the next candidate. Every small validation loss makes the gate easier to pass.
+
+A-33. **Trainer.kt:171** — `bestVal` starts at `Double.MAX_VALUE` and is only replaced when `valLoss < bestVal`; `Infinity` and `NaN` fail that test, and `bestVal.isFinite()` is true for `MAX_VALUE`. A run whose validation produced no finite number therefore does not take the "no held-out measurement" stop: it saves the weights with `valLoss = 1.7976931348623157E308`, and on a first run (no champion) `PromotionGate` promotes it on the probe count alone.
+
+A-34. **Trainer.kt:207-216** — `WeightsStore.save` has already created `gen-N/weights.bin`, and `writeEval` has written `eval.json`, before `store.add` is called. When the store refuses (corrupt index, duplicate id, hash mismatch), `Trainer` returns "stopped" but leaves both files on disk. `WeightsStore.generations()` then lists that directory as a generation while `GenerationStore` has no record of it, so the two indexes disagree and the bytes are never reclaimed. `GpuIntake` deletes on refusal; the phone path does not.
+
+A-35. **AtomicFiles.kt:42-46** — `writeAtomically` uses a fixed part name, `${target.name}.part`. `GenerationStore.add` has no lock (#146), so two callers writing the index at once both open and truncate the same `generations.json.part`, interleave their bytes, and rename it over the index; the read-back check can throw after the damaged file is already published. The new helper makes a single writer crash-safe but does not make concurrent writers safe.
+
+A-36. **ShellTool.kt:42,108-111** — the description states unconditionally that "The user's workspace folder is visible at /workspace". The bind is only made when `SafPaths.rawWorkspacePath` returns a path, which it does only for a `com.android.externalstorage.documents` tree on the `primary` volume (SafPaths.kt:45-59); for any other workspace URI `rawWorkspace` is null, no bind is passed, and the default cwd becomes `/root` while the model is still told the workspace is at `/workspace`. The tool then answers "no such file" for files it promised the model could see.
+
+A-37. **WeightsStore.kt:153-157** — `active()` parses any integer, including 0 and negatives, and passes it to `dirFor`, whose `require(generation >= 1)` throws `IllegalArgumentException`. A truncated or hand-edited `active` file containing `"0"` therefore throws out of `active()` instead of returning null as its `?:` paths assume, so a corrupt pointer is a crash rather than "no active generation".
+
+A-38. **VorvCore.kt:62-66** — `trainingBytes` counts parameters at 16 bytes each plus `ctx × d × layers × 3 × 8` for activations. It has no term for the logits tensor `forward` returns (`ctx × vocab` floats, tied projection) or for the per-layer attention matrices (`ctx² × heads`, in `causalSoftmax`), both of which the backward graph retains. For LARGE (ctx 768, vocab 8192, 12 heads, 9 layers) that omits roughly 25 MB of logits and 28 MB of scores per layer before gradients, so the KDoc's claim that a test proves "a rung cannot be chosen that the phone cannot hold" is not supported by this formula.
+
+A-39. **Trainer.kt:272** — `averageLoss` evaluates `windows.take(8)`, so the held-out loss that chooses the champion and is printed on the Brain screen is computed from at most the first eight held-out windows, however many exist. A corpus that supplies hundreds of held-out windows still measures its quality on eight of them; the sample is not documented.
+
+The existing findings for the files read in this pass were re-checked against the current source and all are still present: #1, #2, #19-#23, #49-#71, #74, #83 and #146-#153.
+
 ## Part III — Coverage ledger
 
 
-334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 13 read, 321 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
+334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 38 read, 296 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
 
 | # | file | lines | status |
 |---:|---|---:|---|
@@ -375,13 +419,13 @@ A-18. **FileTools.kt:33,92,180,181** — `input.get("path")?.asString` / `conten
 | 20 | `app/src/main/java/host/vorv/MainActivity.kt` | 844 | read |
 | 21 | `app/src/main/java/host/vorv/VorvApplication.kt` | 615 | read |
 | 22 | `app/src/main/java/host/vorv/agent/ConsentGate.kt` | 62 | pending |
-| 23 | `app/src/main/java/host/vorv/brain/CharBrain.kt` | 188 | pending |
-| 24 | `app/src/main/java/host/vorv/brain/Value.kt` | 100 | pending |
+| 23 | `app/src/main/java/host/vorv/brain/CharBrain.kt` | 188 | read |
+| 24 | `app/src/main/java/host/vorv/brain/Value.kt` | 100 | read |
 | 25 | `app/src/main/java/host/vorv/computer/Computer.kt` | 103 | pending |
 | 26 | `app/src/main/java/host/vorv/computer/ComputerHome.kt` | 63 | pending |
 | 27 | `app/src/main/java/host/vorv/computer/ComputerProbe.kt` | 50 | pending |
 | 28 | `app/src/main/java/host/vorv/computer/JsEngine.kt` | 149 | pending |
-| 29 | `app/src/main/java/host/vorv/data/SecretsStore.kt` | 218 | pending |
+| 29 | `app/src/main/java/host/vorv/data/SecretsStore.kt` | 218 | read |
 | 30 | `app/src/main/java/host/vorv/data/VorvDatabase.kt` | 212 | pending |
 | 31 | `app/src/main/java/host/vorv/data/VorvPrefs.kt` | 141 | pending |
 | 32 | `app/src/main/java/host/vorv/data/dao/Daos.kt` | 222 | pending |
@@ -413,26 +457,26 @@ A-18. **FileTools.kt:33,92,180,181** — `input.get("path")?.asString` / `conten
 | 58 | `app/src/main/java/host/vorv/kernel/ToolCallValidator.kt` | 101 | pending |
 | 59 | `app/src/main/java/host/vorv/knowledge/KnowledgeGraph.kt` | 152 | pending |
 | 60 | `app/src/main/java/host/vorv/knowledge/MemoryLearner.kt` | 247 | pending |
-| 61 | `app/src/main/java/host/vorv/learn/AtomicFiles.kt` | 49 | pending |
-| 62 | `app/src/main/java/host/vorv/learn/BrainPaths.kt` | 35 | pending |
-| 63 | `app/src/main/java/host/vorv/learn/BrainReport.kt` | 118 | pending |
-| 64 | `app/src/main/java/host/vorv/learn/CorpusExport.kt` | 81 | pending |
-| 65 | `app/src/main/java/host/vorv/learn/EvalSuite.kt` | 175 | pending |
-| 66 | `app/src/main/java/host/vorv/learn/GenerationStore.kt` | 270 | pending |
-| 67 | `app/src/main/java/host/vorv/learn/GpuBundleZip.kt` | 185 | pending |
-| 68 | `app/src/main/java/host/vorv/learn/GpuImport.kt` | 226 | pending |
-| 69 | `app/src/main/java/host/vorv/learn/GpuIntake.kt` | 119 | pending |
-| 70 | `app/src/main/java/host/vorv/learn/Inference.kt` | 73 | pending |
-| 71 | `app/src/main/java/host/vorv/learn/LearningLedger.kt` | 281 | pending |
-| 72 | `app/src/main/java/host/vorv/learn/LearningStore.kt` | 111 | pending |
-| 73 | `app/src/main/java/host/vorv/learn/PromotionGate.kt` | 125 | pending |
-| 74 | `app/src/main/java/host/vorv/learn/SpeedRecord.kt` | 118 | pending |
-| 75 | `app/src/main/java/host/vorv/learn/Tensor.kt` | 515 | pending |
-| 76 | `app/src/main/java/host/vorv/learn/Tokenizer.kt` | 200 | pending |
-| 77 | `app/src/main/java/host/vorv/learn/Trainer.kt` | 449 | pending |
-| 78 | `app/src/main/java/host/vorv/learn/TrainingWorker.kt` | 252 | pending |
-| 79 | `app/src/main/java/host/vorv/learn/VorvCore.kt` | 286 | pending |
-| 80 | `app/src/main/java/host/vorv/learn/WeightsStore.kt` | 251 | pending |
+| 61 | `app/src/main/java/host/vorv/learn/AtomicFiles.kt` | 49 | read |
+| 62 | `app/src/main/java/host/vorv/learn/BrainPaths.kt` | 35 | read |
+| 63 | `app/src/main/java/host/vorv/learn/BrainReport.kt` | 118 | read |
+| 64 | `app/src/main/java/host/vorv/learn/CorpusExport.kt` | 81 | read |
+| 65 | `app/src/main/java/host/vorv/learn/EvalSuite.kt` | 175 | read |
+| 66 | `app/src/main/java/host/vorv/learn/GenerationStore.kt` | 270 | read |
+| 67 | `app/src/main/java/host/vorv/learn/GpuBundleZip.kt` | 185 | read |
+| 68 | `app/src/main/java/host/vorv/learn/GpuImport.kt` | 226 | read |
+| 69 | `app/src/main/java/host/vorv/learn/GpuIntake.kt` | 119 | read |
+| 70 | `app/src/main/java/host/vorv/learn/Inference.kt` | 73 | read |
+| 71 | `app/src/main/java/host/vorv/learn/LearningLedger.kt` | 281 | read |
+| 72 | `app/src/main/java/host/vorv/learn/LearningStore.kt` | 111 | read |
+| 73 | `app/src/main/java/host/vorv/learn/PromotionGate.kt` | 125 | read |
+| 74 | `app/src/main/java/host/vorv/learn/SpeedRecord.kt` | 118 | read |
+| 75 | `app/src/main/java/host/vorv/learn/Tensor.kt` | 515 | read |
+| 76 | `app/src/main/java/host/vorv/learn/Tokenizer.kt` | 200 | read |
+| 77 | `app/src/main/java/host/vorv/learn/Trainer.kt` | 449 | read |
+| 78 | `app/src/main/java/host/vorv/learn/TrainingWorker.kt` | 252 | read |
+| 79 | `app/src/main/java/host/vorv/learn/VorvCore.kt` | 286 | read |
+| 80 | `app/src/main/java/host/vorv/learn/WeightsStore.kt` | 251 | read |
 | 81 | `app/src/main/java/host/vorv/linux/GuestEgressProxy.kt` | 310 | pending |
 | 82 | `app/src/main/java/host/vorv/linux/LinuxPayload.kt` | 107 | pending |
 | 83 | `app/src/main/java/host/vorv/linux/LinuxSystem.kt` | 745 | pending |
@@ -494,8 +538,8 @@ A-18. **FileTools.kt:33,92,180,181** — `input.get("path")?.asString` / `conten
 | 139 | `app/src/main/java/host/vorv/tools/SelfUpdateTool.kt` | 547 | read |
 | 140 | `app/src/main/java/host/vorv/tools/SessionGrants.kt` | 181 | pending |
 | 141 | `app/src/main/java/host/vorv/tools/ShellQuote.kt` | 26 | pending |
-| 142 | `app/src/main/java/host/vorv/tools/ShellTool.kt` | 205 | pending |
-| 143 | `app/src/main/java/host/vorv/tools/SystemTools.kt` | 297 | pending |
+| 142 | `app/src/main/java/host/vorv/tools/ShellTool.kt` | 205 | read |
+| 143 | `app/src/main/java/host/vorv/tools/SystemTools.kt` | 297 | read |
 | 144 | `app/src/main/java/host/vorv/tools/Tool.kt` | 89 | pending |
 | 145 | `app/src/main/java/host/vorv/tools/ToolRoster.kt` | 54 | pending |
 | 146 | `app/src/main/java/host/vorv/tools/WebTestTool.kt` | 98 | pending |
@@ -690,4 +734,4 @@ A-18. **FileTools.kt:33,92,180,181** — `input.get("path")?.asString` / `conten
 
 ## Next
 
-At the time of writing the next batch is `tools/SystemTools.kt`, `tools/ShellTool.kt`, `data/SecretsStore.kt`, then `learn/` and `brain/`.
+At the time of writing, `brain/`, `learn/`, `data/SecretsStore.kt`, `tools/SystemTools.kt` and `tools/ShellTool.kt` have been read in full. The next batch is `agent/ConsentGate.kt`, `computer/`, the rest of `data/`, then `forge/` and `healer/`.
