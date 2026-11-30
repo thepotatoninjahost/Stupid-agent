@@ -1,6 +1,6 @@
 # Vorv code review — official record
 
-**Status: IN PROGRESS — this is not a completion claim.** 128 of 334 files have been read line by line (24,982 lines); 206 remain. The coverage ledger at the end of this document is the only truthful measure of what has been read.
+**Status: IN PROGRESS — this is not a completion claim.** 133 of 334 files have been read line by line (25,430 lines); 201 remain. The coverage ledger at the end of this document is the only truthful measure of what has been read.
 
 **Authority.** This is the single source of truth for the review. It was assembled from `VORV-REVIEW-corrected.md`, `AUDIT-FINDINGS.md` and `AUDIT-COVERAGE.md` in the repository root; from this point the review is maintained here.
 
@@ -476,12 +476,18 @@ A-82. **NativeTestTool.kt:112-118,168-175** — `uninstall_after` is honoured on
 
 A-83. **JsExecTool.kt:195-198,207-270** — the timeout path assumes the worker has stopped and that the output buffers are safe to read. When `join` expires the worker is interrupted, but interpreted Rhino checks no interrupt flag: only the instruction-count observer stops it, and a call that never returns to bytecode (catastrophic regex backtracking inside `String.replace`, say) keeps the thread running past `JOIN_MARGIN_MS`. `timedOut` is then set and the caller reads `stdout`/`stderr` at 270 while that daemon thread may still be appending through `SandboxConsole.emit`; `StringBuilder` is not thread-safe, so the read can see a torn length or throw `StringIndexOutOfBoundsException` out of the tool instead of returning the timeout it decided on. Snapshot the buffers under the lock the console writes with (or synchronise `emit` and the read) before building the result.
 
-The existing findings for the files read in this pass were re-checked against the current source and all are still present: #1, #2, #19-#23, #49-#71, #74, #83 and #146-#153. For this batch, #3, #10-#18 and #27 were re-checked and still hold. A-40..A-44 were then re-checked against the source: all five hold, and A-40/A-41 were reworded for precision. The forge/ and healer/ pass added A-45..A-51; the code findings on those files (#34, #37-#48, #75-#82, #232 and #233) were re-read against the source and still hold. The kernel/, knowledge/ and llm/ pass added A-52..A-56; the findings that name those files (#24-#33, #91-#107 and #240) were re-read against the source and all still hold. The linux/ pass added A-57..A-61; #113-#120 and #136 were re-read against the source and all still hold. The nativeapp/ pass added A-62..A-64; #162-#164 were re-read against the source and all still hold. The project/ pass added A-65..A-68; #4-#8 were re-read against the source and all still hold. The selfupdate/ pass added A-69..A-71; #187-#193 were re-read and none is duplicated by the new findings. The service/ and tools/ pass added A-72..A-73; #137, #138 and #175 were re-read and still hold, and AgentService.kt adds no new defect beyond #175. The tools/ batch for rows 122-124 added A-74..A-77; #80, #81, #132, #139, #140 and #145 were re-read against the source and all still hold, and none of the four restates them. The tools/ batch for rows 126-137 read eleven files and added A-78..A-83; #73, #85-#87, #131-#134, #136, #142-#144 and #154-#156 were re-read against the source and none of the six restates them.
+A-84. **WebTestTool.kt:76-80** — the whole `WebAppHarness.verify` call is wrapped in `try { … } catch (e: Exception)`, so a `CancellationException` is caught too. A user STOP during the WebView load, the script evaluation, the screenshot encode or `server.close()` is converted into `fail("could not open the app: …")` and returned as an ordinary tool failure; the kernel's explicit cancellation rethrow (`CognitiveKernel.kt:460-465`) never sees it, and the stop is recorded as a failed test rather than an unwinding task. Catch `CancellationException` and rethrow it before the general catch (or call `currentCoroutineContext().ensureActive()` first), as `PythonExecTool.kt:114` and `HealingAgent.kt:748` already do.
+
+A-85. **SessionGrants.kt:133-139** — `auditAutoRun` hand-builds `detailsJson` by escaping only `\`, `"` and LF. JSON forbids raw characters in U+0000–U+001F, so a command containing a tab or a carriage return (both legal in a shell command) writes invalid JSON into `Episode.detailsJson`, the column whose default is `"{}"` (`Entities.kt:18`) and whose name promises an object; any consumer that parses the audit trail fails on that row, while the KDoc promises the COMPLETE command is recorded. Build the object with Gson instead of string concatenation. The same block's `runCatching` around the suspending `sink` also catches `CancellationException`: the rule that audit failures must not block the command does not make a user STOP an audit failure, so rethrow it.
+
+A-86. **ShellQuote.kt:21-24** — the KDoc calls this "THE single shell-quoting helper for every string interpolated into a command line that bash will execute", but `ShellQuote.sh` has no production caller: the only references are in `ShellQuoteTest` (ledger row 290). `ShellTool` and `LinuxRunTool` pass argv to the guest, so the H-1 fix is no longer wired into any command string, and the file plus its test pin a function nothing uses. Delete it, or restore a real call site before keeping a comment that claims an enforcement the code does not perform. (This is a different dead helper from #83, which is `ShellTool.CappedRead`.)
+
+The existing findings for the files read in this pass were re-checked against the current source and all are still present: #1, #2, #19-#23, #49-#71, #74, #83 and #146-#153. For this batch, #3, #10-#18 and #27 were re-checked and still hold. A-40..A-44 were then re-checked against the source: all five hold, and A-40/A-41 were reworded for precision. The forge/ and healer/ pass added A-45..A-51; the code findings on those files (#34, #37-#48, #75-#82, #232 and #233) were re-read against the source and still hold. The kernel/, knowledge/ and llm/ pass added A-52..A-56; the findings that name those files (#24-#33, #91-#107 and #240) were re-read against the source and all still hold. The linux/ pass added A-57..A-61; #113-#120 and #136 were re-read against the source and all still hold. The nativeapp/ pass added A-62..A-64; #162-#164 were re-read against the source and all still hold. The project/ pass added A-65..A-68; #4-#8 were re-read against the source and all still hold. The selfupdate/ pass added A-69..A-71; #187-#193 were re-read and none is duplicated by the new findings. The service/ and tools/ pass added A-72..A-73; #137, #138 and #175 were re-read and still hold, and AgentService.kt adds no new defect beyond #175. The tools/ batch for rows 122-124 added A-74..A-77; #80, #81, #132, #139, #140 and #145 were re-read against the source and all still hold, and none of the four restates them. The tools/ batch for rows 126-137 read eleven files and added A-78..A-83; #73, #85-#87, #131-#134, #136, #142-#144 and #154-#156 were re-read against the source and none of the six restates them. The tools/ batch for rows 140-141 and 144-146 read five files (448 lines) and added A-84..A-86; #83 (the other dead helper), #204 (the ToolsScreen tool count), A-4 (web_search in the roster), A-47 and A-72 (cancellation swallowing), A-54 (the kernel output cap) and A-75 (direct construction in ToolRoster) were re-read against the source and none of the three restates them.
 
 ## Part III — Coverage ledger
 
 
-334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 128 read, 206 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
+334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 133 read, 201 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
 
 | # | file | lines | status |
 |---:|---|---:|---|
@@ -624,13 +630,13 @@ The existing findings for the files read in this pass were re-checked against th
 | 137 | `app/src/main/java/host/vorv/tools/ScheduleTool.kt` | 253 | read |
 | 138 | `app/src/main/java/host/vorv/tools/SelfFixTool.kt` | 388 | read |
 | 139 | `app/src/main/java/host/vorv/tools/SelfUpdateTool.kt` | 547 | read |
-| 140 | `app/src/main/java/host/vorv/tools/SessionGrants.kt` | 181 | pending |
-| 141 | `app/src/main/java/host/vorv/tools/ShellQuote.kt` | 26 | pending |
+| 140 | `app/src/main/java/host/vorv/tools/SessionGrants.kt` | 181 | read |
+| 141 | `app/src/main/java/host/vorv/tools/ShellQuote.kt` | 26 | read |
 | 142 | `app/src/main/java/host/vorv/tools/ShellTool.kt` | 205 | read |
 | 143 | `app/src/main/java/host/vorv/tools/SystemTools.kt` | 297 | read |
-| 144 | `app/src/main/java/host/vorv/tools/Tool.kt` | 89 | pending |
-| 145 | `app/src/main/java/host/vorv/tools/ToolRoster.kt` | 54 | pending |
-| 146 | `app/src/main/java/host/vorv/tools/WebTestTool.kt` | 98 | pending |
+| 144 | `app/src/main/java/host/vorv/tools/Tool.kt` | 89 | read |
+| 145 | `app/src/main/java/host/vorv/tools/ToolRoster.kt` | 54 | read |
+| 146 | `app/src/main/java/host/vorv/tools/WebTestTool.kt` | 98 | read |
 | 147 | `app/src/main/java/host/vorv/tools/WebTools.kt` | 344 | read |
 | 148 | `app/src/main/java/host/vorv/ui/VorvApp.kt` | 278 | pending |
 | 149 | `app/src/main/java/host/vorv/ui/screen/BrainScreen.kt` | 187 | pending |
@@ -822,4 +828,4 @@ The existing findings for the files read in this pass were re-checked against th
 
 ## Next
 
-At the time of writing, `brain/`, `learn/`, `data/`, `agent/ConsentGate.kt`, `computer/`, `tools/SystemTools.kt`, `tools/ShellTool.kt`, `forge/`, `healer/`, `kernel/`, `knowledge/`, `llm/`, `linux/`, `nativeapp/`, `project/`, `selfupdate/`, `service/` and the listed `tools/` files have been read in full. The next batch is `tools/` rows 140-141 and 144-146 (`SessionGrants.kt`, `ShellQuote.kt`, `Tool.kt`, `ToolRoster.kt`, `WebTestTool.kt`) — the last pending files under `tools/`.
+At the time of writing, `brain/`, `learn/`, `data/`, `agent/ConsentGate.kt`, `computer/`, `forge/`, `healer/`, `kernel/`, `knowledge/`, `llm/`, `linux/`, `nativeapp/`, `project/`, `selfupdate/`, `service/` and all of `tools/` have been read in full. The next batch is `ui/` rows 148-152 (`ui/VorvApp.kt`, `ui/screen/BrainScreen.kt`, `ChatScreen.kt`, `FilesScreen.kt` and `MemoryScreen.kt`); `SettingsScreen.kt`, `TasksScreen.kt`, `ToolsScreen.kt`, the theme files, `watchdog/` and the remaining roots follow.
