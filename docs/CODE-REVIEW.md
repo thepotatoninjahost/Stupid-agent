@@ -1,6 +1,6 @@
 # Vorv code review — official record
 
-**Status: IN PROGRESS — this is not a completion claim.** 219 of 334 files have been read line by line (36,971 lines); 115 remain. The coverage ledger at the end of this document is the only truthful measure of what has been read.
+**Status: IN PROGRESS — this is not a completion claim.** 229 of 334 files have been read line by line (38,376 lines); 105 remain. The coverage ledger at the end of this document is the only truthful measure of what has been read.
 
 **Authority.** This is the single source of truth for the review. It was assembled from `VORV-REVIEW-corrected.md`, `AUDIT-FINDINGS.md` and `AUDIT-COVERAGE.md` in the repository root; from this point the review is maintained here.
 
@@ -622,12 +622,34 @@ The test batch for rows 211-216 read six files (607 lines) and added A-128..A-13
 
 The test batch for rows 217-226 read ten files (1,147 lines) and added A-133..A-143; #51, #58, #59, #66, #67, #69, #70, #147 and A-21, A-22 were re-read against the sources and none of the new findings restates them. A-137 records the missing three-generation rollback case for #147, A-138 the missing floor and valLoss boundaries for #66/#67, A-139 the formula that certifies #51, A-140 the fixtures that avoid #58/#59/A-21/A-22, A-142 the directory #70 leaves behind, and A-143 the second `.gguf` #69 ignores. A-128..A-132 were re-checked before this batch: all five hold, and A-128's line estimate was corrected from ~408/~816 to the measured ~396/~798.
 
+A-152. **GuestEgressProxyTest.kt:118-140,216-221 + GuestEgressProxy.kt:177-201,258-275** — the suite drives 200, 403 and 400, and never the 502 at :193-201, which is the only answer that distinguishes "the policy allowed it, the upstream did not respond" from success. Every allow test points at a live loopback listener, so a regression that closed the client silently (or answered 200) when the connect threw would leave all eight tests green. `splitHostPort`'s three rejections (:258-275: no colon, a port outside 1..65535, an unterminated `[`) are equally undriven — the only 400 cases send a relative target and oversized headers — so nothing proves that `CONNECT allowed.test:0` is refused before it reaches `InetSocketAddress`. Add a vetted host with nothing listening and assert `HTTP/1.1 502`, and `CONNECT allowed.test`, `CONNECT allowed.test:0`, `CONNECT [::1` with 400.
+
+A-153. **GuestStreamsTest.kt:27-37 + LinuxSystem.kt:465-479** — the flood case feeds `MAX_OUTPUT * 2` characters and accepts any length in `MAX_OUTPUT..MAX_OUTPUT+200`, which is wide enough to pass when nothing was cut. `drainCapped` fills to the ceiling and appends `TRUNCATED` on the same iteration (`if (into.length >= MAX_OUTPUT …)`, :474) without knowing whether the pipe held more: a stream of exactly 200,000 characters — a complete compiler log — comes back as "this stream was cut at 200000 characters", and this test's range accepts it at `MAX_OUTPUT + 57`. The model is then told output is missing when all of it arrived. Feed exactly `MAX_OUTPUT` characters and assert the marker is absent; only a read that finds another byte may append it. The test also never checks which characters survived (it asserts only that every char is `x`), so a loop that dropped or duplicated an interior chunk would still pass.
+
+A-154. **GuestTreeTest.kt:44-88 + LinuxSystem.kt:624,645-665** — every fixture follows at most one link, so three verdicts in `GuestTree.resolve` are never produced. The link budget (`MAX_LINKS = 16`, :624) and its "is a symlink that never ends" (:657) are only reachable through a chain of 17 links or a cycle, and no test builds one — which is why the dead self-link comparison at :663 (#120) is invisible here: the suite cannot tell "a cycle caught by the budget" from "the comparison working". "is a folder, not a file" (:655) is likewise untested, so a tree whose `bin/sh` is a directory is handled correctly only by inspection, not by evidence. Add a 17-link chain, a two-link cycle and a `bin/sh` directory, and assert the exact verdicts.
+
+A-155. **LinuxPayloadTest.kt:17-48 + LinuxPayload.kt:93-104** — the first two tests assert `assertNotNull` on `listing: List<String>` and `extracted: Boolean`, both non-nullable Kotlin types, so those assertions cannot fail. The only behavioural one sits inside `if (!state.payloadInApk)` (:42), so on a test classpath that carries `lib/…/libforge-proot.so` the test asserts nothing and passes; whether the suite checks the "no payload" sentence depends on how the test was packaged, not on the code. The other two sentences `payloadReport` can produce — the un-extracted payload (:96) and the unresolved runtime path (:100) — are asserted nowhere, so every word the Setup card shows is unpinned. Drive each branch with a Robolectric `ApplicationInfo` (empty `nativeLibraryDir`, missing `sourceDir`) and assert the exact sentence.
+
+A-156. **LinuxSystemArgvTest.kt:102-127 + LinuxSystem.kt:65-66,370,382-386** — `resolveLoader()` takes the first candidate that `isFile && canExecute()`, and the fixture marks *both* the native and the app-storage copy executable, so the test proves only that the first of two usable files wins. The state a half-finished install actually reaches — native copy present but not executable, legacy `filesDir/loader` executable — falls through to app storage, which Android 10+ refuses to execute: `resolveLoader()` then returns a path that cannot run, and the "is there but not executable — reinstall the APK" message never appears. Nothing tests it. The identical-path bind branch at :370 (`if (hostPath == guestPath) hostPath else …`) is also undriven, because both bind tests pass differing host and guest paths.
+
+A-157. **LinuxToolchainTest.kt:91-110,288-315 + LinuxToolchain.kt:273-277,295-304** — the fake guest prints `@@MISSING` for every failed session (both the `failMulti` and the per-package branch), so `unpackBatch`'s no-marker fallback is never reached: when a failed session prints no marker, `missing` becomes every path in the batch (:295-298) and each is retried four times (:304) — the exact 0.9.7 shape its own comment describes, a session that died with nothing in its output. Nor is the `fork()` / "Resource temporarily unavailable" blip retry (:273-277, a 1.5 s pause then a whole-batch rerun) exercised; the fake guest never emits either string. Add a session returning exit 4 with empty output and assert the 4×N sessions and "the guest gave no reason", and one that says `fork()` once and assert the batch runs twice.
+
+A-158. **NativeLibExtractionTest.kt:19-30 + app/build.gradle.kts:129 + app/src/main/AndroidManifest.xml:51** — the test greps `android:extractNativeLibs="true"` out of the source manifest, but since AGP 4.2.0 that attribute is replaced by `packaging { jniLibs { useLegacyPackaging } }` — "The flag useLegacyPackaging replaces the manifest attribute extractNativeLibs" (https://developer.android.com/build/releases/agp-4-2-0-release-notes) — and this build sets it at `app/build.gradle.kts:129`. The value in the merged manifest comes from the DSL, so the assertion pins text the plugin rewrites: turning `useLegacyPackaging` off would leave this test green while `nativeLibraryDir` stays empty, which is the 0.8.0 failure the test exists to prevent. Assert the DSL flag (or the built APK's manifest) instead of the source XML. The lookup at :19-21 also throws `NoSuchElementException` with no message when neither relative path resolves.
+
+A-159. **ProvisioningTest.kt:71-78 + LinuxSystem.kt:518-521,536-552** — the test is named for the read failure and never performs a read: `isProvisioned` tests `stamp.isFile` first, and the fixture makes `stamp()` a *directory* (:74), so it returns false at the first condition and `runCatching { stamp.readText() }.getOrDefault(false)` (:521) is never entered. Deleting that `runCatching` would leave the test green. Use a regular stamp file the process cannot read (or remove it between the two calls) to reach the branch. Separately, the seven tests check only that no stamp is written; none asserts the other half of `provision`'s contract — every failure path deletes the half-built tree (`rootfs.deleteRecursively()`, :536,540,544,551) — so a failure that left the tree behind would pass.
+
+A-160. **RootfsTarTest.kt:112-123,149-186 + LinuxSystem.kt:694,702-716** — the three escape guards are not equally covered. The entry-name check (:149-168) and the write-through-a-symlink check (:170-186) are driven; the hard-link target check is not: `a hard link with no earlier target fails loudly` uses `./usr/bin/gunzip`, which is inside the tree, so the `SecurityException("rootfs hard link escapes the tree: …")` at :712 is never thrown in a test. Remove :710-713 and the suite stays green while a tar can plant an in-tree hard link to any path the app can reach. Add `hardLink("./pwn", "../../../../etc/passwd")` and expect `SecurityException`. The same `when` also ignores a directory entry's mode (`entry.isDirectory -> target.mkdirs()`, :694), so a 0700 directory lands with default permissions; nothing tests that either.
+
+A-161. **ToolchainPlanTest.kt:23,29-36 + LinuxToolchain.kt:245-252** — the plan's integrity value is pinned by its length alone: `assertEquals(64, o["sha256"].asString.length)` accepts 64 zeros, 64 `z`, or the hash of the package above it, and nothing checks that the digests are hexadecimal or distinct. That is the value `LinuxToolchain.download` trusts when it refuses a package whose bytes differ (:245-252), so a plan corrupted in a length-preserving way passes the only test that reads it and fails later on the phone as "REFUSED …: sha256 is …". `url.startsWith("http")` (:35) also accepts cleartext `http://` and a string such as `httpfoo`, and `packages.size() > 100` (:23) accepts a truncated closure when the shipped plan has 169. Assert `^[0-9a-f]{64}$`, uniqueness, an `https://` prefix (every URL in the shipped plan is `https://deb.debian.org/…`) and a count floor for the real closure.
+
+The test batch for rows 235-244 read ten files (1,405 lines) and added A-152..A-161; #72, #113, #117, #119, #120, #216, A-57, A-58, A-60, A-61 and A-115 were re-read against the sources and none of the ten restates them. A-152 records the 502 and malformed-CONNECT branches no proxy test drives, A-153 the exactly-at-ceiling truncation marker the stream test accepts, A-154 the cycle and directory verdicts #120 makes invisible, A-155 the payload test that asserts nothing when the build carries the payload, A-156 the non-executable native loader that falls through to app storage, A-157 the no-marker batch fallback and the `fork()` blip retry, A-158 the manifest attribute AGP replaces with `useLegacyPackaging`, A-159 the stamp test whose fixture skips the read it is named for, A-160 the hard-link escape check no tar test reaches, and A-161 the length-only sha256 check. `GuestEgressProxy.kt`, `LinuxSystem.kt`, `LinuxPayload.kt`, `LinuxToolchain.kt` and `NetworkGuard.kt` were read in full for this pass; `app/build.gradle.kts` and `AndroidManifest.xml` were consulted at the packaging lines these tests turn on, not in full.
+
 The test batch for rows 227-234 read eight files (1,055 lines) and added A-144..A-151; #49, #55-#57, #61, #63, #65, #149-#151, A-23, A-24, A-32, A-37 and A-38 were re-read against the sources and none of the eight restates them. A-144 records the header-only `docs/BENCHMARKS.tsv` that leaves the CI speed test vacuous, A-145 the default-only tolerance cases for A-24, A-146 the thin candidate and one-probe first generation that #65/A-23 would promote, A-147 the three Tensor paths #55/#56/#57 never call, A-148 the duplicate merge pair #61, A-149 the artifact and stored eval that #49/A-32 are never checked against, A-150 the memory formula A-38 undercounts and the XLARGE budget #63 never reaches, and A-151 the malformed active pointer A-37 crashes on. The seven production files read in this pass (PromotionGate, SpeedRecord, Tensor, Tokenizer, Trainer, VorvCore and WeightsStore) were read in full; the existing findings that name them were re-checked and all still hold.
 
 ## Part III — Coverage ledger
 
 
-334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 219 read, 115 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
+334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 229 read, 105 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
 
 | # | file | lines | status |
 |---:|---|---:|---|
@@ -865,16 +887,16 @@ The test batch for rows 227-234 read eight files (1,055 lines) and added A-144..
 | 232 | `app/src/test/java/host/vorv/learn/TrainerTest.kt` | 223 | read |
 | 233 | `app/src/test/java/host/vorv/learn/VorvCoreTest.kt` | 125 | read |
 | 234 | `app/src/test/java/host/vorv/learn/WeightsStoreTest.kt` | 101 | read |
-| 235 | `app/src/test/java/host/vorv/linux/GuestEgressProxyTest.kt` | 246 | pending |
-| 236 | `app/src/test/java/host/vorv/linux/GuestStreamsTest.kt` | 38 | pending |
-| 237 | `app/src/test/java/host/vorv/linux/GuestTreeTest.kt` | 89 | pending |
-| 238 | `app/src/test/java/host/vorv/linux/LinuxPayloadTest.kt` | 50 | pending |
-| 239 | `app/src/test/java/host/vorv/linux/LinuxSystemArgvTest.kt` | 166 | pending |
-| 240 | `app/src/test/java/host/vorv/linux/LinuxToolchainTest.kt` | 433 | pending |
-| 241 | `app/src/test/java/host/vorv/linux/NativeLibExtractionTest.kt` | 30 | pending |
-| 242 | `app/src/test/java/host/vorv/linux/ProvisioningTest.kt` | 118 | pending |
-| 243 | `app/src/test/java/host/vorv/linux/RootfsTarTest.kt` | 196 | pending |
-| 244 | `app/src/test/java/host/vorv/linux/ToolchainPlanTest.kt` | 39 | pending |
+| 235 | `app/src/test/java/host/vorv/linux/GuestEgressProxyTest.kt` | 246 | read |
+| 236 | `app/src/test/java/host/vorv/linux/GuestStreamsTest.kt` | 38 | read |
+| 237 | `app/src/test/java/host/vorv/linux/GuestTreeTest.kt` | 89 | read |
+| 238 | `app/src/test/java/host/vorv/linux/LinuxPayloadTest.kt` | 50 | read |
+| 239 | `app/src/test/java/host/vorv/linux/LinuxSystemArgvTest.kt` | 166 | read |
+| 240 | `app/src/test/java/host/vorv/linux/LinuxToolchainTest.kt` | 433 | read |
+| 241 | `app/src/test/java/host/vorv/linux/NativeLibExtractionTest.kt` | 30 | read |
+| 242 | `app/src/test/java/host/vorv/linux/ProvisioningTest.kt` | 118 | read |
+| 243 | `app/src/test/java/host/vorv/linux/RootfsTarTest.kt` | 196 | read |
+| 244 | `app/src/test/java/host/vorv/linux/ToolchainPlanTest.kt` | 39 | read |
 | 245 | `app/src/test/java/host/vorv/llm/BrainChoiceResolveTest.kt` | 177 | pending |
 | 246 | `app/src/test/java/host/vorv/llm/BrainChoiceTest.kt` | 45 | pending |
 | 247 | `app/src/test/java/host/vorv/llm/BrainDoctorTest.kt` | 176 | pending |
@@ -980,7 +1002,7 @@ The 144 files pending at the start of the 206-210 pass, in the order they will b
 | B2 | 211-216 | kernel + knowledge tests (done) | 6 | 607 |
 | B3 | 217-226 | learn tests, first half (done) | 10 | 1,147 |
 | B4 | 227-234 | learn tests, second half (done) | 8 | 1,055 |
-| B5 | 235-244 | linux tests | 10 | 1,405 |
+| B5 | 235-244 | linux tests (done) | 10 | 1,405 |
 | B6 | 245-256 | llm tests, first half | 12 | 1,385 |
 | B7 | 257-267 | llm tests, second half | 11 | 1,482 |
 | B8 | 268-275 | project, selfupdate, service and testutil tests | 8 | 925 |
