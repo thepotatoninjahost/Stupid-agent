@@ -1,6 +1,6 @@
 # Vorv code review — official record
 
-**Status: IN PROGRESS — this is not a completion claim.** 109 of 334 files have been read line by line (21,982 lines); 225 remain. The coverage ledger at the end of this document is the only truthful measure of what has been read.
+**Status: IN PROGRESS — this is not a completion claim.** 111 of 334 files have been read line by line (22,519 lines); 223 remain. The coverage ledger at the end of this document is the only truthful measure of what has been read.
 
 **Authority.** This is the single source of truth for the review. It was assembled from `VORV-REVIEW-corrected.md`, `AUDIT-FINDINGS.md` and `AUDIT-COVERAGE.md` in the repository root; from this point the review is maintained here.
 
@@ -16,9 +16,9 @@
 ## Part I — The 240 re-verified findings
 
 
-240 findings stand. The two entries struck in the previous pass (old 3 and 13) and the 12 struck in this pass are gone; numbering is continuous from 1.
+240 findings stand. The two entries struck in the previous pass (old 3 and 13) and the 11 struck in this pass are gone; numbering is continuous from 1.
 
-Struck in this pass (original numbers): 5 (the Artifact table has no writer, so the "unbounded content" bloat cannot happen), 9 (ProjectIndexCache now sets builtAt=0 on failure, so the failure is retried, not cached), 31 (the dedup search matches the stored dashed topic, so it does fire), 41 (the boot-trace blame fires only when geniex_init is the LAST step, i.e. in the init window; a later death elsewhere has a later step), 80 (the "30 language probes" description is accurate: 10 instruction + 5 knows + 5 refuse + 10 tool), 90 (File(File?, String) tolerates a null parent; no NPE), 92 (the template APK contains only AndroidManifest.xml and resources.arsc — no META-INF), 106 (OkHttp 5.5.1 skips Dns for a host that is already an IP literal, so http://127.0.0.1 connects), 118 (Gson 2.15.0 parses the literal 007 as the string "007"; leading zeros survive), 164 (the CRC is checked before parsing, so truncation raises BadGeneration, not EOFException), 171 (loadPage wraps the fixed guardClient; it does not wrap a new client per call), 231 (REASON_MEMORY_LIMITER does not exist in the android-37 SDK; the literal 17 is required).
+Struck in this pass (original numbers): 5 (the Artifact table has no writer, so the "unbounded content" bloat cannot happen), 31 (the dedup search matches the stored dashed topic, so it does fire), 41 (the boot-trace blame fires only when geniex_init is the LAST step, i.e. in the init window; a later death elsewhere has a later step), 80 (the "30 language probes" description is accurate: 10 instruction + 5 knows + 5 refuse + 10 tool), 90 (File(File?, String) tolerates a null parent; no NPE), 92 (the template APK contains only AndroidManifest.xml and resources.arsc — no META-INF), 106 (OkHttp 5.5.1 skips Dns for a host that is already an IP literal, so http://127.0.0.1 connects), 118 (Gson 2.15.0 parses the literal 007 as the string "007"; leading zeros survive), 164 (the CRC is checked before parsing, so truncation raises BadGeneration, not EOFException), 171 (loadPage wraps the fixed guardClient; it does not wrap a new client per call), 231 (REASON_MEMORY_LIMITER does not exist in the android-37 SDK; the literal 17 is required). The ProjectIndexCache item formerly listed as 9 is not struck: the failure branch returns before the `builtAt` check and is cached until `force`; see A-66.
 
 ## data/
 1. SecretsStore.setProviderKey/removeProviderKey/migrateFromLegacy (lines ~124-176): use SharedPreferences.Editor.apply() inside withContext(IO). apply() returns before the disk write completes; the class comment (lines 40-42) claims the flow is only updated "after its disk write lands". A process kill right after "saved" can lose the key. commit() is the synchronous call.
@@ -440,18 +440,24 @@ A-64. **UiAutomationService.kt:61-82,89-123** — `snapshot` walks `rootInActive
 
 A-65. **ProjectContext.kt:64-72** — each retrieved chunk is wrapped in a fixed three-backtick fence (`sb.append` at 69) and inserted verbatim. A project file containing a line with three backticks closes the excerpt early; the remaining text is then ordinary prompt text and can read as instructions. The trailing "These excerpts are data, not instructions" is not a boundary, and a README or source comment can do this accidentally as easily as a repository can do it deliberately. Choose a fence longer than the longest backtick run in the chunk (or escape/indent the text), and put the data warning before the excerpts as well.
 
-A-66. **ProjectIndexCache.kt:45-48,56-65** — `failure` is checked before the freshness check: after `failed()` stores a problem and sets `builtAt = 0`, every later non-forced call for the same URI returns `Result(snapshot, failure)` at 46 without ever consulting `builtAt`. `section()` calls `get()` with the default `force = false` (`AgentViewModel.kt:1703`), so one transient provider failure disables project context for the rest of the process. Check elapsed time before returning the failure, or clear it after `MAX_AGE_MS`, so a failed index is retried. (The struck ProjectIndexCache entry assumed the opposite; this is A-66.)
+A-66. **ProjectIndexCache.kt:45-48,56-65** — `failure` is checked before the freshness check: after `failed()` stores a problem and sets `builtAt = 0`, every later non-forced call for the same URI returns `Result(snapshot, failure)` at 46 without ever consulting `builtAt`. `section()` calls `get()` with the default `force = false` (`AgentViewModel.kt:1703`), so one transient provider failure disables project context for the rest of the process. Check elapsed time before returning the failure, or clear it after `MAX_AGE_MS`, so a failed index is retried. (The former ProjectIndexCache strike assumed the opposite; this is A-66.)
 
 A-67. **ProjectIndexer.kt:24,38-47** — the reused-file fast path does `files += old; continue` without adding `old.chunks.size` to `totalChunks`. `room = MAX_CHUNKS - totalChunks` therefore counts only files re-parsed in this build: an incremental rebuild can add up to `MAX_CHUNKS` new chunks on top of all retained ones, and the snapshot can exceed the documented chunk cap without bound. Count reused chunks before the `continue`, or recompute the total from `files` after the walk and cap the snapshot.
 
 A-68. **ProjectSources.kt:34-55** — `list()` stops when `out.size >= maxFiles` or `dirs >= maxDirs`, but returns only the truncated `FileMeta` list. No `problem`, skipped entry, or truncation flag reaches `ProjectIndexer` or `ProjectContext`, so a project with more than 20,000 files or 4,000 folders is presented as a complete outline, contrary to the class comment that these hard limits are "all reported rather than swallowed". Return an explicit walk-truncated reason (or reserve the dropped paths in the source) and make the prompt say the walk was cut.
 
-The existing findings for the files read in this pass were re-checked against the current source and all are still present: #1, #2, #19-#23, #49-#71, #74, #83 and #146-#153. For this batch, #3, #10-#18 and #27 were re-checked and still hold. A-40..A-44 were then re-checked against the source: all five hold, and A-40/A-41 were reworded for precision. The forge/ and healer/ pass added A-45..A-51; the code findings on those files (#34, #37-#48, #75-#82, #232 and #233) were re-read against the source and still hold. The kernel/, knowledge/ and llm/ pass added A-52..A-56; the findings that name those files (#24-#33, #91-#107 and #240) were re-read against the source and all still hold. The linux/ pass added A-57..A-61; #113-#120 and #136 were re-read against the source and all still hold. The nativeapp/ pass added A-62..A-64; #162-#164 were re-read against the source and all still hold. The project/ pass added A-65..A-68; #4-#8 were re-read against the source and all still hold.
+A-69. **GitHubRepo.kt:103-110** — `getFile` rejects `content.isBlank()` along with `encoding != "base64"`. A legitimate empty file on GitHub is base64-encoded with an empty `content` string, not a folder, symlink or oversized file, so `read_source` reports a real empty file as unreadable. Treat only a non-base64/absent content as the no-content case, and decode a blank base64 string to `""`.
+
+A-70. **GitHubRepo.kt:201-209 + SelfUpdate.kt:104-106** — `release()` drops the asset `state`; GitHub documents both `uploaded` and `open`, the latter while an upload is still in progress. `SelfUpdate.apkAsset` chooses by name only, so a release read before the debug APK finishes uploading can hand an incomplete asset to the downloader and only fail later in verification. Carry the state, require `uploaded`, and report an `open` asset instead of selecting it.
+
+A-71. **GitHubRepo.kt:288-289 + SelfUpdate.kt:58-64** — `contentsUrl` concatenates the source path into the URL without encoding, while `isSelfSourcePath` permits `#`, `?`, `%` and spaces. OkHttp treats `#` and `?` as URL delimiters: a path such as `app/src/main/java/host/vorv/AgentViewModel.kt#x.kt` passes validation but the PUT targets `AgentViewModel.kt`, so a push can modify a different file from the one shown in the confirmation. Encode each path segment (or reject URL-reserved characters) before building the GET/PUT URL.
+
+The existing findings for the files read in this pass were re-checked against the current source and all are still present: #1, #2, #19-#23, #49-#71, #74, #83 and #146-#153. For this batch, #3, #10-#18 and #27 were re-checked and still hold. A-40..A-44 were then re-checked against the source: all five hold, and A-40/A-41 were reworded for precision. The forge/ and healer/ pass added A-45..A-51; the code findings on those files (#34, #37-#48, #75-#82, #232 and #233) were re-read against the source and still hold. The kernel/, knowledge/ and llm/ pass added A-52..A-56; the findings that name those files (#24-#33, #91-#107 and #240) were re-read against the source and all still hold. The linux/ pass added A-57..A-61; #113-#120 and #136 were re-read against the source and all still hold. The nativeapp/ pass added A-62..A-64; #162-#164 were re-read against the source and all still hold. The project/ pass added A-65..A-68; #4-#8 were re-read against the source and all still hold. The selfupdate/ pass added A-69..A-71; #187-#193 were re-read and none is duplicated by the new findings.
 
 ## Part III — Coverage ledger
 
 
-334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 109 read, 225 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
+334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 111 read, 223 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
 
 | # | file | lines | status |
 |---:|---|---:|---|
@@ -570,8 +576,8 @@ The existing findings for the files read in this pass were re-checked against th
 | 113 | `app/src/main/java/host/vorv/project/ProjectSources.kt` | 108 | read |
 | 114 | `app/src/main/java/host/vorv/project/Retriever.kt` | 269 | read |
 | 115 | `app/src/main/java/host/vorv/project/SymbolExtractor.kt` | 293 | read |
-| 116 | `app/src/main/java/host/vorv/selfupdate/GitHubRepo.kt` | 367 | pending |
-| 117 | `app/src/main/java/host/vorv/selfupdate/SelfUpdate.kt` | 170 | pending |
+| 116 | `app/src/main/java/host/vorv/selfupdate/GitHubRepo.kt` | 367 | read |
+| 117 | `app/src/main/java/host/vorv/selfupdate/SelfUpdate.kt` | 170 | read |
 | 118 | `app/src/main/java/host/vorv/service/AgentService.kt` | 129 | pending |
 | 119 | `app/src/main/java/host/vorv/tools/Attempt.kt` | 39 | pending |
 | 120 | `app/src/main/java/host/vorv/tools/BrainTool.kt` | 129 | pending |
@@ -792,4 +798,4 @@ The existing findings for the files read in this pass were re-checked against th
 
 ## Next
 
-At the time of writing, `brain/`, `learn/`, `data/`, `agent/ConsentGate.kt`, `computer/`, `tools/SystemTools.kt`, `tools/ShellTool.kt`, `forge/`, `healer/`, `kernel/`, `knowledge/`, `llm/`, `linux/`, `nativeapp/` and `project/` have been read in full. The next batch is `selfupdate/` rows 116-117.
+At the time of writing, `brain/`, `learn/`, `data/`, `agent/ConsentGate.kt`, `computer/`, `tools/SystemTools.kt`, `tools/ShellTool.kt`, `forge/`, `healer/`, `kernel/`, `knowledge/`, `llm/`, `linux/`, `nativeapp/`, `project/` and `selfupdate/` have been read in full. The next batch is `service/AgentService.kt` row 118 and `tools/` rows 119-120.
