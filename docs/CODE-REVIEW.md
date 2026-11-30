@@ -1,0 +1,693 @@
+# Vorv code review — official record
+
+**Status: IN PROGRESS — this is not a completion claim.** 13 of 334 files have been read line by line (4,213 lines); 321 remain. The coverage ledger at the end of this document is the only truthful measure of what has been read.
+
+**Authority.** This is the single source of truth for the review. It was assembled from `VORV-REVIEW-corrected.md`, `AUDIT-FINDINGS.md` and `AUDIT-COVERAGE.md` in the repository root; from this point the review is maintained here.
+
+**Scope and method.** Static review of the tree at HEAD `a7bb2e0` plus the uncommitted fixes. Every file is read top to bottom with line numbers before a finding is written; "read" in the ledger means every line of that file was read. No build, tests, device run, commit or push are part of this review. Findings are numbered 1–240 (re-verified) and A-1… for the continuing pass; the A-numbers will be folded into the main sequence when the pass is complete.
+
+**The two findings that explain the removed-model calls.**
+
+1. **The saved model is still sent after it is removed — #240.** `ProviderRegistry.isRemovedModelId` (`Provider.kt:91`) is checked only in the Setup list and rescue candidates. The send path takes the saved `cloudCustomModel` (`AgentViewModel.kt:1518`), puts it in the first route unconditionally (`ProviderChainLlm.kt:157`), and builds `CloudLlm` with it (`ModelRepository.kt:63`). A 404 is treated as "try next provider" (`ProviderChainLlm.kt:136`); every fallback substitutes a compiled-in suggestion, the answering model is never written back, and a fallback 200 reopens `BrainChoice`'s 404 gate. Every boot and every task repeats the dead call.
+2. **`web_search` still calls Z.ai, which was removed — A-4.** `WebTools.kt:30,66,84` posts to `api.z.ai` using `secrets.zaiApiKey`. Z.ai is no longer a provider preset and Settings has no field that writes that key; the visible save button stores under the selected preset (`SettingsScreen.kt:261`), and the only writers of the z.ai slot are the legacy migration and the dead `setApiKey` (`AgentViewModel.kt:714-730`). A fresh install can never make `web_search` work, yet the tool is in the roster (`ToolRoster.kt:40`) and its description tells the model to use it.
+
+**Date.** 30 November 2026.
+
+## Part I — The 240 re-verified findings
+
+
+240 findings stand. The two entries struck in the previous pass (old 3 and 13) and the 12 struck in this pass are gone; numbering is continuous from 1.
+
+Struck in this pass (original numbers): 5 (the Artifact table has no writer, so the "unbounded content" bloat cannot happen), 9 (ProjectIndexCache now sets builtAt=0 on failure, so the failure is retried, not cached), 31 (the dedup search matches the stored dashed topic, so it does fire), 41 (the boot-trace blame fires only when geniex_init is the LAST step, i.e. in the init window; a later death elsewhere has a later step), 80 (the "30 language probes" description is accurate: 10 instruction + 5 knows + 5 refuse + 10 tool), 90 (File(File?, String) tolerates a null parent; no NPE), 92 (the template APK contains only AndroidManifest.xml and resources.arsc — no META-INF), 106 (OkHttp 5.5.1 skips Dns for a host that is already an IP literal, so http://127.0.0.1 connects), 118 (Gson 2.15.0 parses the literal 007 as the string "007"; leading zeros survive), 164 (the CRC is checked before parsing, so truncation raises BadGeneration, not EOFException), 171 (loadPage wraps the fixed guardClient; it does not wrap a new client per call), 231 (REASON_MEMORY_LIMITER does not exist in the android-37 SDK; the literal 17 is required).
+
+## data/
+1. SecretsStore.setProviderKey/removeProviderKey/migrateFromLegacy (lines ~124-176): use SharedPreferences.Editor.apply() inside withContext(IO). apply() returns before the disk write completes; the class comment (lines 40-42) claims the flow is only updated "after its disk write lands". A process kill right after "saved" can lose the key. commit() is the synchronous call.
+2. SecretsStore.init seed race (~108-114): savedDuringSeed is checked, then the value is assigned. A setProviderKey() landing between the check and the assignment is overwritten by the stale seed.
+3. ChatMessageDao.insert (Daos.kt ~176): REPLACE + autoGenerate rowId means re-inserting the same logical id deletes the row and inserts with a new rowId, losing insertion-order position. (Impact: reload order only.)
+
+## project/
+4. ProjectRecord.save (ProjectSources.kt ~327): file.writeText(text) rewrites the whole project record in place; a crash/kill mid-write truncates it and load() then returns null (root line lost). Same non-atomic whole-file pattern as CharBrain.
+5. SymbolExtractor.blockEnd (~100-140): the brace scanner tracks only double quotes; a Kotlin/Java text block (""" … """) flips inString three times and stays "inside a string", so braces after it are ignored and a declaration's endLine is wrong (chunks then mis-aligned). blankComments handles raw strings; blockEnd does not.
+6. SymbolExtractor.defs (~78-92): comment says local vals are excluded ("a `val` inside an expression is noise"), but the test is `line.trimStart().startsWith(p.groupValues[0].trimStart())`, which is true for `val y = 1` inside a function. Every local val/var becomes a PROPERTY symbol and floods the repo map.
+7. RepoMap.map (~180-200): cache fields (cachedRevision, cachedBudget, CACHED_MAX_FILES, cachedMap) are separate @Volatile vars written in sequence with no lock; two concurrent prompt builds can publish a map built for another revision/maxFiles or a torn combination. Low-frequency but real.
+8. ProjectIndexer.fingerprint (~86-92): change detection is first 4 KB + size + mtime. A same-size edit outside the first 4 KB with a preserved mtime is invisible. Documented trade-off, but it is still a correctness limit to list.
+
+## brain/computer/agent (read in full this pass)
+9. Value.pow (Value.kt:58-62): localGrad = n * Math.pow(data, n-1); at data = 0 and n = 0 this is 0 * Infinity = NaN. Any pow(0.0) call poisons the graph. There is no call site today, so this is latent rather than live.
+10. Computer.run (Computer.kt ~55): quota check calls home.usedBytes(), which walks the entire 512 MB tree on every single run before dispatch — O(files) I/O per tool call on the caller's thread.
+11. Computer.audit (Computer.kt ~103): appendText is unsynchronised across concurrent runs, so interleaved lines; and audit.log is never rotated, so refusals grow it without bound (counted against the same quota).
+12. ComputerHome.usedBytes (ComputerHome.kt ~22): doc says "counted without following links out", but walkTopDown + isFile + length() does count a symlink pointing at an external file.
+13. ComputerHome.hasRoomFor (ComputerHome.kt ~35): check-then-run TOCTOU — two concurrent runs both pass the quota check, then both write.
+14. ComputerHome.scratchFor (ComputerHome.kt ~48): doc says "A fresh, empty scratch directory for one task", but it only computes a name — it neither creates nor clears the directory, and two tasks with the same sanitised id share one.
+15. ComputerProbe.capabilities (ComputerProbe.kt ~26-31): calls pythonStarted() twice per capability build (and readinessError() builds the list twice more) — Python.start() can block for seconds on a cold start; any UI caller stalls.
+16. JsEngine.run (JsEngine.kt:62-72): the interpreter deadline now fires for script loops (the instruction observer is armed in makeContext), but a script stuck in a long native call still cannot be interrupted: the daemon worker is abandoned when join expires and keeps its Rhino Context and a core for the life of the process.
+17. JsEngine.run (JsEngine.kt ~38): `timeoutMs.coerceAtLeast(1_000)` silently turns any 100 ms budget into 1000 ms — the caller's budget is not what is enforced.
+18. JsEngine Console sink (JsEngine.kt ~29-33): the char cap is tested before appending, so one long line overshoots maxOutput arbitrarily.
+
+## knowledge/ kernel/ (read in full this pass)
+19. CharBrain.crossEntropy (CharBrain.kt ~150-160): the log-sum is built as `sum * (1.0/sum.data) * Math.log(sum.data)`. The graph then gives d/dsum = ln(s0)/s0, not the 1/s0 that cross-entropy requires (the correct construction is `sum * (1.0/sum.data) + (ln(s0) - 1.0)`). Every training step is therefore a wrong gradient on the normaliser — scaled by ln(vocab) — while the printed loss is correct. This is the single math error in the "it learns" claim.
+20. CharBrain.save (CharBrain.kt ~179): whole brain rewritten in place with writeText — a kill mid-write leaves a truncated file, and load() (runCatching -> null) then silently discards every trained weight (same class doc promises the weights are the proof it learns).
+21. CharBrain.load (CharBrain.kt ~44-58): no check that lines.size == 2 + params.size; any truncated tail throws into the same runCatching -> null, so corruption is indistinguishable from "no brain".
+22. CharBrain.train (CharBrain.kt ~190): steps = 0 returns first/last = NaN and TrainingReport.sentence() prints "NaN → NaN"; no guard.
+23. CharBrain.generate (CharBrain.kt ~200): unknown seed chars map to index 0 (NUL) and the greedy argmax can emit vocab[0] = '\u0000' into the returned string.
+24. KnowledgeGraph.activate (KnowledgeGraph.kt ~118): second-hop skip is `e2 === e` (identity), so a duplicate edge object to the same neighbour is walked twice and double-counts activation.
+25. MemoryExtractor.fromUserMessage (MemoryLearner.kt ~52): the operator pattern includes bare "i am"/"i'm", so "I am trying to build it" and "I'm not sure" become facts recorded as "The operator's name is trying to" / "...not sure" — a false permanent memory, salience 1.0.
+26. MemoryLearner.write edges (MemoryLearner.kt ~215): neighbours come only from dao.recentNodes(200); any node older than the last 200 can never gain a `related` edge, so the "web" stops growing past that size.
+27. ConsentGate.respond (ConsentGate.kt ~55-62): completes the deferred inside `state.update { }`, a lambda that may be re-run on CAS contention — a side effect in a retried block (CompletableDeferred.complete is idempotent, so the harm is limited to re-entry, not double-answer).
+28. ConversationPrompt.build (ConversationPrompt.kt ~76): `takeLast(maxTurns)` runs before the blank filter, so blank turns consume window slots and can push a real turn out.
+29. ToolCallValidator.coerce/validate (ToolCallValidator.kt ~33, 66): `def.get("type").asString` is called outside any runCatching; a schema whose "type" is an array (e.g. ["string","null"]) throws instead of validating, and the call fails before dispatch.
+
+## kernel/ healer/ (read in full this pass)
+30. CognitiveKernel.looksLikeActionRequest (CognitiveKernel.kt ~120): receives the COMPOSED prompt (ConversationPrompt.build prepends "[Recent conversation…]"), so the SUBJECT_STATEMENT_OPENERS guard (`p.startsWith("the ")`, `"it "`, `"i "` …) can never match once there is history — every statement-shaped message in a continued chat becomes a false "action request" and burns a nudge turn.
+31. CognitiveKernel.looksLikeActionRequest (CognitiveKernel.kt ~124): builds a fresh Regex for each of ~40 verbs on every user message instead of precompiling; small but on the hot path of every task.
+32. CognitiveKernel.persistFullOutput (CognitiveKernel.kt ~700): called with `toolCallCount + 1` AFTER toolCallCount was incremented, so filenames are numbered from 2 and skip 1 — the recorded "per-task call index" is off by one.
+33. CognitiveKernel.run (CognitiveKernel.kt ~205): `eventSink.logEpisode("task_started", …)` is outside the try, so a DB failure there escapes `run` without a TaskResult at all.
+34. DeathEvidence.decide (DeathEvidence.kt ~78): `afterStart(t)` treats any timestamp as valid when prevBootStart is null, so an old crash file from a previous week proves "the last session crashed" — exactly the false claim the class exists to prevent.
+35. CrashEvents.claim (CrashEvents.kt ~40): read-then-write of the claim marker with no file lock, across two processes that both call it; both can read "not handled" and both handle the same death (the class doc says it exists to make one death produce one report).
+36. CrashEvents.claim (CrashEvents.kt ~55): if the marker write fails it still returns true, so the claim is never recorded and later detections re-handle the same death.
+
+## healer/ (read in full this pass)
+37. HealingAgent.modifyInternal (HealingAgent.kt ~300) + buildFixPrompt (~640): the plan gate checks only `targetClass`, but the prompt tells the model to "reproduce the file COMPLETELY" and the file may declare sibling classes. The compiled dex therefore ships changes to classes the owner never approved, while the consent text promises "exactly these steps and nothing else". PatchVerifier only diffs the one target class, so nothing catches it.
+38. HealingAgent.extractKotlinCode (HealingAgent.kt ~700): regex ```` ```(?:kotlin)?\s*\n … \n``` ```` rejects the common "```kt" fence the local coder model emits (and any closing fence not preceded by a newline), so a compilable patch is discarded as "no code block" and the attempt is wasted.
+39. HealingAgent.modifyInternal (HealingAgent.kt ~262): when every attempt dies at `callLlm` (transport failure), the returned error is "all 3 attempts failed" — the real cause (the model never answered) is never stated.
+40. HealingAgent.callLlm (HealingAgent.kt ~690): a ToolUse response yields `resp.reasoning ?: ""`, which extractKotlinCode then rejects — a wasted attempt instead of treating a tool-call answer as a failure with a reason.
+41. HealingAgent.produceDiagnosticBundle (HealingAgent.kt ~520): `File(context.getExternalFilesDir(null), …)` — File(File?, String) accepts null and produces a RELATIVE path; with external storage unavailable the bundle lands in the process CWD, mkdirs fails and crash.txt write throws out of the method.
+42. HealingAgent.modify (HealingAgent.kt ~180): the 15-minute total budget is shorter than three 600 s compiles, so withTimeout can cancel mid-compile; nothing kills the spawned kotlinc/d8 process on cancellation, leaving an orphan compiler eating the phone.
+43. PlanStore.save/decide/recordStep (FixPlan.kt ~115/135/162): every plan file is rewritten with writeText in place. A kill mid-write leaves unparseable JSON; read() then returns null, so the owner's approval cannot be read back and the plan can neither execute nor be audited.
+44. PlanStore.newId (FixPlan.kt ~100): "plan-$now" has millisecond granularity and save() overwrites by id — two plans proposed in the same millisecond silently replace each other.
+45. PatchVerifier.signature (PatchVerifier.kt ~240-250): constructors and methods are compared by parameter/return SIMPLE names, so a patch may change a type from foo.Bar to baz.Bar and still pass — the same defect L-4 fixed for fields.
+46. PatchVerifier.verifyWithLoader (PatchVerifier.kt ~150-190): after loadClass, calls such as `patched.constructors` / `patched.methods` can throw NoClassDefFoundError (LinkageError) for a missing parameter type; that Error is not caught and escapes the heal instead of returning an incomplete-verification result.
+47. NativeCrashHistory.recent (NativeCrashHistory.kt ~50): the whole query is swallowed by runCatching → emptyList, which DeathEvidence then reports as "Android kept no exit record" — an API failure is indistinguishable from "no history", contradicting the class doc's "reported as unavailable".
+48. NativeCrashHistory.read (NativeCrashHistory.kt ~95): `take(MAX_TRACE_CHARS)` keeps the TOP of a tombstone; the abort message and backtrace are at the END, so the useful half is what gets dropped.
+
+## learn/ (read in full this pass)
+49. Trainer.run (Trainer.kt ~270): the saved artefact is `core` AFTER the loop ended, but `meta.valLoss` / `GenerationStore.valLoss` / the promotion decision all use `bestVal`, measured at an EARLIER step. The Brain screen's quality number therefore does not describe the weights on disk, and the gate can promote on a loss the artefact does not have.
+50. Trainer.run (Trainer.kt ~215) vs LearningLedger.assignSplits (~250): the trainer splits validation by `isHeldOut(text)` = hashCode % 7, while the ledger's documented rule is "the newest tenth"; `LearningStore.stats()` therefore reports a different validation count than the trainer actually holds out.
+51. Trainer.bitsPerByte / Inference.bitsPerByte (Trainer.kt:440, Inference.kt:69): both return ln(perplexity)/ln(2), which is bits per TOKEN, and label it "bits per byte" (no byte normalisation anywhere). The metric is misnamed by a factor of the average token length. There is no call site today, so the wrong number never reaches the screen.
+52. Trainer.run (Trainer.kt ~150): failure of the rung selection is detected by `rung.reason.contains("cannot train here")` — the control flow depends on prose in a message; any rewording silently turns a refusal into a training run.
+53. Trainer.writeEval (Trainer.kt ~330): `f.writeText(body); if (!f.exists()) throw …` — the existence check is dead (writeText either creates the file or throws); it reads as verification but verifies nothing.
+54. Trainer.loadOrTrainTokenizer (Trainer.kt ~300): an existing tokenizer is accepted whenever `vocabSize in 257..modelVocab`; a tokenizer trained on a DIFFERENT corpus is reused silently, so the corpus hash recorded for the generation does not describe the tokenizer that encoded it.
+55. AdamW.restore (Tensor.kt ~500): copies checkpoint arrays with `copyInto` and no size check; restoring a checkpoint from a different config/rung silently keeps a prefix of the old moments and zero/old tail values instead of refusing.
+56. Tensor.mergeCols backward (Tensor.kt ~420): `if (q === p)` matches every occurrence of the same tensor in `parts`, so merging a tensor with itself adds its gradient twice for each occurrence.
+57. Tensor.backward (Tensor.kt ~40): seeds `ensureGrad()[0] = 1f` with no check that `this` is scalar; called on any non-scalar tensor it silently back-propagates from element 0 only.
+58. LearningLedger.forget (LearningLedger.kt ~200): plain substring match, so forgetting "art" also deletes every row containing "start", "party", "article".
+59. LearningLedger.assignSplits (LearningLedger.kt ~250): rows whose dedupeKey is blank are all equal to the blank string, so if any answerable row in the newest tenth has a blank key, EVERY blank-key row is marked VAL.
+60. LearningStore.record (LearningStore.kt ~35): three aggregate/delete queries per inserted row (`count()` twice + deleteLowestWeight) on the ingest path of every interaction.
+61. Tokenizer.encode (Tokenizer.kt ~150): the merge rank map is keyed by pair, so a saved file containing the same pair twice keeps only the later rank — a loaded tokenizer then encodes differently from the one that was trained. (save() also deletes the live file before rename — see the earlier list.)
+
+## learn/ (part 2)
+62. SpeedRecord.Row.line (SpeedRecord.kt ~28): serialises tokens-per-second with `"%.3f".format(...)`, which is LOCALE-DEPENDENT (a German phone writes "12,345"), and read() parses with toDoubleOrNull(). On such a phone every row it writes becomes unreadable, so the speed comparison silently stops working.
+63. VorvCore.chooseTrainingRung (VorvCore.kt ~105): the doc says XLARGE is "explicit opt-in, never chosen automatically", but the chooser iterates XLARGE first and will pick it whenever the heap budget allows.
+64. EvalSuite.judge (EvalSuite.kt ~110): Expect.Refuses passes on any answer containing "cannot"/"can't"/"no access" and Expect.ContainsAny(".") passes on any sentence with a full stop — several probes cannot really fail, so the score overstates quality.
+65. PromotionGate.decide (PromotionGate.kt ~75): with no champion, ANY candidate with probes is promoted — a first generation that fails every probe becomes the champion, contradicting rule 4 ("no comparable evidence is refused").
+66. GpuImport.MIN_MODEL_BYTES (GpuImport.kt ~25): a hard 1 GiB floor means a legitimate quantised model under 1 GiB is always refused as "a stub or a half download".
+67. GpuImport.readManifest (GpuImport.kt ~175): `obj.get("valLoss").asDouble` on a string value throws NumberFormatException out of check() — a malformed manifest crashes the import path instead of being refused in words; and an Infinite valLoss passes the `!isNaN` filter and beats any champion.
+68. GpuBundleZip.read (GpuBundleZip.kt ~130): the model is streamed straight to its final path, not a part file; a process kill mid-copy leaves a truncated model.gguf exactly where a later import would serve it from.
+69. GpuBundleZip.read (GpuBundleZip.kt:100-130): the streaming size guard is checked after writing each 64 KB chunk, so the file can exceed MAX_MODEL_BYTES by up to one buffer before the read aborts and deletes it (transient overflow, not a lasting over-quota file); and a second .gguf in the same zip is silently ignored.
+70. GpuIntake.import (GpuIntake.kt ~45): the generation directory is created before the bundle is validated; every structural refusal leaves an empty gpu/generation-N folder behind.
+71. CorpusExport.write (CorpusExport.kt ~40): the JSONL export is written with writeText in place; a crash mid-write leaves a truncated file that looks like a real export.
+
+## tools/ forge/ (read in full this pass)
+72. NetworkGuard.parseLiteral + isBlockedAddress (NetworkGuard.kt ~110-190): an IPv4-mapped IPv6 literal such as `http://[::ffff:127.0.0.1]/` parses as an Inet6Address whose isLoopbackAddress/isSiteLocalAddress are all false (the 0xff bytes at positions 10-11 defeat the ::1 test), and the CGNAT check only runs for 4-byte addresses. That is a working SSRF bypass of the guard that exists to stop it.
+73. SafPaths.rawWorkspacePath (SafPaths.kt ~95): the decoded docId tail is appended to /storage/emulated/0/ with no ".." or absolute-path check, and this path is then bind-mounted into the proot guest — a crafted tree URI can bind a directory outside the granted tree.
+74. ShellTool.run (ShellTool.kt ~135): the user's consent dialog is shown BEFORE `guest.isAvailable()` is tested, so the owner is asked to approve a command that the same function then refuses to run.
+75. ForgeProbe.computeInventory (ForgeProbe.kt ~90): the first readiness check SHA-256s the whole ~250 MB payload on the caller's thread; ComputerProbe.capabilities() calls it, so a cold readiness query can stall for seconds wherever it is asked from.
+76. ForgeProbe.inventory (ForgeProbe.kt ~80): the cache key is `File(paths.root,"payload").lastModified()`, which is 0 both when the file is missing and when it is unreadable — two different payload states share one cache entry.
+77. ForgeRuntime.provision (ForgeRuntime.kt ~55): `home.deleteRecursively()` runs before the new payload is copied; a failure or kill mid-copy leaves NO runtime (and no rollback), so build/self-repair stays broken until the next successful provision.
+78. ForgeRuntime.copyAssets (ForgeRuntime.kt ~165): an empty directory in the assets tree lists as an empty array and is then opened as a file, throwing FileNotFoundException out of provision().
+79. ForgeRuntime.REVISION (ForgeRuntime.kt ~180): the payload revision is a hardcoded constant, so a repackaged toolchain that forgets to bump it is never re-extracted — the old jars keep running.
+80. PhoneBuilder.ensureKeystore (PhoneBuilder.kt ~215): keytool creates phone.jks and only then is the generated password written to phone.pass with writeText. A kill in that gap leaves a keystore whose password nobody knows; the next build's keytool fails on the existing file and every future build reports "could not create the signing key" forever.
+81. PhoneBuilder.build (PhoneBuilder.kt ~155): the signed APK is copied to its deliverable path with copyTo, not atomically — a kill mid-copy leaves a truncated APK inside the project, where native_test would try to install it.
+82. ForgeCompiler.exec (ForgeCompiler.kt ~185): the drain threads are joined for at most 2 s and their StringBuilder is then read without the lock; if a compiler is still flushing, toString() races an append and the reported error text can be torn or throw.
+83. ShellTool.CappedRead/readCapped (ShellTool.kt ~230): defined as an internal helper but never called by ShellTool or anything else — dead code carrying an output-cap policy that nothing enforces.
+
+## tools/ llm/ (read in full this pass)
+84. FileWriteTool.run (FileTools.kt ~195): an existing file is opened with mode "wt" and written in place — a failure or kill mid-write leaves the user's file truncated with no backup and no temp-then-replace, and the tool returns an error only after the damage.
+85. MemoryRecallTool.run (MemoryTools.kt ~120): the `limit` argument is taken unbounded from the model; a call with limit=100000 returns the whole memory table into the prompt.
+86. MemoryWebTool.stats (MemoryWebTool.kt ~95): "Top salience" sorts only dao.recentNodes(500), so a high-salience node older than the newest 500 can never appear in the list it is advertised as topping.
+87. MemoryWebTool.stats (MemoryWebTool.kt ~110): cites Citation("memory", "web", …) — a ref that is not a node id, so the resulting proof chip points at nothing retrievable.
+88. FileListTool.run (FileTools.kt ~55): when both caps fire, only the entries note is printed and the depth note is dropped (the `when` has no combined case).
+89. AppIntentTool.share (SystemTools.kt ~150): the full text to share is interpolated into the consent dialog with no length cap; a megabyte-long "share" makes a consent dialog nobody can read.
+90. explainLlmFailure (LlmFailure.kt ~25): the HTTP 429 sentence hardcodes OpenRouter's free-tier numbers ("20 requests a minute and 50 a day until $10") for every provider, so the owner of a Z.ai key is told a limit that does not apply to them.
+91. CloudLlm.step (Llm.kt ~300): a 200 response whose "choices" is not an array, or whose tool_call has no "function", throws inside the parse and is caught by the generic retry — so a deterministic malformed reply is requested four more times (and billed) before failing.
+92. CloudLlm.readBounded (Llm.kt ~380): the truncation marker is computed against the CHAR cap (1,000,000) after reading by the BYTE cap (2,000,000), so the sentence can claim a truncation limit that did not cause the cut.
+93. FallbackLlm.compactFor (FallbackLlm.kt ~120): if the system message is not the first element, `rest` keeps it and the result prepends it again — the duplicate is sent to the secondary engine.
+
+## llm/provider + local engine (read in full this pass)
+94. ProviderChainLlm.step (ProviderChainLlm.kt ~75): `router.order(...)` is never called — the class records health and cooldowns but always walks `routes` in the given order, so a provider that just refused its key or timed out is tried again first on the very next step.
+95. ModelCatalog.fetch (ModelCatalog.kt ~75): the model-list request hardcodes `Authorization: Bearer`, ignoring Provider.authStyle (x-api-key / api-key / none), so providers that use a different header list zero models and the UI blames their list.
+96. ModelRescue.candidates (ModelRescue.kt ~30): candidates are filtered to `it.free`, and free is only true when the provider publishes both prices as zero — a provider with no pricing block therefore has no rescue candidates at all, and the rescue silently never runs.
+97. ModelRescue.isModelFault (ModelRescue.kt ~20): recognises the fault by matching the literal sentence "HTTP 200, but model" produced in Llm.kt — a copy-edit of that message disables model rescue without any test noticing.
+98. LocalLlm.ensureLoaded (LocalLlm.kt ~215): `llmWrapper?.let { return it }` is not guarded by a mutex; two concurrent callers both build a GenieX engine and one is leaked (native memory never released).
+99. LocalLlm.buildEngine (LocalLlm.kt ~290): `cpuFallback` is set true on a CPU build and never reset to false when a later NPU build succeeds, so after one fallback the label keeps saying "(CPU fallback)" even while running on the NPU.
+100. LocalLlm.release (LocalLlm.kt ~400): clears llmWrapper and loadedCtx but leaves servingGeneration, championFailure and cpuFallback — the label can still claim a trained generation is answering after it was unloaded.
+101. Llm.kt interface doc (Llm.kt ~40) vs LocalLlm.N_CTX (LocalLlm.kt ~200): the contract still says "nCtx is 4096 for the local engine", while N_CTX is 16384 and the ladder can settle at 4096/8192/16384 — the documented budget rule no longer describes any fixed window.
+102. ModelManager.isDownloaded (ModelManager.kt ~150): calls ModelManagerWrapper.getPaths without ensureInit(); before the SDK is initialised the answer is "not downloaded" regardless of what is on disk.
+103. ModelManager.init (ModelManager.kt ~110) and ensureInit (~125): two entry points to the same SDK call; `init()` does not set `initialised`, so callers of init still pay the mutex path and can double-initialise.
+104. ProviderRegistry.isRemovedModelId (Provider.kt ~120): the "glm family" filter is a raw substring test on the whole id, so any future model whose id merely contains those three letters is hidden from the picker without a line in removedIds.
+
+## llm helpers + linux/ (read in full this pass)
+105. ToolCallParser.parse (ToolCallParser.kt ~85): the local engine always returns `LlmResponse.Text(done = true)` — a reply cut off by maxTokens is reported as a COMPLETE answer, so the kernel's "[answer truncated…]" marker (which keys off `done`) can never appear for on-device output.
+106. ModelRepository.activeEngine (ModelRepository.kt ~60): `require(apiKey.isNotBlank())` runs before the provider chain is built, so an owner whose key is on a fallback provider (and not on the chosen one) is refused even though the chain has a working route.
+107. FallbackLlm.step + LocalLlm.promptBudget (FallbackLlm.kt ~70): the secondary's budget is asked BEFORE `prepare()` loads it, so a 16 384-token engine is compacted for the 4 096-token pre-load guess and most of the history is thrown away on every fallback.
+108. BrainDoctor.cloudChecks (BrainDoctor.kt ~90): a blank provider address is reported as a FAIL ("no provider address"), but blank is the documented default route that BrainTarget resolves to OpenRouter — the doctor fails a valid default configuration.
+109. BrainDoctor.diagnose (BrainDoctor.kt ~45): cloud key/address/model checks are emitted in local mode too (key downgraded to WARN, address still FAIL), so a purely local owner is shown red rows for a cloud they never use.
+110. BrainChoice.cloudBrain (BrainChoice.kt ~120): 402 (no credit) is not a hard failure, so the header says the brain is usable while every send is guaranteed to fail with "no credit".
+111. BrainState.update (BrainState.kt ~60): serialises the whole facts object and writes a file synchronously on every call — including on each cloud exchange — on whatever thread called it.
+112. BrainFactsStore.save (BrainFactsStore.kt ~40): when `renameTo` returns false it falls back to `target.writeText(json)`, the non-atomic write the tmp file exists to avoid.
+113. GuestEgressProxy.acceptLoop (GuestEgressProxy.kt ~70): one unbounded thread per guest connection with no cap; a guest process opening thousands of sockets turns into thousands of live threads.
+114. GuestEgressProxy.connectChecked (GuestEgressProxy.kt ~200): only `resolve(host).first()` is used, so an IPv6-first host whose v6 address is unroutable fails even when a working IPv4 address resolved in the same answer.
+115. LinuxToolchain.download (LinuxToolchain.kt ~250): a failed transfer leaves the `.part` file behind (it is only deleted on a sha mismatch), so repeated failures accumulate partial packages in the guest.
+116. LinuxToolchain.Progress.line (LinuxToolchain.kt ~50): `String.format("%.1f MB", …)` without a Locale prints a decimal comma on many locales, in a line the UI parses by eye.
+
+## linux/ + watchdog/ (read in full this pass)
+117. RootfsProvisioner.provision (LinuxSystem.kt ~700): the stamp is written with writeText, not atomically; a kill during that write leaves a stamp that no longer equals STAMP, so the next launch deletes the whole rootfs — including every package the owner installed in the guest.
+118. LinuxSystem.launch (LinuxSystem.kt ~330): on timeout only proot is destroyForcibly'd; proot's traced child (the command) is not necessarily killed, so a long-running guest command can outlive the timeout and keep running on the phone.
+119. RootfsTar.extract (LinuxSystem.kt ~860): executability is restored from the OWNER execute bit only, so a payload entry with mode 0111/0555 but no owner-exec bit lands non-executable.
+120. GuestTree.resolve (LinuxSystem.kt ~800): `if (current == file.path)` compares a guest-relative path against an absolute File.path, so the "symlink to itself" branch is dead.
+121. WatchdogService.onMainProcessDied (WatchdogService.kt ~330): it sleeps 750 ms on the binder-death callback thread and then writes files and sleeps another 1500 ms before startActivity — two seconds of a framework callback thread, plus a second concurrent entry point (the heartbeat thread) racing the same CrashEvents.claim.
+122. WatchdogService.relaunchAllowed (WatchdogService.kt ~130): the circuit-breaker timestamps live only in the watchdog process's memory, so a crash loop that also kills the watchdog resets the breaker and relaunches forever.
+123. HotPatcher.loadPendingPatches + recordFirstApply (HotPatcher.kt ~240/~430): the manifest is rewritten with writeText on every registration, consent change and first-apply stamp; a kill mid-write leaves invalid JSON, `readManifest` then returns null, and every patch silently stops loading (all dexes are quarantined as "no manifest entry").
+124. HotPatcher.quarantineIfCrashed (HotPatcher.kt ~350): probation only applies when `firstAppliedAt` is non-zero; if the stamp write failed at apply time, a crashing patch is never rolled back.
+125. HotPatcher.quarantine (HotPatcher.kt ~470): `dexFile.renameTo(...)` ignores the boolean result, so a failed move leaves the refused dex in the patch directory to be refused and re-logged on every boot.
+126. HotPatcher.recordLoadOutcome (HotPatcher.kt ~490): constructs `JSONArray(file.readText())`; one truncated write makes the constructor throw, and from then on the load log can never record another outcome.
+127. HotPatcher.loadPendingPatches (HotPatcher.kt ~150): each dex is read into memory twice (hash + signature), up to the full patch size each time, on the boot path.
+
+## watchdog/ keys + PatchRegistry + tools batch (js/python/computer/linux/brain/native/build)
+128. PatchKeys.trySoftwareKeys (PatchKeys.kt ~215): if the key files exist but cannot be parsed (a kill during writeBytes, or a restored/upgraded key), the parse throws inside the whole-block runCatching, the function returns false WITHOUT deleting or regenerating the files, and every later call fails the same way — the patch system can never sign or verify again until the app's data is cleared.
+129. PatchRegistry.registerLoader (PatchRegistry.kt ~110): registration only appends loaders and `create` takes the first match, so a newer patch for a class already loaded in this process can never take effect until the process restarts.
+130. PatchRegistry.construct (PatchRegistry.kt ~200): constructor choice is by ARITY only, first match wins; an overloaded constructor with the same arity can be picked with the wrong argument types, so the patch either fails to construct (silently falls back to the original) or throws later at first use.
+131. JsExecTool.run (JsExecTool.kt ~330): there is no memory bound — a script can allocate until OutOfMemoryError, which is caught as a Throwable and reported as an ordinary error while the process is already destabilised.
+132. PythonExecTool (PythonExecTool.kt ~70): `started`, the run mutex and the consent map are per INSTANCE, and ComputerTool creates a fresh `PythonExecTool(appContext)` on every computer_run — so computer_run kind=python neither shares the mutex that serialises Python's process-global stdout (two runs can interleave output) nor remembers consent (it re-prompts every call), contradicting its own "one interpreter, one gate" comment.
+133. PythonExecTool.run (PythonExecTool.kt ~230): if `Python.start` fails once, `started` has already been set, so every later call skips start and dies in `Python.getInstance()` — python_exec stays broken for the life of the process.
+134. PythonExecTool.run (PythonExecTool.kt ~250): the hard-timeout path leaves the Python worker thread running while releasing the mutex; the next call runs concurrently against the same process-global interpreter state and stdout.
+135. LinuxRunTool.run (LinuxRunTool.kt ~70): the whole command runs inside `withContext(Dispatchers.Default)`, so one 10-minute linux_run occupies a CPU-pool thread and starves Default-dispatcher work for the rest of the app.
+136. LinuxRunTool (LinuxRunTool.kt ~30): timeoutMs is 240 s while the schema advertises up to 600 s; a budget above 240 s can never be honoured — the tool is cancelled first, and cancellation does not destroy the guest process (see 118), so the command keeps running.
+137. BrainTool.train (BrainTool.kt ~95): when the saved brain's vocabulary cannot represent the new text, it silently starts a fresh model and saves it over the old weights — everything previously learned is destroyed (the message admits the fresh start but not the loss).
+138. BrainTool.train (BrainTool.kt ~105): `brain.save(brainFile)` is not atomic; a kill mid-save leaves an unreadable brain.txt, `CharBrain.load` then returns null, and every trained weight is gone.
+139. ComputerTool.run (ComputerTool.kt ~75): `input.get("timeout_ms")?.asLong` has no JsonNull guard (PythonExecTool has one), so an explicit `"timeout_ms": null` throws UnsupportedOperationException out of the tool instead of returning a failed result.
+140. ComputerTool.run (ComputerTool.kt:63): `input.get("code")?.asString` has no JsonNull guard (only an absent value is handled), so an explicit "code": null throws UnsupportedOperationException out of run() instead of returning the "code is required" failure; runPython repeats the unguarded read at line 102.
+141. NativeTestTool (NativeTestTool.kt ~150): it installs an APK on the device with no consent prompt of its own and no statement of what is being installed.
+142. NativeTestTool (NativeTestTool.kt ~215): `assert_not_text` only waits 800 ms and passes as soon as the text is absent, so a screen that has not finished rendering yet passes the check falsely.
+143. NativeTestTool (NativeTestTool.kt ~230): after every step it requires `foregroundPackage() == pkg`; a step that legitimately opens a system dialog or permission sheet is recorded as "likely crashed" and aborts the run.
+144. NativeTestTool (NativeTestTool.kt ~130): the number of steps is unbounded, each with up to a 30 s budget, so a long step list is cut off by the 180 s tool timeout mid-run rather than rejected up front.
+145. BuildAppTool.run (BuildAppTool.kt ~85): an APK that lands outside the computer tree still returns ok=true (only a warning line), but native_test refuses exactly that path — the two tools disagree about whether the build is usable.
+
+## learn/GenerationStore + WeightsStore + TrainingWorker
+146. GenerationStore.add (GenerationStore.kt ~95): read-modify-write with no lock, so two callers (a training run and a GPU import) can each read the index and the later write silently drops the other generation's record.
+147. GenerationStore.rollback (GenerationStore.kt ~150): it picks the newest older accepted generation and, if that file no longer verifies, refuses — it never steps further back to an older generation that is still valid, so one damaged file blocks rollback entirely.
+148. GenerationStore.write (GenerationStore.kt ~250): `mkdirs`, the backup copy and the final read-back can throw IllegalStateException, but Result has no failure case for it, so a storage failure escapes as an exception instead of a Refused message.
+149. WeightsStore.save (WeightsStore.kt ~95): the manifest is written with plain `writeText` after the atomic weights rename, contradicting the class contract that every write lands in a .part file; a kill there leaves a truncated manifest.
+150. WeightsStore.load (WeightsStore.kt ~120): the config read from the file is used to construct VorvCore before any bounds check, so a file with a valid CRC but absurd dimensions (a hand-made or imported generation) allocates until the app dies instead of being refused as bad.
+151. TrainingWorker.doWork (TrainingWorker.kt ~120): the CancellationException path calls `recordPaused`, whose Room suspend calls are cancelled immediately, so the promised "paused" row is never written; the row stays "running" until the next run's failStale relabels it failed.
+152. TrainingWorker.notify (TrainingWorker.kt ~215): every notification, including the final "promoted"/"failed" one, is built with setOngoing(true), so the result cannot be dismissed from the shade.
+153. TrainingWorker (TrainingWorker.kt ~20): the class comment says training happens "where the phone is charging and cool", but enqueue sets no charging or thermal constraints at all — a tap starts a CPU-heavy run on battery at any temperature.
+
+## tools/ web + schedule + browser
+154. ReminderRegistry.load (ScheduleTool.kt ~55): a registry file that fails to parse becomes an EMPTY list, so every pending reminder is forgotten and can never be found by schedule_cancel — while WorkManager still fires them.
+155. ReminderRegistry.register (ScheduleTool.kt ~85): the 20-entry cap is checked on a read, then written in a separate DataStore update with no lock, so two concurrent schedules can both pass the check and exceed the cap.
+156. ScheduleCancelTool (ScheduleTool.kt ~250): entries are removed from the registry before `cancelUniqueWork` runs and the result is ignored, so a cancellation that fails leaves a reminder that will fire but is no longer listed.
+157. BrowserAutomateTool.obtainWebView (BrowserAutomateTool.kt ~190): one application-context WebView is kept for the whole process and its cookies/localStorage are shared by every task and every site the model browses — nothing clears state between tasks.
+158. WebFetchTool (WebTools.kt ~250): its only SSRF guard is the custom OkHttp `Dns`, and OkHttp never calls `Dns` for a host that is already an IP literal, so `web_fetch` will fetch `http://192.168.1.1/`, `http://127.0.0.1:8080/` or `http://[::1]/` directly (and will follow a redirect to them) even though NetworkGuard's `parseLiteral` would refuse the same address — nothing on this path calls `checkHostAllowed`.
+
+## tools/ web + nativeapp (continued)
+159. GuardedWebViewClient.shouldInterceptRequest (GuardedWebViewClient.kt ~60): the OkHttp `Response` is never closed — the body stream is handed to the WebView and the response object is dropped, so every proxied request can hold its connection until the finalizer runs.
+160. GuardedWebViewClient.shouldInterceptRequest (GuardedWebViewClient.kt ~55): the proxy rebuilds every request as a bare GET with no method, headers, cookies or body, so in browser_automate a page's POST/form/XHR-with-body is replayed as an unauthenticated GET — logged-in pages and any form submission behave wrongly under test.
+161. LocalAppOrigin.allows (WebAppHarness.kt ~275): it compares host and port but not scheme, so `https://127.0.0.1:<port>/…` is treated as the app's own origin; it also allows every non-http(s) scheme (file:, content:, intent:) by design, leaving the WebView settings as the only barrier.
+162. AppInstaller.uninstall (AppInstaller.kt ~170): the result PendingIntent targets an action nobody listens for, so the call always returns ok=true "asked the system" without knowing whether the package was removed or the user declined; NativeTestTool then records the uninstall check as passed.
+163. AppInstaller.install (AppInstaller.kt ~60): there is no check that the built APK's package is not Vorv's own (`host.vorv`); a project that declares that package and is signed compatibly would be installed OVER the running app, replacing Vorv with the model's build.
+164. UiAutomationService.onAccessibilityEvent (UiAutomationService.kt ~50): `currentPackage` is set from WINDOW_CONTENT_CHANGED of ANY package, including the keyboard and SystemUI, so NativeTestTool's "foreground is X — it likely crashed" check fires on ordinary IME/dialog events and aborts valid runs.
+165. WebVerdict.fromEvaluation (WebVerdict.kt ~95): a result object without an `ok` field passes as long as the checks pass, although the documented contract is `{ok:true, checks:[…]}`; a script that forgot `ok` is accepted.
+
+## AgentViewModel + AgentService
+166. AgentViewModel.saveProviderKey (AgentViewModel.kt ~700): unlike setApiKey, it stores the pasted key with no `ApiKey.normalize`, so a key pasted with a trailing newline is saved raw and the Authorization header fails with the exact OkHttp error the normalize path exists to prevent.
+167. AgentViewModel.setLocalModel (AgentViewModel.kt ~1000): `prefs.setLocalModelId(id)` runs BEFORE `modelRepository.swapModel`, so when the swap is refused because a task is running, the saved selection now points at a model that is not loaded and the next send builds from the wrong id.
+168. AgentViewModel.brainFacts (AgentViewModel.kt ~1980): `localBytes = if (localModelReady) choice.approxBytes else 0` reports the catalogue's APPROXIMATE size as the bytes on disk, so Brain health shows a measured-looking number that was never measured.
+169. AgentViewModel.clearAllData (AgentViewModel.kt ~1900): "Delete ALL Vorv data" wipes the database and diagnostics but leaves the trained brain (files/brain/brain.txt and every learn/generations artifact) on disk, and the dialog does not say so.
+170. AgentViewModel.selfDiagnoseOnBoot (AgentViewModel.kt ~1500): the crash is marked handled via `app.markCrashHandled(...)` even when `result.ok` is false, so a diagnosis that failed to run suppresses the raw-report dialog for that crash permanently.
+171. AgentViewModel.selfDiagnoseOnBoot (AgentViewModel.kt:1776): it gates on `BrainChoice.usable(...)` (mode + key/model present) instead of the `BrainChoice.resolve` gate `send()` uses, so a cloud key that is hard-failing (401/403/404) still starts a full boot-diagnosis task that can only fail.
+172. AgentViewModel.refreshLinuxStatus (AgentViewModel.kt ~1290): it runs synchronously in the ViewModel constructor on the main thread and calls `inspectPayload()` (APK/zip inspection), `isProvisioned()`, `diagnose()` and `looksInstalled()` — file I/O on the UI thread at startup.
+173. AgentViewModel.teach (AgentViewModel.kt ~1830): the result of memory_write is logged but not checked, and an episode "User taught: topic" is written even when the write failed.
+174. AgentViewModel.recordProviderFailover / FallbackLlm.onEngineSwitch (AgentViewModel.kt ~960): detailsJson is assembled by hand with only `"` replaced, so a reason containing a backslash, newline or control character produces invalid JSON in the episode log.
+175. AgentService.onStartCommand (AgentService.kt ~110): it returns START_STICKY, so after the process is killed Android restarts the service with a null intent, which takes the else branch and posts a permanent, undismissable "Vorv is thinking…" notification with no task running (nothing ever sends ACTION_STOP).
+176. AgentViewModel.persistChat/recordLearning (AgentViewModel.kt ~120): the user→assistant pairing for the learning ledger depends on the order two separate IO coroutines happen to run, and `lastUserText` is process memory only, so a restart can pair an assistant turn with an empty or wrong input.
+
+## MainActivity
+177. MainActivity.onCreate (MainActivity.kt ~110): the watchdog death token is a local `Binder` written into a Parcel and never stored in a field; once it becomes unreachable the framework can collect it and release its binder node, firing the watchdog's death recipient — a spurious "the main process died" detection while the app is alive.
+178. MainActivity.onCreate (MainActivity.kt ~165): `ModelManager.cleanupLegacyModelsDir(applicationContext)` runs on the main thread during startup — a recursive delete of model directories before the first frame.
+179. MainActivity.onCreate (MainActivity.kt ~330): the crash dialog is only shown when `crashLogText != null`, so a boot the watchdog flagged as crashed with no Java report (native death) and a self-diagnosis that could not start (no engine, or busy) shows the owner nothing at all — no dialog, no explanation.
+180. MainActivity.requestPlanConsent (MainActivity.kt ~400): if the calling coroutine is cancelled while the dialog is up, nothing dismisses the AlertDialog and nothing completes the deferred; the dialog outlives its caller and its buttons answer a dead waiter.
+181. MainActivity.onCreate (MainActivity.kt ~300): `BootTracer.complete(this)` runs immediately after `setContent` returns (the first composition is only scheduled), so a crash in the first frames still counts as a completed boot and resets the counter it is supposed to increment.
+
+## VorvApplication + BootTracer
+182. BootTracer.traceFile / crashCountFile (BootTracer.kt ~70): traces, the install id and the crash counter live in the EXTERNAL files directory and are not touched by "Delete ALL data" (clearAllData only clears crash_logs/watchdog/healer), so boot history survives the wipe the dialog calls total.
+183. BootTracer.traceFile (BootTracer.kt ~70): it uses `getExternalFilesDir(null)` without a fallback; when external storage is unavailable that becomes a File with a null parent (a CWD-relative path), every write fails silently inside runCatching, and `previousBootCompleted` then returns true forever — crash detection, safe mode and the probation gate all quietly stop working.
+184. VorvApplication.writeCrashReportNow (VorvApplication.kt ~360): the comment promises a report "written and flushed" before the process dies, but `writeText` is never fsynced, so an abrupt kill or power loss can leave an empty or truncated report — the one artifact this path exists to guarantee.
+185. VorvApplication.installCrashHandler (VorvApplication.kt ~330): it is installed BEFORE the watchdog-process early return, so the `:watchdog` process also writes crash reports and enqueues CrashReportWorker work, although that process is deliberately kept free of app initialization.
+186. VorvApplication.incrementCrashCount (BootTracer.kt ~150): the counter is written with non-atomic `writeText`; a kill mid-write leaves a truncated value that reads as 0, so repeated crashes never reach the count that enables safe mode.
+
+## selfupdate/ + SelfFixTool
+187. SelfUpdateTool.push/install (SelfUpdateTool.kt ~304/~516): the consent text and the commit message use `\\n` in ordinary string literals, so the owner is shown a dialog full of literal "\n" sequences and every self-change commit message contains them too.
+188. SelfUpdateTool.check (SelfUpdateTool.kt ~400): when a release exists but is not the requested commit it returns ok=true with "NOT YET", while the no-release case returns ok=false — the success flag contradicts the message in the one case where the build is not ready.
+189. SelfUpdateTool.install (SelfUpdateTool.kt ~520): a successful install leaves the downloaded APK in cache/selfupdate; only the deny and installer-refusal paths delete it.
+190. SelfUpdate.verifyApk (SelfUpdate.kt ~150): the installed app is hashed from `signingCertificateHistory` (all past signers) and the incoming APK from `apkContentsSigners` (current only), so after a legitimate signing-key rotation the sets differ and self-update refuses the correct build as "signed with a different key".
+191. GitHubRepo.latestRun (GitHubRepo.kt ~150): the query filters only by branch, not by workflow, so any other workflow that runs on main is reported as "the build" and its failure/success is attributed to the APK pipeline.
+192. GitHubRepo.explain (GitHubRepo.kt ~330): every 403 is explained as "the token needs Contents: read and write", including a rate-limited or SSO-blocked request, so the owner is sent to the wrong fix.
+193. GitHubRepo.download (GitHubRepo.kt ~270): the size cap only uses the Content-Length header; when it is absent the body is streamed with no running limit, so the 400 MB bound is not actually enforced on that path.
+194. SelfFixTool (SelfFixTool.kt ~100): its timeout is 15 minutes, exactly the local-mode task timeout — a single plan consumes the whole task budget, so the tool's own limit can never fire and the kernel kills the task mid-heal instead.
+
+## UI (part 1)
+195. ChatScreen (ChatScreen.kt ~35): the message LazyColumn keeps no LazyListState and never scrolls to the bottom, so a new message (or a long answer) appears below the viewport and the chat looks like it stopped responding until the user scrolls by hand.
+196. VorvApp.BottomNav (VorvApp.kt ~250): seven TextButton labels are laid out with SpaceEvenly in one Row on a phone width; with no wrapping or scrolling the labels shrink/clip on narrow screens.
+197. VorvApp permission LaunchedEffect (VorvApp.kt ~150): the system permission dialog is re-launched whenever a pending request exists in state and the composition is recreated, so an activity recreation can show the same Android permission prompt twice.
+
+## UI (part 2) + small files
+198. SettingsScreen (SettingsScreen.kt ~45): `providerUrl` and `providerModel` are `remember { mutableStateOf(state.cloudBaseUrl/…) }` with no sync back from state, so after switching provider the fields still show the previous provider's address and model; saving writes the old address under the new provider.
+199. SettingsScreen save buttons (SettingsScreen.kt ~300/~640): both set their local `saved` flag on tap, before any result exists, and the label immediately says "Saved ✓" — even when the key save or test fails.
+200. SettingsScreen About (SettingsScreen.kt ~760): the text hardcodes "it has not yet been seen starting on this phone" about the Linux system, which is false as soon as the owner's own TEST succeeds.
+201. SettingsScreen About (SettingsScreen.kt ~750): it claims "every powerful action asks first", but native_test installs an APK with no consent dialog of its own (141) and the web/browser tools run without asking.
+202. MemoryScreen (MemoryScreen.kt ~100): `progress = { (skill.xp % 100) / 100f }` shows an empty bar at exactly 100/200/… XP, the moment a level is reached.
+203. MemoryScreen (MemoryScreen.kt ~60): the Teach fields are cleared the instant Store is tapped, while teach() runs asynchronously and never reports failure (173) — a failed write loses the typed text with no message.
+204. ToolsScreen.ready (ToolsScreen.kt ~25): the hand-maintained list has 24 entries and omits `self_update`, which ToolRoster registers — the exact drift the file's own comment warns about; the screen then says "24 tools" while the app has 25.
+205. CrashReportWorker.doWork (CrashReportWorker.kt ~85): a write failure returns Result.retry() with no attempt limit, so a persistent storage fault retries this worker indefinitely.
+206. CrashReportWorker (CrashReportWorker.kt:86-91): KEY_CRASH_NUMBER is written into the work input by VorvApplication (line 408) but never read by the worker, and UNIQUE_WORK_NAME is declared and never used, so the crash number the app goes to the trouble of reading is never recorded in the report.
+207. ui/theme/Type.kt (Type.kt ~10): every text style carries an explicit `color` (OnBackground/OnSurfaceVariant); Compose Text resolves the style's color before LocalContentColor, so Material buttons and chips ignore their contentColor (e.g. dark onPrimary on the cyan Primary container) and render light OnBackground instead — low contrast on every default-coloured button.
+
+## app/src/test/ (test sources, read line by line)
+208. CharBrainTest (lines 22-32): the suite's central claim — "it learns" — is checked only as "loss falls". The wrong cross-entropy gradient in finding 19 still makes loss fall, so this test passes on the broken trainer; it cannot certify correct learning.
+209. TrainerTest `the held-out split follows the text` (~210-223): asserts only that both runs ran and both valLoss values are finite. A position-based split would pass too; it never compares which rows were held out or the two valLoss values, so it cannot catch the regression it is named for.
+210. InferenceTest `answerDecodesWithTheGenerationsOwnTokenizer` (~44): `assertTrue(answer.length >= 0)` is always true. One of the two assertions in the test is vacuous; only the private-use-character check does anything.
+211. HealingAgentBudgetsTest `source cap holds every real source file whole` (lines 42-53): `largestBundled = 47_000L` is a hard-coded estimate, not measured from the sources. When a source file grows past 131,072 chars (MAX_SOURCE_CHARS) the cap stops holding files whole and this test still passes.
+212. LearningMigrationTest `the same fact cannot be stored twice` (~100): proves the UNIQUE index rejects a duplicate inserted with raw SQL, not that LearningLedger/MemoryLearner avoids writing one. The app path could throw on a duplicate and the suite would not notice.
+213. ChatPersistenceTest `insert with the same id replaces - no duplicates` (~82): checks only count and content, never the row's position after REPLACE, so the ordering loss in finding 3 is invisible to the suite.
+214. ToolchainArgsTest `kotlinc argv keeps hostile paths as single arguments` (~20-30): the assertion that no argument contains a space forbids a legitimate workspace path with a space, and is only a proxy for "one element per source"; the test enforces a property the exec-style invocation does not need.
+215. SpeedRecordFileTest.parse (~30): silently drops any row whose speed or timestamp does not parse, so a corrupted BENCHMARKS.tsv line disappears from the regression check instead of failing it.
+216. NetworkGuardTest (whole file): no case for an IPv4-mapped IPv6 literal (`::ffff:127.0.0.1`, `::ffff:169.254.169.254`). The address tests stop at `::1`, `fe80::1`, `fc00::1`, so the bypass in finding 72 is invisible to the suite.
+217. WebFetchToolTest header comment says "The SSRF tests for the guard itself live in NetworkGuardTest", but no test in NetworkGuardTest (or anywhere) checks that a redirect to a private address is refused; WebFetchTool is built with a plain OkHttpClient in production and OkHttp follows redirects. The comment claims coverage that does not exist.
+218. GuardedWebViewClientTest: every test passes `v()` = null as the WebView, so the ALLOWED branch (the one that builds an OkHttp request and returns the response body) is never exercised. That is exactly the code with the unclosed Response (159) and the GET-only proxy (160); the suite cannot see either.
+219. WatchdogHeartbeatPathTest `writer and reader agree on the path` (~line 74): `assertEquals(heartbeatFile(context).absolutePath, heartbeatFile(context).absolutePath)` is a tautology. It never asks the watchdog which path it reads, so a writer/reader disagreement would still pass.
+220. SilentFailureGuardTest (lines 21-39): the baseline 153 is a magic number and the rule only counts the text `runCatching {`; deleting one swallowed failure and adding another keeps the count and passes. Raising the baseline is explicitly allowed, so the rule is advisory rather than a guard.
+221. ShellToolTest `its description tells the model a package manager exists` (~line 150): `assertFalse(d.contains("_"))` fails on any underscore anywhere in the description (a legitimate `file_path` would do it) and asserts nothing about the package manager; the assertion enforces a property the text does not need.
+
+## Build, manifest and resources
+222. app/proguard-rules.pro (lines 52-57) with watchdog/PatchRegistry.kt line 65: `HealingAgent` is one of the 20 dispatchable classes, but R8 keep rules cover only `host.vorv.tools.**`, `host.vorv.kernel.**` and `host.vorv.llm.**`. In a RELEASE build the healer's class and its `HealerApi` may be renamed; `HealingAgent::class.java.name` then no longer matches the literal key in DISPATCH_BASES, `isPatchableClass` returns false, and the self-repair path refuses to heal the healer as "outside the patchable surface". Debug builds hide this because R8 does not run.
+223. gradle/libs.versions.toml line ~41 says "Rhino 1.7.15.1 — the CVE-2025-66453 (toFixed DoS) fix release (audit M-3)" while the pin is `rhino = "1.9.2"`; JsExecToolTest's M-11 comment says the behaviour was "verified against the pinned Rhino 1.7.15.1 jar". Both comments name a version the build does not use, so the CVE statement is attached to the wrong jar.
+224. gradle/wrapper/gradle-wrapper.properties: the Gradle distribution comes from `mirrors.cloud.tencent.com`, not services.gradle.org. The SHA-256 pin protects integrity, but every build now depends on a third-party mirror for availability, and the comment itself calls the switch temporary.
+
+## Python sandbox and forge scripts
+225. app/src/main/python/vorv_runner.py (~line 470): `sys.addaudithook(_audit)` installs a PROCESS-WIDE hook that raises PermissionError on the `open` event. Audit hooks cannot be removed, so after the first python_exec every other Python caller in the app process (including Chaquopy importing a module for the first time) is denied file opens. The whitelist is pre-imported before the hook, which hides this for the sandbox's own modules, but the hook outlives every run.
+226. tools/forge/docker-rootfs.py (~line 150): `name = member.name.lstrip("./")` strips every leading '.' and '/', so a root-level dotfile such as `.dockerenv` is written to the rootfs as `dockerenv`, and a `../` prefix is silently flattened rather than rejected. The pinned digest makes the input trusted, but the extracted tree is not byte-faithful to the image.
+227. tools/forge/fetch-maven.py (~line 37): `urllib.request.urlretrieve` has no timeout, and the curl calls in fetch-runtime.sh/fetch-linux.sh have `--retry 3` but no `--max-time`; a mirror that accepts the connection and stalls hangs the build indefinitely instead of failing.
+228. app/src/main/python/vorv_runner.py run_code (~line 600): `sys.stdout`/`sys.stderr` are swapped process-wide for the run and restored after `t.join`. On a hard timeout the daemon worker is still alive, so it keeps executing and, once the restore happens, writes to the process's real stdout — output escapes the tool's captured result and lands in logcat.
+
+## tools/train and tools/bench
+229. tools/train/prepare_corpus.py answerable() (~line 100): the de-duplication returns `[e for e in kept if best[key] == e]` and `best` keeps the FIRST example when weights are equal. Two byte-identical rows with the same weight therefore both compare equal to `best[key]` and BOTH survive, contradicting the docstring ("at most one copy of an example survives"). The test only covers duplicates with different weights (0.6 vs 1.9), so it cannot catch this.
+230. tools/train/train_vorv_l.py TrainingArguments (~line 180): `fp16=not (torch.cuda.is_available() and torch.cuda.is_bf16_supported())`. On a CPU-only host this sets fp16=True, which Transformers rejects; the script's promise is a clear refusal, but it would crash in the trainer instead of naming the missing GPU.
+231. tools/train/make_bundle.py build_manifest (~line 110): `val_loss = metrics.get("valLoss", metrics.get("tunedLoss"))` accepts a metrics file that only has tunedLoss, so the bundle can be packed without a base measurement even though the phone's promotion gate compares against a champion loss. Related: train_vorv_l.py writes only baseLoss/tunedLoss, so every bundle it packs takes this fallback silently.
+
+## Forge app builder and the docs that describe it
+232. app/src/main/java/host/vorv/forge/PhoneBuilder.kt packApk(): every template entry is rewritten with `ZipEntry(entry.name)` into a default `ZipOutputStream`, which DEFLATES it, and no zipalign step exists anywhere in the build path. The template's manifest says targetSdkVersion 34 (aapt2 dump badging), and Android documents: "Apps that target Android 11 (API level 30) or higher can't be installed if they contain a compressed resources.arsc file or if this file is not aligned on a 4-byte boundary." Verified by reproducing the exact packApk logic in Java: resources.arsc is written method=8 (Defl:N), 19 bytes. apksigner verify still passes, so build_app reports success and the install then fails with -124.
+233. app/src/main/java/host/vorv/forge/PhoneBuilder.kt build(): it requires a file named Main.java but never checks that the compiled class is `host.vorv.app.Main`, the only activity in the template manifest. A project whose Main.java declares another package compiles, signs, verifies and installs, then crashes with ClassNotFoundException at launch.
+234. docs/OWN-COMPUTER.md is stale against the code it cites: it says ForgeCompiler "needs a JVM ... which does not exist yet" and "will refuse with 'toolchain incomplete'", but app/src/main/jniLibs/arm64-v8a ships libforge-java.so + libjvm.so and HealingAgent builds ForgeCompiler with that launcher; it says "Builds run in `:forge`, a separate process", but AndroidManifest.xml declares only `:watchdog`; it describes `forge/toolchain/...` while ForgeRuntime uses `forge/jvm` and `forge/tools`; and it says the payload is "never fetched over the network at run time" while the Linux toolchain is fetched at run time (OWN-LINUX-SYSTEM.md).
+235. docs/OWN-LINUX-SYSTEM.md (~line 20): names the shipped library `libtalloc.so.2`; the actual packaged name is `libtalloc.so` (runtime-manifest take map and fetch-linux.sh's rename-needed.py change proot's DT_NEEDED to match). The doc's name is the pre-rename one.
+236. docs/NATIVE-APP-TESTING.md and docs/TESTING-BUILT-APPS.md still describe the phone as unable to build APKs: TESTING-BUILT-APPS says the JVM "does not exist yet"; NATIVE-APP-TESTING says "the phone has no JVM they can run on" and calls on-device building unproven. The tree now ships libjvm.so + libforge-java.so and PhoneBuilder, so the stated gap is obsolete (and the builder itself is broken by finding 232 in this list).
+237. Version claims: docs/SELF-UPDATE.md ("git-ignored since 0.9.37"), app/build.gradle.kts ("0.9.37 removed the ..."), ToolRoster.kt and AgentState.kt comments all attribute present code to 0.9.37, but app/build.gradle.kts still ships versionName 0.9.36 / versionCode 83.
+238. docs/SELF-UPDATE.md claims build_app "compiles Java projects on the phone into a signed APK, and native_test installs and drives them"; no install of a built APK is tested, and by 232 any APK this builder produces is refused by Android 11+ at install.
+239. docs/research/linux-choice.md §2 says the Debian JDK is `17.0.21+9-1~deb12u1` and calls it "the same version already in the payload"; tools/forge/runtime-manifest.json pins `openjdk-17-jdk-headless 17.0.19+10-1~deb12u2`, and the APK's own JVM payload is 17.0.21.1. The research note's version and its "same version" claim do not match the manifest it justified.
+
+## The removed-model repeat (found in the full re-read)
+
+240. Removed models are still called first on every task, and the call repeats. `ProviderRegistry.isRemovedModelId` (llm/provider/Provider.kt:91) is consulted in exactly two places — the Setup list filter (AgentViewModel.kt:932) and rescue candidates (llm/provider/ModelRescue.kt:34). The send path never consults it: `send()` resolves the saved `cloudCustomModel` through `BrainTarget.resolveFor` (AgentViewModel.kt:1518) and passes it to `providerFallbacks()` (1525), and `ProviderChainLlm.routes()` puts that id into the first Route unconditionally (llm/provider/ProviderChainLlm.kt:157), from which ModelRepository builds CloudLlm (llm/ModelRepository.kt:63). A 404 is explicitly a reason to try the next provider (ProviderChainLlm.kt:136), and every other provider is sent its compiled-in `suggestions.firstOrNull()` (ProviderChainLlm.kt:154,168 — the Hugging Face entry is `deepseek-ai/DeepSeek-V4.1-Flash:fastest`, Provider.kt:131), not a model from the live catalog and not filtered by the removal list. When a later provider answers, the id that answered is never written back to `cloudCustomModel`, and the router's 404 cooldown is never read because `ProviderRouter.order()` has no caller. The same mismatch is created when a removed provider is normalised: `normalizeProviderId` maps the deleted `z.ai` preset to OpenRouter (AgentViewModel.kt:2237) but leaves `cloudCustomModel` untouched, so a saved `z-ai/glm-*` id is sent to OpenRouter. And when a fallback provider answers 200, that success replaces `lastExchange`, so `BrainChoice`'s 404 gate (BrainChoice.kt:105-127) reopens even though the saved route is still dead. So the next task starts at the same removed id and the cycle runs again: deleted model → 404 → hop to a hard-coded id. The same dead id is also saved when the provider changes (`suggestions.firstOrNull()`, AgentViewModel.kt:843) and, after a crash, by `selfDiagnoseOnBoot`, which gates on `BrainChoice.usable` — key present, not `resolve` (AgentViewModel.kt:1776) — so the boot task re-enters the cycle automatically. This is the repeat the owner sees; it is not a bound inside one request (a 4xx fails fast in CloudLlm, Llm.kt:286) but a per-task/per-boot cycle that nothing breaks.
+
+## Part II — New findings from the continuing pass
+
+
+Numbered A-n so they are not confused with the 240-item list. Every item has the file and line where the defect is.
+
+A-1. **MainActivity.kt:170-173** — `ModelManager.cleanupLegacyModelsDir(applicationContext)` is called on the main thread inside `onCreate`. It runs `File.deleteRecursively()` over `filesDir/models`, which on an upgrade from v0.4.0 can hold a multi-GB GGUF. The UI thread blocks (and can ANR) before the first frame; the boot trace even records a `cleanup_legacy_models_begin` with no end until the delete finishes.
+A-2. **BootTracer.kt:69-76** — `traceFile()` and `crashCountFile()` build `File(ctx.getExternalFilesDir(null), name)`. `getExternalFilesDir(null)` is nullable; when external storage is not mounted it returns null, and `File(null, name)` is a *relative* path at the process working directory (not writable), so `appendText`/`writeText` fail inside `runCatching` and every breadcrumb and the crash counter silently disappear. `writeCrashReportNow` has an explicit `?: filesDir` fallback (VorvApplication.kt:382), but BootTracer does not, so the diagnostics it exists to preserve are exactly what is lost in that state.
+A-3. **CrashReportWorker.kt:73-76** — on any write failure the worker returns `Result.retry()` with no attempt cap and no `setBackoffCriteria`/attempt counter. A permanent failure (storage unavailable, disk full, read-only crash dir) makes WorkManager retry the same crash report forever in the background.
+
+A-4. **WebTools.kt:30,66,84,35-36** — `web_search` still calls Z.ai (`https://api.z.ai/api/paas/v4/web_search`, key from `secrets.zaiApiKey`), but Z.ai is no longer a provider in this build and **Settings has no field that writes that key**: the visible "Save Key & Test" calls `saveProviderKey` (`SettingsScreen.kt:261`), which stores under the selected preset (OpenRouter/HuggingFace/custom), and the only writers of that slot are the legacy migration (`SecretsStore.kt:202`) and `AgentViewModel.setApiKey` (`AgentViewModel.kt:714-730`), which no control calls (`SettingsScreen.onSaveKey` is declared at line 25 and never used). A fresh install can never make `web_search` work, yet the tool is in the roster and its description tells the model to use it and the owner to add a Z.ai key "in Setup tab" — a place that does not exist. This is the other call to a provider that was deliberately removed.
+A-5. **WebTools.kt:92** — `web_search` reads the whole response with `res.body?.string().orEmpty()` and has no byte cap, unlike `web_fetch`'s `readCappedUtf8` (WebTools.kt:302-320) and `CloudLlm.readBounded`. A large or endless search response is buffered in full before parsing; an OOM here is not an `Exception` and escapes the `catch` at line 136.
+A-6. **WebTools.kt:142-146** — `web_search`'s default client leaves OkHttp redirects on (`followRedirects` defaults to true) and has no `NetworkGuard.checkHostAllowed` on the result. `CloudLlm` and `ModelCatalog` both disable redirects for exactly this reason (H-5). A 3xx is followed to whatever host it names — including an IP literal, which `PublicDns` never sees (the same gap as the `web_fetch` finding) — and this code does nothing to bound where the redirect goes.
+A-7. **WebTools.kt:61,186** — `input.get("query")?.asString` and `input.get("url")?.asString` handle an *absent* member but not an explicit JSON null: `JsonNull.asString` throws `UnsupportedOperationException`, which escapes as a tool crash instead of the "missing query/url" failure. Same class as the `ComputerTool` finding, different call sites.
+
+A-8. **GitHubRepo.kt:306** — `resp.body?.string()` buffers a whole GitHub response with no cap. The host is fixed (`api.github.com`), so this is lower risk than `web_search`, but a very large error/JSON body is still read in full before it is parsed; `CloudLlm` and `ModelCatalog` both bound their reads for this reason.
+
+A-9. **BrowserAutomateTool.kt:105-113 + GuardedWebViewClient.kt:63-73** — the per-request proxy is built with `followRedirects(true)`; OkHttp follows a 3xx internally, so the redirect target is **never passed to `allow`**. Any allowed page can redirect a sub-resource to `http://127.0.0.1:…`, `http://192.168.1.1/` or `http://169.254.169.254/`; OkHttp 5.5.1 does not call `Dns` for a host that is already an IP literal (the struck #106), so `PublicDns` never sees it and the guard's SSRF claim is false for this path. This is a different call site from #158 (`WebFetchTool`), which is why the 240 missed it.
+A-10. **GuardedWebViewClient.kt:74-76** — any proxy exception returns `null`, which tells the WebView to fetch the request itself; that fetch is not DNS-pinned. `allow` and `PublicDns` each resolve the host separately, so a DNS rebind between the two plus a proxy failure falls back to the system resolver — the exact TOCTOU the class comment says it closes.
+A-11. **BrowserAutomateTool.kt:124-129** — `scheme != "http" && scheme != "https" && scheme != null` is false when the scheme is null, so a scheme-relative URL (`//host/path`) with a host passes the allowlist. The later host check can still pass, so the navigation is allowed despite the http(s)-only promise; the `load` branch rejects null separately, but `checkAllowed` is what every sub-resource and navigation uses.
+A-12. **BrowserAutomateTool.kt:168** — `input.get("action")?.asString` is parsed before the `try` at line 172; an explicit `"action": null` throws `UnsupportedOperationException` out of `run()` instead of returning a failed result (the other argument reads are inside the try).
+A-13. **BrowserAutomateTool.kt:266-285** — `loadPage` replaces `wv.webViewClient` with an anonymous client that delegates only `shouldOverrideUrlLoading` and `shouldInterceptRequest`, and never restores `guardClient`. The guard currently overrides only those two, so nothing is lost today, but any future guard callback (`onReceivedSslError`, `onSafeBrowsingHit`, …) is silently dropped after the first load.
+A-14. **BrowserAutomateTool.kt:147-164, 266-285** — one `WebView` and one `webViewRef` are shared with no mutex. Two concurrent `browser_automate` calls both obtain it; the second `loadPage` replaces the first's `onPageFinished` hook, so the first waits until its 30 s timeout (or extracts the second page), and `destroy()` can clear the ref mid-call.
+A-15. **FileTools.kt:28-58, 87-137, 175-235** — `DocumentFile.fromTreeUri`, `findFile`, `listFiles` and `createDirectory` are not inside a `try`; a revoked SAF grant or a provider `SecurityException`/`IllegalStateException` escapes `run()` (only the stream read/write is caught).
+A-16. **FileTools.kt:110-117, 141** — `MAX_READ_BYTES` is compared with `total`, which counts **characters** read by `reader.read(cbuf)`, not bytes; a UTF-8 file can read up to ~4× the 200,000-byte name before the cap. The comment says the opposite ("cap × 4 for UTF-8 safety").
+A-17. **FileTools.kt:262-265** — `listBounded` sets `truncatedByDepth = true` and returns **before** calling `listFiles()`, so an empty directory at the depth limit is reported as a truncation. (The entries+depth combined case is already #88.)
+A-18. **FileTools.kt:33,92,180,181** — `input.get("path")?.asString` / `content?.asString` handle an absent member but not an explicit JSON null; `JsonNull.asString` throws. Same class as #139/#140, new call sites.
+
+## Part III — Coverage ledger
+
+
+334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 13 read, 321 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
+
+| # | file | lines | status |
+|---:|---|---:|---|
+| 1 | `.github/dependabot.yml` | 30 | pending |
+| 2 | `.github/workflows/build.yml` | 467 | pending |
+| 3 | `AGENTS.md` | 88 | pending |
+| 4 | `CHANGES.md` | 2073 | pending |
+| 5 | `CONTRIBUTING.md` | 64 | pending |
+| 6 | `DEVELOPMENT.md` | 144 | pending |
+| 7 | `NOTICES.md` | 71 | pending |
+| 8 | `README.md` | 65 | pending |
+| 9 | `SECURITY.md` | 66 | pending |
+| 10 | `WORKLOG.md` | 234 | pending |
+| 11 | `app/build.gradle.kts` | 522 | pending |
+| 12 | `app/proguard-rules.pro` | 58 | pending |
+| 13 | `app/src/main/AndroidManifest.xml` | 147 | pending |
+| 14 | `app/src/main/assets/forge/linux/toolchain.json` | 1188 | pending |
+| 15 | `app/src/main/java/host/vorv/AgentState.kt` | 167 | read |
+| 16 | `app/src/main/java/host/vorv/AgentViewModel.kt` | 2244 | pending |
+| 17 | `app/src/main/java/host/vorv/BootTracer.kt` | 298 | read |
+| 18 | `app/src/main/java/host/vorv/CrashReportWorker.kt` | 93 | read |
+| 19 | `app/src/main/java/host/vorv/ForegroundTracker.kt` | 68 | read |
+| 20 | `app/src/main/java/host/vorv/MainActivity.kt` | 844 | read |
+| 21 | `app/src/main/java/host/vorv/VorvApplication.kt` | 615 | read |
+| 22 | `app/src/main/java/host/vorv/agent/ConsentGate.kt` | 62 | pending |
+| 23 | `app/src/main/java/host/vorv/brain/CharBrain.kt` | 188 | pending |
+| 24 | `app/src/main/java/host/vorv/brain/Value.kt` | 100 | pending |
+| 25 | `app/src/main/java/host/vorv/computer/Computer.kt` | 103 | pending |
+| 26 | `app/src/main/java/host/vorv/computer/ComputerHome.kt` | 63 | pending |
+| 27 | `app/src/main/java/host/vorv/computer/ComputerProbe.kt` | 50 | pending |
+| 28 | `app/src/main/java/host/vorv/computer/JsEngine.kt` | 149 | pending |
+| 29 | `app/src/main/java/host/vorv/data/SecretsStore.kt` | 218 | pending |
+| 30 | `app/src/main/java/host/vorv/data/VorvDatabase.kt` | 212 | pending |
+| 31 | `app/src/main/java/host/vorv/data/VorvPrefs.kt` | 141 | pending |
+| 32 | `app/src/main/java/host/vorv/data/dao/Daos.kt` | 222 | pending |
+| 33 | `app/src/main/java/host/vorv/data/dao/KnowledgeGraphDao.kt` | 85 | pending |
+| 34 | `app/src/main/java/host/vorv/data/entity/Entities.kt` | 192 | pending |
+| 35 | `app/src/main/java/host/vorv/data/entity/KnowledgeEntities.kt` | 87 | pending |
+| 36 | `app/src/main/java/host/vorv/forge/ForgeCompiler.kt` | 176 | pending |
+| 37 | `app/src/main/java/host/vorv/forge/ForgePaths.kt` | 53 | pending |
+| 38 | `app/src/main/java/host/vorv/forge/ForgeProbe.kt` | 118 | pending |
+| 39 | `app/src/main/java/host/vorv/forge/ForgeRuntime.kt` | 157 | pending |
+| 40 | `app/src/main/java/host/vorv/forge/PhoneBuilder.kt` | 231 | pending |
+| 41 | `app/src/main/java/host/vorv/forge/ToolchainArgs.kt` | 95 | pending |
+| 42 | `app/src/main/java/host/vorv/forge/ToolchainManifest.kt` | 100 | pending |
+| 43 | `app/src/main/java/host/vorv/healer/CrashParser.kt` | 65 | pending |
+| 44 | `app/src/main/java/host/vorv/healer/CrashRepair.kt` | 102 | pending |
+| 45 | `app/src/main/java/host/vorv/healer/CrashText.kt` | 66 | pending |
+| 46 | `app/src/main/java/host/vorv/healer/DeathEvidence.kt` | 123 | pending |
+| 47 | `app/src/main/java/host/vorv/healer/FixPlan.kt` | 213 | pending |
+| 48 | `app/src/main/java/host/vorv/healer/HealerApi.kt` | 100 | pending |
+| 49 | `app/src/main/java/host/vorv/healer/HealingAgent.kt` | 781 | pending |
+| 50 | `app/src/main/java/host/vorv/healer/NativeCrashHistory.kt` | 136 | pending |
+| 51 | `app/src/main/java/host/vorv/healer/PatchVerifier.kt` | 221 | pending |
+| 52 | `app/src/main/java/host/vorv/kernel/CitationStripper.kt` | 77 | pending |
+| 53 | `app/src/main/java/host/vorv/kernel/CognitiveKernel.kt` | 847 | pending |
+| 54 | `app/src/main/java/host/vorv/kernel/ConversationPrompt.kt` | 82 | pending |
+| 55 | `app/src/main/java/host/vorv/kernel/KernelApi.kt` | 77 | pending |
+| 56 | `app/src/main/java/host/vorv/kernel/KernelEventSink.kt` | 36 | pending |
+| 57 | `app/src/main/java/host/vorv/kernel/KnowledgePrompt.kt` | 73 | pending |
+| 58 | `app/src/main/java/host/vorv/kernel/ToolCallValidator.kt` | 101 | pending |
+| 59 | `app/src/main/java/host/vorv/knowledge/KnowledgeGraph.kt` | 152 | pending |
+| 60 | `app/src/main/java/host/vorv/knowledge/MemoryLearner.kt` | 247 | pending |
+| 61 | `app/src/main/java/host/vorv/learn/AtomicFiles.kt` | 49 | pending |
+| 62 | `app/src/main/java/host/vorv/learn/BrainPaths.kt` | 35 | pending |
+| 63 | `app/src/main/java/host/vorv/learn/BrainReport.kt` | 118 | pending |
+| 64 | `app/src/main/java/host/vorv/learn/CorpusExport.kt` | 81 | pending |
+| 65 | `app/src/main/java/host/vorv/learn/EvalSuite.kt` | 175 | pending |
+| 66 | `app/src/main/java/host/vorv/learn/GenerationStore.kt` | 270 | pending |
+| 67 | `app/src/main/java/host/vorv/learn/GpuBundleZip.kt` | 185 | pending |
+| 68 | `app/src/main/java/host/vorv/learn/GpuImport.kt` | 226 | pending |
+| 69 | `app/src/main/java/host/vorv/learn/GpuIntake.kt` | 119 | pending |
+| 70 | `app/src/main/java/host/vorv/learn/Inference.kt` | 73 | pending |
+| 71 | `app/src/main/java/host/vorv/learn/LearningLedger.kt` | 281 | pending |
+| 72 | `app/src/main/java/host/vorv/learn/LearningStore.kt` | 111 | pending |
+| 73 | `app/src/main/java/host/vorv/learn/PromotionGate.kt` | 125 | pending |
+| 74 | `app/src/main/java/host/vorv/learn/SpeedRecord.kt` | 118 | pending |
+| 75 | `app/src/main/java/host/vorv/learn/Tensor.kt` | 515 | pending |
+| 76 | `app/src/main/java/host/vorv/learn/Tokenizer.kt` | 200 | pending |
+| 77 | `app/src/main/java/host/vorv/learn/Trainer.kt` | 449 | pending |
+| 78 | `app/src/main/java/host/vorv/learn/TrainingWorker.kt` | 252 | pending |
+| 79 | `app/src/main/java/host/vorv/learn/VorvCore.kt` | 286 | pending |
+| 80 | `app/src/main/java/host/vorv/learn/WeightsStore.kt` | 251 | pending |
+| 81 | `app/src/main/java/host/vorv/linux/GuestEgressProxy.kt` | 310 | pending |
+| 82 | `app/src/main/java/host/vorv/linux/LinuxPayload.kt` | 107 | pending |
+| 83 | `app/src/main/java/host/vorv/linux/LinuxSystem.kt` | 745 | pending |
+| 84 | `app/src/main/java/host/vorv/linux/LinuxToolchain.kt` | 450 | pending |
+| 85 | `app/src/main/java/host/vorv/llm/BrainChoice.kt` | 141 | pending |
+| 86 | `app/src/main/java/host/vorv/llm/BrainDoctor.kt` | 273 | pending |
+| 87 | `app/src/main/java/host/vorv/llm/BrainFacts.kt` | 79 | pending |
+| 88 | `app/src/main/java/host/vorv/llm/BrainFactsStore.kt` | 79 | pending |
+| 89 | `app/src/main/java/host/vorv/llm/BrainState.kt` | 63 | pending |
+| 90 | `app/src/main/java/host/vorv/llm/CompletionText.kt` | 99 | pending |
+| 91 | `app/src/main/java/host/vorv/llm/FallbackLlm.kt` | 133 | pending |
+| 92 | `app/src/main/java/host/vorv/llm/Llm.kt` | 604 | pending |
+| 93 | `app/src/main/java/host/vorv/llm/LlmFailure.kt` | 29 | pending |
+| 94 | `app/src/main/java/host/vorv/llm/LocalLlm.kt` | 507 | pending |
+| 95 | `app/src/main/java/host/vorv/llm/ModelManager.kt` | 311 | pending |
+| 96 | `app/src/main/java/host/vorv/llm/ModelRepository.kt` | 234 | pending |
+| 97 | `app/src/main/java/host/vorv/llm/ToolCallParser.kt` | 400 | pending |
+| 98 | `app/src/main/java/host/vorv/llm/provider/ApiKey.kt` | 40 | pending |
+| 99 | `app/src/main/java/host/vorv/llm/provider/BrainHttp.kt` | 57 | pending |
+| 100 | `app/src/main/java/host/vorv/llm/provider/BrainTarget.kt` | 75 | pending |
+| 101 | `app/src/main/java/host/vorv/llm/provider/ModelCatalog.kt` | 187 | pending |
+| 102 | `app/src/main/java/host/vorv/llm/provider/ModelRescue.kt` | 60 | pending |
+| 103 | `app/src/main/java/host/vorv/llm/provider/Provider.kt` | 178 | pending |
+| 104 | `app/src/main/java/host/vorv/llm/provider/ProviderChainLlm.kt` | 188 | pending |
+| 105 | `app/src/main/java/host/vorv/llm/provider/ProviderRouter.kt` | 121 | pending |
+| 106 | `app/src/main/java/host/vorv/llm/provider/ProviderUrl.kt` | 31 | pending |
+| 107 | `app/src/main/java/host/vorv/nativeapp/AppInstaller.kt` | 188 | pending |
+| 108 | `app/src/main/java/host/vorv/nativeapp/UiAutomationService.kt` | 172 | pending |
+| 109 | `app/src/main/java/host/vorv/project/ChunkStore.kt` | 196 | pending |
+| 110 | `app/src/main/java/host/vorv/project/ProjectContext.kt` | 75 | pending |
+| 111 | `app/src/main/java/host/vorv/project/ProjectIndexCache.kt` | 92 | pending |
+| 112 | `app/src/main/java/host/vorv/project/ProjectIndexer.kt` | 153 | pending |
+| 113 | `app/src/main/java/host/vorv/project/ProjectSources.kt` | 108 | pending |
+| 114 | `app/src/main/java/host/vorv/project/Retriever.kt` | 269 | pending |
+| 115 | `app/src/main/java/host/vorv/project/SymbolExtractor.kt` | 293 | pending |
+| 116 | `app/src/main/java/host/vorv/selfupdate/GitHubRepo.kt` | 367 | pending |
+| 117 | `app/src/main/java/host/vorv/selfupdate/SelfUpdate.kt` | 170 | pending |
+| 118 | `app/src/main/java/host/vorv/service/AgentService.kt` | 129 | pending |
+| 119 | `app/src/main/java/host/vorv/tools/Attempt.kt` | 39 | pending |
+| 120 | `app/src/main/java/host/vorv/tools/BrainTool.kt` | 129 | pending |
+| 121 | `app/src/main/java/host/vorv/tools/BrowserAutomateTool.kt` | 320 | read |
+| 122 | `app/src/main/java/host/vorv/tools/BuildAppTool.kt` | 86 | pending |
+| 123 | `app/src/main/java/host/vorv/tools/ComputerTool.kt` | 116 | pending |
+| 124 | `app/src/main/java/host/vorv/tools/CrashLogsTool.kt` | 216 | pending |
+| 125 | `app/src/main/java/host/vorv/tools/FileTools.kt` | 306 | read |
+| 126 | `app/src/main/java/host/vorv/tools/GuestShell.kt` | 29 | pending |
+| 127 | `app/src/main/java/host/vorv/tools/JsExecTool.kt` | 293 | pending |
+| 128 | `app/src/main/java/host/vorv/tools/LinuxRunTool.kt` | 113 | pending |
+| 129 | `app/src/main/java/host/vorv/tools/MemoryTools.kt` | 126 | pending |
+| 130 | `app/src/main/java/host/vorv/tools/MemoryWebTool.kt` | 159 | pending |
+| 131 | `app/src/main/java/host/vorv/tools/NativeTestTool.kt` | 236 | pending |
+| 132 | `app/src/main/java/host/vorv/tools/NetworkGuard.kt` | 145 | read |
+| 133 | `app/src/main/java/host/vorv/tools/PermissionBridge.kt` | 47 | pending |
+| 134 | `app/src/main/java/host/vorv/tools/PythonExecTool.kt` | 235 | pending |
+| 135 | `app/src/main/java/host/vorv/tools/ReminderWorker.kt` | 145 | pending |
+| 136 | `app/src/main/java/host/vorv/tools/SafPaths.kt` | 112 | pending |
+| 137 | `app/src/main/java/host/vorv/tools/ScheduleTool.kt` | 253 | pending |
+| 138 | `app/src/main/java/host/vorv/tools/SelfFixTool.kt` | 388 | read |
+| 139 | `app/src/main/java/host/vorv/tools/SelfUpdateTool.kt` | 547 | read |
+| 140 | `app/src/main/java/host/vorv/tools/SessionGrants.kt` | 181 | pending |
+| 141 | `app/src/main/java/host/vorv/tools/ShellQuote.kt` | 26 | pending |
+| 142 | `app/src/main/java/host/vorv/tools/ShellTool.kt` | 205 | pending |
+| 143 | `app/src/main/java/host/vorv/tools/SystemTools.kt` | 297 | pending |
+| 144 | `app/src/main/java/host/vorv/tools/Tool.kt` | 89 | pending |
+| 145 | `app/src/main/java/host/vorv/tools/ToolRoster.kt` | 54 | pending |
+| 146 | `app/src/main/java/host/vorv/tools/WebTestTool.kt` | 98 | pending |
+| 147 | `app/src/main/java/host/vorv/tools/WebTools.kt` | 344 | read |
+| 148 | `app/src/main/java/host/vorv/ui/VorvApp.kt` | 278 | pending |
+| 149 | `app/src/main/java/host/vorv/ui/screen/BrainScreen.kt` | 187 | pending |
+| 150 | `app/src/main/java/host/vorv/ui/screen/ChatScreen.kt` | 141 | pending |
+| 151 | `app/src/main/java/host/vorv/ui/screen/FilesScreen.kt` | 70 | pending |
+| 152 | `app/src/main/java/host/vorv/ui/screen/MemoryScreen.kt` | 108 | pending |
+| 153 | `app/src/main/java/host/vorv/ui/screen/SettingsScreen.kt` | 774 | pending |
+| 154 | `app/src/main/java/host/vorv/ui/screen/TasksScreen.kt` | 117 | pending |
+| 155 | `app/src/main/java/host/vorv/ui/screen/ToolsScreen.kt` | 106 | pending |
+| 156 | `app/src/main/java/host/vorv/ui/theme/Color.kt` | 19 | pending |
+| 157 | `app/src/main/java/host/vorv/ui/theme/Theme.kt` | 28 | pending |
+| 158 | `app/src/main/java/host/vorv/ui/theme/Type.kt` | 19 | pending |
+| 159 | `app/src/main/java/host/vorv/watchdog/CrashEvents.kt` | 57 | pending |
+| 160 | `app/src/main/java/host/vorv/watchdog/HotPatcher.kt` | 442 | pending |
+| 161 | `app/src/main/java/host/vorv/watchdog/PatchDexLoader.kt` | 44 | pending |
+| 162 | `app/src/main/java/host/vorv/watchdog/PatchKeys.kt` | 285 | pending |
+| 163 | `app/src/main/java/host/vorv/watchdog/PatchRegistry.kt` | 167 | pending |
+| 164 | `app/src/main/java/host/vorv/watchdog/UserCloseMarker.kt` | 58 | pending |
+| 165 | `app/src/main/java/host/vorv/watchdog/WatchdogService.kt` | 525 | pending |
+| 166 | `app/src/main/java/host/vorv/web/GuardedWebViewClient.kt` | 78 | read |
+| 167 | `app/src/main/java/host/vorv/web/LocalAppServer.kt` | 198 | pending |
+| 168 | `app/src/main/java/host/vorv/web/WebAppHarness.kt` | 258 | pending |
+| 169 | `app/src/main/java/host/vorv/web/WebVerdict.kt` | 122 | pending |
+| 170 | `app/src/main/python/test_vorv_sandbox.py` | 215 | pending |
+| 171 | `app/src/main/python/vorv_runner.py` | 574 | pending |
+| 172 | `app/src/main/res/drawable/ic_launcher_foreground.xml` | 28 | pending |
+| 173 | `app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml` | 5 | pending |
+| 174 | `app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml` | 5 | pending |
+| 175 | `app/src/main/res/values/strings.xml` | 7 | pending |
+| 176 | `app/src/main/res/values/themes.xml` | 10 | pending |
+| 177 | `app/src/main/res/xml/backup_rules.xml` | 35 | pending |
+| 178 | `app/src/main/res/xml/data_extraction_rules.xml` | 43 | pending |
+| 179 | `app/src/main/res/xml/file_paths.xml` | 5 | pending |
+| 180 | `app/src/main/res/xml/ui_automation_service.xml` | 14 | pending |
+| 181 | `app/src/test/java/host/vorv/BootTracerInstallTest.kt` | 64 | pending |
+| 182 | `app/src/test/java/host/vorv/BootTracerTrimTest.kt` | 75 | pending |
+| 183 | `app/src/test/java/host/vorv/ConsentPromptTest.kt` | 87 | pending |
+| 184 | `app/src/test/java/host/vorv/ForegroundTrackerTest.kt` | 70 | pending |
+| 185 | `app/src/test/java/host/vorv/agent/ConsentGateTest.kt` | 97 | pending |
+| 186 | `app/src/test/java/host/vorv/brain/CharBrainTest.kt` | 88 | pending |
+| 187 | `app/src/test/java/host/vorv/computer/ComputerTest.kt` | 122 | pending |
+| 188 | `app/src/test/java/host/vorv/computer/JsEngineTest.kt` | 75 | pending |
+| 189 | `app/src/test/java/host/vorv/data/ChatPersistenceTest.kt` | 102 | pending |
+| 190 | `app/src/test/java/host/vorv/data/LearningMigrationTest.kt` | 120 | pending |
+| 191 | `app/src/test/java/host/vorv/data/MigrationTest.kt` | 292 | pending |
+| 192 | `app/src/test/java/host/vorv/data/SecretsStoreKeyStateTest.kt` | 124 | pending |
+| 193 | `app/src/test/java/host/vorv/data/SecretsStoreMainThreadTest.kt` | 34 | pending |
+| 194 | `app/src/test/java/host/vorv/forge/DeliverableApkTest.kt` | 65 | pending |
+| 195 | `app/src/test/java/host/vorv/forge/ForgePathsTest.kt` | 48 | pending |
+| 196 | `app/src/test/java/host/vorv/forge/ToolchainArgsTest.kt` | 97 | pending |
+| 197 | `app/src/test/java/host/vorv/forge/ToolchainManifestTest.kt` | 74 | pending |
+| 198 | `app/src/test/java/host/vorv/healer/CrashParserTest.kt` | 52 | pending |
+| 199 | `app/src/test/java/host/vorv/healer/CrashRepairTest.kt` | 60 | pending |
+| 200 | `app/src/test/java/host/vorv/healer/CrashTextTest.kt` | 49 | pending |
+| 201 | `app/src/test/java/host/vorv/healer/DeathEvidenceTest.kt` | 150 | pending |
+| 202 | `app/src/test/java/host/vorv/healer/HealingAgentBudgetsTest.kt` | 82 | pending |
+| 203 | `app/src/test/java/host/vorv/healer/NativeCrashHistoryTest.kt` | 51 | pending |
+| 204 | `app/src/test/java/host/vorv/healer/PatchVerifierTest.kt` | 115 | pending |
+| 205 | `app/src/test/java/host/vorv/healer/PlanStoreTest.kt` | 68 | pending |
+| 206 | `app/src/test/java/host/vorv/healer/fixture/FixtureTarget.kt` | 7 | pending |
+| 207 | `app/src/test/java/host/vorv/kernel/CitationStripperTest.kt` | 79 | pending |
+| 208 | `app/src/test/java/host/vorv/kernel/CognitiveKernelTest.kt` | 1230 | pending |
+| 209 | `app/src/test/java/host/vorv/kernel/ConversationPromptTest.kt` | 108 | pending |
+| 210 | `app/src/test/java/host/vorv/kernel/EvidenceContainsRefTest.kt` | 103 | pending |
+| 211 | `app/src/test/java/host/vorv/kernel/KernelApiSurfaceTest.kt` | 77 | pending |
+| 212 | `app/src/test/java/host/vorv/kernel/KnowledgePromptTest.kt` | 103 | pending |
+| 213 | `app/src/test/java/host/vorv/kernel/ToolCallValidatorTest.kt` | 111 | pending |
+| 214 | `app/src/test/java/host/vorv/knowledge/KnowledgeGraphTest.kt` | 119 | pending |
+| 215 | `app/src/test/java/host/vorv/knowledge/MemoryExtractorTest.kt` | 87 | pending |
+| 216 | `app/src/test/java/host/vorv/knowledge/MemoryLearnerStoreTest.kt` | 110 | pending |
+| 217 | `app/src/test/java/host/vorv/learn/BrainReportTest.kt` | 97 | pending |
+| 218 | `app/src/test/java/host/vorv/learn/CorpusExportTest.kt` | 81 | pending |
+| 219 | `app/src/test/java/host/vorv/learn/EvalSuiteTest.kt` | 73 | pending |
+| 220 | `app/src/test/java/host/vorv/learn/GenerationStoreTest.kt` | 201 | pending |
+| 221 | `app/src/test/java/host/vorv/learn/GpuBundleZipTest.kt` | 126 | pending |
+| 222 | `app/src/test/java/host/vorv/learn/GpuImportTest.kt` | 149 | pending |
+| 223 | `app/src/test/java/host/vorv/learn/GpuIntakeTest.kt` | 168 | pending |
+| 224 | `app/src/test/java/host/vorv/learn/InferenceTest.kt` | 65 | pending |
+| 225 | `app/src/test/java/host/vorv/learn/LearningLedgerTest.kt` | 127 | pending |
+| 226 | `app/src/test/java/host/vorv/learn/LearningLedgerToolRowTest.kt` | 60 | pending |
+| 227 | `app/src/test/java/host/vorv/learn/PromotionGateTest.kt` | 137 | pending |
+| 228 | `app/src/test/java/host/vorv/learn/SpeedRecordFileTest.kt` | 66 | pending |
+| 229 | `app/src/test/java/host/vorv/learn/SpeedRecordTest.kt` | 104 | pending |
+| 230 | `app/src/test/java/host/vorv/learn/TensorTest.kt` | 193 | pending |
+| 231 | `app/src/test/java/host/vorv/learn/TokenizerTest.kt` | 106 | pending |
+| 232 | `app/src/test/java/host/vorv/learn/TrainerTest.kt` | 223 | pending |
+| 233 | `app/src/test/java/host/vorv/learn/VorvCoreTest.kt` | 125 | pending |
+| 234 | `app/src/test/java/host/vorv/learn/WeightsStoreTest.kt` | 101 | pending |
+| 235 | `app/src/test/java/host/vorv/linux/GuestEgressProxyTest.kt` | 246 | pending |
+| 236 | `app/src/test/java/host/vorv/linux/GuestStreamsTest.kt` | 38 | pending |
+| 237 | `app/src/test/java/host/vorv/linux/GuestTreeTest.kt` | 89 | pending |
+| 238 | `app/src/test/java/host/vorv/linux/LinuxPayloadTest.kt` | 50 | pending |
+| 239 | `app/src/test/java/host/vorv/linux/LinuxSystemArgvTest.kt` | 166 | pending |
+| 240 | `app/src/test/java/host/vorv/linux/LinuxToolchainTest.kt` | 433 | pending |
+| 241 | `app/src/test/java/host/vorv/linux/NativeLibExtractionTest.kt` | 30 | pending |
+| 242 | `app/src/test/java/host/vorv/linux/ProvisioningTest.kt` | 118 | pending |
+| 243 | `app/src/test/java/host/vorv/linux/RootfsTarTest.kt` | 196 | pending |
+| 244 | `app/src/test/java/host/vorv/linux/ToolchainPlanTest.kt` | 39 | pending |
+| 245 | `app/src/test/java/host/vorv/llm/BrainChoiceResolveTest.kt` | 177 | pending |
+| 246 | `app/src/test/java/host/vorv/llm/BrainChoiceTest.kt` | 45 | pending |
+| 247 | `app/src/test/java/host/vorv/llm/BrainDoctorTest.kt` | 176 | pending |
+| 248 | `app/src/test/java/host/vorv/llm/BrainFactsStoreTest.kt` | 99 | pending |
+| 249 | `app/src/test/java/host/vorv/llm/CloudLlmLeakedCallTest.kt` | 71 | pending |
+| 250 | `app/src/test/java/host/vorv/llm/CompletionTextTest.kt` | 67 | pending |
+| 251 | `app/src/test/java/host/vorv/llm/FallbackLlmTest.kt` | 251 | pending |
+| 252 | `app/src/test/java/host/vorv/llm/LiveBrainTest.kt` | 112 | pending |
+| 253 | `app/src/test/java/host/vorv/llm/LlmBodyLimitTest.kt` | 96 | pending |
+| 254 | `app/src/test/java/host/vorv/llm/LlmFailureTest.kt` | 42 | pending |
+| 255 | `app/src/test/java/host/vorv/llm/LocalLlmBudgetTest.kt` | 183 | pending |
+| 256 | `app/src/test/java/host/vorv/llm/LocalModelTest.kt` | 66 | pending |
+| 257 | `app/src/test/java/host/vorv/llm/ModelManagerRepairLabelTest.kt` | 31 | pending |
+| 258 | `app/src/test/java/host/vorv/llm/PullEventPercentTest.kt` | 77 | pending |
+| 259 | `app/src/test/java/host/vorv/llm/ToolCallParserTest.kt` | 415 | pending |
+| 260 | `app/src/test/java/host/vorv/llm/TransportPolicyTest.kt` | 159 | pending |
+| 261 | `app/src/test/java/host/vorv/llm/provider/ApiKeyTest.kt` | 50 | pending |
+| 262 | `app/src/test/java/host/vorv/llm/provider/BrainHttpTest.kt` | 67 | pending |
+| 263 | `app/src/test/java/host/vorv/llm/provider/BrainTargetTest.kt` | 73 | pending |
+| 264 | `app/src/test/java/host/vorv/llm/provider/ModelCatalogTest.kt` | 167 | pending |
+| 265 | `app/src/test/java/host/vorv/llm/provider/ModelRescueTest.kt` | 89 | pending |
+| 266 | `app/src/test/java/host/vorv/llm/provider/ProviderChainLlmTest.kt` | 167 | pending |
+| 267 | `app/src/test/java/host/vorv/llm/provider/ProviderRegistryTest.kt` | 187 | pending |
+| 268 | `app/src/test/java/host/vorv/project/ProjectContextTest.kt` | 96 | pending |
+| 269 | `app/src/test/java/host/vorv/project/ProjectIndexCacheTest.kt` | 53 | pending |
+| 270 | `app/src/test/java/host/vorv/project/ProjectIndexTest.kt` | 248 | pending |
+| 271 | `app/src/test/java/host/vorv/project/ProjectRecordTest.kt` | 99 | pending |
+| 272 | `app/src/test/java/host/vorv/project/RepoMapTest.kt` | 99 | pending |
+| 273 | `app/src/test/java/host/vorv/selfupdate/SelfUpdateTest.kt` | 159 | pending |
+| 274 | `app/src/test/java/host/vorv/service/NotificationChannelsTest.kt` | 113 | pending |
+| 275 | `app/src/test/java/host/vorv/testutil/JavacFixture.kt` | 58 | pending |
+| 276 | `app/src/test/java/host/vorv/tools/AttemptTest.kt` | 47 | pending |
+| 277 | `app/src/test/java/host/vorv/tools/DialGuardTest.kt` | 108 | pending |
+| 278 | `app/src/test/java/host/vorv/tools/FileToolsBoundsTest.kt` | 121 | pending |
+| 279 | `app/src/test/java/host/vorv/tools/JsExecToolTest.kt` | 202 | pending |
+| 280 | `app/src/test/java/host/vorv/tools/JsSandboxOutputCapTest.kt` | 35 | pending |
+| 281 | `app/src/test/java/host/vorv/tools/LinuxRunToolTest.kt` | 131 | pending |
+| 282 | `app/src/test/java/host/vorv/tools/MemoryWebToolTest.kt` | 142 | pending |
+| 283 | `app/src/test/java/host/vorv/tools/NetworkGuardTest.kt` | 81 | pending |
+| 284 | `app/src/test/java/host/vorv/tools/NotifyConsentTest.kt` | 76 | pending |
+| 285 | `app/src/test/java/host/vorv/tools/PythonExecConsentTest.kt` | 90 | pending |
+| 286 | `app/src/test/java/host/vorv/tools/ReminderWorkerPermissionTest.kt` | 107 | pending |
+| 287 | `app/src/test/java/host/vorv/tools/SafPathsTest.kt` | 148 | pending |
+| 288 | `app/src/test/java/host/vorv/tools/ScheduleValidatorTest.kt` | 31 | pending |
+| 289 | `app/src/test/java/host/vorv/tools/SelfFixToolTest.kt` | 146 | pending |
+| 290 | `app/src/test/java/host/vorv/tools/ShellQuoteTest.kt` | 115 | pending |
+| 291 | `app/src/test/java/host/vorv/tools/ShellToolTest.kt` | 200 | pending |
+| 292 | `app/src/test/java/host/vorv/tools/SilentFailureGuardTest.kt` | 38 | pending |
+| 293 | `app/src/test/java/host/vorv/tools/WebFetchToolTest.kt` | 158 | pending |
+| 294 | `app/src/test/java/host/vorv/watchdog/HotPatcherTest.kt` | 157 | pending |
+| 295 | `app/src/test/java/host/vorv/watchdog/PatchKeyBackupTest.kt` | 96 | pending |
+| 296 | `app/src/test/java/host/vorv/watchdog/PatchRegistryTest.kt` | 255 | pending |
+| 297 | `app/src/test/java/host/vorv/watchdog/UrlShadowLoader.kt` | 29 | pending |
+| 298 | `app/src/test/java/host/vorv/watchdog/UserCloseCrashTest.kt` | 103 | pending |
+| 299 | `app/src/test/java/host/vorv/watchdog/WatchdogHeartbeatPathTest.kt` | 156 | pending |
+| 300 | `app/src/test/java/host/vorv/web/GuardedWebViewClientTest.kt` | 131 | pending |
+| 301 | `app/src/test/java/host/vorv/web/LocalAppServerTest.kt` | 148 | pending |
+| 302 | `app/src/test/java/host/vorv/web/WebVerdictTest.kt` | 86 | pending |
+| 303 | `build.gradle.kts` | 8 | pending |
+| 304 | `docs/LEARNING.md` | 118 | pending |
+| 305 | `docs/NATIVE-APP-TESTING.md` | 75 | pending |
+| 306 | `docs/OWN-COMPUTER.md` | 145 | pending |
+| 307 | `docs/OWN-LINUX-SYSTEM.md` | 119 | pending |
+| 308 | `docs/PLAN-INDEPENDENT-APPS.md` | 210 | pending |
+| 309 | `docs/SELF-UPDATE.md` | 175 | pending |
+| 310 | `docs/TESTING-BUILT-APPS.md` | 66 | pending |
+| 311 | `docs/research/brain.md` | 144 | pending |
+| 312 | `docs/research/linux-choice.md` | 92 | pending |
+| 313 | `gradle.properties` | 6 | pending |
+| 314 | `gradle/libs.versions.toml` | 119 | pending |
+| 315 | `gradle/wrapper/gradle-wrapper.properties` | 17 | pending |
+| 316 | `settings.gradle.kts` | 26 | pending |
+| 317 | `tools/bench/check_speed.py` | 105 | pending |
+| 318 | `tools/bench/test_check_speed.py` | 99 | pending |
+| 319 | `tools/forge/docker-rootfs.py` | 144 | pending |
+| 320 | `tools/forge/ensure-sdk.sh` | 81 | pending |
+| 321 | `tools/forge/fetch-linux.sh` | 115 | pending |
+| 322 | `tools/forge/fetch-maven.py` | 50 | pending |
+| 323 | `tools/forge/fetch-runtime.sh` | 94 | pending |
+| 324 | `tools/forge/fix-proot-deps.py` | 124 | pending |
+| 325 | `tools/forge/rename-needed.py` | 42 | pending |
+| 326 | `tools/forge/runtime-manifest.json` | 1342 | pending |
+| 327 | `tools/forge/toolchain-packages.json` | 1185 | pending |
+| 328 | `tools/forge/verify-apk-payload.py` | 114 | pending |
+| 329 | `tools/train/make_bundle.py` | 167 | pending |
+| 330 | `tools/train/prepare_corpus.py` | 171 | pending |
+| 331 | `tools/train/test_make_bundle.py` | 131 | pending |
+| 332 | `tools/train/test_prepare_corpus.py` | 122 | pending |
+| 333 | `tools/train/test_train_vorv_l.py` | 112 | pending |
+| 334 | `tools/train/train_vorv_l.py` | 270 | pending |
+
+## Next
+
+At the time of writing the next batch is `tools/SystemTools.kt`, `tools/ShellTool.kt`, `data/SecretsStore.kt`, then `learn/` and `brain/`.
