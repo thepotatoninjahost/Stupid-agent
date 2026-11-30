@@ -1,6 +1,6 @@
 # Vorv code review — official record
 
-**Status: IN PROGRESS — this is not a completion claim.** 111 of 334 files have been read line by line (22,519 lines); 223 remain. The coverage ledger at the end of this document is the only truthful measure of what has been read.
+**Status: IN PROGRESS — this is not a completion claim.** 114 of 334 files have been read line by line (22,816 lines); 220 remain. The coverage ledger at the end of this document is the only truthful measure of what has been read.
 
 **Authority.** This is the single source of truth for the review. It was assembled from `VORV-REVIEW-corrected.md`, `AUDIT-FINDINGS.md` and `AUDIT-COVERAGE.md` in the repository root; from this point the review is maintained here.
 
@@ -452,12 +452,16 @@ A-70. **GitHubRepo.kt:201-209 + SelfUpdate.kt:104-106** — `release()` drops th
 
 A-71. **GitHubRepo.kt:288-289 + SelfUpdate.kt:58-64** — `contentsUrl` concatenates the source path into the URL without encoding, while `isSelfSourcePath` permits `#`, `?`, `%` and spaces. OkHttp treats `#` and `?` as URL delimiters: a path such as `app/src/main/java/host/vorv/AgentViewModel.kt#x.kt` passes validation but the PUT targets `AgentViewModel.kt`, so a push can modify a different file from the one shown in the confirmation. Encode each path segment (or reject URL-reserved characters) before building the GET/PUT URL.
 
-The existing findings for the files read in this pass were re-checked against the current source and all are still present: #1, #2, #19-#23, #49-#71, #74, #83 and #146-#153. For this batch, #3, #10-#18 and #27 were re-checked and still hold. A-40..A-44 were then re-checked against the source: all five hold, and A-40/A-41 were reworded for precision. The forge/ and healer/ pass added A-45..A-51; the code findings on those files (#34, #37-#48, #75-#82, #232 and #233) were re-read against the source and still hold. The kernel/, knowledge/ and llm/ pass added A-52..A-56; the findings that name those files (#24-#33, #91-#107 and #240) were re-read against the source and all still hold. The linux/ pass added A-57..A-61; #113-#120 and #136 were re-read against the source and all still hold. The nativeapp/ pass added A-62..A-64; #162-#164 were re-read against the source and all still hold. The project/ pass added A-65..A-68; #4-#8 were re-read against the source and all still hold. The selfupdate/ pass added A-69..A-71; #187-#193 were re-read and none is duplicated by the new findings.
+A-72. **Attempt.kt:26-31** — `of` catches `Throwable`, so a `CancellationException` from a suspending block is logged and converted to `null` instead of propagating. `providerFallbacks` (`AgentViewModel.kt:1031`) and `projectSection` (`AgentViewModel.kt:1702`) both run suspending work inside `of`; cancelling a task there can leave it continuing with an empty/fallback result, and an `OutOfMemoryError` or `StackOverflowError` is likewise swallowed. Rethrow `CancellationException` (or call `currentCoroutineContext().ensureActive()` before handling) and catch only `Exception` after that, so fatal errors still reach the runtime. `orDefault` inherits the same behavior.
+
+A-73. **BrainTool.kt:62-64** — `input.get("text")?.asString` and `input.get("steps")?.asInt` treat a present JSON null as a value. `ToolCallValidator.validate` explicitly skips null optional properties (`ToolCallValidator.kt:69`), so `{"action":"train","text":null}` reaches line 63 and Gson's `JsonNull.asString()`/`asInt()` throws `UnsupportedOperationException`. The call fails with a parser error instead of the tool's own "text is required" or the documented default 600 steps; `generate` has the same `text:null` problem. Read optional arguments with a null check (`takeIf { !it.isJsonNull }`) before converting.
+
+The existing findings for the files read in this pass were re-checked against the current source and all are still present: #1, #2, #19-#23, #49-#71, #74, #83 and #146-#153. For this batch, #3, #10-#18 and #27 were re-checked and still hold. A-40..A-44 were then re-checked against the source: all five hold, and A-40/A-41 were reworded for precision. The forge/ and healer/ pass added A-45..A-51; the code findings on those files (#34, #37-#48, #75-#82, #232 and #233) were re-read against the source and still hold. The kernel/, knowledge/ and llm/ pass added A-52..A-56; the findings that name those files (#24-#33, #91-#107 and #240) were re-read against the source and all still hold. The linux/ pass added A-57..A-61; #113-#120 and #136 were re-read against the source and all still hold. The nativeapp/ pass added A-62..A-64; #162-#164 were re-read against the source and all still hold. The project/ pass added A-65..A-68; #4-#8 were re-read against the source and all still hold. The selfupdate/ pass added A-69..A-71; #187-#193 were re-read and none is duplicated by the new findings. The service/ and tools/ pass added A-72..A-73; #137, #138 and #175 were re-read and still hold, and AgentService.kt adds no new defect beyond #175.
 
 ## Part III — Coverage ledger
 
 
-334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 111 read, 223 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
+334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 114 read, 220 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
 
 | # | file | lines | status |
 |---:|---|---:|---|
@@ -578,9 +582,9 @@ The existing findings for the files read in this pass were re-checked against th
 | 115 | `app/src/main/java/host/vorv/project/SymbolExtractor.kt` | 293 | read |
 | 116 | `app/src/main/java/host/vorv/selfupdate/GitHubRepo.kt` | 367 | read |
 | 117 | `app/src/main/java/host/vorv/selfupdate/SelfUpdate.kt` | 170 | read |
-| 118 | `app/src/main/java/host/vorv/service/AgentService.kt` | 129 | pending |
-| 119 | `app/src/main/java/host/vorv/tools/Attempt.kt` | 39 | pending |
-| 120 | `app/src/main/java/host/vorv/tools/BrainTool.kt` | 129 | pending |
+| 118 | `app/src/main/java/host/vorv/service/AgentService.kt` | 129 | read |
+| 119 | `app/src/main/java/host/vorv/tools/Attempt.kt` | 39 | read |
+| 120 | `app/src/main/java/host/vorv/tools/BrainTool.kt` | 129 | read |
 | 121 | `app/src/main/java/host/vorv/tools/BrowserAutomateTool.kt` | 320 | read |
 | 122 | `app/src/main/java/host/vorv/tools/BuildAppTool.kt` | 86 | pending |
 | 123 | `app/src/main/java/host/vorv/tools/ComputerTool.kt` | 116 | pending |
@@ -798,4 +802,4 @@ The existing findings for the files read in this pass were re-checked against th
 
 ## Next
 
-At the time of writing, `brain/`, `learn/`, `data/`, `agent/ConsentGate.kt`, `computer/`, `tools/SystemTools.kt`, `tools/ShellTool.kt`, `forge/`, `healer/`, `kernel/`, `knowledge/`, `llm/`, `linux/`, `nativeapp/`, `project/` and `selfupdate/` have been read in full. The next batch is `service/AgentService.kt` row 118 and `tools/` rows 119-120.
+At the time of writing, `brain/`, `learn/`, `data/`, `agent/ConsentGate.kt`, `computer/`, `tools/SystemTools.kt`, `tools/ShellTool.kt`, `forge/`, `healer/`, `kernel/`, `knowledge/`, `llm/`, `linux/`, `nativeapp/`, `project/`, `selfupdate/`, `service/` and the listed `tools/` files have been read in full. The next batch is `tools/` rows 122-124 (`BuildAppTool.kt`, `ComputerTool.kt`, `CrashLogsTool.kt`).
