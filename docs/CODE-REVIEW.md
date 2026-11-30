@@ -350,23 +350,23 @@ A-19. **CharBrain.kt:157-166** — `generate` pads a short seed with NULs but ne
 
 A-20. **CharBrain.kt:146** — `rng.nextInt(ids.size - context - 1)` yields starts `0 .. N-context-2`, so the window that predicts the last character (start `N-context-1`) is never drawn and `ids[N-1]` can never be a target. The final character of every corpus is silently excluded from training; the bound should be `ids.size - context`.
 
-A-21. **LearningLedger.kt:180-190** — `prune` never drops `Kind.CORRECTION` rows, but `dropCount = rows.size - keep` counts all rows and only non-corrections are candidates. With more than `MAX_ROWS` corrections, or corrections plus fewer than `dropCount` other rows, `dropIndexes.size < dropCount` and the function returns more than `keep` rows, so `ingest`'s `MAX_ROWS` cap is not enforced and the ledger can grow without bound.
+A-21. **LearningLedger.kt:180-190; Daos.kt:181; LearningStore.kt:46-49** — `prune` never drops `Kind.CORRECTION` rows, but `dropCount = rows.size - keep` counts all rows and only non-corrections are candidates. With more than `MAX_ROWS` corrections, or corrections plus fewer than `dropCount` other rows, `dropIndexes.size < dropCount` and the function returns more than `keep` rows, so its own cap is not enforced. Neither `prune` nor `ingest` has a production caller: `LearningStore.record` trims with `deleteLowestWeight`, which orders purely by weight and does not protect corrections, so the "corrections are the last to be dropped" rule exists only in the uncalled pure path.
 
 A-22. **LearningLedger.kt:83-97** — the "same work, different wording" test compares the new user text with the previous ASSISTANT text (`b = words(previousAssistant.lowercase())`), not with the previous user request. A genuine re-ask in new words ("make it green" after "I made it red") shares almost no words and is not a correction, while a follow-up that echoes the assistant's wording scores 100% and is. `CORRECTION_WEIGHT` is the highest weight in the ledger, so those mislabels become the strongest training signal.
 
 A-23. **PromotionGate.kt:77-88** — the gate compares only pass RATES (`Report.rate`), never the number of probes behind them. A candidate reporting one probe per kind (1/1 = 100%) is "not worse" than a champion measured 28/30 (93%) and can be promoted, so a bundle that measured almost nothing beats one that measured everything. `GpuImport` only requires `total[kind] > 0`, so a GPU manifest can reach this.
 
-A-24. **SpeedRecord.kt:78,100-114** — `allowedDrop` is a parameter, but the accepted and refused sentences hard-code "inside the 20% allowed" and "A drop above 20% is a regression". Any caller that passes another tolerance (a test, a future per-rung policy) gets a sentence that states the opposite of the decision that was made.
+A-24. **SpeedRecord.kt:78,100-114** — `allowedDrop` is a parameter, but the accepted and refused sentences hard-code "inside the 20% allowed" and "A drop above 20% is a regression". Any caller that passes another tolerance (a test, a future per-rung policy) gets a sentence that misstates the threshold: with `allowedDrop = 0.5`, a 30% drop is accepted with "inside the 20% allowed"; with `0.05`, a 10% drop is refused with "A drop above 20% is a regression".
 
 A-25. **SystemTools.kt:79-86** — the `NotificationIds` KDoc says the ids are "derived from a random start + AtomicInteger, never from a truncated timestamp", and the L-10 note above repeats it. The seed at 84 is `System.currentTimeMillis() % 1_000_000L + 1000` — exactly a truncated timestamp. The counter is still collision-free inside the process, but the recorded fix is not the one in the code, and a reader who trusts the comment will not look for a time-based collision across processes.
 
 A-26. **SystemTools.kt:128,131,233,234; ShellTool.kt:85** — new call sites of the unguarded primitive read. `input.get("action")?.asString`, `data?.asString`, `title?.asString` and `text?.asString` handle an absent member but not an explicit JSON null (`JsonNull.asString` throws `UnsupportedOperationException`), and `ShellTool`'s `timeout_ms` `.asInt` handles null but throws `NumberFormatException` on a non-numeric value. All escape `run()` instead of returning the tool's "missing …" failure. Same class as #139/#140, A-7, A-12 and A-18.
 
-A-27. **SystemTools.kt:57,71** — `DialGuard.validate` checks `jpMobile` before the premium list, and `^(\+81[ -]?)?0?[789]0\d{8}$` also matches a German 0900 premium number: "0900" plus eight digits is 0, 9, 0 then eight digits, exactly the pattern, so `validate("09001234567")` returns null (acceptable) although the tool description promises "Premium-rate numbers are refused outright". The confirmation dialog is the only guard left for that shape.
+A-27. **SystemTools.kt:57,71** — `DialGuard.validate` checks `jpMobile` before the premium list, and `^(\+81[ -]?)?0?[789]0\d{8}$` also matches a German 0900 premium number: 0900 followed by seven digits (11 digits in all) is 0, 9, 0 then eight digits — exactly the pattern, so `validate("09001234567")` returns null (acceptable) although the tool description promises "Premium-rate numbers are refused outright". The confirmation dialog is the only guard left for that shape.
 
 A-28. **SecretsStore.kt:138-147,149-160** — the writers have no failure path. `prefs` lazily builds `EncryptedSharedPreferences` and can throw on a Keystore reset or a corrupted file — the exact condition `_readError` exists to report — but `setProviderKey`/`removeProviderKey` let that exception escape to the caller. `_readError` is only set by the constructor's seed read and cleared on a successful save, so after a mid-session Keystore failure "Save" crashes or shows a raw exception, never the honest "the encrypted key store could not be opened".
 
-A-29. **SecretsStore.kt:144,154,203** — the in-memory map is updated with `_keys.value = _keys.value ± …`, a read-modify-write with no lock. Two saves that resume on different threads (both passed the `withContext` suspension) can read the same map, and the later write drops the other key from memory until the next process start. Disk keeps both; the running process disagrees with it. (#2 covers the seed-vs-save race; this is writer-vs-writer.)
+A-29. **SecretsStore.kt:144,154,203** — the in-memory map is updated with `_keys.value = _keys.value ± …`, a read-modify-write with no lock. Both callers are `viewModelScope.launch(Dispatchers.IO)` (`AgentViewModel.kt:771,865`), so two saves can resume on different IO threads, read the same map, and let the later write drop the other key from memory until the next process start. Disk keeps both; the running process disagrees with it. (#2 covers the seed-vs-save race; this is writer-vs-writer.)
 
 A-30. **Trainer.kt:82,113,313 + TrainingWorker.kt:50,70-71** — `TrainingWorker` passes `ledger.rows()` — every stored row — and `Trainer` builds the corpus and the training windows from that list without consulting `LearningLedger.Kind.isTrainingTarget` or `Row.weight`. Tool output, build results, raw user turns and research notes are therefore trained as next-token text, including the tool dumps the ledger calls "evidence, not a dump", and the whole weighting system (CORRECTION_WEIGHT 2.0 … CHAT_WEIGHT 0.6) never reaches the optimiser: `Example.weight` is used only by `exportJsonl`. The ledger's central rule — only answerable kinds may be a training target — is bypassed on the phone path.
 
@@ -376,11 +376,11 @@ A-32. **Trainer.kt:391** — `Regex("\"valLoss\"\\s*:\\s*([0-9.]+)")` does not a
 
 A-33. **Trainer.kt:171** — `bestVal` starts at `Double.MAX_VALUE` and is only replaced when `valLoss < bestVal`; `Infinity` and `NaN` fail that test, and `bestVal.isFinite()` is true for `MAX_VALUE`. A run whose validation produced no finite number therefore does not take the "no held-out measurement" stop: it saves the weights with `valLoss = 1.7976931348623157E308`, and on a first run (no champion) `PromotionGate` promotes it on the probe count alone.
 
-A-34. **Trainer.kt:207-216** — `WeightsStore.save` has already created `gen-N/weights.bin`, and `writeEval` has written `eval.json`, before `store.add` is called. When the store refuses (corrupt index, duplicate id, hash mismatch), `Trainer` returns "stopped" but leaves both files on disk. `WeightsStore.generations()` then lists that directory as a generation while `GenerationStore` has no record of it, so the two indexes disagree and the bytes are never reclaimed. `GpuIntake` deletes on refusal; the phone path does not.
+A-34. **Trainer.kt:207-216** — `WeightsStore.save` has already created `gen-N/weights.bin`, and `writeEval` has written `eval.json`, before `store.add` is called. When the store refuses (corrupt index, duplicate id, hash mismatch), `Trainer` returns "stopped" but leaves both files on disk. `WeightsStore.generations()` (no caller today) would list that directory as a generation while `GenerationStore` has no record of it, so the bytes are never reclaimed and the two indexes disagree. `GpuIntake` deletes on refusal; the phone path does not.
 
 A-35. **AtomicFiles.kt:42-46** — `writeAtomically` uses a fixed part name, `${target.name}.part`. `GenerationStore.add` has no lock (#146), so two callers writing the index at once both open and truncate the same `generations.json.part`, interleave their bytes, and rename it over the index; the read-back check can throw after the damaged file is already published. The new helper makes a single writer crash-safe but does not make concurrent writers safe.
 
-A-36. **ShellTool.kt:42,108-111** — the description states unconditionally that "The user's workspace folder is visible at /workspace". The bind is only made when `SafPaths.rawWorkspacePath` returns a path, which it does only for a `com.android.externalstorage.documents` tree on the `primary` volume (SafPaths.kt:45-59); for any other workspace URI `rawWorkspace` is null, no bind is passed, and the default cwd becomes `/root` while the model is still told the workspace is at `/workspace`. The tool then answers "no such file" for files it promised the model could see.
+A-36. **ShellTool.kt:42,108-111** — the description states unconditionally that "The user's workspace folder is visible at /workspace". The bind is only made when `SafPaths.rawWorkspacePath` returns a path, which it does only for a `com.android.externalstorage.documents` tree on the `primary` volume (SafPaths.kt:45-59), and `FilesScreen.kt:23` uses an unrestricted `OpenDocumentTree()`, so an SD-card or cloud tree is selectable; for any other workspace URI `rawWorkspace` is null, no bind is passed, and the default cwd becomes `/root` while the model is still told the workspace is at `/workspace`. The tool then answers "no such file" for files it promised the model could see.
 
 A-37. **WeightsStore.kt:153-157** — `active()` parses any integer, including 0 and negatives, and passes it to `dirFor`, whose `require(generation >= 1)` throws `IllegalArgumentException`. A truncated or hand-edited `active` file containing `"0"` therefore throws out of `active()` instead of returning null as its `?:` paths assume, so a corrupt pointer is a crash rather than "no active generation".
 
@@ -388,12 +388,22 @@ A-38. **VorvCore.kt:62-66** — `trainingBytes` counts parameters at 16 bytes ea
 
 A-39. **Trainer.kt:272** — `averageLoss` evaluates `windows.take(8)`, so the held-out loss that chooses the champion and is printed on the Brain screen is computed from at most the first eight held-out windows, however many exist. A corpus that supplies hundreds of held-out windows still measures its quality on eight of them; the sample is not documented.
 
-The existing findings for the files read in this pass were re-checked against the current source and all are still present: #1, #2, #19-#23, #49-#71, #74, #83 and #146-#153.
+A-40. **Daos.kt:217-218 + TrainingWorker.kt:52-63** — `failStale`'s UPDATE has no age predicate: `WHERE state = 'running'` marks every running row failed, including the row `insert` created eleven lines earlier, whose `startedAt` is the same value passed as `:now`. Every training run therefore records itself as "failed — the process was killed before this run finished" at the moment it starts; if the process dies during the run that false sentence becomes the permanent record, and if it survives `finish` overwrites it. The query needs `AND startedAt < :now`.
+
+A-41. **ConsentGate.kt:44-49 + ShellTool.kt:95-96; SystemTools.kt:186,258** — `request` returns a bare Boolean, so a 60-second timeout and an explicit "no" are the same value; every caller words it as "User DENIED". A phone left untouched for a minute, or a dialog the screen never rendered, makes the model tell the owner they denied an action they never saw. The gate needs a three-state result (allowed / denied / timed out), or the tools must say "no answer" when that is what happened.
+
+A-42. **Computer.kt:47-54,73-80,82-99** — every refusal before `home.provision()` at line 54 (unknown engine, unavailable engine, blank program, full quota) calls `refuse`, which calls `audit`, which appends to `home.logDir/audit.log`. On a fresh install that directory does not exist yet — the only `provision()` call is line 54, after those refusals — so `appendText` throws `FileNotFoundException`, the `IOException` is swallowed, and the refusal leaves no line. The class's "every run leaves a line in `log/audit.log`" is false exactly for the first refusals; provision before the first audit or let `audit` create the log directory.
+
+A-43. **Daos.kt:75-81 + Entities.kt:54 + MemoryScreen.kt:103** — `Skill.level` has no writer anywhere in the app: `recordSuccess` raises `xp` and `successCount`, `ensureExists`/`upsert` never set `level`, and no code derives it from xp. The Skills screen prints "Lv ${skill.level}", so every skill shows Lv 1 forever and the field is decorative. Derive the level from xp at read time or update it with the xp.
+
+A-44. **Computer.kt:47,51-53 + ComputerTool.kt:78** — the quota check is `home.hasRoomFor(estimatedBytes, quotaBytes)` with `estimatedBytes` defaulting to 0, and the only caller (`computer.run("js", code, budget)`) never passes it. The check therefore only refuses a run when the tree is *already* over 512 MB; a run that writes a large tree is never refused for what it is about to add, contrary to the class promise that it "refuses work that would push the workspace past quota". Latent today only because the one wired engine (JS) cannot write files.
+
+The existing findings for the files read in this pass were re-checked against the current source and all are still present: #1, #2, #19-#23, #49-#71, #74, #83 and #146-#153. For this batch, #3, #10-#18 and #27 were re-checked and still hold.
 
 ## Part III — Coverage ledger
 
 
-334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 38 read, 296 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
+334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 49 read, 285 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
 
 | # | file | lines | status |
 |---:|---|---:|---|
@@ -418,20 +428,20 @@ The existing findings for the files read in this pass were re-checked against th
 | 19 | `app/src/main/java/host/vorv/ForegroundTracker.kt` | 68 | read |
 | 20 | `app/src/main/java/host/vorv/MainActivity.kt` | 844 | read |
 | 21 | `app/src/main/java/host/vorv/VorvApplication.kt` | 615 | read |
-| 22 | `app/src/main/java/host/vorv/agent/ConsentGate.kt` | 62 | pending |
+| 22 | `app/src/main/java/host/vorv/agent/ConsentGate.kt` | 62 | read |
 | 23 | `app/src/main/java/host/vorv/brain/CharBrain.kt` | 188 | read |
 | 24 | `app/src/main/java/host/vorv/brain/Value.kt` | 100 | read |
-| 25 | `app/src/main/java/host/vorv/computer/Computer.kt` | 103 | pending |
-| 26 | `app/src/main/java/host/vorv/computer/ComputerHome.kt` | 63 | pending |
-| 27 | `app/src/main/java/host/vorv/computer/ComputerProbe.kt` | 50 | pending |
-| 28 | `app/src/main/java/host/vorv/computer/JsEngine.kt` | 149 | pending |
+| 25 | `app/src/main/java/host/vorv/computer/Computer.kt` | 103 | read |
+| 26 | `app/src/main/java/host/vorv/computer/ComputerHome.kt` | 63 | read |
+| 27 | `app/src/main/java/host/vorv/computer/ComputerProbe.kt` | 50 | read |
+| 28 | `app/src/main/java/host/vorv/computer/JsEngine.kt` | 149 | read |
 | 29 | `app/src/main/java/host/vorv/data/SecretsStore.kt` | 218 | read |
-| 30 | `app/src/main/java/host/vorv/data/VorvDatabase.kt` | 212 | pending |
-| 31 | `app/src/main/java/host/vorv/data/VorvPrefs.kt` | 141 | pending |
-| 32 | `app/src/main/java/host/vorv/data/dao/Daos.kt` | 222 | pending |
-| 33 | `app/src/main/java/host/vorv/data/dao/KnowledgeGraphDao.kt` | 85 | pending |
-| 34 | `app/src/main/java/host/vorv/data/entity/Entities.kt` | 192 | pending |
-| 35 | `app/src/main/java/host/vorv/data/entity/KnowledgeEntities.kt` | 87 | pending |
+| 30 | `app/src/main/java/host/vorv/data/VorvDatabase.kt` | 212 | read |
+| 31 | `app/src/main/java/host/vorv/data/VorvPrefs.kt` | 141 | read |
+| 32 | `app/src/main/java/host/vorv/data/dao/Daos.kt` | 222 | read |
+| 33 | `app/src/main/java/host/vorv/data/dao/KnowledgeGraphDao.kt` | 85 | read |
+| 34 | `app/src/main/java/host/vorv/data/entity/Entities.kt` | 192 | read |
+| 35 | `app/src/main/java/host/vorv/data/entity/KnowledgeEntities.kt` | 87 | read |
 | 36 | `app/src/main/java/host/vorv/forge/ForgeCompiler.kt` | 176 | pending |
 | 37 | `app/src/main/java/host/vorv/forge/ForgePaths.kt` | 53 | pending |
 | 38 | `app/src/main/java/host/vorv/forge/ForgeProbe.kt` | 118 | pending |
@@ -734,4 +744,4 @@ The existing findings for the files read in this pass were re-checked against th
 
 ## Next
 
-At the time of writing, `brain/`, `learn/`, `data/SecretsStore.kt`, `tools/SystemTools.kt` and `tools/ShellTool.kt` have been read in full. The next batch is `agent/ConsentGate.kt`, `computer/`, the rest of `data/`, then `forge/` and `healer/`.
+At the time of writing, `brain/`, `learn/`, `data/`, `agent/ConsentGate.kt`, `computer/`, `tools/SystemTools.kt` and `tools/ShellTool.kt` have been read in full. The next batch is `forge/` and `healer/`.
