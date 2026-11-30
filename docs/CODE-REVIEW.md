@@ -1,6 +1,6 @@
 # Vorv code review — official record
 
-**Status: IN PROGRESS — this is not a completion claim.** 96 of 334 files have been read line by line (18,824 lines); 238 remain. The coverage ledger at the end of this document is the only truthful measure of what has been read.
+**Status: IN PROGRESS — this is not a completion claim.** 100 of 334 files have been read line by line (20,436 lines); 234 remain. The coverage ledger at the end of this document is the only truthful measure of what has been read.
 
 **Authority.** This is the single source of truth for the review. It was assembled from `VORV-REVIEW-corrected.md`, `AUDIT-FINDINGS.md` and `AUDIT-COVERAGE.md` in the repository root; from this point the review is maintained here.
 
@@ -422,13 +422,22 @@ A-55. **CompletionText.kt:89-92** — `emptyReplyReason` calls `obj?.getAsJsonOb
 
 A-56. **BrainChoice.kt:116-120 + ModelRepository.kt:59-63** — with a key present, a nonblank custom address and a blank model, `cloudBrain` has no hard failure and returns `usable = true`; the send gate at `AgentViewModel.kt:1500-1503` therefore passes. `ModelRepository.activeEngine` then calls `BrainTarget.refusal` (`BrainTarget.kt:65-72`), which returns "This provider needs a model name", and the task throws. `BrainDoctor` only marks the blank model WARN (`BrainDoctor.kt:97-100`), so the header and the health rows say the brain is usable while every send is refused. Make `cloudBrain` consult `BrainTarget.refusal`, or make a blank model a FAIL in the doctor when the address is custom.
 
+A-57. **GuestEgressProxy.kt:189-193, 206-218, 55-60** — the upstream socket is given `soTimeout = 0` (an infinite read timeout, per Java's `Socket` contract), and accepted client sockets never receive a finite timeout either, so `readHead` and `pump` can block forever. `stop()` closes only the listener and explicitly leaves in-flight connections to their own threads. A guest that opens connections and sends nothing, or an upstream that accepts and then stalls, parks one thread and two sockets per connection for the life of the app; this compounds #113's missing connection cap. Set finite client/upstream read timeouts and an overall connection deadline, and close active sockets on `stop()`.
 
-The existing findings for the files read in this pass were re-checked against the current source and all are still present: #1, #2, #19-#23, #49-#71, #74, #83 and #146-#153. For this batch, #3, #10-#18 and #27 were re-checked and still hold. A-40..A-44 were then re-checked against the source: all five hold, and A-40/A-41 were reworded for precision. The forge/ and healer/ pass added A-45..A-51; the code findings on those files (#34, #37-#48, #75-#82, #232 and #233) were re-read against the source and still hold. The kernel/, knowledge/ and llm/ pass added A-52..A-56; the findings that name those files (#24-#33, #91-#107 and #240) were re-read against the source and all still hold.
+A-58. **LinuxSystem.kt:201-213 + 483-490** — when `payload.executable()` is null or `resolveLoader()` is null, `run` returns `Shell(-1, "", message, timedOut = true)`. Those are the "no command ran" cases the `Shell` KDoc names, and the provisioning failure at 184 already uses `false`. `ShellTool.kt:119-128` checks `timedOut` first and returns `timeoutMessage(timeoutMs)`; `LinuxRunTool.kt:85-101` prints `TIMEOUT — stopped after …` and `command exceeded its time limit`. A missing proot or loader is therefore reported to the model and the owner as a timeout. Set the flag false here; only `launch`'s actual `waitFor` expiry should set it.
+
+A-59. **LinuxSystem.kt:150-164** — the tree-check rebuild deletes the provisioning `stamp` at 155 but never writes it again; `RootfsProvisioner.provision` writes it only on its normal path at 547-548. `provision()` still returns `provisioned.map { root }` (success), so `isProvisioned()` is false immediately after a rebuild that just reported success: `diagnose()` says "not unpacked yet", and the next `run` sees a missing stamp, deletes the rootfs and extracts it again, discarding anything installed after the rebuild. Write the stamp after the second tree check succeeds (and only then), or route the rebuild through the provisioner's stamp write.
+
+A-60. **LinuxToolchain.kt:432-435** — `batchScript` tests `if dpkg-deb --fsys-tarfile "$f" | tar -x --keep-directory-symlink -C /; then unpacked=1; echo "@@OK $n"; …`. The shell is `/bin/sh -lc` and the script never enables `pipefail`; a POSIX shell pipeline reports the exit status of its last command, so a `dpkg-deb` failure can be masked by a successful `tar`. The package is then marked `@@OK` and its unpacked marker is written at 441, while the `elif dpkg-deb -x` fallback never runs. Unpack through a temporary tar file or test `dpkg-deb` separately (or make `dpkg-deb -x` primary) and only write the marker after both stages are known good.
+
+A-61. **LinuxToolchain.kt:309-327 (also 129-135)** — `runInGuest` returns stdout in `Shell.output` and stderr in `Shell.error` (`LinuxSystem.kt:483-489`), but the failure filters read only `one.output` / `lines` and the post-install check prints only `check.output`. `tar`, `dpkg-deb` and `proot` write their diagnostics to stderr, so `lastWhy` stays empty and `unpackFailure` falls back to "the guest gave no reason" even when the guest named the failure; the verify failure likewise loses javac's stderr. Concatenate `output` and `error` for the `lastWhy` filters and the verify message, keeping the streams distinguishable in the final sentence.
+
+The existing findings for the files read in this pass were re-checked against the current source and all are still present: #1, #2, #19-#23, #49-#71, #74, #83 and #146-#153. For this batch, #3, #10-#18 and #27 were re-checked and still hold. A-40..A-44 were then re-checked against the source: all five hold, and A-40/A-41 were reworded for precision. The forge/ and healer/ pass added A-45..A-51; the code findings on those files (#34, #37-#48, #75-#82, #232 and #233) were re-read against the source and still hold. The kernel/, knowledge/ and llm/ pass added A-52..A-56; the findings that name those files (#24-#33, #91-#107 and #240) were re-read against the source and all still hold. The linux/ pass added A-57..A-61; #113-#120 and #136 were re-read against the source and all still hold.
 
 ## Part III — Coverage ledger
 
 
-334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 96 read, 238 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
+334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 100 read, 234 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
 
 | # | file | lines | status |
 |---:|---|---:|---|
@@ -512,10 +521,10 @@ The existing findings for the files read in this pass were re-checked against th
 | 78 | `app/src/main/java/host/vorv/learn/TrainingWorker.kt` | 252 | read |
 | 79 | `app/src/main/java/host/vorv/learn/VorvCore.kt` | 286 | read |
 | 80 | `app/src/main/java/host/vorv/learn/WeightsStore.kt` | 251 | read |
-| 81 | `app/src/main/java/host/vorv/linux/GuestEgressProxy.kt` | 310 | pending |
-| 82 | `app/src/main/java/host/vorv/linux/LinuxPayload.kt` | 107 | pending |
-| 83 | `app/src/main/java/host/vorv/linux/LinuxSystem.kt` | 745 | pending |
-| 84 | `app/src/main/java/host/vorv/linux/LinuxToolchain.kt` | 450 | pending |
+| 81 | `app/src/main/java/host/vorv/linux/GuestEgressProxy.kt` | 310 | read |
+| 82 | `app/src/main/java/host/vorv/linux/LinuxPayload.kt` | 107 | read |
+| 83 | `app/src/main/java/host/vorv/linux/LinuxSystem.kt` | 745 | read |
+| 84 | `app/src/main/java/host/vorv/linux/LinuxToolchain.kt` | 450 | read |
 | 85 | `app/src/main/java/host/vorv/llm/BrainChoice.kt` | 141 | read |
 | 86 | `app/src/main/java/host/vorv/llm/BrainDoctor.kt` | 273 | read |
 | 87 | `app/src/main/java/host/vorv/llm/BrainFacts.kt` | 79 | read |
@@ -769,4 +778,4 @@ The existing findings for the files read in this pass were re-checked against th
 
 ## Next
 
-At the time of writing, `brain/`, `learn/`, `data/`, `agent/ConsentGate.kt`, `computer/`, `tools/SystemTools.kt`, `tools/ShellTool.kt`, `forge/`, `healer/`, `kernel/`, `knowledge/` and `llm/` have been read in full. The next batch is `linux/` rows 81-84.
+At the time of writing, `brain/`, `learn/`, `data/`, `agent/ConsentGate.kt`, `computer/`, `tools/SystemTools.kt`, `tools/ShellTool.kt`, `forge/`, `healer/`, `kernel/`, `knowledge/`, `llm/` and `linux/` have been read in full. The next batch is `nativeapp/` rows 107-108.
