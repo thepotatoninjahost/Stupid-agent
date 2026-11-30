@@ -1,6 +1,6 @@
 # Vorv code review — official record
 
-**Status: IN PROGRESS — this is not a completion claim.** 117 of 334 files have been read line by line (23,234 lines); 217 remain. The coverage ledger at the end of this document is the only truthful measure of what has been read.
+**Status: IN PROGRESS — this is not a completion claim.** 128 of 334 files have been read line by line (24,982 lines); 206 remain. The coverage ledger at the end of this document is the only truthful measure of what has been read.
 
 **Authority.** This is the single source of truth for the review. It was assembled from `VORV-REVIEW-corrected.md`, `AUDIT-FINDINGS.md` and `AUDIT-COVERAGE.md` in the repository root; from this point the review is maintained here.
 
@@ -464,12 +464,24 @@ A-76. **CrashLogsTool.kt:172-183** — the comment promises "ONLY inside crash_l
 
 A-77. **CrashLogsTool.kt:199-203,212-214** — a report longer than 50,000 characters is cut off with "read the file in chunks via shell/python if you need more", but neither route can reach it: `ShellTool` binds only the SAF workspace into the guest (`ShellTool.kt:108-111`) and `PythonExecTool` documents that "File access, network, subprocesses … are BLOCKED" (`PythonExecTool.kt:38-40`). `crash_logs` itself has no offset or range argument, so the rest of a long tombstone cannot be read by any shipped tool, and the model is instructed to try something that must fail. Add an offset/limit pair (or persist the tail somewhere the SAF tools can see) and point the message at that.
 
-The existing findings for the files read in this pass were re-checked against the current source and all are still present: #1, #2, #19-#23, #49-#71, #74, #83 and #146-#153. For this batch, #3, #10-#18 and #27 were re-checked and still hold. A-40..A-44 were then re-checked against the source: all five hold, and A-40/A-41 were reworded for precision. The forge/ and healer/ pass added A-45..A-51; the code findings on those files (#34, #37-#48, #75-#82, #232 and #233) were re-read against the source and still hold. The kernel/, knowledge/ and llm/ pass added A-52..A-56; the findings that name those files (#24-#33, #91-#107 and #240) were re-read against the source and all still hold. The linux/ pass added A-57..A-61; #113-#120 and #136 were re-read against the source and all still hold. The nativeapp/ pass added A-62..A-64; #162-#164 were re-read against the source and all still hold. The project/ pass added A-65..A-68; #4-#8 were re-read against the source and all still hold. The selfupdate/ pass added A-69..A-71; #187-#193 were re-read and none is duplicated by the new findings. The service/ and tools/ pass added A-72..A-73; #137, #138 and #175 were re-read and still hold, and AgentService.kt adds no new defect beyond #175. The tools/ batch for rows 122-124 added A-74..A-77; #80, #81, #132, #139, #140 and #145 were re-read against the source and all still hold, and none of the four restates them.
+A-78. **JsExecTool.kt:92-99,159-186** — the sandbox's central claim is that `ClassShutter` denies every Java class except the allowlist, and the comment at 97 asserts that "getClass() results are shutter-gated". The shutter gates class *name lookup* (its own javadoc: on a false answer "the class name lookup is not performed"); it is not a barrier to reflection through an object already in the script scope. The only Java object exposed is `SandboxConsole`, a plain class by design (92-99), so `console.getClass()` is reachable, and Rhino's own maintainer describes the standard escape in mozilla/rhino#1710 (2024-10-24): "ClassShutter is easy: new java.util.HashMap().getClassLoader() and then load class you want or even define new class from bytecode level." The canonical sandboxing write-up reaches the same conclusion and blocks `getClass` by overriding `NativeJavaObject.get` (codeutopia.net, "Sandboxing Rhino in Java", 2009-01-02). The project's only test for this route, `reflection via console getClass is blocked` (JsExecToolTest.kt:85-88), exercises `.forName('java.lang.Runtime')` — a static call whose result is a `Class` and is therefore checked — and not `getClass().getClassLoader().loadClass(...)`, `getSuperclass()` or `getDeclaredMethods()`, which obtain objects of denied classes by a different path. Either deny `getClass` explicitly (a `WrapFactory` returning a `NativeJavaObject` whose `get` answers `NOT_FOUND` for it) and add tests for the loader chain, or stop presenting the shutter as a no-Java-access guarantee.
+
+A-79. **MemoryTools.kt:112-115** — a memory longer than 200 characters is previewed with "full text retrievable by id", but no shipped tool accepts a memory id: `memory_recall` takes only `query` and `limit`, `memory_web`'s `node` action reads `KnowledgeGraphDao` (a different table), and although `KnowledgeDao.get(id)` exists (Daos.kt:31-32) nothing calls it. The output shows an 8-character prefix of a random UUID, and `searchLike` matches only topic and content, so re-querying that id cannot retrieve the rest. This is the same false-route problem as A-77: the model is told to do something no tool supports. Add an `id` argument to `memory_recall` (the DAO method already exists) or drop the claim.
+
+A-80. **ScheduleTool.kt:71-73,85-105** — `register` refuses once `list.size >= 20`, counting every entry ever registered. Fired reminders are removed only by `takeForCancel`, which is called by `schedule_cancel` (235) and by `clearAllData` (AgentViewModel.kt:2059) and nowhere else; `ReminderWorker` has no access to the registry. A reminder that fires normally therefore stays in the list forever, so after 20 reminders have been scheduled over the app's lifetime the 21st is refused with "Too many pending reminders (20, max 20)" even though nothing is pending — and the only escape the message offers is to cancel reminders that no longer exist. Drop entries with `etaMs <= now` inside `register` (or remove the entry when the worker succeeds) and count only live ones.
+
+A-81. **ReminderWorker.kt:79-83** — the notification path ends in `catch (e: Exception) { Result.failure() }` with no log and no episode row, while the permission-refusal branch immediately above (52-58) logs and records an episode on the stated principle that a reminder which cannot be shown is a failed reminder. A `RemoteException` from `notify`, a bad small icon, or a failure creating the channel or the `PendingIntent` is therefore invisible: nothing in logcat, nothing in the app's episode history, and `Result.failure()` is terminal in WorkManager, so the reminder is simply lost. Log `e` and write the same episode the permission path writes.
+
+A-82. **NativeTestTool.kt:112-118,168-175** — `uninstall_after` is honoured on the normal path and after a failed launch, but not when the run is cancelled. The kernel wraps tools in `withTimeoutOrNull(tool.timeoutMs)` (`CognitiveKernel.kt:451`) and this tool's budget is 180 s, while the step loop can run far longer (#144): cancellation arrives inside `delay`/`waitForText`, unwinds the coroutine before either `uninstall_after` block, and leaves the APK installed with no report of it. Move the uninstall into a `finally` so the promise is kept on every exit path, or state in the result that the package was left installed.
+
+A-83. **JsExecTool.kt:195-198,207-270** — the timeout path assumes the worker has stopped and that the output buffers are safe to read. When `join` expires the worker is interrupted, but interpreted Rhino checks no interrupt flag: only the instruction-count observer stops it, and a call that never returns to bytecode (catastrophic regex backtracking inside `String.replace`, say) keeps the thread running past `JOIN_MARGIN_MS`. `timedOut` is then set and the caller reads `stdout`/`stderr` at 270 while that daemon thread may still be appending through `SandboxConsole.emit`; `StringBuilder` is not thread-safe, so the read can see a torn length or throw `StringIndexOutOfBoundsException` out of the tool instead of returning the timeout it decided on. Snapshot the buffers under the lock the console writes with (or synchronise `emit` and the read) before building the result.
+
+The existing findings for the files read in this pass were re-checked against the current source and all are still present: #1, #2, #19-#23, #49-#71, #74, #83 and #146-#153. For this batch, #3, #10-#18 and #27 were re-checked and still hold. A-40..A-44 were then re-checked against the source: all five hold, and A-40/A-41 were reworded for precision. The forge/ and healer/ pass added A-45..A-51; the code findings on those files (#34, #37-#48, #75-#82, #232 and #233) were re-read against the source and still hold. The kernel/, knowledge/ and llm/ pass added A-52..A-56; the findings that name those files (#24-#33, #91-#107 and #240) were re-read against the source and all still hold. The linux/ pass added A-57..A-61; #113-#120 and #136 were re-read against the source and all still hold. The nativeapp/ pass added A-62..A-64; #162-#164 were re-read against the source and all still hold. The project/ pass added A-65..A-68; #4-#8 were re-read against the source and all still hold. The selfupdate/ pass added A-69..A-71; #187-#193 were re-read and none is duplicated by the new findings. The service/ and tools/ pass added A-72..A-73; #137, #138 and #175 were re-read and still hold, and AgentService.kt adds no new defect beyond #175. The tools/ batch for rows 122-124 added A-74..A-77; #80, #81, #132, #139, #140 and #145 were re-read against the source and all still hold, and none of the four restates them. The tools/ batch for rows 126-137 read eleven files and added A-78..A-83; #73, #85-#87, #131-#134, #136, #142-#144 and #154-#156 were re-read against the source and none of the six restates them.
 
 ## Part III — Coverage ledger
 
 
-334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 117 read, 217 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
+334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 128 read, 206 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
 
 | # | file | lines | status |
 |---:|---|---:|---|
@@ -598,18 +610,18 @@ The existing findings for the files read in this pass were re-checked against th
 | 123 | `app/src/main/java/host/vorv/tools/ComputerTool.kt` | 116 | read |
 | 124 | `app/src/main/java/host/vorv/tools/CrashLogsTool.kt` | 216 | read |
 | 125 | `app/src/main/java/host/vorv/tools/FileTools.kt` | 306 | read |
-| 126 | `app/src/main/java/host/vorv/tools/GuestShell.kt` | 29 | pending |
-| 127 | `app/src/main/java/host/vorv/tools/JsExecTool.kt` | 293 | pending |
-| 128 | `app/src/main/java/host/vorv/tools/LinuxRunTool.kt` | 113 | pending |
-| 129 | `app/src/main/java/host/vorv/tools/MemoryTools.kt` | 126 | pending |
-| 130 | `app/src/main/java/host/vorv/tools/MemoryWebTool.kt` | 159 | pending |
-| 131 | `app/src/main/java/host/vorv/tools/NativeTestTool.kt` | 236 | pending |
+| 126 | `app/src/main/java/host/vorv/tools/GuestShell.kt` | 29 | read |
+| 127 | `app/src/main/java/host/vorv/tools/JsExecTool.kt` | 293 | read |
+| 128 | `app/src/main/java/host/vorv/tools/LinuxRunTool.kt` | 113 | read |
+| 129 | `app/src/main/java/host/vorv/tools/MemoryTools.kt` | 126 | read |
+| 130 | `app/src/main/java/host/vorv/tools/MemoryWebTool.kt` | 159 | read |
+| 131 | `app/src/main/java/host/vorv/tools/NativeTestTool.kt` | 236 | read |
 | 132 | `app/src/main/java/host/vorv/tools/NetworkGuard.kt` | 145 | read |
-| 133 | `app/src/main/java/host/vorv/tools/PermissionBridge.kt` | 47 | pending |
-| 134 | `app/src/main/java/host/vorv/tools/PythonExecTool.kt` | 235 | pending |
-| 135 | `app/src/main/java/host/vorv/tools/ReminderWorker.kt` | 145 | pending |
-| 136 | `app/src/main/java/host/vorv/tools/SafPaths.kt` | 112 | pending |
-| 137 | `app/src/main/java/host/vorv/tools/ScheduleTool.kt` | 253 | pending |
+| 133 | `app/src/main/java/host/vorv/tools/PermissionBridge.kt` | 47 | read |
+| 134 | `app/src/main/java/host/vorv/tools/PythonExecTool.kt` | 235 | read |
+| 135 | `app/src/main/java/host/vorv/tools/ReminderWorker.kt` | 145 | read |
+| 136 | `app/src/main/java/host/vorv/tools/SafPaths.kt` | 112 | read |
+| 137 | `app/src/main/java/host/vorv/tools/ScheduleTool.kt` | 253 | read |
 | 138 | `app/src/main/java/host/vorv/tools/SelfFixTool.kt` | 388 | read |
 | 139 | `app/src/main/java/host/vorv/tools/SelfUpdateTool.kt` | 547 | read |
 | 140 | `app/src/main/java/host/vorv/tools/SessionGrants.kt` | 181 | pending |
@@ -810,4 +822,4 @@ The existing findings for the files read in this pass were re-checked against th
 
 ## Next
 
-At the time of writing, `brain/`, `learn/`, `data/`, `agent/ConsentGate.kt`, `computer/`, `tools/SystemTools.kt`, `tools/ShellTool.kt`, `forge/`, `healer/`, `kernel/`, `knowledge/`, `llm/`, `linux/`, `nativeapp/`, `project/`, `selfupdate/`, `service/` and the listed `tools/` files have been read in full. The next batch is `tools/` rows 126-128 (`GuestShell.kt`, `JsExecTool.kt`, `LinuxRunTool.kt`).
+At the time of writing, `brain/`, `learn/`, `data/`, `agent/ConsentGate.kt`, `computer/`, `tools/SystemTools.kt`, `tools/ShellTool.kt`, `forge/`, `healer/`, `kernel/`, `knowledge/`, `llm/`, `linux/`, `nativeapp/`, `project/`, `selfupdate/`, `service/` and the listed `tools/` files have been read in full. The next batch is `tools/` rows 140-141 and 144-146 (`SessionGrants.kt`, `ShellQuote.kt`, `Tool.kt`, `ToolRoster.kt`, `WebTestTool.kt`) — the last pending files under `tools/`.
