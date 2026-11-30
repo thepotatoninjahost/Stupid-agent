@@ -1,6 +1,6 @@
 # Vorv code review — official record
 
-**Status: IN PROGRESS — this is not a completion claim.** 13 of 334 files have been read line by line (4,213 lines); 321 remain. The coverage ledger at the end of this document is the only truthful measure of what has been read.
+**Status: IN PROGRESS — this is not a completion claim.** 96 of 334 files have been read line by line (18,824 lines); 238 remain. The coverage ledger at the end of this document is the only truthful measure of what has been read.
 
 **Authority.** This is the single source of truth for the review. It was assembled from `VORV-REVIEW-corrected.md`, `AUDIT-FINDINGS.md` and `AUDIT-COVERAGE.md` in the repository root; from this point the review is maintained here.
 
@@ -412,12 +412,23 @@ A-50. **PatchVerifier.kt:185-194** — `patched.fields.associate { it.name to it
 
 A-51. **FixPlan.kt:125-141 + SelfFixTool.kt:270 + MainActivity.kt:558** — `PlanStore.decide` returns `false` when the plan cannot be read or the decision cannot be written, but every caller ignores the result. On the approval path both `SelfFixTool` and `MainActivity` immediately execute the plan: `SelfFixTool` runs its steps and `MainActivity` starts the heal. If the write fails (disk full, file removed, unreadable JSON), the plan file still says `"proposed"` (or is missing) while the code it authorized runs, and a later `recordStep` may write outcomes into that same document. The audit record then has no approved decision for an executed plan. Check the return and stop before executing (the denied paths should also surface that the denial was not persisted), or record the decision somewhere that cannot fail silently.
 
-The existing findings for the files read in this pass were re-checked against the current source and all are still present: #1, #2, #19-#23, #49-#71, #74, #83 and #146-#153. For this batch, #3, #10-#18 and #27 were re-checked and still hold. A-40..A-44 were then re-checked against the source: all five hold, and A-40/A-41 were reworded for precision. The forge/ and healer/ pass added A-45..A-51; the code findings on those files (#34, #37-#48, #75-#82, #232 and #233) were re-read against the source and still hold.
+A-52. **ToolCallValidator.kt:67-93** — `validate` skips every argument whose JSON value is an object or an array. Line 71 does `val actual = jsonTypeOf(v) ?: continue`, and `jsonTypeOf` returns `null` for anything that is not a primitive (`else -> null` at 93), so the declared container type is never compared. A schema that expects a string accepts `{"x":1}`; a schema that expects an array accepts `{}` (a primitive in an array slot is caught). `SelfUpdateTool.files` (`SelfUpdateTool.kt:79-80`) and `NativeTestTool.steps` (`NativeTestTool.kt:48-49`) are both arrays, and a model that sends an object for either passes this gate and then fails inside the tool on `getAsJsonArray` (or, for a lenient reader, runs on the wrong shape). Return `"array"`/`"object"` from `jsonTypeOf` and teach `typesCompatible` the container rules; a container where a primitive is declared, and a primitive where a container is declared, must be rejected here.
+
+A-53. **CognitiveKernel.kt:604-611** — the `CancellationException` handler calls the suspend `eventSink.logEpisode("task_stopped", …)` at 609 before rethrowing at 611, but the coroutine is already cancelled. The production sink's `logEpisode` (`KernelEventSink.kt:21-22`) performs a suspend Room insert, and Kotlin's cancellation contract says a suspension point in a cancelled coroutine resumes with `CancellationException` instead of completing; the promised `task_stopped` episode is therefore never written (and the log's own exception can replace the original cancellation). This is the same failure as #151 in `TrainingWorker`, at the kernel's own STOP path. Wrap the write in `withContext(NonCancellable)` (or make it non-suspending), then rethrow.
+
+A-54. **CognitiveKernel.kt:525-536** — the tool result sent to the model truncates `result.output` to `LLM_VISIBLE_TOOL_OUTPUT_CHARS` (2,000, `:57`) and `result.stderr` to 500 characters with no marker, no original length, and no path, even though `persistFullOutput` (`:709-726`) has just written the full text to `outputDir/<taskId>/…` and returned `outputFilePath`. The model cannot tell the result was cut and may answer as if it saw the whole file or command output; the full text exists only in the Tasks tab. Put the persisted path, a `truncated` flag and the original character count into the JSON (or use the returned preview plus a marker), and mark the stderr cut too.
+
+A-55. **CompletionText.kt:89-92** — `emptyReplyReason` calls `obj?.getAsJsonObject("error")` without checking that `error` is an object, and `getAsJsonArray("choices")` without checking that `choices` is an array. Gson's `JsonObject.getAsJsonObject(String)` is a cast: its contract throws `ClassCastException` when the member is not a `JsonObject` (the same for `getAsJsonArray`). A provider error body such as `{"error":"invalid api key"}` therefore makes the diagnostic function itself throw. `Llm.kt:333,542` calls it while constructing the empty-200 failure, so that failure path becomes a retry loop ending in a `ClassCastException` message instead of "provider said: invalid api key"; `BrainDoctor.kt:113,156` calls it while building the health report, where the exception can abort the diagnosis. Read `error` with `get("error")?.takeIf { it.isJsonObject }?.asJsonObject`, and guard `choices` with `isJsonArray`.
+
+A-56. **BrainChoice.kt:116-120 + ModelRepository.kt:59-63** — with a key present, a nonblank custom address and a blank model, `cloudBrain` has no hard failure and returns `usable = true`; the send gate at `AgentViewModel.kt:1500-1503` therefore passes. `ModelRepository.activeEngine` then calls `BrainTarget.refusal` (`BrainTarget.kt:65-72`), which returns "This provider needs a model name", and the task throws. `BrainDoctor` only marks the blank model WARN (`BrainDoctor.kt:97-100`), so the header and the health rows say the brain is usable while every send is refused. Make `cloudBrain` consult `BrainTarget.refusal`, or make a blank model a FAIL in the doctor when the address is custom.
+
+
+The existing findings for the files read in this pass were re-checked against the current source and all are still present: #1, #2, #19-#23, #49-#71, #74, #83 and #146-#153. For this batch, #3, #10-#18 and #27 were re-checked and still hold. A-40..A-44 were then re-checked against the source: all five hold, and A-40/A-41 were reworded for precision. The forge/ and healer/ pass added A-45..A-51; the code findings on those files (#34, #37-#48, #75-#82, #232 and #233) were re-read against the source and still hold. The kernel/, knowledge/ and llm/ pass added A-52..A-56; the findings that name those files (#24-#33, #91-#107 and #240) were re-read against the source and all still hold.
 
 ## Part III — Coverage ledger
 
 
-334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 65 read, 269 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
+334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 96 read, 238 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
 
 | # | file | lines | status |
 |---:|---|---:|---|
@@ -472,15 +483,15 @@ The existing findings for the files read in this pass were re-checked against th
 | 49 | `app/src/main/java/host/vorv/healer/HealingAgent.kt` | 781 | read |
 | 50 | `app/src/main/java/host/vorv/healer/NativeCrashHistory.kt` | 136 | read |
 | 51 | `app/src/main/java/host/vorv/healer/PatchVerifier.kt` | 221 | read |
-| 52 | `app/src/main/java/host/vorv/kernel/CitationStripper.kt` | 77 | pending |
-| 53 | `app/src/main/java/host/vorv/kernel/CognitiveKernel.kt` | 847 | pending |
-| 54 | `app/src/main/java/host/vorv/kernel/ConversationPrompt.kt` | 82 | pending |
-| 55 | `app/src/main/java/host/vorv/kernel/KernelApi.kt` | 77 | pending |
-| 56 | `app/src/main/java/host/vorv/kernel/KernelEventSink.kt` | 36 | pending |
-| 57 | `app/src/main/java/host/vorv/kernel/KnowledgePrompt.kt` | 73 | pending |
-| 58 | `app/src/main/java/host/vorv/kernel/ToolCallValidator.kt` | 101 | pending |
-| 59 | `app/src/main/java/host/vorv/knowledge/KnowledgeGraph.kt` | 152 | pending |
-| 60 | `app/src/main/java/host/vorv/knowledge/MemoryLearner.kt` | 247 | pending |
+| 52 | `app/src/main/java/host/vorv/kernel/CitationStripper.kt` | 77 | read |
+| 53 | `app/src/main/java/host/vorv/kernel/CognitiveKernel.kt` | 847 | read |
+| 54 | `app/src/main/java/host/vorv/kernel/ConversationPrompt.kt` | 82 | read |
+| 55 | `app/src/main/java/host/vorv/kernel/KernelApi.kt` | 77 | read |
+| 56 | `app/src/main/java/host/vorv/kernel/KernelEventSink.kt` | 36 | read |
+| 57 | `app/src/main/java/host/vorv/kernel/KnowledgePrompt.kt` | 73 | read |
+| 58 | `app/src/main/java/host/vorv/kernel/ToolCallValidator.kt` | 101 | read |
+| 59 | `app/src/main/java/host/vorv/knowledge/KnowledgeGraph.kt` | 152 | read |
+| 60 | `app/src/main/java/host/vorv/knowledge/MemoryLearner.kt` | 247 | read |
 | 61 | `app/src/main/java/host/vorv/learn/AtomicFiles.kt` | 49 | read |
 | 62 | `app/src/main/java/host/vorv/learn/BrainPaths.kt` | 35 | read |
 | 63 | `app/src/main/java/host/vorv/learn/BrainReport.kt` | 118 | read |
@@ -505,28 +516,28 @@ The existing findings for the files read in this pass were re-checked against th
 | 82 | `app/src/main/java/host/vorv/linux/LinuxPayload.kt` | 107 | pending |
 | 83 | `app/src/main/java/host/vorv/linux/LinuxSystem.kt` | 745 | pending |
 | 84 | `app/src/main/java/host/vorv/linux/LinuxToolchain.kt` | 450 | pending |
-| 85 | `app/src/main/java/host/vorv/llm/BrainChoice.kt` | 141 | pending |
-| 86 | `app/src/main/java/host/vorv/llm/BrainDoctor.kt` | 273 | pending |
-| 87 | `app/src/main/java/host/vorv/llm/BrainFacts.kt` | 79 | pending |
-| 88 | `app/src/main/java/host/vorv/llm/BrainFactsStore.kt` | 79 | pending |
-| 89 | `app/src/main/java/host/vorv/llm/BrainState.kt` | 63 | pending |
-| 90 | `app/src/main/java/host/vorv/llm/CompletionText.kt` | 99 | pending |
-| 91 | `app/src/main/java/host/vorv/llm/FallbackLlm.kt` | 133 | pending |
-| 92 | `app/src/main/java/host/vorv/llm/Llm.kt` | 604 | pending |
-| 93 | `app/src/main/java/host/vorv/llm/LlmFailure.kt` | 29 | pending |
-| 94 | `app/src/main/java/host/vorv/llm/LocalLlm.kt` | 507 | pending |
-| 95 | `app/src/main/java/host/vorv/llm/ModelManager.kt` | 311 | pending |
-| 96 | `app/src/main/java/host/vorv/llm/ModelRepository.kt` | 234 | pending |
-| 97 | `app/src/main/java/host/vorv/llm/ToolCallParser.kt` | 400 | pending |
-| 98 | `app/src/main/java/host/vorv/llm/provider/ApiKey.kt` | 40 | pending |
-| 99 | `app/src/main/java/host/vorv/llm/provider/BrainHttp.kt` | 57 | pending |
-| 100 | `app/src/main/java/host/vorv/llm/provider/BrainTarget.kt` | 75 | pending |
-| 101 | `app/src/main/java/host/vorv/llm/provider/ModelCatalog.kt` | 187 | pending |
-| 102 | `app/src/main/java/host/vorv/llm/provider/ModelRescue.kt` | 60 | pending |
-| 103 | `app/src/main/java/host/vorv/llm/provider/Provider.kt` | 178 | pending |
-| 104 | `app/src/main/java/host/vorv/llm/provider/ProviderChainLlm.kt` | 188 | pending |
-| 105 | `app/src/main/java/host/vorv/llm/provider/ProviderRouter.kt` | 121 | pending |
-| 106 | `app/src/main/java/host/vorv/llm/provider/ProviderUrl.kt` | 31 | pending |
+| 85 | `app/src/main/java/host/vorv/llm/BrainChoice.kt` | 141 | read |
+| 86 | `app/src/main/java/host/vorv/llm/BrainDoctor.kt` | 273 | read |
+| 87 | `app/src/main/java/host/vorv/llm/BrainFacts.kt` | 79 | read |
+| 88 | `app/src/main/java/host/vorv/llm/BrainFactsStore.kt` | 79 | read |
+| 89 | `app/src/main/java/host/vorv/llm/BrainState.kt` | 63 | read |
+| 90 | `app/src/main/java/host/vorv/llm/CompletionText.kt` | 99 | read |
+| 91 | `app/src/main/java/host/vorv/llm/FallbackLlm.kt` | 133 | read |
+| 92 | `app/src/main/java/host/vorv/llm/Llm.kt` | 604 | read |
+| 93 | `app/src/main/java/host/vorv/llm/LlmFailure.kt` | 29 | read |
+| 94 | `app/src/main/java/host/vorv/llm/LocalLlm.kt` | 507 | read |
+| 95 | `app/src/main/java/host/vorv/llm/ModelManager.kt` | 311 | read |
+| 96 | `app/src/main/java/host/vorv/llm/ModelRepository.kt` | 234 | read |
+| 97 | `app/src/main/java/host/vorv/llm/ToolCallParser.kt` | 400 | read |
+| 98 | `app/src/main/java/host/vorv/llm/provider/ApiKey.kt` | 40 | read |
+| 99 | `app/src/main/java/host/vorv/llm/provider/BrainHttp.kt` | 57 | read |
+| 100 | `app/src/main/java/host/vorv/llm/provider/BrainTarget.kt` | 75 | read |
+| 101 | `app/src/main/java/host/vorv/llm/provider/ModelCatalog.kt` | 187 | read |
+| 102 | `app/src/main/java/host/vorv/llm/provider/ModelRescue.kt` | 60 | read |
+| 103 | `app/src/main/java/host/vorv/llm/provider/Provider.kt` | 178 | read |
+| 104 | `app/src/main/java/host/vorv/llm/provider/ProviderChainLlm.kt` | 188 | read |
+| 105 | `app/src/main/java/host/vorv/llm/provider/ProviderRouter.kt` | 121 | read |
+| 106 | `app/src/main/java/host/vorv/llm/provider/ProviderUrl.kt` | 31 | read |
 | 107 | `app/src/main/java/host/vorv/nativeapp/AppInstaller.kt` | 188 | pending |
 | 108 | `app/src/main/java/host/vorv/nativeapp/UiAutomationService.kt` | 172 | pending |
 | 109 | `app/src/main/java/host/vorv/project/ChunkStore.kt` | 196 | pending |
@@ -758,4 +769,4 @@ The existing findings for the files read in this pass were re-checked against th
 
 ## Next
 
-At the time of writing, `brain/`, `learn/`, `data/`, `agent/ConsentGate.kt`, `computer/`, `tools/SystemTools.kt`, `tools/ShellTool.kt`, `forge/` and `healer/` have been read in full. The next batch is `kernel/` (rows 52-58), then `knowledge/` and `llm/`.
+At the time of writing, `brain/`, `learn/`, `data/`, `agent/ConsentGate.kt`, `computer/`, `tools/SystemTools.kt`, `tools/ShellTool.kt`, `forge/`, `healer/`, `kernel/`, `knowledge/` and `llm/` have been read in full. The next batch is `linux/` rows 81-84.
