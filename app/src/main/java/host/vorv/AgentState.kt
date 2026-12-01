@@ -108,6 +108,13 @@ data class AgentState(
     val brainReport: String = "",
     val currentLlmLabel: String = host.vorv.llm.provider.BrainTarget.DEFAULT_MODEL + " (cloud)",
     /**
+     * A-267 — the provider that answered after the chosen one did not. The
+     * brain-facts refresh keeps this label instead of recomputing the chosen
+     * provider's, and a new turn clears it, so the notice lives exactly as
+     * long as the turn that produced it.
+     */
+    val failoverLabel: String? = null,
+    /**
      * Setup-screen error message — when a download or model operation fails,
      * the error is surfaced here so the SettingsScreen can display it inline
      * below the affected model card. NEVER added to the chat message list.

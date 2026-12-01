@@ -1048,8 +1048,9 @@ class AgentViewModel(
      * the header stops claiming the chosen provider answered.
      */
     private fun recordProviderFailover(answeredBy: String, reason: String) {
+        val label = "$answeredBy (cloud) — your chosen provider did not answer"
         _state.update {
-            it.copy(currentLlmLabel = "$answeredBy (cloud) — your chosen provider did not answer")
+            it.copy(currentLlmLabel = label, failoverLabel = label)
         }
         viewModelScope.launch(Dispatchers.IO) {
             host.vorv.tools.Attempt.of("record in the episode log which provider answered") {
@@ -1407,6 +1408,7 @@ class AgentViewModel(
                 messages = it.messages + userMsg,
                 busy = true,
                 liveTrace = emptyList(),
+                failoverLabel = null,   // A-267: this turn has not answered yet
             )
         }
         persistChat(userMsg)   // M1
@@ -1786,6 +1788,7 @@ class AgentViewModel(
                 messages = it.messages + kickoff,
                 busy = true,
                 liveTrace = emptyList(),
+                failoverLabel = null,   // A-267: this turn has not answered yet
             )
         }
         persistChat(kickoff)
@@ -2084,7 +2087,9 @@ class AgentViewModel(
         val facts = brainFacts(s.copy(selectedModelId = choice.id))
         val r = BrainChoice.resolve(facts)
         return s.copy(
-            currentLlmLabel = r.label,
+            // A-267: the facts emission that follows a failover must not put the
+            // chosen provider's name back over the notice; only a new turn does.
+            currentLlmLabel = s.failoverLabel ?: r.label,
             brainChecks = BrainDoctor.diagnose(facts),
             brainReport = BrainDoctor.report(facts),
         )
