@@ -472,7 +472,16 @@ class CloudLlm(
         ): Result<String> =
             withContext(Dispatchers.IO) {
                 if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("No API key saved yet."))
-                host.vorv.llm.provider.ApiKey.normalize(apiKey)
+                // A-266: this function promises a Result, so a refused key is
+                // one. ApiKey.normalize throws for a value with interior
+                // whitespace; that exception used to escape here and kill the
+                // caller's coroutine (and the process) instead of the field
+                // showing the sentence normalize wrote.
+                try {
+                    host.vorv.llm.provider.ApiKey.normalize(apiKey)
+                } catch (e: IllegalArgumentException) {
+                    return@withContext Result.failure(e)
+                }
                 host.vorv.llm.provider.ProviderUrl.rejectionReason(baseUrl)?.let {
                     return@withContext Result.failure(IllegalArgumentException(it))
                 }

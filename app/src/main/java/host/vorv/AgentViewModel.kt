@@ -863,10 +863,21 @@ class AgentViewModel(
     /** Saves (encrypted) the key FOR THE SELECTED PROVIDER, then proves it. */
     fun saveProviderKey(key: String) {
         viewModelScope.launch(Dispatchers.IO) {
+            // A-266: check the paste BEFORE storing it, and answer in ApiKey's
+            // own words. normalize refuses two keys on two lines (or a value
+            // with a space in the middle) by throwing; that throw used to
+            // escape this coroutine and kill the process, and only after the
+            // bad value had already been saved.
+            val normalized = try {
+                host.vorv.llm.provider.ApiKey.normalize(key)
+            } catch (e: IllegalArgumentException) {
+                _state.update { it.copy(keyTesting = false, keyTestResult = "✗ ${e.message}") }
+                return@launch
+            }
             val id = _state.value.providerId.let(::normalizeProviderId)
-            secrets.setProviderKey(id, key)
+            secrets.setProviderKey(id, normalized)
             _state.update { s ->
-                refresh(s.copy(hasApiKey = key.isNotBlank(), keyTestResult = null))
+                refresh(s.copy(hasApiKey = normalized.isNotBlank(), keyTestResult = null))
             }
             _state.update { it.copy(keyTesting = true) }
             val target = host.vorv.llm.provider.BrainTarget.resolveFor(
@@ -876,7 +887,7 @@ class AgentViewModel(
             )
             val base = target.baseUrl
             val model = target.modelId
-            var probe = CloudLlm.probeAt(key, base, model)
+            var probe = CloudLlm.probeAt(normalized, base, model)
             val provider = host.vorv.llm.provider.ProviderRegistry.byId(id)
                 ?: host.vorv.llm.provider.ProviderRegistry.byIdOrCustom(id, base)
             router.record(
@@ -887,7 +898,7 @@ class AgentViewModel(
             var usedModel = model
             var switched: host.vorv.llm.provider.ModelRescue.Healed? = null
             if (probe.isFailure && host.vorv.llm.provider.ModelRescue.isModelFault(probe.exceptionOrNull())) {
-                switched = rescueModel(key, base, model, provider)
+                switched = rescueModel(normalized, base, model, provider)
                 if (switched != null) {
                     usedModel = switched.model
                     prefs.setCloudCustomModel(switched.model)
