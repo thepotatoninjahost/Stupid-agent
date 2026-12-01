@@ -245,34 +245,23 @@ class AgentViewModel(
     }
 
     private suspend fun recordLearning(msg: ChatMessage) {
-        val kind: host.vorv.learn.LearningLedger.Kind
-        val input: String
-        val output: String
-        if (msg.role == "user") {
-            val previous = lastAssistantText
-            if (host.vorv.learn.LearningLedger.isCorrection(msg.content, previous)) {
-                kind = host.vorv.learn.LearningLedger.Kind.CORRECTION
-                input = previous.orEmpty()
-                output = msg.content
-            } else {
-                kind = host.vorv.learn.LearningLedger.Kind.CHAT_USER
-                input = msg.content
-                output = ""
-            }
-            lastUserText = msg.content
-        } else {
-            kind = host.vorv.learn.LearningLedger.Kind.CHAT_ASSISTANT
-            input = lastUserText.orEmpty()
-            output = msg.content
-            lastAssistantText = msg.content
-        }
+        // A-268: a transcript entry (busy echo, canned hint, boot note) is shown
+        // and persisted, but it is not a turn — it must not pair with anything.
+        val pair = host.vorv.learn.LearningLedger.pairFor(
+            role = msg.role,
+            content = msg.content,
+            learnable = msg.learnable,
+            lastUserText = lastUserText,
+            lastAssistantText = lastAssistantText,
+        ) ?: return
+        if (msg.role == "user") lastUserText = msg.content else lastAssistantText = msg.content
         learningStore.record(
             host.vorv.learn.LearningLedger.Row(
                 ts = msg.ts,
-                kind = kind,
+                kind = pair.kind,
                 sessionId = "chat",
-                inputText = input,
-                outputText = output,
+                inputText = pair.input,
+                outputText = pair.output,
                 engineLabel = "",
             )
         )
@@ -1360,7 +1349,7 @@ class AgentViewModel(
         //      locked in with no way to even say "stop") ----
         if (_state.value.busy) {
             val lower = trimmed.lowercase().trimEnd('.', '!', '?')
-            val busyEcho = ChatMessage(role = "user", content = trimmed)
+            val busyEcho = ChatMessage(role = "user", content = trimmed, learnable = false)
             _state.update { it.copy(messages = it.messages + busyEcho) }
             persistChat(busyEcho)   // M1: the echo is part of the conversation
             if (lower == "stop" || lower == "cancel" || lower == "abort" || lower == "stop it") {
@@ -1368,7 +1357,8 @@ class AgentViewModel(
             } else {
                 val hint = ChatMessage(role = "assistant",
                     content = "I'm still working on the previous task. To cancel it, tap ■ STOP " +
-                        "in the header (or send \"stop\"), then resend your message.")
+                        "in the header (or send \"stop\"), then resend your message.",
+                    learnable = false)
                 _state.update { it.copy(messages = it.messages + hint) }
                 persistChat(hint)   // M1
             }
@@ -1393,7 +1383,7 @@ class AgentViewModel(
                     "Setup → Brain health lists every piece and what is wrong with it."
             }
             val echo = ChatMessage(role = "user", content = trimmed)
-            val hintMsg = ChatMessage(role = "assistant", content = hint)
+            val hintMsg = ChatMessage(role = "assistant", content = hint, learnable = false)
             _state.update {
                 it.copy(messages = it.messages + echo + hintMsg)
             }
@@ -1570,6 +1560,7 @@ class AgentViewModel(
                     role = "assistant",
                     content = "Stopped — you cancelled this task. Original task: \"${trimmed.take(200)}\". " +
                         "Work already done is preserved in the Tasks tab; partial tool history is intact.",
+                    learnable = false,   // A-268: the app wrote this, not the model
                 )
                 _state.update {
                     it.copy(
@@ -1584,7 +1575,7 @@ class AgentViewModel(
                 }
                 throw e
             } catch (e: Exception) {
-                val errMsg = ChatMessage(role = "assistant", content = "Error: ${e.message}")
+                val errMsg = ChatMessage(role = "assistant", content = "Error: ${e.message}", learnable = false)
                 _state.update {
                     it.copy(
                         messages = it.messages + errMsg,
@@ -1782,6 +1773,7 @@ class AgentViewModel(
             role = "assistant",
             content = "I crashed last session. I'm reading my own crash reports now — " +
                 "I'll tell you what I find, and if I can fix it, you'll get the patch to approve.",
+            learnable = false,   // A-268: a boot note, not a turn
         )
         _state.update {
             it.copy(
@@ -1856,6 +1848,7 @@ class AgentViewModel(
                     role = "assistant",
                     content = result.answer,
                     citations = result.citations,
+                    learnable = false,   // A-268: no user turn asked for this
                 )
                 _state.update {
                     it.copy(
@@ -1889,6 +1882,7 @@ class AgentViewModel(
                     role = "assistant",
                     content = "Boot self-diagnosis stopped — you cancelled it. The crash reports are " +
                         "still on disk — send \"diagnose the crash\" to run it again.",
+                    learnable = false,   // A-268: a boot note, not a turn
                 )
                 _state.update {
                     it.copy(
@@ -1907,6 +1901,7 @@ class AgentViewModel(
                     role = "assistant",
                     content = "Boot self-diagnosis failed: ${e.message}. The crash reports are still " +
                         "on disk — send \"diagnose the crash\" to retry.",
+                    learnable = false,   // A-268: a boot note, not a turn
                 )
                 _state.update {
                     it.copy(

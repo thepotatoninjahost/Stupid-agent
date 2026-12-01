@@ -96,6 +96,37 @@ object LearningLedger {
         return a.intersect(b).size.toDouble() / a.size >= 0.6
     }
 
+    /** A-268 — what one chat message contributes to the pairing state. */
+    data class TurnPair(val kind: Kind, val input: String, val output: String)
+
+    /**
+     * A-268 — the pairing rule for one persisted message, or null when the
+     * message is a transcript entry rather than a turn.
+     *
+     * The ViewModel calls this for every message it persists. A busy echo, a
+     * canned hint or a boot kick-off note must never overwrite `lastUserText`
+     * or `lastAssistantText`: before this rule, typing "stop" while a task ran
+     * made "stop" the prompt of the running task's answer.
+     */
+    fun pairFor(
+        role: String,
+        content: String,
+        learnable: Boolean,
+        lastUserText: String?,
+        lastAssistantText: String?,
+    ): TurnPair? {
+        if (!learnable) return null
+        return if (role == "user") {
+            if (isCorrection(content, lastAssistantText)) {
+                TurnPair(Kind.CORRECTION, lastAssistantText.orEmpty(), content)
+            } else {
+                TurnPair(Kind.CHAT_USER, content, "")
+            }
+        } else {
+            TurnPair(Kind.CHAT_ASSISTANT, lastUserText.orEmpty(), content)
+        }
+    }
+
     fun weightFor(kind: Kind, dedupeRepeats: Int = 0): Double {
         val base = when (kind) {
             Kind.CORRECTION -> CORRECTION_WEIGHT

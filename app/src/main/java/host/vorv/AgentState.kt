@@ -24,6 +24,13 @@ data class ChatMessage(
     val content: String,
     val citations: List<host.vorv.tools.Citation> = emptyList(),
     val ts: Long = System.currentTimeMillis(),
+    /**
+     * A-268 — false for entries the app writes into the transcript rather than
+     * a turn the owner asked for: busy echoes, canned hints and the boot
+     * self-diagnosis notes. Such a message is shown and persisted, but it never
+     * feeds the learning ledger's pairing state.
+     */
+    val learnable: Boolean = true,
 )
 
 /** A pending user-consent dialog raised by a tool (audit H-1/L-2/L-3). */
