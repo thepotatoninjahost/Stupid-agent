@@ -109,12 +109,22 @@ object PatchRegistry {
     fun <T : Any> create(iface: Class<T>, fqcn: String, vararg args: Any?): T? {
         if (!isPatchableClass(fqcn)) return null
         for (loader in loadersByClass[fqcn].orEmpty()) {
+            // M-7 (code review, 2026-11-20): a dex compiled against another
+            // app version fails to LINK, not with ClassNotFoundException —
+            // NoClassDefFoundError, LinkageError, IncompatibleClassChangeError,
+            // ExceptionInInitializerError are all Errors, which `catch
+            // (Exception)` does not see. One such patch therefore crashed the
+            // caller (the kernel, a tool, the healer) on EVERY dispatch, and
+            // the watchdog read that as the app being broken. The failure is
+            // logged, the loader is dropped so it is not retried, and the
+            // unpatched original runs.
             val patched: Class<*> = try {
                 loader.loadClass(fqcn)
             } catch (e: ClassNotFoundException) {
                 continue
-            } catch (e: Exception) {
-                Log.w(TAG, "Patch load failed for $fqcn: ${e.message}")
+            } catch (e: Throwable) {
+                Log.e(TAG, "Patch load failed for $fqcn (${e.javaClass.simpleName}): ${e.message}", e)
+                dropLoader(loader, e)
                 continue
             }
             // A loader that has no class for this FQCN hands back the app's
@@ -130,8 +140,13 @@ object PatchRegistry {
             }
             return try {
                 construct(patched, args)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Finding 24: construction failure is the same disease as a failed
+                // load — a patch built against another app version. Without the
+                // drop, every dispatch of $fqcn retried it and logged again, while
+                // HotPatcher still listed it as applied.
                 Log.e(TAG, "Patch construction failed for $fqcn: ${e.message}", e)
+                dropLoader(loader, e)
                 null
             }
         }
@@ -150,15 +165,37 @@ object PatchRegistry {
         val candidate = ctors.filter { it.parameterCount == args.size }.firstOrNull()
             ?: ctors.filter { it.parameterCount >= args.size }.minByOrNull { it.parameterCount }
             ?: return null
-        return try {
-            val expanded: Array<Any?> = arrayOfNulls(candidate.parameterCount)
-            System.arraycopy(args, 0, expanded, 0, minOf(args.size, candidate.parameterCount))
-            candidate.newInstance(*expanded) as? T
-        } catch (e: Exception) {
-            Log.e(TAG, "Patch newInstance failed: ${e.message}", e)
-            null
+        val expanded: Array<Any?> = arrayOfNulls(candidate.parameterCount)
+        System.arraycopy(args, 0, expanded, 0, minOf(args.size, candidate.parameterCount))
+        // Finding 24: deliberately not caught here. A constructor that throws
+        // (wrong shape, or an Error from a patch built against another app
+        // version) is handled one level up, where the loader can be dropped so
+        // it is not retried on every dispatch of this class.
+        return candidate.newInstance(*expanded) as? T
+    }
+
+    /**
+     * Removes a loader whose patch cannot link on this build. It will never
+     * link later in the same process, and retrying it on every dispatch only
+     * repeats the same failure.
+     */
+    private fun dropLoader(loader: ClassLoader, cause: Throwable) {
+        var removed = 0
+        for (loaders in loadersByClass.values) {
+            while (loaders.remove(loader)) removed++
+        }
+        if (removed > 0) {
+            Log.w(
+                TAG,
+                "Patch loader dropped after ${cause.javaClass.simpleName} " +
+                    "(removed from $removed class list(s))",
+            )
         }
     }
+
+    /** Test hook: how many distinct patch loaders are live. */
+    internal fun activeLoadersForTest(): Int =
+        loadersByClass.values.flatMap { it }.toSet().size
 
     /** Test hook: clear registered loaders. */
     fun resetForTest() {

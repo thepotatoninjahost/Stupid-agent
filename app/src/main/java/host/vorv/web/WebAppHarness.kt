@@ -8,6 +8,7 @@ import android.net.Uri
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -17,6 +18,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Collections
@@ -175,13 +177,15 @@ class WebAppHarness(private val context: Context) {
         }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun createWebView(errors: MutableList<String>): WebView = WebView(context).apply {
+    private fun createWebView(errors: MutableList<String>): WebView =
+        WebView(context).apply {
         setBackgroundColor(android.graphics.Color.WHITE)
         settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            // Only the loopback origin is reachable: no file://, no content://,
-            // and no network the project itself did not ask for.
+            // File and content origins are closed here; the network is closed by
+            // the WebViewClient below (shouldInterceptRequest), because these
+            // settings do not cover fetch() from page code.
             allowFileAccess = false
             allowContentAccess = false
             allowFileAccessFromFileURLs = false
@@ -238,6 +242,22 @@ class WebAppHarness(private val context: Context) {
             }
         }
     }
+
+    /**
+     * A refused subresource. The body names the target so a failed test says
+     * what the page tried to reach instead of "net::ERR_FAILED".
+     */
+    private fun blockedRequest(target: String): WebResourceResponse = WebResourceResponse(
+        "text/plain",
+        "utf-8",
+        403,
+        "Blocked",
+        mapOf("X-Vorv-Blocked" to "1"),
+        ByteArrayInputStream(
+            "vorv harness: blocked request to $target — only the tested app's own origin is reachable"
+                .toByteArray(),
+        ),
+    )
 }
 
 /**

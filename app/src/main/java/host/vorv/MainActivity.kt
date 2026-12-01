@@ -62,6 +62,9 @@ import host.vorv.healer.PlanStore
 import host.vorv.healer.consentText
 import host.vorv.healer.HealerApi
 import host.vorv.healer.HealingAgent
+import host.vorv.healer.PatchProposal
+import host.vorv.watchdog.PatchApprovalBroker
+import host.vorv.watchdog.PatchConsent
 import host.vorv.llm.ModelManager
 import host.vorv.ui.VorvApp
 import host.vorv.ui.theme.VorvTheme
@@ -72,6 +75,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 
 class MainActivity : ComponentActivity() {
 
@@ -120,6 +124,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        // The one place that can run the system's user-authentication prompt
+        // for a patch approval (see PatchApprovalBroker / PatchConsent).
+        PatchApprovalBroker.attach { statement -> confirmWithDeviceLock(statement) }
 
         val app = application as VorvApplication
 
@@ -335,6 +343,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        PatchApprovalBroker.detach()
         runCatching { unbindService(watchdogConnection) }
         super.onDestroy()
     }
@@ -344,13 +353,14 @@ class MainActivity : ComponentActivity() {
     // ================================================================
 
     /**
-     * The ONE consent dialog: the plan, not each patch.
+     * The plan consent dialog: the plan, before any patch exists.
      *
      * The owner's rule (2026-11): "I sign off on the plan, and then it does
-     * what the plan says" — so this dialog is the only question the repair
-     * asks. It shows every class the plan will change and what changes in
-     * each, and it appears BEFORE any code is generated (so there is no
-     * SHA-256 to show yet; the hash is recorded when the patch is signed and
+     * what the plan says" — this dialog approves the plan. The device's own
+     * signature for each patch is a separate step ([requestPatchConsent]) and
+     * cannot be produced by app code. The plan shows every class it will
+     * change and what changes in each, BEFORE any code is generated (so there
+     * is no SHA-256 yet; the hash is recorded when the patch is signed and
      * checked again at load).
      *
      * The body SCROLLS and the text is SELECTABLE (audit N-I4) at any length.
@@ -375,6 +385,109 @@ class MainActivity : ComponentActivity() {
                 .show()
         }
         return runCatching { deferred.await() }.getOrDefault(false)
+    }
+
+    /**
+     * The per-patch consent: the plan was approved, but the device must still
+     * sign this exact patch. An in-app "yes" is app code and can be skipped;
+     * only the signature from the device's own prompt is accepted by the
+     * healer (PatchConsent / PatchApprovalBroker).
+     */
+    private suspend fun requestPatchConsent(proposal: PatchProposal): String? {
+        if (!explainPatchAndAsk(proposal)) return null
+        // Approval is not an app-level "yes": the phone itself must verify the
+        // user (fingerprint / face / PIN) and sign this exact patch. See
+        // PatchConsent — the app can draw a dialog, but it cannot produce this
+        // signature without the user present.
+        val statement = PatchConsent.statement(
+            proposal.patchId, proposal.targetClass, proposal.sha256)
+        return PatchApprovalBroker.request(statement)
+    }
+
+    /** The explanatory dialog. Yes here only opens the device prompt. */
+    private suspend fun explainPatchAndAsk(proposal: PatchProposal): Boolean {
+        val deferred = CompletableDeferred<Boolean>()
+        runOnUiThread {
+            val pad = (16 * resources.displayMetrics.density).toInt()
+            val body = android.widget.TextView(this).apply {
+                text = buildPatchConsentMessage(proposal)
+                textSize = 13f
+                setTextIsSelectable(true)
+                setPadding(pad, pad, pad, pad)
+            }
+            val scroll = android.widget.ScrollView(this).apply { addView(body) }
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Apply self-repair patch?")
+                .setView(scroll)
+                .setPositiveButton("Approve") { _, _ -> deferred.complete(true) }
+                .setNegativeButton("Deny") { _, _ -> deferred.complete(false) }
+                .setOnCancelListener { deferred.complete(false) }
+                .show()
+        }
+        return runCatching { deferred.await() }.getOrDefault(false)
+    }
+
+    /**
+     * The system's own confirmation: it authenticates the user and hands back
+     * the signature, which is the only thing the healer accepts as approval.
+     * Every failure path returns null — no lock screen, no biometrics enrolled
+     * and no PIN set, prompt cancelled, or the system refused.
+     */
+    private suspend fun confirmWithDeviceLock(statement: String): String? {
+        if (!PatchConsent.hasDeviceLock(this)) {
+            Toast.makeText(
+                this,
+                "Set a screen lock (PIN, pattern, password or fingerprint) first — " +
+                    "a self-repair patch can only be approved by the phone itself.",
+                Toast.LENGTH_LONG,
+            ).show()
+            return null
+        }
+        return withContext(Dispatchers.Main) {
+            kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+                val signature = PatchConsent.newSignature(this@MainActivity)
+                if (signature == null) {
+                    if (cont.isActive) cont.resume(null)
+                    return@suspendCancellableCoroutine
+                }
+                val executor = ContextCompat.getMainExecutor(this@MainActivity)
+                val shownId = statement.substringAfter('|').substringBefore('|')
+                val prompt = android.hardware.biometrics.BiometricPrompt.Builder(this@MainActivity)
+                    .setTitle("Approve this self-repair")
+                    .setSubtitle("Signing \"yes\" for patch " + shownId)
+                    .setAllowedAuthenticators(
+                        android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                            android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+                    )
+                    .build()
+                val cancel = android.os.CancellationSignal()
+                cont.invokeOnCancellation {
+                    try {
+                        cancel.cancel()
+                    } catch (t: Throwable) {
+                        android.util.Log.w("Vorv/Consent", "prompt cancel failed: ${t.message}", t)
+                    }
+                }
+                prompt.authenticate(
+                    android.hardware.biometrics.BiometricPrompt.CryptoObject(signature),
+                    cancel,
+                    executor,
+                    object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(
+                            result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult,
+                        ) {
+                            val sig = result.cryptoObject?.signature
+                            val token = sig?.let { PatchConsent.encode(it) }
+                            if (cont.isActive) cont.resume(token)
+                        }
+
+                        override fun onAuthenticationError(code: Int, message: CharSequence) {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    },
+                )
+            }
+        }
     }
 
     /**
@@ -448,8 +561,10 @@ class MainActivity : ComponentActivity() {
      * a crash repair is a ONE-STEP PLAN. The plan names the crashed class
      * before any code exists, [onPlanConsent] puts that plan in the user's
      * hands ONCE, and the heal then runs with the plan's class as its only
-     * permitted target. Runs in the MAIN process only; the watchdog stays
-     * LLM-free (M-8).
+     * permitted target. Each patch still needs the device's own signature
+     * ([requestPatchConsent]) — plan approval alone is not a token the healer
+     * accepts. Runs in the MAIN process only; the watchdog stays LLM-free
+     * (M-8).
      */
     private fun attemptSelfRepair(
         crashText: String,
@@ -549,8 +664,9 @@ class MainActivity : ComponentActivity() {
                     return@launch
                 }
                 val result = try {
-                    // The plan is approved, so no per-patch question is asked;
-                    // allowedTargets is what keeps the heal inside the plan.
+                    // allowedTargets keeps the heal inside the approved plan;
+                    // the device still signs each patch (requestPatchConsent),
+                    // because an in-app "yes" is not a verifiable token.
                     healAgent(repairLlm).modify(
                         HealRequest(
                             problem = "Vorv crashed. Fix the bug that caused this crash.\n" +
@@ -567,7 +683,7 @@ class MainActivity : ComponentActivity() {
                             allowedTargets = plan.targetClasses,
                         ),
                         workspaceUri,
-                    ) { true }
+                    ) { proposal -> requestPatchConsent(proposal) }
                 } finally {
                     if (handle.owned) repairLlm.release()
                 }
@@ -617,6 +733,23 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "Vorv/MainActivity"
+
+        /**
+         * The per-patch dialog text (audit C-2). The full SHA-256 is shown,
+         * never a prefix: the owner can copy it and check it independently.
+         */
+        internal fun buildPatchConsentMessage(p: PatchProposal): String = buildString {
+            appendLine("Vorv wants to apply a self-repair patch:")
+            appendLine("• Class: ${p.targetClass}")
+            appendLine("• Patch: ${p.patchId}")
+            appendLine("• SHA-256: ${p.sha256}")
+            appendLine("• Verified: ${if (p.surfaceVerified) "full public API kept" else "NOT verified"}")
+            appendLine()
+            appendLine(p.description)
+            appendLine()
+            append("APPROVE = the patched class replaces the original at the next app start. ")
+            append("DENY = nothing changes. A crash in the patched class within 72h rolls it back automatically.")
+        }
     }
 }
 

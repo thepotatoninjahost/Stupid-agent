@@ -5,13 +5,23 @@ import com.google.gson.JsonParser
 import host.vorv.llm.provider.ProviderRegistry
 import host.vorv.tools.NetworkGuard
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import host.vorv.tools.Attempt
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * LLM contract. Vorv uses the provider and model chosen in Setup (with native
@@ -37,6 +47,7 @@ interface Llm {
     val contextTokenBudget: Int get() = 100_000
 
     /**
+    /**
      * The prompt budget for one call, given the tools that call renders.
      *
      * On a local engine the tool SCHEMAS are part of the prompt the chat
@@ -57,6 +68,25 @@ interface Llm {
      */
     suspend fun prepare() {}
 
+    /**
+     * Tokens this engine can emit in ONE reply (output ceiling). Anything that
+     * asks the model to reproduce a whole file must stay under this or the
+     * reply is cut mid-JSON — the healer uses it to refuse up front instead of
+     * discovering the truncation through three compile failures. Cloud engines
+     * are generous; the on-device engine reserves 2048.
+     */
+    val maxOutputTokens: Int get() = 8192
+
+    /**
+     * C-2 (code review, 2026-11-20): how long ONE [step] may take before the
+     * kernel cancels it. The engine owns this number because only it knows how
+     * slow it legitimately is: a cloud call is over in seconds, while the
+     * on-device engine at a few tokens per second can honestly need minutes
+     * for its whole 2048-token reply. Cancellation is cooperative, so a user
+     * STOP works regardless of this value.
+     */
+    val callBudgetMs: Long get() = 240_000L
+
     data class Message(
         val role: String,        // "system" | "user" | "assistant" | "tool"
         val content: String,
@@ -75,7 +105,18 @@ interface Llm {
     /** Either finish with text, or request a tool call. */
     sealed class LlmResponse {
         data class Text(val content: String, val done: Boolean) : LlmResponse()
-        data class ToolUse(val toolCalls: List<ToolCall>, val reasoning: String?) : LlmResponse()
+        /**
+         * [truncated] is set when this call was recovered from output that was
+         * cut mid-JSON (the engine ran out of output tokens). The arguments are
+         * then INCOMPLETE by construction — the kernel refuses to dispatch such
+         * a call and tells the model to redo it in pieces, instead of letting a
+         * half-written `file_write` report success over a partial file.
+         */
+        data class ToolUse(
+            val toolCalls: List<ToolCall>,
+            val reasoning: String?,
+            val truncated: Boolean = false,
+        ) : LlmResponse()
     }
 }
 
@@ -136,6 +177,15 @@ class CloudLlm(
     private val maxAttempts: Int = MAX_ATTEMPTS,
     private val backoffMs: Long = 1_500L,
     private val provider: host.vorv.llm.provider.Provider? = null,
+    /**
+     * C-2 (code review, 2026-11-20): the whole [step] — every attempt, every
+     * backoff — shares one wall-clock budget. Before this, one call could sit
+     * in a blocking read for up to 150 s and the retry loop could spend that
+     * four times over, while the kernel had no timeout around it at all: a
+     * stopped task kept its spinner, and STOP only took effect when the
+     * blocking read happened to return.
+     */
+    private val requestBudgetMs: Long = REQUEST_BUDGET_MS,
 ) : Llm {
 
     init {
@@ -218,7 +268,12 @@ class CloudLlm(
             var lastErr: String? = null
             var lastCode = 0
             val url = ProviderRegistry.chatCompletionsUrl(baseUrl)
+            // C-2: the deadline is shared by every attempt, so a hanging
+            // provider costs one budget, not maxAttempts x one read timeout.
+            val deadline = System.currentTimeMillis() + requestBudgetMs
             for (attempt in 0 until maxAttempts) {
+                val remaining = deadline - System.currentTimeMillis()
+                if (remaining <= 0) break
                 try {
                     val payload = if (includeTools) bodyWithTools else bodyNoTools
                     val req = host.vorv.llm.provider.BrainHttp
@@ -228,12 +283,13 @@ class CloudLlm(
                         .post(payload.toRequestBody("application/json".toMediaType()))
                         .build()
 
-                    client.newCall(req).execute().use { res ->
-                        // M-1 (code review, 2026-11): read a ceiling, not the
-                        // whole stream — a huge or endless body used to be
-                        // buffered in full (OOM), and an OutOfMemoryError is
-                        // not an Exception, so it escaped every retry and the
-                        // task died with no message.
+                    // M-1 (code review, 2026-11): read a ceiling, not the
+                    // whole stream — a huge or endless body used to be
+                    // buffered in full (OOM). C-2: the exchange is async and
+                    // cancellable, so STOP or the deadline cancels the OkHttp
+                    // Call itself, and a blocking read cannot outlive the task.
+                    val call = client.newCall(req)
+                    withTimeout(remaining) { call.awaitResponse() }.use { res ->
                         val responseBody = readBounded(res.body)
                         // Redacted truth for Brain health: the address, the
                         // model, THAT a key was sent (never which), the code
@@ -364,6 +420,14 @@ class CloudLlm(
                             }
                         }
                     }
+                } catch (e: TimeoutCancellationException) {
+                    // Our own deadline, not the caller's cancellation: this is
+                    // a failed attempt, and the message says what happened.
+                    lastErr = "$model did not answer within ${requestBudgetMs / 1000}s"
+                    if (attempt < maxAttempts - 1) {
+                        val left = deadline - System.currentTimeMillis()
+                        if (left > 0) delay(kotlin.math.min(backoffMs * (1L shl attempt), left))
+                    }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     // N-L1 (VRA-2026-1103): cancellation is not a retryable
                     // failure — the task was timed out or cancelled. Retrying
@@ -388,8 +452,37 @@ class CloudLlm(
             }
         }
 
+    /**
+     * C-2 (code review, 2026-11-20): start an OkHttp call without blocking the
+     * thread, and cancel it when the coroutine is cancelled. `execute()` cannot
+     * observe coroutine cancellation at all, which is why STOP used to wait for
+     * the in-flight read to finish.
+     */
     companion object {
         private const val MAX_ATTEMPTS = 4
+        /** C-2: wall-clock budget for one [step], retries and backoff included. */
+        internal const val REQUEST_BUDGET_MS = 150_000L
+        /** C-2: the Setup probe asks for 8 tokens; 30 s is generous for that. */
+        private const val PROBE_BUDGET_MS = 30_000L
+
+        /**
+         * C-2: the one cancellable HTTP exchange. `execute()` cannot observe
+         * coroutine cancellation at all, which is why STOP used to wait for the
+         * in-flight read to finish; this cancels the OkHttp Call instead, and
+         * closes a response that arrives too late for a cancelled caller.
+         */
+        private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { Attempt.of("cancel the in-flight model call") { cancel() } }
+            enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (!cont.isCancelled) cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (cont.isCancelled) response.close() else cont.resume(response)
+                }
+            })
+        }
 
         /**
          * M-1: a completion body is read up to this many bytes, then the read
@@ -509,8 +602,9 @@ class CloudLlm(
                         .addHeader("Content-Type", "application/json")
                         .post(body.toRequestBody("application/json".toMediaType()))
                         .build()
-                    return client.newCall(req).execute().use { res ->
-                        // M-1: a probe reads 600 chars; never buffer more.
+                    // M-1: a probe reads at most PROBE_BODY_BYTES; C-2: it also
+                    // gets a wall and a cancellable transport, like `step`.
+                    withTimeout(PROBE_BUDGET_MS) { client.newCall(req).awaitResponse() }.use { res ->
                         val text = readBounded(res.body, PROBE_BODY_BYTES)
                         val exchange = BrainFacts.Exchange(
                             url = url,

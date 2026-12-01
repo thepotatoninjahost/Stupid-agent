@@ -45,6 +45,15 @@ class CognitiveKernelTest {
         }
     }
 
+    /** Never answers at all: the kernel's own call budget (C-2) must stop it. */
+    private class SilentLlm : Llm {
+        override val label = "silent"
+        override suspend fun step(messages: List<Llm.Message>, tools: List<Llm.ToolSpec>): Llm.LlmResponse {
+            delay(Long.MAX_VALUE)
+            error("unreachable")
+        }
+    }
+
     private class FakeTool(
         override val name: String,
         private val result: ToolResult = ToolResult(true, "did $name", 1),
@@ -99,6 +108,23 @@ class CognitiveKernelTest {
         CognitiveKernel(sink, tools, tmp.newFolder("outputs"))
 
     // ---------------------------------------------------- tests
+
+    /**
+     * C-2 (code review, 2026-11-20): nothing wrapped `llm.step` before — only
+     * tools had timeouts — so a model that stopped answering left the task
+     * spinning forever. `runTest` advances virtual time, so the 240 s budget
+     * is exercised without waiting for it.
+     */
+    @Test
+    fun `a model that never answers is cut off by the call budget`() = runTest {
+        val sink = FakeSink()
+        val result = kernel(sink, emptyList()).run("t1", "q", SilentLlm(), null)
+        assertFalse(result.ok)
+        assertTrue(
+            "expected the timeout to be reported, got: ${result.error}",
+            result.error?.contains("did not answer within") == true,
+        )
+    }
 
     @Test
     fun `immediate text answer is returned and flagged uncited`() = runTest {
@@ -1226,5 +1252,77 @@ class CognitiveKernelTest {
         )
         assertTrue("the engine's words survive", result.answer.contains("7971"))
         assertTrue("the roster is named", result.answer.contains("1 tools rendered"))
+
+    // ------------- review 2026-11-20: truncation is refused, not executed
+    // The engine stops at its output ceiling; ToolCallParser recovers the
+    // call from incomplete JSON and flags it. Executing it wrote half a file
+    // and reported ok = true, so the kernel refuses and asks for pieces.
+
+    private fun truncatedToolUse(name: String, argsJson: String): Llm.LlmResponse.ToolUse =
+        Llm.LlmResponse.ToolUse(
+            toolCalls = listOf(Llm.ToolCall(id = "call-1", name = name, arguments = argsJson)),
+            reasoning = "need $name",
+            truncated = true,
+        )
+
+    @Test
+    fun `truncated tool call is refused and never reaches the tool`() = runTest {
+        val sink = FakeSink()
+        var ran = false
+        val tool = FakeTool("file_write", onRun = { ran = true })
+        val llm = FakeLlm(listOf(
+            truncatedToolUse("file_write", """{"x":"half a file"}"""),
+            Llm.LlmResponse.Text("Wrote it in pieces.", done = true),
+        ))
+        val result = kernel(sink, listOf(tool)).run("t1", "q", llm, null)
+
+        assertFalse("a truncated call must not overwrite a file", ran)
+        assertEquals(0, result.toolCalls)
+        val toolReply = llm.steps.last().last { it.role == "tool" }
+        assertTrue(toolReply.content.contains("output ceiling"))
+        assertTrue("the model is told how to split the work", toolReply.content.contains("append=true"))
+        assertTrue("the refusal is traced", sink.episodes.isNotEmpty())
+    }
+
+    @Test
+    fun `one truncated reply with two calls costs a single retry`() = runTest {
+        val sink = FakeSink()
+        var ran = 0
+        val tool = FakeTool("file_write", onRun = { ran++ })
+        val reply = Llm.LlmResponse.ToolUse(
+            toolCalls = listOf(
+                Llm.ToolCall(id = "call-1", name = "file_write", arguments = """{"x":"a"}"""),
+                Llm.ToolCall(id = "call-2", name = "file_write", arguments = """{"x":"b"}"""),
+            ),
+            reasoning = null,
+            truncated = true,
+        )
+        val llm = FakeLlm(listOf(
+            reply,
+            reply,
+            Llm.LlmResponse.Text("Now I know to write in pieces.", done = true),
+        ))
+        val result = kernel(sink, listOf(tool)).run("t1", "q", llm, null)
+
+        assertEquals("no truncated call runs", 0, ran)
+        assertTrue("two replies are tolerated; the budget counts replies, not calls", result.ok)
+    }
+
+    @Test
+    fun `repeated truncation ends the task honestly as output_truncated`() = runTest {
+        val sink = FakeSink()
+        var ran = false
+        val tool = FakeTool("file_write", onRun = { ran = true })
+        val llm = FakeLlm(listOf(
+            truncatedToolUse("file_write", """{"x":"one"}"""),
+            truncatedToolUse("file_write", """{"x":"two"}"""),
+            truncatedToolUse("file_write", """{"x":"three"}"""),
+        ))
+        val result = kernel(sink, listOf(tool)).run("t1", "q", llm, null)
+
+        assertFalse(ran)
+        assertFalse(result.ok)
+        assertEquals("output_truncated", result.error)
+        assertTrue(result.answer.contains("output ceiling"))
     }
 }

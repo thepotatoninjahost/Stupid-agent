@@ -214,6 +214,64 @@ class PatchRegistryTest {
         PatchRegistry.resetForTest()
     }
 
+    /**
+     * M-7 (code review, 2026-11-20): a patch dex built against a different app
+     * version does not throw ClassNotFoundException — it throws an Error when
+     * it links. `catch (Exception)` did not see those, so one bad patch made
+     * every dispatch of that class throw, i.e. the kernel, a tool or the
+     * healer died on every call. The registry must contain the failure and
+     * fall back to the unpatched class.
+     */
+    private class ExplodingLoader(private val error: Throwable) : ClassLoader(null) {
+        override fun loadClass(name: String, resolve: Boolean): Class<*> = throw error
+    }
+
+    @Test
+    fun `a patch that cannot link is contained and dropped`() {
+        val errors = listOf(
+            NoClassDefFoundError("host/vorv/llm/Llm\$Model"),
+            LinkageError("dalvik.system.BaseDexClassLoader"),
+            IncompatibleClassChangeError("Tool.run"),
+            ExceptionInInitializerError(IllegalStateException("static init")),
+            OutOfMemoryError("dex map"),
+        )
+        for (e in errors) {
+            PatchRegistry.resetForTest()
+            PatchRegistry.registerLoader(ExplodingLoader(e), listOf("host.vorv.tools.ShellTool"))
+            val created = PatchRegistry.create(host.vorv.tools.Tool::class.java, "host.vorv.tools.ShellTool")
+            assertNull("${e.javaClass.simpleName} escaped create()", created)
+            // Dropped: the same broken loader is not retried on the next call.
+            assertEquals(0, PatchRegistry.activeLoadersForTest())
+            assertNull(PatchRegistry.create(host.vorv.tools.Tool::class.java, "host.vorv.tools.ShellTool"))
+        }
+        PatchRegistry.resetForTest()
+    }
+
+    /**
+     * Finding 24 (code review, 2026-11-20): a patch whose *constructor* throws
+     * was caught and thrown away silently, and the loader stayed registered, so
+     * every dispatch retried it and logged again while the manifest still said
+     * "applied". It must be dropped like an unlinkable one.
+     *
+     * The fixture is compiled into its own classloader on purpose: the C-1
+     * guard refuses a loader that hands back the app's own class object, so a
+     * test class cannot stand in for a patch.
+     */
+    @Test
+    fun `a patch whose constructor throws is contained and dropped`() {
+        PatchRegistry.resetForTest()
+        val compiled = JavacFixture.compile("host.vorv.tools.ShellTool", THROWING_SHELL_PATCH_SOURCE)
+        val loader = UrlShadowLoader(
+            compiled.urls, javaClass.classLoader, setOf("host.vorv.tools.ShellTool"),
+        )
+        PatchRegistry.registerLoader(loader, listOf("host.vorv.tools.ShellTool"))
+        val created = PatchRegistry.create(host.vorv.tools.Tool::class.java, "host.vorv.tools.ShellTool")
+        assertNull("a throwing constructor must fall back to the original", created)
+        assertEquals("the bad loader must not be retried", 0, PatchRegistry.activeLoadersForTest())
+        assertNull(PatchRegistry.create(host.vorv.tools.Tool::class.java, "host.vorv.tools.ShellTool"))
+        PatchRegistry.resetForTest()
+    }
+
     @Test
     fun `a loader is not consulted for a class it was not registered for`() {
         PatchRegistry.resetForTest()
@@ -231,6 +289,22 @@ class PatchRegistryTest {
         PatchRegistry.resetForTest()
     }
 
+    @Test
+    fun `a good patch still wins over the original`() {
+        PatchRegistry.resetForTest()
+        val compiled = JavacFixture.compile("host.vorv.tools.ShellTool", GOOD_SHELL_PATCH_SOURCE)
+        val loader = UrlShadowLoader(
+            compiled.urls, javaClass.classLoader, setOf("host.vorv.tools.ShellTool"),
+        )
+        PatchRegistry.registerLoader(loader, listOf("host.vorv.tools.ShellTool"))
+        val created = PatchRegistry.create(host.vorv.tools.Tool::class.java, "host.vorv.tools.ShellTool")
+        assertNotNull(created)
+        assertEquals("shell-patched", created!!.name)
+        assertSame("the patched class, not the app's", loader, created.javaClass.classLoader)
+        assertEquals(1, PatchRegistry.activeLoadersForTest())
+        PatchRegistry.resetForTest()
+    }
+
     private companion object {
         val NOTIFY_PATCH_SOURCE = """
             package host.vorv.tools;
@@ -240,6 +314,48 @@ class PatchRegistryTest {
             public class NotifyTool implements Tool {
                 public NotifyTool(Object ignored) {}
                 @Override public String getName() { return "notify-patched"; }
+                @Override public String getDescription() { return "patched fixture"; }
+                @Override public JsonObject schema() { return new JsonObject(); }
+                @Override public long getTimeoutMs() { return 70000L; }
+                @Override public int getMaxCallsPerTask() { return 10; }
+                @Override public Object run(
+                    JsonObject input, ToolContext ctx,
+                    Continuation<? super ToolResult> continuation) {
+                    return null;
+                }
+            }
+        """.trimIndent()
+
+        val GOOD_SHELL_PATCH_SOURCE = """
+            package host.vorv.tools;
+            import com.google.gson.JsonObject;
+            import kotlin.coroutines.Continuation;
+
+            public class ShellTool implements Tool {
+                public ShellTool() {}
+                @Override public String getName() { return "shell-patched"; }
+                @Override public String getDescription() { return "patched fixture"; }
+                @Override public JsonObject schema() { return new JsonObject(); }
+                @Override public long getTimeoutMs() { return 70000L; }
+                @Override public int getMaxCallsPerTask() { return 10; }
+                @Override public Object run(
+                    JsonObject input, ToolContext ctx,
+                    Continuation<? super ToolResult> continuation) {
+                    return null;
+                }
+            }
+        """.trimIndent()
+
+        val THROWING_SHELL_PATCH_SOURCE = """
+            package host.vorv.tools;
+            import com.google.gson.JsonObject;
+            import kotlin.coroutines.Continuation;
+
+            public class ShellTool implements Tool {
+                public ShellTool() {
+                    throw new IllegalStateException("patch built against another version");
+                }
+                @Override public String getName() { return "shell-patched"; }
                 @Override public String getDescription() { return "patched fixture"; }
                 @Override public JsonObject schema() { return new JsonObject(); }
                 @Override public long getTimeoutMs() { return 70000L; }

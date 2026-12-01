@@ -10,6 +10,7 @@ import host.vorv.healer.FixStep
 import host.vorv.healer.HealRequest
 import host.vorv.healer.HealerApi
 import host.vorv.healer.HealingAgent
+import host.vorv.healer.PatchProposal
 import host.vorv.healer.PlanStore
 import host.vorv.healer.consentText
 import host.vorv.llm.LocalLlm
@@ -284,7 +285,20 @@ class SelfFixTool(
                         allowedTargets = plan.targetClasses,
                     ),
                     workspaceUri,
-                ) { true }
+                ) { proposal ->
+                    // The plan was approved, but the device still signs this
+                    // exact patch: an in-app "yes" is app code and can be
+                    // skipped, so it is not a token the healer accepts.
+                    if (!confirm(approvalMessage(proposal))) {
+                        null
+                    } else {
+                        host.vorv.watchdog.PatchApprovalBroker.request(
+                            host.vorv.watchdog.PatchConsent.statement(
+                                proposal.patchId, proposal.targetClass, proposal.sha256,
+                            )
+                        )
+                    }
+                }
                 ran++
                 if (result.success) {
                     PlanStore.recordStep(appContext, plan.id, step.index, "patched", result.patchId, null)
@@ -329,6 +343,26 @@ class SelfFixTool(
 
     /** The plan, as the owner sees it in the ONE consent dialog. */
     internal fun planMessage(plan: FixPlan): String = plan.consentText()
+
+    /**
+     * The per-patch dialog text (audit C-2; N-I4: the full 64-char SHA-256 is
+     * shown, never a truncated prefix). The device signature that follows is
+     * the approval the healer accepts; this dialog only explains the patch.
+     */
+    internal fun approvalMessage(p: PatchProposal): String = buildString {
+        appendLine("Vorv wants to apply a SELF-FIX patch:")
+        appendLine("• Class: ${p.targetClass}")
+        appendLine("• Patch: ${p.patchId}")
+        appendLine("• SHA-256: ${p.sha256}")
+        appendLine("• Verified: ${if (p.surfaceVerified) "full public API kept" else "NOT verified"}")
+        appendLine("• Attempts: ${p.attempts}")
+        appendLine()
+        appendLine(p.description)
+        appendLine()
+        appendLine("APPROVE = the patched class replaces the original at the next app " +
+            "start. DENY = everything is rolled back now. If the app crashes in this " +
+            "class after the patch, it is rolled back automatically.")
+    }
 
     /**
      * Turns the tool input into the plan's steps, or into the sentence that
