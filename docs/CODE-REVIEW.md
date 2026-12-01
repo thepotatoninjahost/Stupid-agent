@@ -758,6 +758,18 @@ A-218. **LocalAppServerTest.kt:36-99 + LocalAppServer.kt:63-64,80-83,94** — ev
 
 A-219. **WebVerdictTest.kt:27-44 + WebVerdict.kt:28-39,98-100** — the checks-vs-`ok` direction is pinned only one way: `a failing check fails the run even when the page says ok` (checks override `ok:true`), but no case has `{"ok":false}` with every check passing, which is the branch at WebVerdict.kt:98-100 ("the page reported itself as not ok"). Deleting that arm leaves all nine tests green and a page that explicitly reports itself broken is handed over as PASS. `report()`'s console section (:35-37) is likewise unasserted: the console-error case checks `v.ok` and `v.reason` only, and the report case has no console errors, so `report()` could omit every page error unnoticed. Add `ok:false` with a passing check, and assert the "page errors:" lines in a report built with a console error. Not #165 (a missing `ok` is accepted) or A-97 (`detail` never reaches the report).
 
+A-220. **app/build.gradle.kts:389-416** — the healer classpath jar ships a source file and its completeness gate cannot see the class that matters. `packageHealerClasspath<Variant>` copies the built-in Kotlin classes (:402), the javac classes (:403) and `generated/source/buildConfig/$v` (:404). That last input is the generator's **source** directory — the F-8 note at :395-401 records that the pre-fix jar "contained ONLY host/vorv/BuildConfig.java (5 entries, no classes)", which is exactly what this input contributes — so `BuildConfig.class` can only arrive through the javac directory, and the task depends on `compile${capitalized}Kotlin` alone (:405). Nothing orders it after the variant's `compile…JavaWithJavac`, so the Jar may run first; the gate (:408-416) then checks a `Tool.class`, `kernel/` and `llm/` entry (:411) but not `host/vorv/BuildConfig.class`, so the incomplete jar passes. On the phone a patch that references `host/vorv.BuildConfig` fails to resolve — the F-8 failure one directory over. Add the Java compile task to `dependsOn`, require `host/vorv/BuildConfig.class` in `required`, and stop packaging the `.java` source directory. Not #222 (the missing ProGuard keep rule) or #237 (the version-name comment).
+
+A-221. **app/proguard-rules.pro:50-55 + AgentViewModel.kt:110-112 + watchdog/PatchRegistry.kt:109-160** — the rule's stated reason is false and would license a release-only break. The comment says "Tools are constructed directly (no reflection)" (:51), but the patchable entries in `ToolRoster.kt:25-53` are built through `patched(...)`, which returns `PatchRegistry.create(Tool::class.java, fqcn, *args) ?: make()` (AgentViewModel.kt:111-112); `create` reflects on the class it loaded: `loader.loadClass(fqcn)` (:113), `cls.constructors` (:148) and `candidate.newInstance(...)` (:156). The broad `-keep class host.vorv.tools.** { *; }` (:53) is what keeps those FQCNs resolvable. R8 sees the direct `make()` constructions but not the FQCN string, so narrowing the rule to the comment's "Tool interface hierarchy" would let it rename the concrete classes; `loadClass` would miss and every patch would silently fall back to `make()` — in release only, because debug does not shrink. Correct the comment and keep the concrete classes; the missing `host.vorv.healer.**` rules are #222.
+
+A-222. **AndroidManifest.xml:58,78-85,119-136 + app/build.gradle.kts:29-30** — three services declare `foregroundServiceType="specialUse"` (:81 AgentService, :121 WorkManager, :132 Watchdog), a type introduced in API 34, while `minSdk = 31` (:29) still supports Android 12/12L and `targetSdk = 35` (:30). The manifest's only API-level marker is `tools:targetApi="31"` on `<application>` (:58) — below the attribute's API and not on the three `<service>` elements. On 31-33 the platform does not define the bit; whether the service start ignores it or rejects it is version-specific, and nothing in the suite starts any of the three on 31-33 (`UserCloseCrashTest` runs sdk 34). Raise the marker to 34 on the service elements, choose the type by `Build.VERSION.SDK_INT` (`ServiceCompat.startForeground`) for 31-33, and add a 31/33 start check. This does not claim a crash — the defect is that the manifest asserts support for a range whose behavior with this type is untested. Not A-177 (the missing cleartext config for the LLM client).
+
+A-223. **build.gradle.kts:2-7 + app/build.gradle.kts:4-13** — the root still declares `alias(libs.plugins.kotlin.android) apply false` (:4) although app/build.gradle.kts says AGP 9 removed kotlin-android and applying it is "a hard error, not a warning" (:6-8); the app applies only android.application, kotlin.compose, ksp and chaquopy (:5,:11-13), and its comment says the Kotlin version comes from `kotlin-compose` still on the classpath (:9-10). The root alias is therefore dead, and the catalog keeps advertising a plugin no module may apply. Remove the alias (and its `[plugins]` entry in `gradle/libs.versions.toml`), or write down why it must stay on the classpath; leaving it invites the next module to apply it and fail the build. Not #237.
+
+A-224. **settings.gradle.kts:1-22** — both repository blocks query Google's Maven Central mirror before `google()` (:9-10 and :19-20). The mirror serves Maven Central only, while AGP, AndroidX, Compose, Room and WorkManager live on Google's Maven; on a cold cache every such coordinate first gets a 404 from the mirror and only then resolves from `google()`. That adds a request per artifact/module to both the plugin and dependency graphs and makes the mirror a failure surface for artifacts it never serves. Put `google()` first, or keep the mirror first behind a `content { includeGroupByRegex(...) }` filter limited to the Central groups it was added for (Kotlin, OkHttp, Rhino, Chaquopy, GenieX); the 2026-11-08 reason in the comment concerns those groups, not AndroidX. No existing finding covers this file.
+
+The build/config batch for rows 11-13, 303 and 313-316 read eight files (903 lines) and added A-220..A-224. A-220 records the healer classpath jar that packages a `.java` source and whose gate cannot see `BuildConfig.class`, A-221 the ProGuard rule whose "no reflection" comment would license a release-only dispatch break, A-222 the API-34 `specialUse` type declared on an app that still supports API 31 with no 31-33 start test, A-223 the dead `kotlin-android` alias the root keeps after AGP 9 removed the plugin, and A-224 the Maven Central-only mirror that is queried before `google()` for every AndroidX/AGP artifact. `gradle.properties`, `gradle/libs.versions.toml` and `gradle/wrapper/gradle-wrapper.properties` were read line by line and produced no finding: `org.gradle.parallel=false` matches CI (no workflow passes `--parallel`); all nine sampled catalog pins resolve HTTP 200 from Google Maven or Maven Central (navigation-compose 2.10.2, AGP 9.5.1, compose-bom 2026.09.00, room 2.8.5, kotlin-stdlib 2.4.21, KSP 2.3.13, Rhino 1.9.2, GenieX 0.10.0, Chaquopy 17.2.0, 1 December 2026); and the wrapper's `distributionSha256Sum` `21bd5da2de49b642904077f38c0efdc7778e92b3ed0889392dca61b97e389607` equals the published [gradle-9.8.2-bin.zip.sha256](https://services.gradle.org/distributions/gradle-9.8.2-bin.zip.sha256). #222, #223, #237, A-158 and A-177 were re-read against these files and none of the five restates them (#222 is the healer keep rule, not the classpath jar; A-177 is the LLM cleartext path, not `specialUse`). The API-34 `specialUse` introduction was checked against https://developer.android.com/reference/android/content/pm/ServiceInfo#FOREGROUND_SERVICE_TYPE_SPECIAL_USE and https://developer.android.com/develop/background-work/services/fgs/service-types; the repository-order behavior against https://docs.gradle.org/current/userguide/declaring_repositories.html#sec:repository-content-filtering. Static reading only; no build or test was run.
+
 The test batch for rows 294-302 read nine files (1,161 lines) and added A-211..A-219; #35/#36, #121-#130, #159-#161, #165, #218, A-9/A-10, A-92/A-93/A-95/A-96/A-97/A-102/A-121/A-192 were re-read against the sources and none of the nine restates them. A-211 records the boot gate no test calls, A-212 the backup-rule assertion that cannot see a missing section, A-213 the dispatch test that greps for a literal and the proxy case that asserts the JDK, A-214 the test double's dead failure branch, A-215 the two test names whose second half is unasserted, A-216 the path case that compares a function with itself, A-217 the missing same-authority/different-scheme case, A-218 the untested query, HEAD and 405 branches, and A-219 the unasserted `ok:false` arm and the report's console section. The production files consulted for this pass were `HotPatcher.kt`, `PatchKeys.kt`, `PatchRegistry.kt`, `PatchDexLoader.kt`, `UserCloseMarker.kt`, `CrashEvents.kt`, `WatchdogService.kt` (re-read at :319-433 for the relaunch path, with the heartbeat helpers at :53-97 and :162-180), `GuardedWebViewClient.kt`, `LocalAppServer.kt`, `WebVerdict.kt`, `backup_rules.xml` and `data_extraction_rules.xml`; all were already `read` in earlier passes. The backup-rule section semantics were checked against https://developer.android.com/identity/data/autobackup (each section applies only to its own transfer mode; an absent section leaves that mode fully enabled), the HEAD contract against https://www.rfc-editor.org/rfc/rfc9110#section-9.3.2 (a HEAD response never includes content), and the WebView intercept contract against https://developer.android.com/reference/android/webkit/WebViewClient (a null return lets the WebView load the resource itself). Static reading only; no test or build was run.
 
 Re-checked (1 December 2026) against the same sources: all nine findings still hold, none is withdrawn, and six needed a span or wording correction. A-211's gate spans are the exact blocks (:93-97 consent, :99-106 version, :108-114 hash, :116-123 signature, :125-138 classes, :151-180 dispatch) and `loadLog`'s catch is :431-434, not the whole function; the central claim stands — `grep` over `app/src/test/java` and `app/src/androidTest` finds no caller of `loadPendingPatches`, and no test selects `VorvApplication` as its application, so nothing runs the boot path indirectly. A-212's device-transfer excludes are :36-38 inside a section that starts at :31, not :35-43. A-213's proxy case starts at :117, and `patched` is `AgentViewModel.kt:111-112` (`PatchRegistry.create(...) ?: make()`), exactly the helper the grep cannot see. A-214's helper catch is :24-27, rethrow :25, fallback :26 (production :36-37). A-215's API claim is now the specific one Robolectric documents (`ShadowService.isStoppedBySelf()` and the inherited `getNextStartedActivity()`), and the missing evidence is the assertion, not the API. A-216's write-then-read reference is the preceding `writeHeartbeat writes the internal file with the step and pid` case, not the next one. A-217's predicate is `WebAppHarness.kt:252-256`, not :275, and the refusal case is :36-41; :254 computes `scheme` only to allow non-http through and :256 compares host and port alone, so the missing-scheme claim is exact. A-218 and A-219 needed only wider spans (:36-99 and :27-44). The backup-rule section semantics and the HEAD contract were re-read at the URLs cited in A-212 and A-218. Static reading only; no test or build was run.
@@ -785,7 +797,7 @@ The test batch for rows 227-234 read eight files (1,055 lines) and added A-144..
 ## Part III — Coverage ledger
 
 
-334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 287 read, 47 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
+334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 295 read, 39 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
 
 | # | file | lines | status |
 |---:|---|---:|---|
@@ -799,9 +811,9 @@ The test batch for rows 227-234 read eight files (1,055 lines) and added A-144..
 | 8 | `README.md` | 65 | pending |
 | 9 | `SECURITY.md` | 66 | pending |
 | 10 | `WORKLOG.md` | 234 | pending |
-| 11 | `app/build.gradle.kts` | 522 | pending |
-| 12 | `app/proguard-rules.pro` | 58 | pending |
-| 13 | `app/src/main/AndroidManifest.xml` | 147 | pending |
+| 11 | `app/build.gradle.kts` | 522 | read |
+| 12 | `app/proguard-rules.pro` | 58 | read |
+| 13 | `app/src/main/AndroidManifest.xml` | 147 | read |
 | 14 | `app/src/main/assets/forge/linux/toolchain.json` | 1188 | pending |
 | 15 | `app/src/main/java/host/vorv/AgentState.kt` | 167 | read |
 | 16 | `app/src/main/java/host/vorv/AgentViewModel.kt` | 2244 | pending |
@@ -1091,7 +1103,7 @@ The test batch for rows 227-234 read eight files (1,055 lines) and added A-144..
 | 300 | `app/src/test/java/host/vorv/web/GuardedWebViewClientTest.kt` | 131 | read |
 | 301 | `app/src/test/java/host/vorv/web/LocalAppServerTest.kt` | 148 | read |
 | 302 | `app/src/test/java/host/vorv/web/WebVerdictTest.kt` | 86 | read |
-| 303 | `build.gradle.kts` | 8 | pending |
+| 303 | `build.gradle.kts` | 8 | read |
 | 304 | `docs/LEARNING.md` | 118 | pending |
 | 305 | `docs/NATIVE-APP-TESTING.md` | 75 | pending |
 | 306 | `docs/OWN-COMPUTER.md` | 145 | pending |
@@ -1101,10 +1113,10 @@ The test batch for rows 227-234 read eight files (1,055 lines) and added A-144..
 | 310 | `docs/TESTING-BUILT-APPS.md` | 66 | pending |
 | 311 | `docs/research/brain.md` | 144 | pending |
 | 312 | `docs/research/linux-choice.md` | 92 | pending |
-| 313 | `gradle.properties` | 6 | pending |
-| 314 | `gradle/libs.versions.toml` | 119 | pending |
-| 315 | `gradle/wrapper/gradle-wrapper.properties` | 17 | pending |
-| 316 | `settings.gradle.kts` | 26 | pending |
+| 313 | `gradle.properties` | 6 | read |
+| 314 | `gradle/libs.versions.toml` | 119 | read |
+| 315 | `gradle/wrapper/gradle-wrapper.properties` | 17 | read |
+| 316 | `settings.gradle.kts` | 26 | read |
 | 317 | `tools/bench/check_speed.py` | 105 | pending |
 | 318 | `tools/bench/test_check_speed.py` | 99 | pending |
 | 319 | `tools/forge/docker-rootfs.py` | 144 | pending |
@@ -1126,7 +1138,7 @@ The test batch for rows 227-234 read eight files (1,055 lines) and added A-144..
 
 ## Next
 
-At the time of writing, `brain/`, `learn/`, `data/`, `agent/ConsentGate.kt`, `computer/`, `forge/`, `healer/`, `kernel/`, `knowledge/`, `llm/`, `linux/`, `nativeapp/`, `project/`, `selfupdate/`, `service/`, all of `tools/`, `ui/` rows 148-158, `watchdog/` rows 159-165, `web/` rows 167-169 and the test sources at rows 181-302 have been read in full. The next batch is B12, rows 11-13, 303 and 313-316 — the app build configuration, ProGuard, manifest and Gradle files (eight files, 903 lines). The batch plan for the 144 files that were pending before this pass follows; its first eleven rows are the batches just completed.
+At the time of writing, `brain/`, `learn/`, `data/`, `agent/ConsentGate.kt`, `computer/`, `forge/`, `healer/`, `kernel/`, `knowledge/`, `llm/`, `linux/`, `nativeapp/`, `project/`, `selfupdate/`, `service/`, all of `tools/`, `ui/` rows 148-158, `watchdog/` rows 159-165, `web/` rows 167-169 and the test sources at rows 181-302 have been read in full. The next batch is B13, rows 304-312 — `docs/` (nine files, 1,144 lines). The batch plan for the 144 files that were pending before this pass follows; its first twelve rows are the batches just completed.
 
 ## Remaining batch plan
 
@@ -1145,7 +1157,7 @@ The 144 files pending at the start of the 206-210 pass, in the order they will b
 | B9 | 276-285 | tools tests, first half (done) | 10 | 1,033 |
 | B10 | 286-293 | tools tests, second half (done) | 8 | 943 |
 | B11 | 294-302 | watchdog + web tests (done) | 9 | 1,161 |
-| B12 | 11-13, 303, 313-316 | app build config, proguard, manifest, gradle | 8 | 903 |
+| B12 | 11-13, 303, 313-316 | app build config, proguard, manifest, gradle (done) | 8 | 903 |
 | B13 | 304-312 | docs/ | 9 | 1,144 |
 | B14 | 1-6 | root config: build.yml, AGENTS, CHANGES, CONTRIBUTING, DEVELOPMENT | 6 | 2,866 |
 | B15 | 7-10 | root docs: NOTICES, README, SECURITY, WORKLOG | 4 | 436 |
