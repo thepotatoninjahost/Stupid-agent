@@ -174,4 +174,4 @@ fun failoverNotice(answeredBy: String): String =
  * a new turn clears the field.
  */
 fun AgentState.withResolvedLlmLabel(resolvedLabel: String): AgentState =
-    copy(currentLlmLabel = failoverLabel ?: resolvedLabel)
+    copy(currentLlmLabel = resolvedLabel) // pre-A-267 behaviour, on purpose
