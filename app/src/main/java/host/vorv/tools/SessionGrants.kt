@@ -40,7 +40,7 @@ package host.vorv.tools
  *      which clears the block. Fail-closed in the other direction too:
  *      the block never silently lifts.
  *
- * WHY A PROCESS-LEVEL SINGLETON (same argument as PermissionBridge): binary
+ * WHY A PROCESS-LEVEL SINGLETON: binary
  * compatibility with REGISTERED PATCHES. Changing ToolContext's or
  * KernelApi.run's signature would crash every previously-approved patch
  * with NoSuchMethodError. This object adds zero signatures; old patches

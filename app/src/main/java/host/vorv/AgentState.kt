@@ -12,7 +12,7 @@ import kotlinx.coroutines.CompletableDeferred
  * One moment of Vorv, as the screens read it.
  *
  * ONE JOB: describe the app in immutable data — the chat, the tool calls, the
- * Setup facts, the two dialogs waiting for an answer. Nothing here opens a
+ * Setup facts, the dialog waiting for an answer. Nothing here opens a
  * database, calls a model or runs a tool; [AgentViewModel] fills these in.
  *
  * It lives in its own file (0.9.37) because these were 147 lines of a 2,417-line
@@ -38,18 +38,6 @@ data class PendingConfirmation(
      * the single source of truth — no other tool's dialog ever gets it.
      */
     val offerSessionGrant: Boolean = false,
-)
-
-/**
- * A pending ANDROID runtime-permission dialog (v0.6.14). The UI observes
- * this, calls Activity.requestPermissions(), and reports back through
- * [AgentViewModel.respondPermissionRequest]. For any runtime grant a tool
- * needs — the standard one-tap dialog, never a Settings walk.
- */
-data class PendingPermissionRequest(
-    val id: String,
-    val permission: String,
-    val response: CompletableDeferred<Boolean>,
 )
 
 /** Full-output viewer state (audit M-7). */
@@ -128,8 +116,6 @@ data class AgentState(
     val setupError: String? = null,
     /** Active consent dialog (one at a time; concurrent requests queue via the mutex). */
     val pendingConfirmation: PendingConfirmation? = null,
-    /** Active Android runtime-permission request (v0.6.14; one at a time). */
-    val pendingPermissionRequest: PendingPermissionRequest? = null,
     /** The app carries the Linux payload (proot + Debian rootfs). */
     val linuxAvailable: Boolean = false,
     /** The guest filesystem has been unpacked and stamped. */

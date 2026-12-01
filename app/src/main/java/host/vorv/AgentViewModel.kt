@@ -43,7 +43,6 @@ import host.vorv.tools.MemoryRecallTool
 import host.vorv.tools.MemoryWebTool
 import host.vorv.tools.MemoryWriteTool
 import host.vorv.tools.NotifyTool
-import host.vorv.tools.PermissionBridge
 import host.vorv.tools.PythonExecTool
 import host.vorv.tools.ReminderRegistry
 import host.vorv.tools.ScheduleCancelTool
@@ -55,7 +54,6 @@ import host.vorv.tools.ShellTool
 import host.vorv.tools.WebFetchTool
 import host.vorv.tools.WebSearchTool
 import host.vorv.tools.buildToolRoster
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -307,11 +305,10 @@ class AgentViewModel(
         }
     }
 
-    // M3 (code review, 2026-11): the exact bridge lambdas THIS ViewModel
-    // installed. Kept so onCleared() can clear the singleton references
-    // ONLY when they still point into this instance — never nulling a
-    // newer ViewModel's handlers in a recreation race.
-    private val installedPermissionHandler: suspend (String) -> Boolean = ::permissionBridge
+    // M3 (code review, 2026-11): the exact bridge lambda THIS ViewModel
+    // installed. Kept so onCleared() can clear the singleton reference
+    // ONLY when it still points into this instance — never nulling a
+    // newer ViewModel's sink in a recreation race.
     private val installedAuditSink: suspend (String, String, String) -> Unit =
         { kind, summary, detailsJson ->
             runCatching { db.episodeDao().insert(Episode(kind = kind, summary = summary, detailsJson = detailsJson)) }
@@ -327,14 +324,6 @@ class AgentViewModel(
                 android.util.Log.w("Vorv/Learn", "ledger read failed at boot: ${t.message}", t)
             }
         }
-        // v0.6.14: install the runtime-permission bridge BEFORE any tool can
-        // run. Tools call PermissionBridge.request() when they hit the
-        // RUN_COMMAND wall; the handler shows Android's one-tap dialog and
-        // reports back. See PermissionBridge.kt for why this is a
-        // process-level reference rather than a ToolContext field
-        // (binary compatibility with registered patches).
-        @Suppress("LeakingThis")
-        PermissionBridge.handler = installedPermissionHandler
         refreshLinuxStatus()
 
         // 0.9.18 — Brain health survives a restart, and every fact a brain
@@ -1252,48 +1241,6 @@ class AgentViewModel(
         }
     }
 
-    // --------------------------------------- runtime permissions (v0.6.14)
-
-    /**
-     * The PermissionBridge handler: asks Android for [permission] with the
-     * standard one-tap dialog and returns whether the grant actually
-     * happened. Fast path when already granted; 60s timeout = denied
-     * (fail closed — callers keep their honest manual fallbacks).
-     */
-    private suspend fun permissionBridge(permission: String): Boolean {
-        val pm = appContext.packageManager
-        val alreadyGranted = pm.checkPermission(
-            permission, appContext.packageName
-        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (alreadyGranted) return true
-
-        val deferred = CompletableDeferred<Boolean>()
-        val request = PendingPermissionRequest(
-            id = java.util.UUID.randomUUID().toString(),
-            permission = permission,
-            response = deferred,
-        )
-        _state.update { it.copy(pendingPermissionRequest = request) }
-        return try {
-            withTimeout(60_000) { deferred.await() }
-        } catch (e: TimeoutCancellationException) {
-            false
-        } finally {
-            _state.update {
-                if (it.pendingPermissionRequest?.id == request.id)
-                    it.copy(pendingPermissionRequest = null) else it
-            }
-        }
-    }
-
-    /** The UI reports the system dialog's result back to the waiting tool. */
-    fun respondPermissionRequest(granted: Boolean) {
-        _state.update { s ->
-            s.pendingPermissionRequest?.response?.complete(granted)
-            if (s.pendingPermissionRequest != null) s.copy(pendingPermissionRequest = null) else s
-        }
-    }
-
     // ------------------------------------- Linux system setup (Setup tab)
 
     /**
@@ -2086,14 +2033,11 @@ class AgentViewModel(
     }
 
     override fun onCleared() {
-        // M3 (code review, 2026-11): the bridge singletons hold lambdas that
-        // capture this ViewModel (and its whole object graph). Without this,
+        // M3 (code review, 2026-11): SessionGrants holds a lambda that
+        // captures this ViewModel (and its whole object graph). Without this,
         // the LAST dead ViewModel stayed pinned until a future one happened
         // to overwrite the reference. Clear only what this instance installed
-        // — a newer ViewModel's handlers are never touched.
-        if (PermissionBridge.handler === installedPermissionHandler) {
-            PermissionBridge.handler = null
-        }
+        // — a newer ViewModel's sink is never touched.
         if (SessionGrants.auditSink === installedAuditSink) {
             SessionGrants.auditSink = null
         }

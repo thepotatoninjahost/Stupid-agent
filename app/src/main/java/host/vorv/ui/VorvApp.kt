@@ -10,7 +10,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -30,16 +29,9 @@ import host.vorv.ui.screen.ToolsScreen
 import host.vorv.ui.screen.FilesScreen
 import host.vorv.ui.screen.SettingsScreen
 
-/**
- * [onRequestPermission] launches Android's runtime permission dialog for a
- * tool-driven request (v0.6.14) — provided by MainActivity, which owns the
- * ActivityResultLauncher; the result returns through
- * [AgentViewModel.respondPermissionRequest].
- */
 @Composable
 fun VorvApp(
     vm: AgentViewModel,
-    onRequestPermission: (String) -> Unit = {},
 ) {
     val state by vm.state.collectAsState()
 
@@ -147,15 +139,6 @@ fun VorvApp(
                 }
             },
         )
-    }
-
-    // ---- Tool-driven runtime permission dialog (v0.6.14): a tool that
-    //      needs an Android grant asks through the standard one-tap system
-    //      dialog instead of sending the user into Settings. ----
-    state.pendingPermissionRequest?.let { pending ->
-        LaunchedEffect(pending.id) {
-            onRequestPermission(pending.permission)
-        }
     }
 
     // ---- Full-output viewer (audit M-7) ----

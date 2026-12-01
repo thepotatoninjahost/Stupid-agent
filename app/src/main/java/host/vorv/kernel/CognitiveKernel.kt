@@ -799,9 +799,9 @@ class CognitiveKernel(
         // "I don't have access" without ever calling it. Now the
         // prompt states the session's verified truth — and when nothing is
         // verified yet, it explicitly forbids the false denial. Read from
-        // the process-level SessionGrants singleton (same binary-compat
-        // pattern as PermissionBridge: zero signature changes, so old
-        // registered patches keep working — they simply don't emit the line).
+        // the process-level SessionGrants singleton: that object adds no
+        // signatures, so old registered patches keep working — they simply
+        // don't emit the line.
         appendLine(host.vorv.tools.SessionGrants.statusLine())
     }
 }

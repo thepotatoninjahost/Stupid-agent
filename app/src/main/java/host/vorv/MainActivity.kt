@@ -81,22 +81,6 @@ class MainActivity : ComponentActivity() {
         }
 
     /**
-     * v0.6.14: the tool-driven runtime permission dialog. When a tool needs
-     * a runtime grant, AgentViewModel raises pendingPermissionRequest,
-     * VorvApp calls [requestPermission] (below), Android shows the one-tap
-     * system dialog, and the result flows back to the suspended tool via
-     * respondPermissionRequest — no Settings walk required.
-     */
-    private val toolPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            Log.i(TAG, "tool permission dialog result: granted=$granted")
-            agentViewModel?.respondPermissionRequest(granted)
-        }
-
-    /** Set in setContent; the permission launcher callback needs it. */
-    private var agentViewModel: AgentViewModel? = null
-
-    /**
      * AUDIT H-1: MainActivity BINDS to the watchdog service and registers a
      * death token. When THIS process dies — crash, kill, native SIGSEGV — the
      * watchdog's linkToDeath recipient fires immediately. The audited code
@@ -235,7 +219,6 @@ class MainActivity : ComponentActivity() {
                 val vm: AgentViewModel = viewModel(factory = AgentViewModel.factory(
                     app.db, app.prefs, app.secrets, app.modelRepository, applicationContext
                 ))
-                agentViewModel = vm
 
                 // Load crash log text for the dialog.
                 var crashLogText by remember { mutableStateOf<String?>(null) }
@@ -306,11 +289,7 @@ class MainActivity : ComponentActivity() {
                         },
                     )
                 } else {
-                    // v0.6.14: the tool-driven permission dialog is launched
-                    // from the composable when a tool requests a grant.
-                    VorvApp(vm = vm, onRequestPermission = { permission ->
-                        toolPermissionLauncher.launch(permission)
-                    })
+                    VorvApp(vm = vm)
 
                     // Show crash dialog if the agent did NOT take over the
                     // diagnosis (fallback path), or report a probation
