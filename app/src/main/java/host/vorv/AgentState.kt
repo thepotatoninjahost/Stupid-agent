@@ -158,3 +158,20 @@ data class AgentState(
     /** Tool calls for the expanded task. */
     val toolCallsForTask: List<ToolCall> = emptyList(),
 )
+
+/**
+ * A-267 — the sentence the header shows after another provider answered. It is
+ * built here, next to the state that keeps it, so the rule can be tested
+ * without constructing [AgentViewModel].
+ */
+fun failoverNotice(answeredBy: String): String =
+    "$answeredBy (cloud) — your chosen provider did not answer"
+
+/**
+ * A-267 — a brain-facts refresh recomputes the chosen provider's label, but it
+ * must not write that label over [AgentState.failoverLabel]: the notice about
+ * the provider that actually answered lasts for the rest of its turn, and only
+ * a new turn clears the field.
+ */
+fun AgentState.withResolvedLlmLabel(resolvedLabel: String): AgentState =
+    copy(currentLlmLabel = failoverLabel ?: resolvedLabel)

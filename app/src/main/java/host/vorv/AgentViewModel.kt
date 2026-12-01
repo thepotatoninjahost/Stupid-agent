@@ -1048,7 +1048,7 @@ class AgentViewModel(
      * the header stops claiming the chosen provider answered.
      */
     private fun recordProviderFailover(answeredBy: String, reason: String) {
-        val label = "$answeredBy (cloud) — your chosen provider did not answer"
+        val label = failoverNotice(answeredBy)
         _state.update {
             it.copy(currentLlmLabel = label, failoverLabel = label)
         }
@@ -2086,10 +2086,9 @@ class AgentViewModel(
     private fun refresh(s: AgentState, choice: ModelChoice = ModelChoice.fromId(s.selectedModelId)): AgentState {
         val facts = brainFacts(s.copy(selectedModelId = choice.id))
         val r = BrainChoice.resolve(facts)
-        return s.copy(
-            // A-267: the facts emission that follows a failover must not put the
-            // chosen provider's name back over the notice; only a new turn does.
-            currentLlmLabel = s.failoverLabel ?: r.label,
+        // A-267: the facts emission that follows a failover must not put the
+        // chosen provider's name back over the notice; only a new turn does.
+        return s.withResolvedLlmLabel(r.label).copy(
             brainChecks = BrainDoctor.diagnose(facts),
             brainReport = BrainDoctor.report(facts),
         )
