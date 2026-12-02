@@ -107,8 +107,10 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .dns(NetworkGuard.PublicDns)
-            .followRedirects(true)
-            .followSslRedirects(true)
+            // A-9: GuardedWebViewClient walks redirect hops so each one can be
+            // checked against the policy; OkHttp must not follow them invisibly.
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 

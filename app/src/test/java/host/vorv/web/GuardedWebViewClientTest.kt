@@ -3,6 +3,9 @@ package host.vorv.web
 import android.net.Uri
 import android.webkit.WebResourceRequest
 import host.vorv.tools.BrowserAutomateTool
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -12,6 +15,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
 
 /**
  * H-3 (code review, 2026-11): the web harness that runs a project's own app
@@ -114,6 +118,72 @@ class GuardedWebViewClientTest {
         )
         assertEquals(null, client.shouldInterceptRequest(v(), null as WebResourceRequest?))
         assertFalse(client.shouldOverrideUrlLoading(v(), null as WebResourceRequest?))
+    }
+
+    // ---------------------------------------- A-9: redirect hops use the policy
+
+    @Test
+    fun `a redirect the policy refuses is not followed`() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val origin = Uri.parse(server.url("/").toString())
+            val blocked = mutableListOf<String>()
+            val client = GuardedWebViewClient(
+                allow = { target -> target.host == origin.host && target.port == origin.port },
+                onBlocked = { blocked += it },
+                client = OkHttpClient.Builder()
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .connectTimeout(1, TimeUnit.SECONDS)
+                    .readTimeout(1, TimeUnit.SECONDS)
+                    .build(),
+            )
+            server.enqueue(
+                MockResponse().setResponseCode(302)
+                    .setHeader("Location", "http://169.254.169.254/latest/meta-data/"),
+            )
+            val response = client.shouldInterceptRequest(
+                v(), request(server.url("/start").toString()),
+            )
+            assertNotNull("a refused redirect must produce a response, not a fallback", response)
+            assertEquals(403, response!!.statusCode)
+            assertTrue(
+                "the redirect target is the URL the policy saw",
+                blocked.single().contains("169.254.169.254"),
+            )
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `a redirect the policy allows is followed`() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val origin = Uri.parse(server.url("/").toString())
+            val client = GuardedWebViewClient(
+                allow = { target -> target.host == origin.host && target.port == origin.port },
+                onBlocked = {},
+                client = OkHttpClient.Builder()
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .connectTimeout(1, TimeUnit.SECONDS)
+                    .readTimeout(1, TimeUnit.SECONDS)
+                    .build(),
+            )
+            server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/next"))
+            server.enqueue(MockResponse().setBody("ok").setHeader("Content-Type", "text/plain"))
+            val response = client.shouldInterceptRequest(
+                v(), request(server.url("/start").toString()),
+            )
+            assertNotNull(response)
+            assertEquals(200, response!!.statusCode)
+            assertEquals("ok", response.data.bufferedReader().readText())
+        } finally {
+            server.shutdown()
+        }
     }
 
     // ---------------------------------------------------------------- plumbing
