@@ -3,12 +3,14 @@ package host.vorv.web
 import android.net.Uri
 import android.webkit.WebResourceRequest
 import host.vorv.tools.BrowserAutomateTool
+import host.vorv.tools.NetworkGuard
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -78,6 +80,24 @@ class GuardedWebViewClientTest {
         // A-11: `Uri.parse("//host/path")` has no scheme; the old condition made
         // `scheme != null` part of the pass test, so this slipped through.
         assertFalse(tool.checkAllowed(Uri.parse("//example.com/x")))
+    }
+
+    @Test
+    fun `browser_automate proxy client hands redirect hops to the guard`() {
+        val tool = BrowserAutomateTool(RuntimeEnvironment.getApplication())
+        assertFalse(
+            "A-9: OkHttp must not follow a redirect the guard never sees",
+            tool.proxyClient.followRedirects,
+        )
+        assertFalse(
+            "A-9: the same for https-to-http hops",
+            tool.proxyClient.followSslRedirects,
+        )
+        assertSame(
+            "the proxy still resolves through the checked DNS",
+            NetworkGuard.PublicDns,
+            tool.proxyClient.dns,
+        )
     }
 
     // ---------------------------------------------------------- shared client

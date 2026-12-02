@@ -102,7 +102,7 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
      * the private-network blocklist, and used for the transfer. The WebView
      * cannot connect to a different address than the one that was checked.
      */
-    private val proxyClient: OkHttpClient by lazy {
+    internal val proxyClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
