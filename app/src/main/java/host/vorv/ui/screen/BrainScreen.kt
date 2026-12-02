@@ -19,6 +19,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import host.vorv.AgentState
+import host.vorv.canImportBrainZip
+import host.vorv.canTrainBrain
 import host.vorv.learn.BrainReport
 import host.vorv.ui.theme.*
 
@@ -74,7 +76,7 @@ fun BrainScreen(
             ) {
                 Button(
                     onClick = onTrainNow,
-                    enabled = !state.brainBusy && state.ledgerRows > 0,
+                    enabled = state.canTrainBrain,
                     shape = RoundedCornerShape(50),
                 ) { Text(if (state.brainBusy) "Training…" else "Train now") }
                 OutlinedButton(onClick = onRollback, enabled = view?.rollbackTarget != null, shape = RoundedCornerShape(50)) {
@@ -86,9 +88,9 @@ fun BrainScreen(
         item {
             OutlinedButton(
                 onClick = { picker.launch(arrayOf("application/zip", "application/octet-stream")) },
-                enabled = !state.brainBusy,
+                enabled = state.canImportBrainZip,
                 shape = RoundedCornerShape(50),
-            ) { Text("Bring a GPU generation") }
+            ) { Text(if (state.brainImporting) "Importing…" else "Bring a GPU generation") }
         }
         item {
             Text(
@@ -101,6 +103,7 @@ fun BrainScreen(
         item {
             Text(
                 when {
+                    state.brainImporting -> "A GPU bundle is being copied and graded. It keeps going if you leave this tab."
                     state.ledgerRows == 0 -> "The ledger is empty. Talk to Vorv first; each turn becomes a row."
                     state.brainBusy -> "A run is going. It keeps going while the phone charges."
                     else -> "${state.ledgerRows} ledger rows (${state.ledgerExamples} answerable)."

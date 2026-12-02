@@ -622,12 +622,16 @@ class AgentViewModel(
      * result — accepted or refused, in words. Nothing here trusts the file.
      */
     fun importBrainZip(uri: android.net.Uri) {
+        // A-270: an import is its own operation. The training flag is
+        // recomputed from the run log by refreshBrain(), so a trip to the
+        // Brain tab used to clear it and let a second import run.
+        if (_state.value.brainImporting) return
         viewModelScope.launch(Dispatchers.IO) {
-            _state.update { it.copy(brainBusy = true, brainNote = "Copying the GPU bundle…") }
+            _state.update { it.copy(brainImporting = true, brainNote = "Copying the GPU bundle…") }
             val root = try {
                 host.vorv.learn.BrainPaths.dir(appContext)
             } catch (t: Throwable) {
-                _state.update { it.copy(brainBusy = false, brainNote = "Could not open the brain folder: ${t.message}") }
+                _state.update { it.copy(brainImporting = false, brainNote = "Could not open the brain folder: ${t.message}") }
                 return@launch
             }
             val copy = java.io.File(appContext.cacheDir, "gpu-bundle-${System.currentTimeMillis()}.zip")
@@ -639,7 +643,7 @@ class AgentViewModel(
                 copy.delete()
                 _state.update {
                     it.copy(
-                        brainBusy = false,
+                        brainImporting = false,
                         brainNote = "The bundle could not be copied into the app: " +
                             "${t.javaClass.simpleName}: ${t.message}. Nothing was imported.",
                     )
@@ -672,7 +676,7 @@ class AgentViewModel(
 
                 is host.vorv.learn.GpuIntake.Result.Failed -> result.message
             }
-            _state.update { it.copy(brainBusy = false, brainNote = note) }
+            _state.update { it.copy(brainImporting = false, brainNote = note) }
             refreshBrain()
         }
     }
