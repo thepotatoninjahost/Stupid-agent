@@ -254,6 +254,7 @@ object ToolCallParser {
     private fun parseXmlCalls(text: String): Llm.LlmResponse? {
         if (!text.contains("<tool_call>") && !text.contains("<function=")) return null
         val calls = ArrayList<Llm.ToolCall>()
+        var repaired = false
         val blocks = if (text.contains("<tool_call>")) {
             xmlCallBlockRegex.findAll(text).map { it.groupValues[1] }.toList()
         } else {
@@ -265,8 +266,14 @@ object ToolCallParser {
                 // (<tool_call>{"name": ..., "arguments": {...}}</tool_call>) —
                 // the shape the Qwen docs recommend for Qwen3 chat models,
                 // whose templates wrap the call in <tool_call> tags.
-                val hermes = parseToolCallJson(block.trim()) as? Llm.LlmResponse.ToolUse
-                if (hermes != null) calls.addAll(hermes.toolCalls)
+                // parseToolCallJson returns a Parsed (response + repaired), the
+                // wrapper this parser grew for truncation — take its response.
+                val hermes = parseToolCallJson(block.trim())
+                val call = hermes?.response as? Llm.LlmResponse.ToolUse
+                if (call != null) {
+                    calls.addAll(call.toolCalls)
+                    if (hermes.repaired) repaired = true
+                }
                 continue
             }
             for (fn in xmlFunctionRegex.findAll(block)) {
@@ -286,7 +293,8 @@ object ToolCallParser {
                 )
             }
         }
-        return if (calls.isEmpty()) null else Llm.LlmResponse.ToolUse(calls, reasoning = null)
+        return if (calls.isEmpty()) null
+        else Llm.LlmResponse.ToolUse(calls, reasoning = null, truncated = repaired)
     }
 
     /**

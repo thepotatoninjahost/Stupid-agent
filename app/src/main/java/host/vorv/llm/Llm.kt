@@ -47,7 +47,6 @@ interface Llm {
     val contextTokenBudget: Int get() = 100_000
 
     /**
-    /**
      * The prompt budget for one call, given the tools that call renders.
      *
      * On a local engine the tool SCHEMAS are part of the prompt the chat
@@ -604,7 +603,7 @@ class CloudLlm(
                         .build()
                     // M-1: a probe reads at most PROBE_BODY_BYTES; C-2: it also
                     // gets a wall and a cancellable transport, like `step`.
-                    withTimeout(PROBE_BUDGET_MS) { client.newCall(req).awaitResponse() }.use { res ->
+                    return withTimeout(PROBE_BUDGET_MS) { client.newCall(req).awaitResponse() }.use { res ->
                         val text = readBounded(res.body, PROBE_BODY_BYTES)
                         val exchange = BrainFacts.Exchange(
                             url = url,

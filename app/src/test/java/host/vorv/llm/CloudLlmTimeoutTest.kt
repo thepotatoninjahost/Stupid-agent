@@ -38,6 +38,7 @@ class CloudLlmTimeoutTest {
     private fun llm(budgetMs: Long) = CloudLlm(
         apiKey = "k",
         baseUrl = server.url("/v4").toString().trimEnd('/'),
+        modelName = "test-model",
         client = OkHttpClient(),
         maxAttempts = 2,
         backoffMs = 10L,

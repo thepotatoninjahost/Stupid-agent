@@ -424,7 +424,9 @@ class MainActivity : ComponentActivity() {
                 .setOnCancelListener { deferred.complete(false) }
                 .show()
         }
-        return runCatching { deferred.await() }.getOrDefault(false)
+        return host.vorv.tools.Attempt.orDefault("waiting for the patch consent dialog", false) {
+            deferred.await()
+        }
     }
 
     /**

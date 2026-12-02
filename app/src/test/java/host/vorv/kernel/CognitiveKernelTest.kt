@@ -1252,6 +1252,7 @@ class CognitiveKernelTest {
         )
         assertTrue("the engine's words survive", result.answer.contains("7971"))
         assertTrue("the roster is named", result.answer.contains("1 tools rendered"))
+    }
 
     // ------------- review 2026-11-20: truncation is refused, not executed
     // The engine stops at its output ceiling; ToolCallParser recovers the
