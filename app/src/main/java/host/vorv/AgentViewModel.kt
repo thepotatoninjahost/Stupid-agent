@@ -2026,6 +2026,13 @@ class AgentViewModel(
             }
             // 5. Wipe every table.
             runCatching { withContext(Dispatchers.IO) { db.clearAllTables() } }
+            // A-269: the ledger counts are not Room flows, so the wipe must
+            // re-read them; otherwise "Train now" stays enabled on an empty
+            // table. The pairing fields must go too, or the next assistant
+            // row pairs with a message the wipe removed.
+            lastUserText = null
+            lastAssistantText = null
+            refreshLedgerCounts()
             db.episodeDao().insert(Episode(kind = "boot", summary = "All data cleared by user"))
         }
     }
