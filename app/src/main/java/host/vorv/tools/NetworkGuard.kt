@@ -43,6 +43,11 @@ object NetworkGuard {
         if (addr.isSiteLocalAddress) return true
         if (addr.isMulticastAddress) return true
         if (addr is Inet6Address) {
+            // #72: an IPv4-mapped/compatible address (::ffff:127.0.0.1) carries
+            // none of the IPv4 flags — the 0xff bytes at 10-11 defeat the ::1
+            // test, and the CGNAT branch below only reads 4-byte addresses —
+            // so judge the embedded IPv4 address instead of the wrapper.
+            embeddedIPv4(addr)?.let { if (isBlockedAddress(it)) return true }
             // IPv6 unique-local fc00::/7 (siteLocal only covers deprecated fec0::/10).
             val first = addr.getAddress()[0].toInt() and 0xFF
             if (first and 0xFE == 0xFC) return true
@@ -58,6 +63,21 @@ object NetworkGuard {
             if (o1 == 100 && o2 in 64..127) return true
         }
         return false
+    }
+
+    /**
+     * The IPv4 address embedded in ::ffff:a.b.c.d (mapped) or the deprecated
+     * ::a.b.c.d (compatible), or null for any other IPv6 address. Four bytes
+     * is always a legal length, so the address cannot fail to build here.
+     */
+    private fun embeddedIPv4(addr: Inet6Address): InetAddress? {
+        val b = addr.address
+        if (b.size != 16) return null
+        val mapped = (0..9).all { b[it] == 0.toByte() } &&
+            b[10] == 0xFF.toByte() && b[11] == 0xFF.toByte()
+        val compatible = (0..11).all { b[it] == 0.toByte() }
+        if (!mapped && !compatible) return null
+        return InetAddress.getByAddress(b.copyOfRange(12, 16))
     }
 
     /**

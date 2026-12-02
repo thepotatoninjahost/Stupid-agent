@@ -3,6 +3,7 @@ package host.vorv.tools
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.Inet6Address
 import java.net.InetAddress
 
 class NetworkGuardTest {
@@ -77,5 +78,34 @@ class NetworkGuardTest {
     @Test fun `checkHostAllowed throws for any local`() {
         val ex = runCatching { NetworkGuard.checkHostAllowed("0.0.0.0") }.exceptionOrNull()
         assertTrue(ex is java.net.UnknownHostException)
+    }
+
+    // ------------------------------------------- IPv4-mapped IPv6 (#72)
+
+    @Test fun `ipv4-mapped ipv6 literals are judged by the embedded ipv4 address`() {
+        for (v4 in listOf("127.0.0.1", "10.1.2.3", "192.168.0.1", "169.254.169.254", "100.64.0.1")) {
+            assertTrue(v4, NetworkGuard.isBlockedAddress(mappedIn6(v4)))
+        }
+        assertFalse(
+            "a public address inside a mapped literal stays allowed",
+            NetworkGuard.isBlockedAddress(mappedIn6("8.8.8.8")),
+        )
+        // The deprecated ::a.b.c.d (compatible) form is the same defect.
+        assertTrue(NetworkGuard.isBlockedAddress(compatibleIn6("10.1.2.3")))
+    }
+
+    /** Built from bytes so the JVM cannot collapse ::ffff:a.b.c.d to Inet4Address. */
+    private fun mappedIn6(v4: String): InetAddress {
+        val b = ByteArray(16)
+        b[10] = 0xFF.toByte()
+        b[11] = 0xFF.toByte()
+        InetAddress.getByName(v4).address.copyInto(b, 12)
+        return Inet6Address.getByAddress(null, b, 0)
+    }
+
+    private fun compatibleIn6(v4: String): InetAddress {
+        val b = ByteArray(16)
+        InetAddress.getByName(v4).address.copyInto(b, 12)
+        return Inet6Address.getByAddress(null, b, 0)
     }
 }

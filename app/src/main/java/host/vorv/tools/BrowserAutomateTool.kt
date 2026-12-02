@@ -102,13 +102,15 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
      * the private-network blocklist, and used for the transfer. The WebView
      * cannot connect to a different address than the one that was checked.
      */
-    private val proxyClient: OkHttpClient by lazy {
+    internal val proxyClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .dns(NetworkGuard.PublicDns)
-            .followRedirects(true)
-            .followSslRedirects(true)
+            // A-9: GuardedWebViewClient walks redirect hops so each one can be
+            // checked against the policy; OkHttp must not follow them invisibly.
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 
@@ -123,7 +125,10 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
     /** True when allowed; records the reason when blocked. */
     internal fun checkAllowed(url: android.net.Uri): Boolean {
         val scheme = url.scheme?.lowercase()
-        if (scheme != "http" && scheme != "https" && scheme != null) {
+        // A-11: a scheme-relative URL (`//host/path`) has a null scheme. The
+        // old test included `scheme != null`, which is false for null, so the
+        // whole condition was false and the URL passed. Only http(s) is allowed.
+        if (scheme != "http" && scheme != "https") {
             lastBlockReason = "navigation to non-http(s) URL blocked: $url"
             return false
         }

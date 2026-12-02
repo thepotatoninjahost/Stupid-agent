@@ -3,15 +3,21 @@ package host.vorv.web
 import android.net.Uri
 import android.webkit.WebResourceRequest
 import host.vorv.tools.BrowserAutomateTool
+import host.vorv.tools.NetworkGuard
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
 
 /**
  * H-3 (code review, 2026-11): the web harness that runs a project's own app
@@ -68,6 +74,32 @@ class GuardedWebViewClientTest {
         assertFalse(tool.checkAllowed(Uri.parse("http://169.254.169.254/latest/meta-data/")))
     }
 
+    @Test
+    fun `scheme-relative urls are refused by browser_automate`() {
+        val tool = BrowserAutomateTool(RuntimeEnvironment.getApplication())
+        // A-11: `Uri.parse("//host/path")` has no scheme; the old condition made
+        // `scheme != null` part of the pass test, so this slipped through.
+        assertFalse(tool.checkAllowed(Uri.parse("//example.com/x")))
+    }
+
+    @Test
+    fun `browser_automate proxy client hands redirect hops to the guard`() {
+        val tool = BrowserAutomateTool(RuntimeEnvironment.getApplication())
+        assertFalse(
+            "A-9: OkHttp must not follow a redirect the guard never sees",
+            tool.proxyClient.followRedirects,
+        )
+        assertFalse(
+            "A-9: the same for https-to-http hops",
+            tool.proxyClient.followSslRedirects,
+        )
+        assertSame(
+            "the proxy still resolves through the checked DNS",
+            NetworkGuard.PublicDns,
+            tool.proxyClient.dns,
+        )
+    }
+
     // ---------------------------------------------------------- shared client
 
     @Test
@@ -114,6 +146,107 @@ class GuardedWebViewClientTest {
         )
         assertEquals(null, client.shouldInterceptRequest(v(), null as WebResourceRequest?))
         assertFalse(client.shouldOverrideUrlLoading(v(), null as WebResourceRequest?))
+    }
+
+    // ---------------------------------------- A-9: redirect hops use the policy
+
+    @Test
+    fun `a redirect the policy refuses is not followed`() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val origin = Uri.parse(server.url("/").toString())
+            val blocked = mutableListOf<String>()
+            val client = GuardedWebViewClient(
+                allow = { target -> target.host == origin.host && target.port == origin.port },
+                onBlocked = { blocked += it },
+                client = OkHttpClient.Builder()
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .connectTimeout(1, TimeUnit.SECONDS)
+                    .readTimeout(1, TimeUnit.SECONDS)
+                    .build(),
+            )
+            server.enqueue(
+                MockResponse().setResponseCode(302)
+                    .setHeader("Location", "http://169.254.169.254/latest/meta-data/"),
+            )
+            val response = client.shouldInterceptRequest(
+                v(), request(server.url("/start").toString()),
+            )
+            assertNotNull("a refused redirect must produce a response, not a fallback", response)
+            assertEquals(403, response!!.statusCode)
+            assertTrue(
+                "the redirect target is the URL the policy saw",
+                blocked.single().contains("169.254.169.254"),
+            )
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `a redirect the policy allows is followed`() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val origin = Uri.parse(server.url("/").toString())
+            val client = GuardedWebViewClient(
+                allow = { target -> target.host == origin.host && target.port == origin.port },
+                onBlocked = {},
+                client = OkHttpClient.Builder()
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .connectTimeout(1, TimeUnit.SECONDS)
+                    .readTimeout(1, TimeUnit.SECONDS)
+                    .build(),
+            )
+            server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/next"))
+            server.enqueue(MockResponse().setBody("ok").setHeader("Content-Type", "text/plain"))
+            val response = client.shouldInterceptRequest(
+                v(), request(server.url("/start").toString()),
+            )
+            assertNotNull(response)
+            assertEquals(200, response!!.statusCode)
+            assertEquals("ok", response.data.bufferedReader().readText())
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    // ------------------------------- A-10: a proxy failure is not a free pass
+
+    @Test
+    fun `a proxy failure is a 502, never a WebView refetch`() {
+        val client = GuardedWebViewClient(
+            allow = { true },
+            onBlocked = {},
+            // Deterministic proxy failure: no socket, no port assumptions.
+            client = OkHttpClient.Builder()
+                .addInterceptor { throw java.io.IOException("proxy boom") }
+                .build(),
+        )
+        val response = client.shouldInterceptRequest(v(), request("http://127.0.0.1:1/x"))
+        assertNotNull("a failed proxy must answer, not return null", response)
+        assertEquals(502, response!!.statusCode)
+        assertTrue(
+            "the body must say the request was not forwarded",
+            response.data.bufferedReader().readText().contains("not forwarded"),
+        )
+    }
+
+    @Test
+    fun `non-http resources are left to the WebView`() {
+        val client = GuardedWebViewClient(
+            allow = { true },
+            onBlocked = {},
+            client = OkHttpClient(),
+        )
+        assertEquals(
+            "data: and blob: never touch the network, so they are not proxy failures",
+            null,
+            client.shouldInterceptRequest(v(), request("data:text/plain,hi")),
+        )
     }
 
     // ---------------------------------------------------------------- plumbing
