@@ -11,6 +11,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.jsoup.Jsoup
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -154,11 +155,22 @@ class WebSearchTool(
  *    res.body?.string() could OOM the process on a huge body (audit H-8)
  *  - private/loopback/link-local egress blocked via NetworkGuard.PublicDns
  *    (SSRF guard: no localhost, LAN, or metadata endpoints)
+ *  - #158: redirects are followed by this tool, not by OkHttp, and every hop
+ *    is checked before the next request. OkHttp skips Dns for an IP literal
+ *    and follows redirects below every check an application can make.
  *  - content-type allowlist — binary bodies are refused with an honest error
  *  - HTML-to-text via jsoup instead of regex (audit L-4)
  *  - versioned User-Agent (audit I-4)
  */
-class WebFetchTool(client: OkHttpClient? = null) : Tool {
+class WebFetchTool(
+    client: OkHttpClient? = null,
+    /**
+     * #158: checked for the first URL and every redirect hop BEFORE the next
+     * request is made. Production uses [NetworkGuard]; a test that must reach
+     * a MockWebServer on loopback passes a permissive lambda instead.
+     */
+    private val checkHost: (String) -> Unit = { NetworkGuard.checkHostAllowed(it) },
+) : Tool {
     override val name = "web_fetch"
     override val description =
         "Fetch an http/https URL and return its text content (HTML stripped via jsoup). " +
@@ -179,7 +191,16 @@ class WebFetchTool(client: OkHttpClient? = null) : Tool {
         add("required", com.google.gson.JsonArray().apply { add("url") })
     }
 
-    private val client: OkHttpClient = client ?: defaultClient()
+    /**
+     * #158: redirects are followed by [run], not by OkHttp. OkHttp follows them
+     * inside RetryAndFollowUpInterceptor, below every check this tool can make,
+     * so the client must not follow them itself.
+     */
+    private val client: OkHttpClient = (client ?: defaultClient())
+        .newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
@@ -195,10 +216,38 @@ class WebFetchTool(client: OkHttpClient? = null) : Tool {
         }
 
         try {
-            val req = Request.Builder().url(url)
+            var req = Request.Builder().url(url)
                 .addHeader("User-Agent", "Vorv/${BuildConfig.VERSION_NAME} (Android; local-first agent)")
                 .build()
-            client.newCall(req).execute().use { res ->
+            var hops = 0
+            var response = executeChecked(req)
+            while (response.isRedirect) {
+                val location = response.header("Location")
+                response.close()
+                if (location.isNullOrBlank()) {
+                    return@withContext ToolResult(ok = false, output = "",
+                        error = "HTTP redirect without a Location header",
+                        durationMs = System.currentTimeMillis() - t0)
+                }
+                if (hops >= MAX_REDIRECTS) {
+                    return@withContext ToolResult(ok = false, output = "",
+                        error = "Refusing to follow more than $MAX_REDIRECTS redirects.",
+                        durationMs = System.currentTimeMillis() - t0)
+                }
+                val next = req.url.resolve(location)
+                    ?: return@withContext ToolResult(ok = false, output = "",
+                        error = "Refusing a redirect to an unparseable URL: $location",
+                        durationMs = System.currentTimeMillis() - t0)
+                if (next.scheme != "http" && next.scheme != "https") {
+                    return@withContext ToolResult(ok = false, output = "",
+                        error = "Refusing a redirect to a non-http(s) URL: $next",
+                        durationMs = System.currentTimeMillis() - t0)
+                }
+                req = req.newBuilder().url(next).build()
+                hops++
+                response = executeChecked(req)
+            }
+            response.use { res ->
                 if (!res.isSuccessful) {
                     return@withContext ToolResult(ok = false, output = "",
                         error = "HTTP ${res.code}",
@@ -229,7 +278,7 @@ class WebFetchTool(client: OkHttpClient? = null) : Tool {
                     // COMPLETE text to the model.
                     output = capWithMarker(clean, MAX_OUTPUT_CHARS),
                     durationMs = System.currentTimeMillis() - t0,
-                    citation = Citation("web", url, "url"),
+                    citation = Citation("web", res.request.url.toString(), "url"),
                 )
             }
         } catch (e: IOException) {
@@ -246,6 +295,16 @@ class WebFetchTool(client: OkHttpClient? = null) : Tool {
         .readTimeout(30, TimeUnit.SECONDS)
         .dns(NetworkGuard.PublicDns)
         .build()
+
+    /**
+     * #158: check the host of THIS request before opening a socket, then make
+     * the call. Used for the first URL and every redirect hop, so a blocked
+     * target is never contacted. [checkHost] throws on refusal.
+     */
+    private fun executeChecked(request: Request): Response {
+        checkHost(request.url.host)
+        return client.newCall(request).execute()
+    }
 
     /** Streams at most [MAX_BYTES] bytes as UTF-8 text — see the top-level
      *  [readCappedUtf8] (M4) for the byte-true budget and tail trimming. */
@@ -284,6 +343,9 @@ class WebFetchTool(client: OkHttpClient? = null) : Tool {
 
     private companion object {
         const val MAX_BYTES = 2_000_000L
+
+        /** #158: a redirect chain longer than this is refused, not walked. */
+        const val MAX_REDIRECTS = 5
 
         /** M-2: 8 000 before, same number now — with the honest marker. */
         const val MAX_OUTPUT_CHARS = 8_000

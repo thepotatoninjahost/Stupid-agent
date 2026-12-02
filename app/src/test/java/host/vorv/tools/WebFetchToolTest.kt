@@ -26,8 +26,10 @@ class WebFetchToolTest {
     @Before fun setUp() {
         server = MockWebServer()
         server.start()
-        // Plain client: test the tool logic, not the DNS guard (localhost here).
-        tool = WebFetchTool(client = OkHttpClient())
+        // Plain client + permissive host check: MockWebServer is loopback, which
+        // the production guard rightly refuses. Redirect-hop policy is covered by
+        // its own cases with a recording checkHost.
+        tool = WebFetchTool(client = OkHttpClient(), checkHost = {})
     }
 
     @After fun tearDown() {
@@ -108,6 +110,62 @@ class WebFetchToolTest {
         val r = fetch(url)
         assertEquals("web", r.citation?.type)
         assertEquals(url, r.citation?.ref)
+    }
+
+    // ------------------------------------------- #158: every redirect hop checked
+
+    @Test fun `a redirect is followed and the final url is cited`() {
+        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/final"))
+        server.enqueue(
+            MockResponse().setBody("<html><body>final page</body></html>")
+                .setHeader("Content-Type", "text/html"),
+        )
+        val r = fetch(server.url("/start").toString())
+        assertTrue(r.ok)
+        assertTrue(r.output.contains("final page"))
+        assertEquals(server.url("/final").toString(), r.citation?.ref)
+    }
+
+    @Test fun `a redirect to a host the policy refuses is never requested`() {
+        val seen = mutableListOf<String>()
+        val guarded = WebFetchTool(
+            client = OkHttpClient(),
+            checkHost = { host ->
+                seen += host
+                if (host == "169.254.169.254") {
+                    throw java.net.UnknownHostException("metadata address blocked")
+                }
+            },
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(302)
+                .setHeader("Location", "http://169.254.169.254/latest/meta-data/"),
+        )
+        val r = runBlocking {
+            guarded.run(
+                JsonObject().apply { addProperty("url", server.url("/start").toString()) },
+                ToolContext("t", 1, null),
+            )
+        }
+        assertFalse(r.ok)
+        assertTrue(
+            "the refusal must name the guard",
+            r.error!!.contains("metadata address blocked"),
+        )
+        assertEquals(
+            "the blocked hop is checked before any call to it",
+            "169.254.169.254",
+            seen.last(),
+        )
+    }
+
+    @Test fun `a redirect chain longer than the cap is refused`() {
+        repeat(6) { i ->
+            server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/r${i + 1}"))
+        }
+        val r = fetch(server.url("/r0").toString())
+        assertFalse(r.ok)
+        assertTrue(r.error!!.contains("more than 5 redirects"))
     }
 
     // ---------------------------------------------- M4: byte-true cap
