@@ -161,6 +161,21 @@ class LearningLedgerTest {
     }
 
     @Test
+    fun `the export count is the lines written, not the ledger total`() {
+        // A-272: tool calls and blank turns are ledger rows but never lines.
+        val rows = listOf(
+            row(1, LearningLedger.Kind.TOOL_CALL, "file_read", "fun main() {}"),
+            row(2, LearningLedger.Kind.CHAT_ASSISTANT, "q1", "a1"),
+            row(3, LearningLedger.Kind.CHAT_ASSISTANT, "q2", ""),
+            row(4, LearningLedger.Kind.CORRECTION, "q3", "a3"),
+        )
+        val jsonl = LearningLedger.exportJsonl(rows)
+        assertEquals(2, LearningLedger.exportCount(rows))
+        assertEquals(LearningLedger.exportCount(rows), jsonl.lines().size)
+        assertTrue(jsonl.lines().none { it.isBlank() })
+    }
+
+    @Test
     fun `stats count only answerable rows and report dedupe`() {
         val rows = listOf(
             row(1, LearningLedger.Kind.CHAT_ASSISTANT, "q", "a"),

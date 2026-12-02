@@ -63,6 +63,12 @@ data class AgentState(
     val brain: host.vorv.learn.BrainReport.View? = null,
     /** A training run is going right now (read back from the run log). */
     val brainBusy: Boolean = false,
+    /**
+     * A-270 — a GPU bundle is being copied, unwrapped, graded and recorded.
+     * Kept separate from [brainBusy]: that field is recomputed from the run
+     * log on every refresh, which used to clear the only guard an import had.
+     */
+    val brainImporting: Boolean = false,
     /** The last thing the Brain screen did, in the owner's words. */
     val brainNote: String = "",
     /** Step 7 — what the learning ledger actually holds, read from the table. */
@@ -182,3 +188,16 @@ fun failoverNotice(answeredBy: String): String =
  */
 fun AgentState.withResolvedLlmLabel(resolvedLabel: String): AgentState =
     copy(currentLlmLabel = failoverLabel ?: resolvedLabel)
+
+/**
+ * A-270 — training and a GPU import are separate long operations, but they
+ * must not overlap: both pick a generation path from the same run log, and
+ * two imports would compute the same next id and stream into one `model.gguf`.
+ * The Brain screen reads these two rules, so they can be tested without a
+ * ViewModel or a device.
+ */
+val AgentState.canTrainBrain: Boolean
+    get() = !brainBusy && !brainImporting && ledgerRows > 0
+
+val AgentState.canImportBrainZip: Boolean
+    get() = !brainBusy && !brainImporting
