@@ -469,8 +469,9 @@ class LinuxToolchain(
             if (!path.startsWith(root)) return false
             repeat(MAX_LINK_HOPS) {
                 if (Files.isSymbolicLink(path)) {
-                    val target = runCatching { Files.readSymbolicLink(path) }.getOrNull()
-                        ?: return false
+                    val target = host.vorv.tools.Attempt.of("reading the guest link $path") {
+                        Files.readSymbolicLink(path)
+                    } ?: return false
                     path = if (target.isAbsolute) {
                         // An absolute link names the guest's own root.
                         root.resolve(target.toString().trimStart('/')).normalize()
