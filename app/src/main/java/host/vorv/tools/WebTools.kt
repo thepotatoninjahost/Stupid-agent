@@ -140,12 +140,28 @@ class WebSearchTool(
         }
     }
 
-    private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .dns(NetworkGuard.PublicDns)
-        .build()
+    private fun defaultClient(): OkHttpClient = webSearchClient()
 }
+
+/**
+ * A-6: web_search talks to one fixed API host and has no reason to follow a
+ * redirect; a 3xx is reported as an HTTP failure instead of being replayed
+ * against a host nothing checked. OkHttp follows redirects inside
+ * RetryAndFollowUpInterceptor, below every check this tool could make, so the
+ * client itself must say no. The application interceptor checks the one
+ * request before a socket is opened.
+ */
+internal fun webSearchClient(): OkHttpClient = OkHttpClient.Builder()
+    .connectTimeout(15, TimeUnit.SECONDS)
+    .readTimeout(30, TimeUnit.SECONDS)
+    .dns(NetworkGuard.PublicDns)
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .addInterceptor { chain ->
+        NetworkGuard.checkHostAllowed(chain.request().url.host)
+        chain.proceed(chain.request())
+    }
+    .build()
 
 /**
  * web_fetch — fetch a URL and return clean text content.
