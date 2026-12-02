@@ -5,6 +5,7 @@ import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
@@ -443,8 +444,45 @@ class LinuxToolchain(
             append("echo '@@BATCH OK'")
         }
 
-        /** True when javac and aapt exist on disk, independent of any guest run. */
+        /**
+         * True when javac and aapt exist on disk, independent of any guest run.
+         *
+         * A-271: the install links the JDK tools to ABSOLUTE guest paths
+         * (`/usr/lib/jvm/...`), as Debian intends. Asking the host's
+         * `File.isFile` about `rootfs/usr/bin/javac` makes Android's kernel
+         * resolve that target against Android's root, not the guest's, so a
+         * perfectly good install was reported as missing beside its own
+         * "ALL GOOD" sentence. Resolve each link under [rootfs] by hand,
+         * bounded so a damaged link cannot loop, and refuse a target that
+         * escapes the guest tree.
+         */
         fun looksInstalled(rootfs: File): Boolean =
-            File(rootfs, "usr/bin/javac").isFile && File(rootfs, "usr/bin/aapt").isFile
+            existsUnderRootfs(rootfs, "usr/bin/javac") &&
+                existsUnderRootfs(rootfs, "usr/bin/aapt")
+
+        /** Link chains are short in practice; this only stops a loop. */
+        private const val MAX_LINK_HOPS = 16
+
+        private fun existsUnderRootfs(rootfs: File, relativePath: String): Boolean {
+            val root = rootfs.toPath().toAbsolutePath().normalize()
+            var path = root.resolve(relativePath).normalize()
+            if (!path.startsWith(root)) return false
+            repeat(MAX_LINK_HOPS) {
+                if (Files.isSymbolicLink(path)) {
+                    val target = runCatching { Files.readSymbolicLink(path) }.getOrNull()
+                        ?: return false
+                    path = if (target.isAbsolute) {
+                        // An absolute link names the guest's own root.
+                        root.resolve(target.toString().trimStart('/')).normalize()
+                    } else {
+                        path.parent.resolve(target).normalize()
+                    }
+                    if (!path.startsWith(root)) return false
+                } else {
+                    return Files.isRegularFile(path)
+                }
+            }
+            return false
+        }
     }
 }
