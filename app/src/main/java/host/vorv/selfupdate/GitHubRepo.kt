@@ -1,6 +1,7 @@
 package host.vorv.selfupdate
 
 import android.util.Base64
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -285,8 +286,16 @@ class GitHubRepo(
 
     // ------------------------------------------------------------ internals
 
-    private fun contentsUrl(path: String): String =
-        "$API/repos/$OWNER/$REPO/contents/${path.trim('/')}?ref=$BRANCH"
+    internal fun contentsUrl(path: String): String {
+        // A-71: the source path is one path parameter, not URL syntax. Building
+        // the URL by concatenation let `#` start a fragment and `?` start the
+        // query, so a path that passed isSelfSourcePath could PUT a different
+        // file than the one the owner approved. addPathSegment percent-encodes
+        // each segment and keeps `/` as hierarchy.
+        val builder = "$API/repos/$OWNER/$REPO/contents/".toHttpUrl().newBuilder()
+        path.trim('/').split('/').forEach { builder.addPathSegment(it) }
+        return builder.addQueryParameter("ref", BRANCH).build().toString()
+    }
 
     private fun call(method: String, url: String, json: String?): Pair<Int, String> {
         val builder = Request.Builder()
