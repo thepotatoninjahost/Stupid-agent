@@ -72,6 +72,14 @@ class GuardedWebViewClientTest {
         assertFalse(tool.checkAllowed(Uri.parse("http://169.254.169.254/latest/meta-data/")))
     }
 
+    @Test
+    fun `scheme-relative urls are refused by browser_automate`() {
+        val tool = BrowserAutomateTool(RuntimeEnvironment.getApplication())
+        // A-11: `Uri.parse("//host/path")` has no scheme; the old condition made
+        // `scheme != null` part of the pass test, so this slipped through.
+        assertFalse(tool.checkAllowed(Uri.parse("//example.com/x")))
+    }
+
     // ---------------------------------------------------------- shared client
 
     @Test
