@@ -178,13 +178,20 @@ class CrashLogsTool(private val appContext: Context) : Tool {
         // prefix is not a descendant).
         val rel = path.trim('/')
         val traversal = rel.split('/').any { it == ".." }
-        val target = runCatching { File(extDir, rel).canonicalFile }.getOrNull()
-        val underAllowedRoot = target?.let { candidate ->
-            listOf("crash_logs", "watchdog")
-                .mapNotNull { runCatching { File(extDir, it).canonicalFile }.getOrNull() }
-                .any { root -> candidate.toPath().startsWith(root.toPath()) }
-        } == true
-        if (traversal || target == null || !underAllowedRoot || !target.isFile) {
+        // canonicalFile can throw (I/O, permissions). That is a real failure:
+        // report it by name instead of turning it into "not a readable path".
+        val target = try {
+            File(extDir, rel).canonicalFile
+        } catch (e: Exception) {
+            return ToolResult(ok = false, output = "", error = "Could not resolve that crash path: ${e.message ?: e.javaClass.simpleName}", durationMs = System.currentTimeMillis() - t0)
+        }
+        val roots = try {
+            listOf("crash_logs", "watchdog").map { File(extDir, it).canonicalFile }
+        } catch (e: Exception) {
+            return ToolResult(ok = false, output = "", error = "Could not resolve the crash evidence folders: ${e.message ?: e.javaClass.simpleName}", durationMs = System.currentTimeMillis() - t0)
+        }
+        val underAllowedRoot = roots.any { root -> target.toPath().startsWith(root.toPath()) }
+        if (traversal || !underAllowedRoot || !target.isFile) {
             return ToolResult(ok = false, output = "", error = "Not a readable crash path: $path (use action=list to see valid paths)", durationMs = System.currentTimeMillis() - t0)
         }
         val file = target
