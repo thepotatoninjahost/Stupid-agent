@@ -59,6 +59,11 @@ open class GuardedWebViewClient(
             onBlocked(url.toString())
             return refusal(403, "Blocked", "blocked by Vorv network guard")
         }
+        val scheme = url.scheme?.lowercase()
+        // A-10: data:, blob: and about: are the page's own resources; the
+        // WebView serves them itself and they never touch the network. Only
+        // http(s) is proxied, so only http(s) can fail as a proxy error.
+        if (scheme != "http" && scheme != "https") return null
         // Proxy through the caller's DNS-pinned client so the connection uses
         // EXACTLY the addresses that were checked.
         return try {
@@ -89,7 +94,10 @@ open class GuardedWebViewClient(
             }
             refusal(502, "Proxy failed", "too many redirects")
         } catch (e: Exception) {
-            null // network failure: let the WebView surface its own error
+            // A-10: never hand an allowed http(s) request back to the WebView.
+            // Returning null makes the WebView fetch it itself with the system
+            // resolver - the exact TOCTOU this client exists to close.
+            refusal(502, "Proxy failed", "proxy failed; the request was not forwarded")
         }
     }
 

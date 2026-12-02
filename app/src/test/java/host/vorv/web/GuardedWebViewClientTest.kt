@@ -186,6 +186,41 @@ class GuardedWebViewClientTest {
         }
     }
 
+    // ------------------------------- A-10: a proxy failure is not a free pass
+
+    @Test
+    fun `a proxy failure is a 502, never a WebView refetch`() {
+        val client = GuardedWebViewClient(
+            allow = { true },
+            onBlocked = {},
+            // Deterministic proxy failure: no socket, no port assumptions.
+            client = OkHttpClient.Builder()
+                .addInterceptor { throw java.io.IOException("proxy boom") }
+                .build(),
+        )
+        val response = client.shouldInterceptRequest(v(), request("http://127.0.0.1:1/x"))
+        assertNotNull("a failed proxy must answer, not return null", response)
+        assertEquals(502, response!!.statusCode)
+        assertTrue(
+            "the body must say the request was not forwarded",
+            response.data.bufferedReader().readText().contains("not forwarded"),
+        )
+    }
+
+    @Test
+    fun `non-http resources are left to the WebView`() {
+        val client = GuardedWebViewClient(
+            allow = { true },
+            onBlocked = {},
+            client = OkHttpClient(),
+        )
+        assertEquals(
+            "data: and blob: never touch the network, so they are not proxy failures",
+            null,
+            client.shouldInterceptRequest(v(), request("data:text/plain,hi")),
+        )
+    }
+
     // ---------------------------------------------------------------- plumbing
 
     private fun v(): android.webkit.WebView? = null
