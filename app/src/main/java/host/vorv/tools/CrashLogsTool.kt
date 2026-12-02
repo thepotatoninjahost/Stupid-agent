@@ -169,23 +169,37 @@ class CrashLogsTool(private val appContext: Context) : Tool {
             }
         }
 
-        // Real files: ONLY inside crash_logs/ or watchdog/ — never arbitrary
-        // paths. Reject traversal explicitly; File canonical-path check is
-        // the belt, the prefix allow-list is the suspenders.
+        // A-76: real files ONLY inside crash_logs/ or watchdog/, checked on the
+        // RESOLVED path. The old order tested the allow-list on the raw string
+        // before canonicalisation: `crash_logs/../healer/x` passed it, and the
+        // resolved file was outside both roots. Reject any ".." segment first,
+        // then require the canonical target to sit under one of the two
+        // canonical roots by path component (a sibling with a shared name
+        // prefix is not a descendant).
         val rel = path.trim('/')
-        val allowed = rel.startsWith("crash_logs/") || rel.startsWith("watchdog/")
-        val target = File(extDir, rel)
-        val canonicalInside = runCatching {
-            target.canonicalFile.startsWith(extDir.canonicalFile)
-        }.getOrDefault(false)
-        if (!allowed || !canonicalInside || !target.isFile) {
+        val traversal = rel.split('/').any { it == ".." }
+        // canonicalFile can throw (I/O, permissions). That is a real failure:
+        // report it by name instead of turning it into "not a readable path".
+        val target = try {
+            File(extDir, rel).canonicalFile
+        } catch (e: Exception) {
+            return ToolResult(ok = false, output = "", error = "Could not resolve that crash path: ${e.message ?: e.javaClass.simpleName}", durationMs = System.currentTimeMillis() - t0)
+        }
+        val roots = try {
+            listOf("crash_logs", "watchdog").map { File(extDir, it).canonicalFile }
+        } catch (e: Exception) {
+            return ToolResult(ok = false, output = "", error = "Could not resolve the crash evidence folders: ${e.message ?: e.javaClass.simpleName}", durationMs = System.currentTimeMillis() - t0)
+        }
+        val underAllowedRoot = roots.any { root -> target.toPath().startsWith(root.toPath()) }
+        if (traversal || !underAllowedRoot || !target.isFile) {
             return ToolResult(ok = false, output = "", error = "Not a readable crash path: $path (use action=list to see valid paths)", durationMs = System.currentTimeMillis() - t0)
         }
+        val file = target
 
         return try {
             // F-12: read with the cap, do not read a whole tombstone into
             // memory and then throw most of it away.
-            val (content, clipped) = target.bufferedReader().use { r ->
+            val (content, clipped) = file.bufferedReader().use { r ->
                 val buf = CharArray(MAX_READ_CHARS)
                 var filled = 0
                 while (filled < MAX_READ_CHARS) {
