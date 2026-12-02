@@ -228,7 +228,9 @@ class AgentViewModel(
                 }
                 return@launch
             }
-            val result = host.vorv.learn.CorpusExport.write(appContext, jsonl, rows.size)
+            // A-272: the sentence must count what is in the file, not what is
+            // in the table — tool calls and blank turns never become lines.
+            val result = host.vorv.learn.CorpusExport.write(appContext, jsonl, host.vorv.learn.LearningLedger.exportCount(rows))
             _state.update { it.copy(exportNote = result.message) }
             val file = result.file
             if (result.ok && file != null) {

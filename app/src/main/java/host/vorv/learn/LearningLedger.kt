@@ -284,6 +284,14 @@ object LearningLedger {
         """{"kind":"${e.kind}","input":${json(e.input)},"output":${json(e.output)},"weight":${e.weight}}"""
     }
 
+    /**
+     * A-272 — how many lines [exportJsonl] writes: one per answerable
+     * example. A ledger also holds tool calls, blank turns and one-sided
+     * pairs that never enter the file, so `rows.size` is not that number and
+     * must not be the one spoken to the owner.
+     */
+    fun exportCount(rows: List<Row>): Int = dataset(rows, includeVal = true).size
+
     fun forget(rows: List<Row>, topic: String): List<Row> {
         val needle = topic.trim().lowercase()
         if (needle.isEmpty()) return rows
