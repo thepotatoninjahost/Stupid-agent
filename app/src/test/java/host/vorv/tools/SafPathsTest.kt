@@ -69,6 +69,65 @@ class SafPathsTest {
         )
     }
 
+    // --------------------------------------------- #73: the tail cannot escape
+
+    @Test
+    fun `a tree tail that climbs out of primary storage is rejected`() {
+        assertNull(
+            SafPaths.rawWorkspacePath(
+                "content://com.android.externalstorage.documents/tree/primary%3A..%2F..%2F..%2Fdata",
+            ),
+        )
+        assertNull(
+            SafPaths.rawWorkspacePath(
+                "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2F..%2F..%2F..%2F..%2Fdata",
+            ),
+        )
+    }
+
+    @Test
+    fun `percent-encoded dot segments are caught after decoding`() {
+        assertNull(
+            SafPaths.rawWorkspacePath(
+                "content://com.android.externalstorage.documents/tree/primary%3A%2E%2E%2Fdata",
+            ),
+        )
+    }
+
+    @Test
+    fun `an absolute tail is rejected`() {
+        assertNull(
+            SafPaths.rawWorkspacePath(
+                "content://com.android.externalstorage.documents/tree/primary%3A%2Fdata",
+            ),
+        )
+        assertNull(
+            SafPaths.rawWorkspacePath(
+                "content://com.android.externalstorage.documents/tree/primary%3A%2Fstorage%2Femulated%2F0%2FDCIM",
+            ),
+        )
+    }
+
+    @Test
+    fun `dots inside a name are not a traversal`() {
+        assertEquals(
+            "/storage/emulated/0/Documents/a..b",
+            SafPaths.rawWorkspacePath(
+                "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2Fa..b",
+            ),
+        )
+    }
+
+    @Test
+    fun `a nested subtree still maps`() {
+        assertEquals(
+            "/storage/emulated/0/Documents/Sub",
+            SafPaths.rawWorkspacePath(
+                "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FSub",
+            ),
+        )
+    }
+
     // ------------------------------------------------------------- rejections
 
     @Test

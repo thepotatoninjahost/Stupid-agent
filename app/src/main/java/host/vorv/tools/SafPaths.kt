@@ -45,7 +45,15 @@ object SafPaths {
     fun rawWorkspacePath(uriStr: String): String? {
         val docId = primaryStorageTreeDocId(uriStr) ?: return null
         val rest = docId.substringAfter(":", "")
-        return if (rest.isBlank()) "/storage/emulated/0" else "/storage/emulated/0/$rest"
+        if (rest.isBlank()) return "/storage/emulated/0"
+        // #73: this path is bind-mounted into the guest, so the decoded tail
+        // must not name anything outside the granted volume. A ".." segment
+        // climbs out (File canonicalisation would follow it), and a leading
+        // "/" is not part of a volume-relative docId. Both are rejected rather
+        // than normalised: a legitimate tree grant contains neither.
+        val segments = rest.split('/')
+        if (rest.startsWith("/") || segments.any { it == ".." }) return null
+        return "/storage/emulated/0/$rest"
     }
 
     /**
