@@ -113,14 +113,18 @@ class JsExecTool(
             val d = deadline
             if (d > 0 && System.currentTimeMillis() > d) {
                 aborted = true
-                throw EvaluatorException(TIMEOUT_MSG)
+                // Rhino's documented abort: an Error from instruction
+                // counting is EX_NO_JS_STATE, so a script's catch or finally
+                // never gets control back. An EvaluatorException is a JS
+                // exception instead, and `finally { return 42; }` swallows it.
+                throw Error(TIMEOUT_MSG)
             }
             // #131: Rhino cannot cap allocations, so stop a growing script
             // while the app still has room to report the failure. Checked on
             // the evaluating thread, next to the deadline check.
             if (usedHeapBytes() > heapLimitBytes) {
                 overMemory = true
-                throw EvaluatorException(MEMORY_MSG)
+                throw Error(MEMORY_MSG)
             }
         }
 
@@ -335,6 +339,16 @@ class JsExecTool(
                     val result = cx.evaluateString(child, code, "vorv-sandbox.js", 1, null)
                     resultRef.set(result?.toString())
                 } catch (e: EvaluatorException) {
+                    errorRef.set(e.message ?: e.toString())
+                } catch (_: OutOfMemoryError) {
+                    // #131: the budget should fire first, but one allocation
+                    // larger than the remaining heap can still OOM. Report it
+                    // as a sandbox failure, and let this worker unwind so its
+                    // Context and heap become collectable.
+                    errorRef.set(OUT_OF_MEMORY_MSG)
+                } catch (e: Error) {
+                    // The observer's Error is not catchable by script. Map the
+                    // guard flags rather than trusting the exception message.
                     errorRef.set(
                         when {
                             factory.aborted -> TIMEOUT_MSG
@@ -342,12 +356,6 @@ class JsExecTool(
                             else -> e.message ?: e.toString()
                         }
                     )
-                } catch (_: OutOfMemoryError) {
-                    // #131: the budget should fire first, but one allocation
-                    // larger than the remaining heap can still OOM. Report it
-                    // as a sandbox failure, and let this worker unwind so its
-                    // Context and heap become collectable.
-                    errorRef.set(OUT_OF_MEMORY_MSG)
                 } catch (t: Throwable) {
                     // M-11 (code review, 2026-11): this used to catch Exception
                     // only. A StackOverflowError that slips past Rhino's own
@@ -378,14 +386,19 @@ class JsExecTool(
         }
 
         val error = errorRef.get()
-        val returnValue = resultRef.get()
+        // #131: once a guard fires the run is aborted, whatever the script did
+        // with the exception. ok must never be true beside a guard-derived
+        // error (the memory path used to produce exactly that contradiction),
+        // and a swallowed abort must not smuggle its return value into output.
+        val guarded = factory.aborted || factory.overMemory
+        val returnValue = if (timedOut || guarded) null else resultRef.get()
         // A-83: the worker may still be alive (timeout) and logging through
         // SandboxConsole; snapshot under its lock instead of reading the
         // StringBuilders while it appends.
         val (stdout, stderr) = console.snapshot()
 
         ToolResult(
-            ok = !timedOut && error == null,
+            ok = !timedOut && !guarded && error == null,
             output = buildString {
                 if (stdout.isNotEmpty()) append(stdout.trim())
                 if (returnValue != null && returnValue != "undefined") {
@@ -397,6 +410,7 @@ class JsExecTool(
             stderr = stderr.trim(),
             error = when {
                 timedOut -> TIMEOUT_MSG
+                factory.aborted -> TIMEOUT_MSG
                 factory.overMemory -> MEMORY_MSG
                 error != null -> error
                 else -> null

@@ -239,6 +239,86 @@ class JsExecToolTest {
         )
     }
 
+    // ---------------------------------------------------- #131: aborts cannot be swallowed
+
+    @Test fun `a catch block alone cannot swallow the timeout abort`() {
+        val r = runJs(
+            """
+            try {
+                while (true) { }
+            } catch (e) {
+                42;
+            }
+            """.trimIndent(),
+        )
+        assertFalse("a caught abort must still fail the run — ${r.describe()}", r.ok)
+        assertTrue(
+            "the timeout must be reported — ${r.describe()}",
+            (r.error ?: "").contains("timed out", ignoreCase = true),
+        )
+        assertFalse(
+            "the swallowed return value must not be shown — ${r.describe()}",
+            r.output.contains("=> 42"),
+        )
+    }
+
+    @Test fun `try-catch-finally cannot swallow the timeout abort`() {
+        // Rhino treats an EvaluatorException as a JS exception: a `return` in a
+        // finally block replaces the pending abort and evaluateString returns
+        // 42 (verified against the pinned Rhino jar). The watchdog must throw
+        // an Error instead, and the result must stay a failure regardless.
+        val r = runJs(
+            """
+            function run() {
+                try {
+                    while (true) { }
+                } catch (e) {
+                    return 41;
+                } finally {
+                    console.log("finally ran");
+                    return 42;
+                }
+            }
+            run();
+            """.trimIndent(),
+        )
+        assertFalse("a finally-return swallowed the abort — ${r.describe()}", r.ok)
+        assertTrue(
+            "the timeout must be reported — ${r.describe()}",
+            (r.error ?: "").contains("timed out", ignoreCase = true),
+        )
+        assertFalse(
+            "the script's finally must not run after the abort — ${r.describe()}",
+            r.output.contains("finally ran"),
+        )
+        assertFalse(
+            "the swallowed return value must not be shown — ${r.describe()}",
+            r.output.contains("=> 42"),
+        )
+    }
+
+    @Test fun `try-catch cannot swallow the memory abort`() {
+        val tight = JsExecTool(memoryBudgetBytes = 1L)
+        val r = runBlocking {
+            tight.run(
+                JsonObject().apply {
+                    addProperty(
+                        "code",
+                        "function run() { try { var a = []; " +
+                            "while (true) { a.push(new Array(256).fill(a.length)); } } " +
+                            "catch (e) { return 41; } finally { return 42; } } run();",
+                    )
+                },
+                ctx,
+            )
+        }
+        assertFalse("a caught memory abort must still fail the run — ${r.describe()}", r.ok)
+        assertTrue(
+            "the memory budget must be reported — ${r.describe()}",
+            (r.error ?: "").contains("memory budget", ignoreCase = true),
+        )
+    }
+
     // ---------------------------------------------------- A-83: consistent console snapshot
 
     @Test fun `console writes and snapshots share one lock (A-83)`() {
