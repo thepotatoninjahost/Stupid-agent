@@ -87,6 +87,35 @@ class JsExecToolTest {
         assertFalse(r.describe(), r.ok)
     }
 
+    // A-78: ClassShutter gates class-NAME lookup, not reflection through an
+    // object already in scope. console is the one Java object script holds,
+    // and Object.getClass would hand it a real Class without consulting the
+    // shutter. The refusal must happen at the property lookup itself.
+
+    @Test fun `console getClass is refused, never a Class object`() {
+        val r = runJs("console.getClass();")
+        assertFalse(r.describe(), r.ok)
+        assertTrue(r.describe(), (r.error ?: "").contains("getClass"))
+    }
+
+    @Test fun `class loader chain through console getClass is blocked`() {
+        val r = runJs(
+            "console.getClass().getClassLoader().loadClass('java.lang.Runtime');")
+        assertFalse(r.describe(), r.ok)
+        assertTrue(r.describe(), (r.error ?: "").contains("getClass"))
+    }
+
+    @Test fun `superclass and declared methods through getClass are blocked`() {
+        for (expr in listOf(
+            "console.getClass().getSuperclass();",
+            "console.getClass().getDeclaredMethods();",
+        )) {
+            val r = runJs(expr)
+            assertFalse("$expr -> ${r.describe()}", r.ok)
+            assertTrue("$expr -> ${r.describe()}", (r.error ?: "").contains("getClass"))
+        }
+    }
+
     @Test fun `ProcessBuilder via Packages is blocked`() {
         val r = runJs("""var pb = new Packages.java.lang.ProcessBuilder('sh','-c','ls'); pb.start();""")
         assertFalse(r.describe(), r.ok)

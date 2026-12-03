@@ -5,6 +5,10 @@ import org.mozilla.javascript.ClassShutter
 import org.mozilla.javascript.Context
 import org.mozilla.javascript.ContextFactory
 import org.mozilla.javascript.EvaluatorException
+import org.mozilla.javascript.NativeJavaObject
+import org.mozilla.javascript.Scriptable
+import org.mozilla.javascript.WrapFactory
+import org.mozilla.javascript.lc.type.TypeInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -22,6 +26,13 @@ import kotlinx.coroutines.withContext
  *     as inert package placeholders and can never be constructed or called.
  *     Array type names ("[Ljava.lang.Object;") are normalized before the
  *     allowlist check so the vararg console bridge keeps working.
+ *
+ *     The shutter gates class-NAME lookup, not reflection through an object
+ *     already in scope: `console.getClass()` returns a real `Class` without
+ *     consulting it, and `getClassLoader().loadClass(...)` then loads any
+ *     class (A-78). `SandboxWrapFactory` therefore wraps every Java object
+ *     handed to script in a NativeJavaObject whose `getClass` answers
+ *     NOT_FOUND, and the loader chain is tested.
  *
  *  2. LiveConnect globals (Packages, java, javax, org, com, net, edu, io,
  *     android, androidx, host, jdk, sun, gnu, mozilla, javafx,
@@ -92,10 +103,10 @@ class JsExecTool : Tool {
 
     /**
      * The ONLY Java object placed in the sandbox scope. PLAIN class on
-     * purpose: Rhino's WrapFactory wraps it in a NativeJavaObject and exposes
-     * exactly these public methods (plus Object's, which are harmless —
-     * getClass() results are shutter-gated, wait/notify throw
-     * IllegalMonitorStateException off-monitor).
+     * purpose: Rhino's WrapFactory wraps it in a GuardedJavaObject and exposes
+     * exactly these public methods. Of Object's methods, wait/notify throw
+     * IllegalMonitorStateException off-monitor and getClass is refused by the
+     * wrapper — the one method that would hand script a reflection handle.
      */
     class SandboxConsole(
         private val stdout: StringBuilder,
@@ -156,6 +167,36 @@ class JsExecTool : Tool {
         "java.lang.NumberFormatException", "java.lang.StackTraceElement",
     )
 
+    /**
+     * A wrapped Java object whose `getClass` is NOT_FOUND.
+     *
+     * ClassShutter.visibleToScripts is consulted before Rhino looks up a class
+     * NAME (its javadoc: "the class name lookup is not performed" when it
+     * answers false). It never sees Object.getClass, which returns a `Class`
+     * the script can call getClassLoader()/getSuperclass()/getDeclaredMethods()
+     * on — Rhino's maintainer's own standard escape (mozilla/rhino#1710).
+     * Answering NOT_FOUND for that one property makes the call site fail as an
+     * ordinary JavaScript TypeError, before any reflection object exists.
+     */
+    private class GuardedJavaObject(
+        scope: Scriptable,
+        javaObject: Any?,
+        staticType: TypeInfo,
+    ) : NativeJavaObject(scope, javaObject, staticType) {
+        override fun get(name: String, start: Scriptable): Any? =
+            if (name == "getClass") Scriptable.NOT_FOUND else super.get(name, start)
+    }
+
+    /** Wraps every Java object exposed to script in a [GuardedJavaObject]. */
+    private class SandboxWrapFactory : WrapFactory() {
+        override fun wrapAsJavaObject(
+            cx: Context,
+            scope: Scriptable,
+            javaObject: Any?,
+            staticType: TypeInfo,
+        ): Scriptable = GuardedJavaObject(scope, javaObject, staticType)
+    }
+
     private val classShutter = ClassShutter { className -> isClassVisible(className) }
 
     /**
@@ -212,6 +253,7 @@ class JsExecTool : Tool {
                 // Rhino's setClassShutter has no public getter — synthetic
                 // property syntax doesn't apply; call the setter directly.
                 cx.setClassShutter(classShutter)
+                cx.wrapFactory = SandboxWrapFactory()
                 cx.instructionObserverThreshold = 10_000
 
                 val global = cx.initStandardObjects(null, false)
