@@ -1,6 +1,11 @@
 package host.vorv.brain
 
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlin.random.Random
 
 /**
@@ -34,6 +39,35 @@ class CharBrain(
         const val FORMAT = 2
         /** Unseen characters map here, so training never throws on new input. */
         const val UNKNOWN = 0
+
+        /** Serialises writers: the staged part file has a fixed name next to its target. */
+        private val saveLock = Any()
+
+        /**
+         * Publishes a fully written part file over [target] with one rename.
+         *
+         * Oracle's `Files.move` javadoc, `ATOMIC_MOVE`: "The move is performed
+         * as an atomic file system operation and all other options are
+         * ignored." Its `REPLACE_EXISTING` note: "If the target file exists,
+         * then the target file is replaced". `FileDescriptor.sync`: "Force all
+         * system buffers to synchronize with the underlying device."
+         */
+        private fun replaceAtomically(part: File, target: File) {
+            try {
+                Files.move(
+                    part.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (e: AtomicMoveNotSupportedException) {
+                // Falling back to a copy would reintroduce the window this
+                // exists to close, so refuse and leave the old file in place.
+                throw IOException(
+                    "cannot atomically replace ${target.path}; the previous brain is unchanged", e,
+                )
+            }
+        }
 
         fun vocabularyOf(text: String): List<Char> = (listOf('\u0000') + text.toList().distinct().sorted()).toList()
 
@@ -170,13 +204,36 @@ class CharBrain(
         return out.toString()
     }
 
-    fun save(file: File) {
+    /**
+     * Writes the brain through a sibling `.part` file that is synced and then
+     * renamed over [file] in one step, so a kill, a full disk or a refused
+     * rename leaves the previous brain readable instead of truncating the only
+     * copy of the weights. Android's `AtomicFile` documents the same pattern:
+     * "a file has been completely written and sync'd to disk before renaming
+     * it to the original file."
+     */
+    fun save(file: File) = synchronized(saveLock) {
         file.parentFile?.mkdirs()
+        val part = File(file.parentFile, "${file.name}.part")
+        try {
+            FileOutputStream(part).use { out ->
+                out.write(encode().toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
+            replaceAtomically(part, file)
+        } finally {
+            // A failed save must not leave bytes that a later reader could
+            // mistake for a brain.
+            if (part.exists()) part.delete()
+        }
+    }
+
+    private fun encode(): String {
         val sb = StringBuilder()
         sb.append("$HEADER $FORMAT $context $dim $hidden\n")
         sb.append(vocab.joinToString(",") { it.code.toString() }).append('\n')
         for (p in params) sb.append(p.data).append('\n')
-        file.writeText(sb.toString())
+        return sb.toString()
     }
 
     data class TrainingReport(val steps: Int, val firstLoss: Double, val lastLoss: Double) {
