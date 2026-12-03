@@ -610,8 +610,7 @@ internal class RootfsProvisioner(private val stampValue: String) {
                 rootfs.deleteRecursively()
                 return Result.failure(IllegalStateException(INCOMPLETE))
             }
-            stamp.parentFile?.mkdirs()
-            stamp.writeText(stampValue)
+            writeStampAtomically(stamp, stampValue)
             return Result.success(Unit)
         } catch (e: Exception) {
             rootfs.deleteRecursively()
@@ -623,6 +622,48 @@ internal class RootfsProvisioner(private val stampValue: String) {
         /** Present in every Debian rootfs and in nothing else we unpack. */
         const val MARKER = "etc/debian_version"
         const val INCOMPLETE = "the Debian root filesystem is incomplete"
+    }
+}
+
+/**
+ * #117 — writes the provisioning stamp as a whole file, never half of one.
+ *
+ * The stamp used to be a plain `writeText`. A process killed mid-write left a
+ * torn value, which no longer matched [RootfsProvisioner]'s stamp, so the NEXT
+ * launch treated the tree as stale and deleted the entire rootfs — including
+ * every package the owner had installed into it. The write goes to a sibling
+ * temporary file, is flushed to disk, and is then renamed over the old stamp:
+ * POSIX requires rename to replace the destination atomically, so a reader
+ * sees either the previous stamp or the new one, never a partial value.
+ *
+ * [write] is a seam for the torn-write test; production always syncs.
+ */
+internal fun writeStampAtomically(
+    stamp: File,
+    value: String,
+    write: (File, ByteArray) -> Unit = ::writeSyncedStamp,
+) {
+    stamp.parentFile?.mkdirs()
+    val tmp = File(stamp.parentFile, stamp.name + ".tmp")
+    tmp.delete()
+    try {
+        write(tmp, value.toByteArray())
+        if (!tmp.renameTo(stamp)) {
+            // Android's filesystems replace an existing name atomically. If one
+            // refuses, fall back to replacing the stamp explicitly — the old
+            // value is still whole until this point.
+            if (!stamp.delete() || !tmp.renameTo(stamp)) error("could not write ${stamp.path}")
+        }
+    } finally {
+        tmp.delete()
+    }
+}
+
+private fun writeSyncedStamp(file: File, bytes: ByteArray) {
+    java.io.FileOutputStream(file).use { out ->
+        out.write(bytes)
+        out.flush()
+        out.fd.sync()
     }
 }
 

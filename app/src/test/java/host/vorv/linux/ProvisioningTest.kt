@@ -105,6 +105,37 @@ class ProvisioningTest {
     }
 
     @Test
+    fun `a torn stamp write leaves the previous stamp whole`() {
+        // #117: writeText overwrote the stamp in place. Half a value no longer
+        // matches, so the next launch deleted the rootfs and every package in it.
+        stamp().writeText(stampValue)
+        val torn = { file: File, bytes: ByteArray ->
+            file.writeBytes(bytes.copyOf(4))
+            throw java.io.IOException("killed mid-write")
+        }
+
+        val result = runCatching { writeStampAtomically(stamp(), "a-new-stamp", torn) }
+
+        assertTrue("the interrupted write must fail", result.isFailure)
+        assertEquals(
+            "the old stamp must still be whole after a torn write",
+            stampValue,
+            stamp().readText(),
+        )
+        assertFalse("the temporary file must not be left behind", File(tmp.root, "provisioned.tmp").exists())
+    }
+
+    @Test
+    fun `a completed stamp write replaces the old value with no temporary left`() {
+        stamp().writeText("an-older-payload")
+
+        writeStampAtomically(stamp(), stampValue)
+
+        assertEquals(stampValue, stamp().readText())
+        assertFalse(File(tmp.root, "provisioned.tmp").exists())
+    }
+
+    @Test
     fun `a throwing extraction leaves no stamp`() {
         val result = RootfsProvisioner(stampValue).provision(
             rootfs = rootfs(),
