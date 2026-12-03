@@ -3,7 +3,15 @@ package host.vorv.forge
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.SecureRandom
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -98,7 +106,15 @@ class PhoneBuilder(
 
         val unsigned = File(work, "$outputName-unsigned.apk")
         try {
-            packApk(dexFile, unsigned)
+            val template = File.createTempFile("template", ".apk", context.cacheDir)
+            context.assets.open("forge/template.apk").use { input ->
+                template.outputStream().use { input.copyTo(it) }
+            }
+            try {
+                packApkFrom(template, dexFile, unsigned)
+            } finally {
+                template.delete()
+            }
         } catch (e: Exception) {
             return@withContext fail("package", e.message ?: "could not write the apk")
         }
@@ -142,30 +158,6 @@ class PhoneBuilder(
         steps += "deliver: ${deliverable.absolutePath} (${deliverable.length()}b)"
 
         Build(true, deliverable, steps, null)
-    }
-
-    /** Copies the template, swaps in the freshly built dex, and stores it uncompressed. */
-    private fun packApk(dex: File, out: File) {
-        val template = File.createTempFile("template", ".apk", context.cacheDir)
-        context.assets.open("forge/template.apk").use { input -> template.outputStream().use { input.copyTo(it) } }
-        ZipFile(template).use { zip ->
-            ZipOutputStream(out.outputStream().buffered()).use { writer ->
-                zip.entries().asSequence().forEach { entry ->
-                    if (entry.name == "classes.dex") return@forEach
-                    writer.putNextEntry(ZipEntry(entry.name))
-                    zip.getInputStream(entry).use { it.copyTo(writer) }
-                    writer.closeEntry()
-                }
-                val dexEntry = ZipEntry("classes.dex").apply {
-                    size = dex.length()
-                    time = 315532800000L // fixed stamp: identical source → identical apk
-                }
-                writer.putNextEntry(dexEntry)
-                dex.inputStream().use { it.copyTo(writer) }
-                writer.closeEntry()
-            }
-        }
-        template.delete()
     }
 
     /**
@@ -229,3 +221,168 @@ internal fun clearPreviousApk(deliverable: File): String? {
     return "could not remove the previous ${deliverable.name}; a stale APK would pass the test " +
         "in place of this build"
 }
+
+/**
+ * #232: repacking must preserve the template's compression. A fresh
+ * `ZipEntry(name)` defaults to DEFLATED, which silently compressed
+ * `resources.arsc`; Android 11+ refuses to install an APK whose resources.arsc
+ * is compressed or not 4-byte aligned (install failure -124), while apksigner
+ * still verifies the signature and build_app reported success. Stored entries
+ * keep their CRC and sizes and get Android's 0xD935 padding extra field so
+ * their data begins on a 4-byte boundary. The result is parsed back by
+ * [packagingProblems] before it may be signed.
+ */
+internal fun packApkFrom(template: File, dex: File, out: File) {
+    BufferedOutputStream(FileOutputStream(out)).use { file ->
+        val counting = CountingOutputStream(file)
+        ZipOutputStream(counting).use { writer ->
+            ZipFile(template).use { zip ->
+                zip.entries().asSequence().forEach { entry ->
+                    if (entry.name == "classes.dex") return@forEach
+                    writer.putNextEntry(copyEntry(entry, counting.count))
+                    zip.getInputStream(entry).use { it.copyTo(writer) }
+                    writer.closeEntry()
+                }
+            }
+            val dexEntry = ZipEntry("classes.dex").apply {
+                size = dex.length()
+                time = 315532800000L // fixed stamp: identical source → identical apk
+            }
+            writer.putNextEntry(dexEntry)
+            dex.inputStream().use { it.copyTo(writer) }
+            writer.closeEntry()
+        }
+    }
+    packagingProblems(out).takeIf { it.isNotEmpty() }?.let { problems ->
+        throw IllegalStateException("the packaged APK is not installable: ${problems.joinToString("; ")}")
+    }
+}
+
+private fun copyEntry(entry: ZipEntry, offset: Long): ZipEntry {
+    val copy = ZipEntry(entry.name).apply {
+        method = entry.method
+        time = entry.time
+        comment = entry.comment
+    }
+    if (entry.method == ZipEntry.STORED) {
+        copy.size = entry.size
+        copy.compressedSize = entry.size
+        copy.crc = entry.crc
+        copy.extra = alignmentExtra(offset, entry.name, 4)
+    }
+    return copy
+}
+
+/**
+ * The local file header is 30 bytes + name + extra and starts at [offset]. The
+ * 0xD935 field is Android's alignment marker: u16 id, u16 data length, u16
+ * alignment, then padding, so its total size is 6 + pad.
+ */
+private fun alignmentExtra(offset: Long, name: String, alignment: Int): ByteArray {
+    val nameLen = name.toByteArray(Charsets.UTF_8).size
+    val minimum = offset + 30 + nameLen + 6
+    val pad = ((alignment - (minimum % alignment)) % alignment).toInt()
+    val dataLen = 2 + pad
+    val extra = ByteArray(4 + dataLen)
+    extra[0] = 0x35
+    extra[1] = 0xD9.toByte()
+    extra[2] = dataLen.toByte()
+    extra[3] = (dataLen shr 8).toByte()
+    extra[4] = alignment.toByte()
+    extra[5] = (alignment shr 8).toByte()
+    return extra
+}
+
+/**
+ * Reads the APK back and returns what Android would refuse at install. This is
+ * a central-directory parse, not a restatement of the writer's bookkeeping:
+ * the offset it checks is the one a package installer would use.
+ */
+internal fun packagingProblems(apk: File): List<String> {
+    if (!apk.isFile) return listOf("missing: ${apk.name}")
+    val problems = mutableListOf<String>()
+    RandomAccessFile(apk, "r").use { raf ->
+        val length = raf.length()
+        if (length < 22) return listOf("not a zip archive (${length} bytes)")
+        val tailLen = minOf(length, 0xFFFFL + 22).toInt()
+        val tail = ByteArray(tailLen)
+        raf.seek(length - tailLen)
+        raf.readFully(tail)
+        var eocd = -1
+        for (i in tailLen - 22 downTo 0) {
+            if (le32(tail, i) == 0x06054b50) {
+                eocd = i
+                break
+            }
+        }
+        if (eocd < 0) return listOf("no end-of-central-directory record")
+        val count = le16(tail, eocd + 10)
+        val cdOffset = le32(tail, eocd + 16).toLong() and 0xFFFFFFFFL
+        var entryOffset = cdOffset
+        val header = ByteArray(46)
+        for (i in 0 until count) {
+            raf.seek(entryOffset)
+            raf.readFully(header)
+            if (le32(header, 0) != 0x02014b50) {
+                problems += "bad central directory entry at $entryOffset"
+                break
+            }
+            val method = le16(header, 10)
+            val nameLen = le16(header, 28)
+            val extraLen = le16(header, 30)
+            val commentLen = le16(header, 32)
+            val localOffset = le32(header, 42).toLong() and 0xFFFFFFFFL
+            val nameBytes = ByteArray(nameLen)
+            raf.seek(entryOffset + 46)
+            raf.readFully(nameBytes)
+            val name = String(nameBytes, Charsets.UTF_8)
+            if (name == "resources.arsc" && method != ZipEntry.STORED) {
+                problems += "resources.arsc is compressed (method $method); Android 11+ refuses to install it"
+            }
+            if (method == ZipEntry.STORED) {
+                val local = ByteArray(30)
+                raf.seek(localOffset)
+                raf.readFully(local)
+                if (le32(local, 0) != 0x04034b50) {
+                    problems += "bad local header for $name"
+                } else {
+                    val dataOffset = localOffset + 30 + le16(local, 26) + le16(local, 28)
+                    if (dataOffset % 4 != 0L) {
+                        problems += "$name is stored but not 4-byte aligned (offset $dataOffset)"
+                    }
+                }
+            }
+            entryOffset += 46L + nameLen + extraLen + commentLen
+        }
+    }
+    return problems
+}
+
+private fun le16(b: ByteArray, offset: Int): Int =
+    (b[offset].toInt() and 0xff) or ((b[offset + 1].toInt() and 0xff) shl 8)
+
+private fun le32(b: ByteArray, offset: Int): Int =
+    (b[offset].toInt() and 0xff) or
+        ((b[offset + 1].toInt() and 0xff) shl 8) or
+        ((b[offset + 2].toInt() and 0xff) shl 16) or
+        ((b[offset + 3].toInt() and 0xff) shl 24)
+
+private class CountingOutputStream(private val sink: OutputStream) : OutputStream() {
+    var count: Long = 0L
+        private set
+
+    override fun write(b: Int) {
+        sink.write(b)
+        count++
+    }
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        sink.write(b, off, len)
+        count += len
+    }
+
+    override fun flush() = sink.flush()
+
+    override fun close() = sink.close()
+}
+
