@@ -87,26 +87,13 @@ object ForgeProbe {
             return Gate("Inventory", false, "toolchain.manifest is invalid: ${parsed.reason}")
         }
         val entries = (parsed as ToolchainManifest.Parsed.Ok).entries
-        val problems = ToolchainManifest.verify(entries, paths.root, ::sha256)
+        val problems = ToolchainManifest.verify(entries, paths.root, ToolchainManifest::sha256)
         if (problems.isEmpty()) {
             return Gate("Inventory", true, "${entries.size} payload file(s) match their sha256")
         }
         val shown = problems.take(3).joinToString("; ")
         val rest = if (problems.size > 3) " (+${problems.size - 3} more)" else ""
         return Gate("Inventory", false, shown + rest)
-    }
-
-    private fun sha256(f: File): String {
-        val md = java.security.MessageDigest.getInstance("SHA-256")
-        f.inputStream().buffered().use { input ->
-            val buf = ByteArray(1 shl 16)
-            while (true) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                md.update(buf, 0, n)
-            }
-        }
-        return md.digest().joinToString("") { "%02x".format(it) }
     }
 
     /** One line for the model/tool layer: null when the forge is usable. */

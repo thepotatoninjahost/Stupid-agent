@@ -567,6 +567,7 @@ class HealingAgent(
             workRoot = paths.workRoot,
             compileTimeoutMs = COMPILE_TIMEOUT_MS,
             dexTimeoutMs = DEX_TIMEOUT_MS,
+            toolchainVerifier = runtime::verifyToolchain,
         )
         // android.jar first: the patch touches Android types; the app's own
         // classpath second, so host.vorv.* resolve to this build's classes.

@@ -19,6 +19,15 @@ class ForgeCompiler(
     private val workRoot: File,
     private val compileTimeoutMs: Long = 300_000,
     private val dexTimeoutMs: Long = 120_000,
+    /**
+     * A-46: the bytes about to be executed must match the APK's pinned
+     * inventory. The default refuses everything, because a compiler that has
+     * not been vouched for must not run; the caller that owns the payload
+     * (`ForgeRuntime`) supplies the real check.
+     */
+    private val toolchainVerifier: (List<File>) -> List<String> = { files ->
+        files.map { "no pinned inventory supplied for ${it.name}" }
+    },
 ) {
 
     sealed interface Result {
@@ -51,9 +60,18 @@ class ForgeCompiler(
         return if (already || !stdlib.isFile) targetClasspath else targetClasspath + stdlib
     }
 
-    /** True when every compiler file the args reference is actually present. */
-    fun toolchainProblems(): List<String> =
-        (compilerClasspath + d8Jar).filterNot { it.isFile }.map { "missing: ${it.name}" }
+    /**
+     * Problems that must stop execution: a file the args reference is absent,
+     * or its bytes are not the ones the shipped inventory pins. Presence alone
+     * is not evidence — filesDir is writable, so `isFile` proves nothing about
+     * what will run.
+     */
+    fun toolchainProblems(): List<String> {
+        val executed = compilerClasspath + d8Jar
+        val missing = executed.filterNot { it.isFile }.map { "missing: ${it.name}" }
+        if (missing.isNotEmpty()) return missing
+        return toolchainVerifier(executed).map { "unverified: $it" }
+    }
 
     fun compileAndDex(
         runId: String,

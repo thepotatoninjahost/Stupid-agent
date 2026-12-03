@@ -103,6 +103,33 @@ class ForgeRuntime(private val context: Context) {
         }
     }
 
+    /**
+     * A-46: the compiler, dexer, signer and JVM image this app executes are
+     * writable copies in filesDir, so a replaced jar would run with the app's
+     * own privileges. `isFile` is not evidence that the bytes are the ones the
+     * APK shipped; the build-time inventory is. [files] are checked against
+     * `forge/toolchain.manifest`, and a build that ships no inventory fails
+     * closed rather than trusting whatever is on disk.
+     */
+    fun verifyToolchain(files: List<File>): List<String> {
+        val text = try {
+            context.assets.open("forge/toolchain.manifest").bufferedReader().use { it.readText() }
+        } catch (e: java.io.IOException) {
+            return listOf("this build ships no toolchain.manifest — nothing can vouch for the payload")
+        }
+        val parsed = ToolchainManifest.parse(text)
+        if (parsed is ToolchainManifest.Parsed.Invalid) {
+            return listOf("toolchain.manifest is invalid: ${parsed.reason}")
+        }
+        val entries = (parsed as ToolchainManifest.Parsed.Ok).entries
+        return ToolchainManifest.verifyFiles(
+            entries,
+            File(context.filesDir, "forge"),
+            files,
+            ToolchainManifest::sha256,
+        )
+    }
+
     /** Argv for a payload tool (`java`, `javac`, `jar`, `keytool`). */
     fun tool(name: String, vararg args: String): List<String> {
         val exe = File(context.applicationInfo.nativeLibraryDir, "libforge-$name.so")

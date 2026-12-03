@@ -67,6 +67,30 @@ class ToolchainManifestTest {
         assertFalse(problems.any { it.contains("good.jar (") })
     }
 
+    @Test
+    fun `verifyFiles checks only the files an entry point will execute`() {
+        val root = File(System.getProperty("java.io.tmpdir"), "forge-subset-test-${System.nanoTime()}")
+        File(root, "tools").mkdirs()
+        val good = File(root, "tools/d8.jar").apply { writeText("abc") }
+        val bad = File(root, "tools/kotlin.jar").apply { writeText("abcd") }
+        val entries = listOf(
+            ToolchainManifest.Entry("tools/d8.jar", sha256Of(good), 3),
+            ToolchainManifest.Entry("tools/kotlin.jar", sha, 4),
+        )
+
+        assertTrue(ToolchainManifest.verifyFiles(entries, root, listOf(good), ::sha256Of).isEmpty())
+
+        val problems = ToolchainManifest.verifyFiles(
+            entries,
+            root,
+            listOf(good, bad, File(root, "tools/unlisted.jar")),
+            ::sha256Of,
+        )
+        assertEquals(problems.toString(), 2, problems.size)
+        assertTrue(problems.any { it == "sha256 mismatch: tools/kotlin.jar" })
+        assertTrue(problems.any { it == "not in the pinned inventory: tools/unlisted.jar" })
+    }
+
     private fun sha256Of(f: File): String =
         java.security.MessageDigest.getInstance("SHA-256")
             .digest(f.readBytes())
