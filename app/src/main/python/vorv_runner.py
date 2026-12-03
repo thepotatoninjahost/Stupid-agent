@@ -44,7 +44,10 @@ Layer 0 — namespace scrubbing + transitive verification (C-1 core fix):
     expression per module proves the module still WORKS after scrubbing.
 
 Layer 1 — sys.addaudithook: blocks file I/O, process spawning, sockets,
-    env tampering, frame walking and dynamic loading at the C level.
+    env tampering, frame walking and dynamic loading at the C level, only on
+    the thread executing user code and only while that run is in flight (the
+    hook cannot be removed once installed, so an unscoped one would outlive
+    every run and deny Chaquopy's own file opens — #225).
 
 Layer 2 — restricted __builtins__: open/eval/exec/compile/__import__/
     input/breakpoint/exit/quit/help/globals/locals/vars/delattr/super are
@@ -79,6 +82,12 @@ _MAX_TIMEOUT_MS = 30_000
 _MIN_TIMEOUT_MS = 500
 _WALL_CLOCK_MARGIN_MS = 2_000
 _MAX_SCRUB_DICTS = 6000
+
+# Captured output is bounded: a print loop can produce gigabytes before the
+# trace watchdog fires (A-99 measured 1.08 GB in 0.9 s).
+_MAX_CAPTURE_CHARS = 256 * 1024
+_CAPTURE_TRUNCATION_MARKER = "\n... output truncated at %d KB\n" % (
+    _MAX_CAPTURE_CHARS // 1024)
 
 # --------------------------------------------------------------------------
 # Layer 3: import whitelist (pre-imported, pure computation only)
@@ -310,7 +319,28 @@ _BLOCKED_AUDIT_EVENTS = frozenset({
 })
 
 
+class _AuditScope(threading.local):
+    """Depth of an active sandbox run, tracked per thread.
+
+    ``sys.addaudithook`` installs one hook for the whole interpreter and it
+    cannot be removed (PEP 578: "Hooks cannot be removed or replaced"), while
+    the hook is called for events raised on every thread. An unconditional
+    refusal therefore denies Chaquopy's own imports and every other Python
+    caller in the app for the rest of the process (#225). The hook keeps its
+    job, but only on the thread executing user code and only while it runs.
+    """
+
+    active = 0
+
+
+_AUDIT_SCOPE = _AuditScope()
+
+
 def _audit(event, args):
+    # Hooks run on the thread that raised the event, so this reads the depth
+    # the worker set on its own thread.
+    if not _AUDIT_SCOPE.active:
+        return
     if event in _BLOCKED_AUDIT_EVENTS or event.startswith("socket."):
         raise PermissionError(
             "Vorv sandbox: operation '%s' is blocked (file/network/process "
@@ -319,6 +349,49 @@ def _audit(event, args):
 
 
 sys.addaudithook(_audit)
+
+
+class _CappedBuffer(io.TextIOBase):
+    """Text sink for captured stdout/stderr with a hard memory bound.
+
+    ``io.StringIO`` grows without limit: a user print loop reached 1.08 GB in
+    0.9 s before the tracer stopped it (A-99). This sink stores at most
+    ``_MAX_CAPTURE_CHARS`` characters and appends one truncation marker at
+    read time, so a runaway loop costs the app a fixed few hundred KB.
+    """
+
+    def __init__(self):
+        self._parts = []
+        self._size = 0
+        self._truncated = False
+
+    def writable(self):
+        return True
+
+    def write(self, text):
+        if not isinstance(text, str):
+            raise TypeError(
+                "write() argument must be str, not %s" % type(text).__name__)
+        if self._size >= _MAX_CAPTURE_CHARS:
+            if text:
+                self._truncated = True
+            return len(text)
+        room = _MAX_CAPTURE_CHARS - self._size
+        if len(text) <= room:
+            self._parts.append(text)
+            self._size += len(text)
+        else:
+            self._parts.append(text[:room])
+            self._size = _MAX_CAPTURE_CHARS
+            self._truncated = True
+        return len(text)
+
+    def getvalue(self):
+        value = "".join(self._parts)
+        if self._truncated:
+            value += _CAPTURE_TRUNCATION_MARKER
+        return value
+
 
 # --------------------------------------------------------------------------
 # Layer 2: restricted builtins, with every exposed callable defined in a
@@ -530,53 +603,62 @@ def run_code(code, timeout_ms=_TIMEOUT_DEFAULT_MS):
         result["error"] = "SyntaxError: %s" % e
         return result
 
-    buf_out = io.StringIO()
-    buf_err = io.StringIO()
+    buf_out = _CappedBuffer()
+    buf_err = _CappedBuffer()
     old_out, old_err = sys.stdout, sys.stderr
     sys.stdout, sys.stderr = buf_out, buf_err
+    # The swap is process-wide, so every exit path must put the real streams
+    # back: Thread.start can raise ("can't start new thread") and join can be
+    # interrupted, and the old restore after the join then never ran (#A-98).
+    try:
+        state = {"error": None, "timed_out": False}
 
-    state = {"error": None, "timed_out": False}
-
-    def _worker():
-        deadline = time.monotonic() + (timeout_ms / 1000.0)
-        tracer = _TRACER_NS["_make_tracer"](time.monotonic, deadline)
-        saved = _gate_builtins()
-        try:
-            sys.settrace(tracer)
+        def _worker():
+            deadline = time.monotonic() + (timeout_ms / 1000.0)
+            tracer = _TRACER_NS["_make_tracer"](time.monotonic, deadline)
+            _AUDIT_SCOPE.active = getattr(_AUDIT_SCOPE, "active", 0) + 1
             try:
-                # The gate replaces builtins.exec for everyone, so the runner
-                # calls the original it saved a moment ago.
-                saved["exec"](code_obj, {"__builtins__": _safe_builtins,
-                                         "__name__": "__vorv_sandbox__"})
+                saved = _gate_builtins()
+                try:
+                    sys.settrace(tracer)
+                    try:
+                        # The gate replaces builtins.exec for everyone, so the
+                        # runner calls the original it saved a moment ago.
+                        saved["exec"](code_obj, {
+                            "__builtins__": _safe_builtins,
+                            "__name__": "__vorv_sandbox__"})
+                    finally:
+                        sys.settrace(None)
+                except TimeoutError as e:
+                    state["timed_out"] = True
+                    state["error"] = str(e)
+                except BaseException as e:  # SystemExit, KeyboardInterrupt, …
+                    state["error"] = "%s: %s" % (type(e).__name__, e)
+                finally:
+                    _ungate_builtins(saved)
             finally:
-                sys.settrace(None)
-        except TimeoutError as e:
-            state["timed_out"] = True
-            state["error"] = str(e)
-        except BaseException as e:  # SystemExit, KeyboardInterrupt, everything
-            state["error"] = "%s: %s" % (type(e).__name__, e)
-        finally:
-            _ungate_builtins(saved)
+                _AUDIT_SCOPE.active -= 1
 
-    t = threading.Thread(target=_worker, daemon=True)
-    t.start()
-    t.join((timeout_ms + _WALL_CLOCK_MARGIN_MS) / 1000.0)
+        t = threading.Thread(target=_worker, daemon=True)
+        t.start()
+        t.join((timeout_ms + _WALL_CLOCK_MARGIN_MS) / 1000.0)
 
-    if t.is_alive():
-        # Uninterruptible C-level call (shouldn't happen — time/os/socket are
-        # blocked — but honest reporting beats a hang).
-        result["ok"] = False
-        result["timed_out"] = True
-        result["error"] = (
-            "Execution hard-timed-out after %dms (thread could not be "
-            "interrupted)" % timeout_ms
-        )
-    elif state["error"] is not None:
-        result["ok"] = False
-        result["timed_out"] = state["timed_out"]
-        result["error"] = state["error"]
+        if t.is_alive():
+            # Uninterruptible C-level call (shouldn't happen — time/os/socket
+            # are blocked — but honest reporting beats a hang).
+            result["ok"] = False
+            result["timed_out"] = True
+            result["error"] = (
+                "Execution hard-timed-out after %dms (thread could not be "
+                "interrupted)" % timeout_ms
+            )
+        elif state["error"] is not None:
+            result["ok"] = False
+            result["timed_out"] = state["timed_out"]
+            result["error"] = state["error"]
+    finally:
+        sys.stdout, sys.stderr = old_out, old_err
 
-    sys.stdout, sys.stderr = old_out, old_err
     result["stdout"] = buf_out.getvalue()
     result["stderr"] = buf_err.getvalue()
     return result

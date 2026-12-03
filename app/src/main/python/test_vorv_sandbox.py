@@ -233,6 +233,83 @@ expect_timeout("pure-python infinite loop", "x = 0\nwhile True:\n    x += 1")
 # thread. This is the documented residual limit of an in-process sandbox
 # (see SECURITY.md) — a subprocess boundary would be needed to do better.
 
+# ---------------------------------------------------- A-99: capture is bounded
+# io.StringIO had no limit: this loop captured 1.08 GB in 0.9 s before the
+# tracer stopped it, so the low-memory killer, not the deadline, ended the app.
+r = vorv_runner.run_code("for _ in range(200):\n    print('x' * 4096)", 5000)
+if (r["ok"] is True and len(r["stdout"]) <= 300 * 1024
+        and "output truncated" in r["stdout"]):
+    print("  PASS  [bounded] stdout capture stops at the cap")
+else:
+    print("  FAIL  [bounded] stdout capture -> %d chars (ok=%s)"
+          % (len(r["stdout"]), r["ok"]))
+    FAILURES.append("A-99 stdout capture is not bounded")
+
+# ------------------------------------------------- A-98: streams survive a throw
+# If the worker cannot even start, run_code must put the real streams back.
+# The old restore sat after t.join, so the throw left sys.stdout/stderr
+# pointing at the run's dead buffers for the rest of the process.
+_real_stdout, _real_stderr = sys.stdout, sys.stderr
+_real_thread = vorv_runner.threading.Thread
+
+
+class _NoStartThread:
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def start(self):
+        raise RuntimeError("can't start new thread")
+
+    def join(self, timeout=None):
+        return None
+
+
+vorv_runner.threading.Thread = _NoStartThread
+try:
+    vorv_runner.run_code("print('unreachable')", 500)
+    _start_raised = False
+except RuntimeError:
+    _start_raised = True
+finally:
+    vorv_runner.threading.Thread = _real_thread
+if (_start_raised and sys.stdout is _real_stdout
+        and sys.stderr is _real_stderr):
+    print("  PASS  [restore] real streams survive a failed Thread.start")
+else:
+    print("  FAIL  [restore] stdout restored=%s stderr restored=%s (raised=%s)"
+          % (sys.stdout is _real_stdout, sys.stderr is _real_stderr,
+             _start_raised))
+    FAILURES.append("A-98 streams not restored when Thread.start raises")
+
+# ------------------------------------------------- #225: audit hook is run-scoped
+# The hook cannot be removed once installed, so outside a run it must be inert:
+# Chaquopy imports and every other Python caller in the app open files too.
+try:
+    with open(__file__, "rb") as _probe:
+        _probe.read(1)
+    print("  PASS  [scoped]  audit hook is inert outside a run")
+except PermissionError as exc:
+    print("  FAIL  [scoped]  audit hook outlived the run: %s" % exc)
+    FAILURES.append("#225 audit hook outlived its run")
+
+# ... and it must still fire while a run is in flight. No user-code route
+# reaches an audit event (the layers above block first), so set the same
+# per-thread scope the worker sets and raise a real open event.
+vorv_runner._AUDIT_SCOPE.active = 1
+try:
+    try:
+        open(__file__, "rb").close()
+        _hook_fired = False
+    except PermissionError:
+        _hook_fired = True
+finally:
+    vorv_runner._AUDIT_SCOPE.active = 0
+if _hook_fired:
+    print("  PASS  [scoped]  audit hook still fires inside a run")
+else:
+    print("  FAIL  [scoped]  audit hook did not fire inside a run")
+    FAILURES.append("#225 audit hook was disarmed")
+
 # ---------------------------------------------------------------- summary
 print()
 if FAILURES:
