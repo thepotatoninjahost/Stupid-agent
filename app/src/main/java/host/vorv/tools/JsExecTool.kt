@@ -52,12 +52,27 @@ import kotlinx.coroutines.withContext
  *     blocking native call (e.g. a synchronized console.wait) can never pin
  *     an IO-pool thread.
  *
- *  5. The console is a PLAIN class (not ScriptableObject): Rhino wraps it in
+ *  5. Memory: Rhino has no allocation cap, so the same observer aborts a run
+ *     that grows the heap past a budget while the app still has headroom to
+ *     report it, and a runaway interpreter recursion is stopped by Rhino's
+ *     own stack-depth bound instead of exhausting the heap. A script that
+ *     OOMs anyway is reported as the sandbox failure it is (never as an
+ *     ordinary script error) and its worker unwinds so the Context and its
+ *     heap become collectable.
+ *
+ *  6. The console is a PLAIN class (not ScriptableObject): Rhino wraps it in
  *     a NativeJavaObject, which is what actually exposes log/info/warn/error
  *     to script. (The v0.5.x ScriptableObject pattern silently exposed NO
  *     methods — console.log never worked; caught by the new test suite.)
  */
-class JsExecTool : Tool {
+class JsExecTool(
+    /**
+     * How far the sandbox may grow the process heap past the post-globals
+     * baseline before the observer aborts the run. A test seam (#131);
+     * production uses [DEFAULT_MEMORY_BUDGET_BYTES].
+     */
+    private val memoryBudgetBytes: Long = DEFAULT_MEMORY_BUDGET_BYTES,
+) : Tool {
     override val name = "js_exec"
     override val description =
         "Execute JavaScript in a hardened sandbox. Only standard ECMAScript built-ins " +
@@ -91,13 +106,27 @@ class JsExecTool : Tool {
     private class WatchdogFactory : ContextFactory() {
         @Volatile var deadline: Long = 0L
         @Volatile var aborted: Boolean = false
+        @Volatile var overMemory: Boolean = false
+        @Volatile var heapLimitBytes: Long = Long.MAX_VALUE
 
         override fun observeInstructionCount(cx: Context, instructionCount: Int) {
             val d = deadline
             if (d > 0 && System.currentTimeMillis() > d) {
                 aborted = true
-                throw EvaluatorException("Script exceeded its execution deadline")
+                throw EvaluatorException(TIMEOUT_MSG)
             }
+            // #131: Rhino cannot cap allocations, so stop a growing script
+            // while the app still has room to report the failure. Checked on
+            // the evaluating thread, next to the deadline check.
+            if (usedHeapBytes() > heapLimitBytes) {
+                overMemory = true
+                throw EvaluatorException(MEMORY_MSG)
+            }
+        }
+
+        private fun usedHeapBytes(): Long {
+            val rt = Runtime.getRuntime()
+            return rt.totalMemory() - rt.freeMemory()
         }
     }
 
@@ -249,6 +278,9 @@ class JsExecTool : Tool {
             val cx = factory.enterContext()
             try {
                 cx.setOptimizationLevel(-1)          // interpreted: required for the observer
+                // #131: interpreted functions keep their frames on the heap,
+                // so unbounded recursion is an OOM source Rhino itself guards.
+                cx.setMaximumInterpreterStackDepth(MAX_INTERPRETER_STACK_DEPTH)
                 cx.languageVersion = Context.VERSION_ES6
                 // Rhino's setClassShutter has no public getter — synthetic
                 // property syntax doesn't apply; call the setter directly.
@@ -268,12 +300,32 @@ class JsExecTool : Tool {
                 child.parentScope = global
 
                 factory.aborted = false
+                factory.overMemory = false
+                // Baseline AFTER the globals exist, so only the script's own
+                // growth counts. Never grant more than half the remaining
+                // heap: the app must survive to report the failure.
+                val rt = Runtime.getRuntime()
+                val used = rt.totalMemory() - rt.freeMemory()
+                val free = (rt.maxMemory() - used).coerceAtLeast(0L)
+                factory.heapLimitBytes = used + minOf(memoryBudgetBytes, free / 2)
                 factory.deadline = System.currentTimeMillis() + SANDBOX_TIMEOUT_MS
                 try {
                     val result = cx.evaluateString(child, code, "vorv-sandbox.js", 1, null)
                     resultRef.set(result?.toString())
                 } catch (e: EvaluatorException) {
-                    errorRef.set(if (factory.aborted) TIMEOUT_MSG else (e.message ?: e.toString()))
+                    errorRef.set(
+                        when {
+                            factory.aborted -> TIMEOUT_MSG
+                            factory.overMemory -> MEMORY_MSG
+                            else -> e.message ?: e.toString()
+                        }
+                    )
+                } catch (_: OutOfMemoryError) {
+                    // #131: the budget should fire first, but one allocation
+                    // larger than the remaining heap can still OOM. Report it
+                    // as a sandbox failure, and let this worker unwind so its
+                    // Context and heap become collectable.
+                    errorRef.set(OUT_OF_MEMORY_MSG)
                 } catch (t: Throwable) {
                     // M-11 (code review, 2026-11): this used to catch Exception
                     // only. A StackOverflowError that slips past Rhino's own
@@ -319,6 +371,7 @@ class JsExecTool : Tool {
             stderr = stderr.toString().trim(),
             error = when {
                 timedOut -> TIMEOUT_MSG
+                factory.overMemory -> MEMORY_MSG
                 error != null -> error
                 else -> null
             },
@@ -331,5 +384,13 @@ class JsExecTool : Tool {
         const val SANDBOX_TIMEOUT_MS = 5_000L
         const val JOIN_MARGIN_MS = 1_500L
         const val TIMEOUT_MSG = "Execution timed out after $SANDBOX_TIMEOUT_MS ms"
+        const val MEMORY_MSG = "Script exceeded the sandbox memory budget"
+        const val OUT_OF_MEMORY_MSG = "Script exhausted the sandbox heap (OutOfMemoryError)"
+
+        /** Rhino's own heap-backed interpreter frames: enough for real code, far from the heap. */
+        const val MAX_INTERPRETER_STACK_DEPTH = 512
+
+        /** 64 MB of script growth: generous for a phone tool, bounded for the app. */
+        const val DEFAULT_MEMORY_BUDGET_BYTES = 64L * 1024 * 1024
     }
 }

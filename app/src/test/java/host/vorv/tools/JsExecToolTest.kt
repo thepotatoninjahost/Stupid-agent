@@ -204,6 +204,39 @@ class JsExecToolTest {
         assertTrue(r.error!!.contains("missing code"))
     }
 
+    // ---------------------------------------------------- #131: heap growth is bounded
+
+    @Test fun `runaway allocation is stopped by the memory budget, not left to OOM`() {
+        // The budget is a test seam; 1 byte guarantees the observer trips as
+        // soon as the script has allocated anything at all.
+        val tight = JsExecTool(memoryBudgetBytes = 1L)
+        val r = runBlocking {
+            tight.run(
+                JsonObject().apply {
+                    addProperty(
+                        "code",
+                        "var a = []; while (true) { a.push(new Array(256).fill(a.length)); }",
+                    )
+                },
+                ctx,
+            )
+        }
+        assertFalse(r.describe(), r.ok)
+        assertTrue(
+            "a growing script must be stopped by the budget, never left to OOM — ${r.describe()}",
+            (r.error ?: "").contains("memory budget", ignoreCase = true),
+        )
+    }
+
+    @Test fun `runaway recursion hits the interpreter stack bound, not OutOfMemoryError`() {
+        val r = runJs("function f(n) { return n <= 0 ? 0 : 1 + f(n - 1); } f(100000);")
+        assertFalse(r.describe(), r.ok)
+        assertTrue(
+            "recursion must be stopped by the stack-depth bound — ${r.describe()}",
+            (r.error ?: "").lowercase().contains("stack depth"),
+        )
+    }
+
     // ---------------------------------------------------- M-11: Errors are results
 
     @Test fun `hard StackOverflowError is reported as failure, never a fake success (M-11)`() {
