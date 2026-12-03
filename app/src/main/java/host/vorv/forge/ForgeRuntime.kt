@@ -57,23 +57,36 @@ class ForgeRuntime(private val context: Context) {
             return@withContext Result.success(home)
         }
         try {
-            home.deleteRecursively()
-            home.mkdirs()
+            // #77: the runtime used to be deleted before the payload was copied,
+            // so a failed or killed copy left the app with no Java at all and
+            // nothing to roll back to. Build the new runtime in a sibling
+            // folder and swap it in only after it is complete and checked.
+            val staged = stageAndSwap(
+                home = home,
+                stage = File(context.filesDir, "forge/jvm.new"),
+                populate = { dir ->
+                    copyAssets("forge/jvm", dir)
+                    val libDir = File(dir, "lib").apply { mkdirs() }
+                    File(libDir, "server").mkdirs()
+                    File(context.applicationInfo.nativeLibraryDir)
+                        .listFiles { f -> f.name.endsWith(".so") && !f.name.startsWith("libforge-") }
+                        ?.forEach { lib ->
+                            val target =
+                                if (lib.name == "libjvm.so") File(libDir, "server/${lib.name}")
+                                else File(libDir, lib.name)
+                            lib.copyTo(target, overwrite = true)
+                        }
+                },
+                verify = { dir ->
+                    if (File(dir, "lib/modules").isFile) null
+                    else "payload incomplete: lib/modules missing"
+                },
+            )
+            staged.exceptionOrNull()?.let { return@withContext Result.failure(it) }
+
             toolsDir.mkdirs()
-            copyAssets("forge/jvm", home)
             copyAssets("forge/tools", toolsDir)
 
-            val libDir = File(home, "lib").apply { mkdirs() }
-            File(libDir, "server").mkdirs()
-            File(context.applicationInfo.nativeLibraryDir)
-                .listFiles { f -> f.name.endsWith(".so") && !f.name.startsWith("libforge-") }
-                ?.forEach { lib ->
-                    val target = if (lib.name == "libjvm.so") File(libDir, "server/${lib.name}") else File(libDir, lib.name)
-                    lib.copyTo(target, overwrite = true)
-                }
-            if (!File(home, "lib/modules").isFile) {
-                return@withContext Result.failure(IllegalStateException("payload incomplete: lib/modules missing"))
-            }
             if (!androidJar.isFile || !d8Jar.isFile || !apksignerJar.isFile) {
                 return@withContext Result.failure(
                     IllegalStateException(
@@ -151,5 +164,55 @@ class ForgeRuntime(private val context: Context) {
     private companion object {
         const val REVISION = "openjdk-17.0.21-2+d8-37+kotlinc-2.4.21"
         const val MAX_OUTPUT = 4000
+    }
+}
+
+/**
+ * #77 — builds a directory somewhere else and only then moves it over the live
+ * one, so an interrupted payload copy cannot destroy the runtime that was
+ * already there.
+ *
+ * [populate] fills a fresh staging directory; [verify] returns null when the
+ * staged runtime is usable, or the sentence to fail with. The live directory is
+ * untouched until the copy is complete and verified. The swap is two renames
+ * with no I/O between them, and if the second one fails the previous runtime is
+ * put back. A process killed between the renames leaves the previous runtime at
+ * `<home>.old`, which the next call restores before doing anything else.
+ */
+internal fun stageAndSwap(
+    home: File,
+    stage: File,
+    populate: (File) -> Unit,
+    verify: (File) -> String?,
+): Result<Unit> {
+    val old = File(home.parentFile ?: home, home.name + ".old")
+    if (!home.exists() && old.isDirectory) old.renameTo(home)
+
+    stage.deleteRecursively()
+    if (!stage.mkdirs()) {
+        return Result.failure(IllegalStateException("could not create ${stage.path}"))
+    }
+    try {
+        populate(stage)
+        verify(stage)?.let { reason ->
+            stage.deleteRecursively()
+            return Result.failure(IllegalStateException(reason))
+        }
+        old.deleteRecursively()
+        if (home.exists() && !home.renameTo(old)) {
+            stage.deleteRecursively()
+            return Result.failure(IllegalStateException("could not move the previous runtime aside: ${home.path}"))
+        }
+        if (!stage.renameTo(home)) {
+            // A failed install must not leave the app with no runtime at all.
+            if (old.exists()) old.renameTo(home)
+            stage.deleteRecursively()
+            return Result.failure(IllegalStateException("could not move the new runtime into place: ${home.path}"))
+        }
+        old.deleteRecursively()
+        return Result.success(Unit)
+    } catch (e: Exception) {
+        stage.deleteRecursively()
+        return Result.failure(e)
     }
 }
