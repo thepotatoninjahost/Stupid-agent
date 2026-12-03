@@ -43,4 +43,25 @@ class UiAutomationSessionTest {
         assertNull(UiAutomationService.sessionTargetForTest())
         assertFalse(UiAutomationService.allowsRead(null, "com.example.under.test"))
     }
+
+    @Test
+    fun `only visible nodes of the app under test are read`() {
+        assertTrue(UiAutomationService.nodeInSession("com.example.under.test", "com.example.under.test", true))
+        assertFalse("an off-screen node is not on the screen", UiAutomationService.nodeInSession("com.example.under.test", "com.example.under.test", false))
+        assertFalse("an IME node is not the app", UiAutomationService.nodeInSession("com.google.android.inputmethod", "com.example.under.test", true))
+        assertFalse("no session, no nodes", UiAutomationService.nodeInSession("com.example.under.test", null, true))
+    }
+
+    @Test
+    fun `click and type refuse nodes the user cannot act on`() {
+        assertTrue(UiAutomationService.canClick(visible = true, enabled = true, clickable = true))
+        assertFalse("off-screen", UiAutomationService.canClick(visible = false, enabled = true, clickable = true))
+        assertFalse("disabled", UiAutomationService.canClick(visible = true, enabled = false, clickable = true))
+        assertFalse("not clickable", UiAutomationService.canClick(visible = true, enabled = true, clickable = false))
+
+        assertTrue(UiAutomationService.canType(editable = true, visible = true, enabled = true))
+        assertFalse("read-only field", UiAutomationService.canType(editable = false, visible = true, enabled = true))
+        assertFalse("off-screen field", UiAutomationService.canType(editable = true, visible = false, enabled = true))
+        assertFalse("disabled field", UiAutomationService.canType(editable = true, visible = true, enabled = false))
+    }
 }

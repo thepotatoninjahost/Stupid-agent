@@ -31,7 +31,11 @@ class NativeTestTool(private val appContext: Context) : Tool {
             "to have enabled 'Vorv app testing' in Settings > Accessibility. Always run this before " +
             "telling the user a native app is finished."
 
-    override val timeoutMs: Long get() = 180_000L
+    /**
+     * A-62: the installer's approval dialog is a person's to answer, so that
+     * wait is added to the normal budget instead of being taken out of it.
+     */
+    override val timeoutMs: Long get() = 180_000L + AppInstaller.INSTALL_USER_ACTION_TIMEOUT_MS
     override val maxCallsPerTask: Int get() = 6
 
     override fun schema() = JsonObject().apply {
@@ -94,6 +98,12 @@ class NativeTestTool(private val appContext: Context) : Tool {
             if (!apk.isFile) return@withContext fail("no APK at $apkRel — build it first")
 
             val installer = AppInstaller(appContext)
+            val apkPkg = installer.packageNameOf(apk)
+                ?: return@withContext fail("not a valid APK — Android could not read a package name from ${apk.name}")
+            // #141: installing an app on the owner's phone is a visible side
+            // effect, so it asks first and refuses when no bridge is available.
+            val refusal = installConsentRefusal(ctx.confirm, apkPkg, apkRel, apk.length())
+            if (refusal != null) return@withContext fail(refusal)
             val install = installer.install(apk)
             if (!install.ok) return@withContext fail("install failed: ${install.detail}")
             val pkg = install.packageName!!
@@ -249,4 +259,27 @@ class NativeTestTool(private val appContext: Context) : Tool {
     private fun fail(message: String) = ToolResult(
         ok = false, output = "", durationMs = 0, error = message, stderr = message,
     )
+}
+
+/**
+ * #141: the question native_test asks before installing. Returns null when the
+ * owner approved, otherwise the honest reason nothing was installed. Separate
+ * from [NativeTestTool.run] so the fail-closed path is pinned by a plain test.
+ */
+internal suspend fun installConsentRefusal(
+    confirm: (suspend (String) -> Boolean)?,
+    pkg: String,
+    apkRel: String,
+    bytes: Long,
+): String? {
+    if (confirm == null) {
+        return "No consent bridge is available, so installing $pkg would happen without asking — refusing (fail closed)."
+    }
+    val size = if (bytes >= 1024) "${bytes / 1024} KB" else "$bytes bytes"
+    val approved = confirm(
+        "Install $pkg from $apkRel ($size) on this phone? It will appear in your app list and run " +
+            "with the permissions its manifest declares. Vorv will open it and tap through the " +
+            "native_test steps, then optionally uninstall it.",
+    )
+    return if (approved) null else "You did not approve installing $pkg, so nothing was installed or opened."
 }

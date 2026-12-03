@@ -522,7 +522,9 @@ class SelfUpdateTool(
             return failure("The user DENIED the install — the downloaded build was deleted.")
         }
 
-        val result = AppInstaller(appContext).install(apk)
+        // The one caller that may replace Vorv with Vorv: the APK was just
+        // hash-checked by SelfUpdate.verifyApk and the owner approved above.
+        val result = AppInstaller(appContext).install(apk, allowSelfReplace = true)
         return if (result.ok) {
             ToolResult(
                 ok = true,
@@ -533,7 +535,7 @@ class SelfUpdateTool(
             )
         } else {
             apk.delete()
-            failure("The installer refused it: ${result.detail}")
+            failure("The install did not finish: ${result.detail}")
         }
     }
 
