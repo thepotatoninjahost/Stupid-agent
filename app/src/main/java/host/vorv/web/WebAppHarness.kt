@@ -265,14 +265,23 @@ class WebAppHarness(private val context: Context) {
  * string prefix: `http://127.0.0.1:<port>@evil.example/x` starts with
  * `http://127.0.0.1:<port>` but its host is `evil.example`.
  *
- * Non-http(s) URLs are allowed because a page under test legitimately uses
- * `data:`, `blob:` and `about:` sub-resources; the harness only constrains the
- * network, and this is its decision, not the guarded client's.
+ * #161: an origin is scheme + host + port. Comparing only host and port let
+ * `https://127.0.0.1:<port>/…` count as an http app's own origin.
+ *
+ * `data:`, `blob:` and `about:` are allowed because a page under test
+ * legitimately uses them as sub-resources and they never touch the network.
+ * Every other non-http(s) scheme (`file:`, `content:`, `intent:`, …) is
+ * refused: the WebView settings already bar them, and this rule must not leave
+ * them to a second line of defence that a future settings change could open.
  */
 internal object LocalAppOrigin {
+    private val localOnly = setOf("data", "blob", "about")
+
     fun allows(url: Uri, base: Uri): Boolean {
-        val scheme = url.scheme?.lowercase()
-        if (scheme != "http" && scheme != "https") return true
+        val scheme = url.scheme?.lowercase() ?: return false
+        if (scheme in localOnly) return true
+        if (scheme != "http" && scheme != "https") return false
+        if (scheme != base.scheme?.lowercase()) return false
         return url.host == base.host && url.port == base.port
     }
 }

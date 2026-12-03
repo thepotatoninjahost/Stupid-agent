@@ -61,6 +61,43 @@ class GuardedWebViewClientTest {
         }
     }
 
+    @Test
+    fun `the same host and port on another scheme is a different origin`() {
+        // #161: the old rule compared only host and port, so an https URL on
+        // the same host and port counted as the http app's own origin.
+        assertFalse(
+            "https://127.0.0.1:4321 is not the http harness origin",
+            LocalAppOrigin.allows(Uri.parse("https://127.0.0.1:4321/app.js"), base),
+        )
+        val httpsBase = Uri.parse("https://127.0.0.1:4321/")
+        assertFalse(
+            "http against an https origin is a scheme downgrade",
+            LocalAppOrigin.allows(Uri.parse("http://127.0.0.1:4321/app.js"), httpsBase),
+        )
+        assertTrue(
+            "the matching scheme is still the app's origin",
+            LocalAppOrigin.allows(Uri.parse("https://127.0.0.1:4321/app.js"), httpsBase),
+        )
+    }
+
+    @Test
+    fun `schemes that reach the file system or another app are refused`() {
+        // #161: these were allowed because they are not http(s); the harness's
+        // WebView settings were the only barrier. The origin rule must say no.
+        for (raw in listOf(
+            "file:///data/data/host.vorv/files/secret",
+            "content://com.android.providers.media.documents/document/1",
+            "intent://scan/#Intent;scheme=zxing;end",
+        )) {
+            assertFalse(raw, LocalAppOrigin.allows(Uri.parse(raw), base))
+        }
+    }
+
+    @Test
+    fun `a url without a scheme is not the app origin`() {
+        assertFalse(LocalAppOrigin.allows(Uri.parse("//127.0.0.1:4321/x"), base))
+    }
+
     // ------------------------------------------- browser_automate's own predicate
 
     @Test
