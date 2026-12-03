@@ -43,7 +43,12 @@ class AppInstaller(private val context: Context) {
         null
     }
 
-    suspend fun install(apk: File, replaceExisting: Boolean = true): Result =
+    suspend fun install(
+        apk: File,
+        replaceExisting: Boolean = true,
+        /** Only a verified self-update may replace this app; see [installsOverSelf]. */
+        allowSelfReplace: Boolean = false,
+    ): Result =
         withContext(Dispatchers.IO) {
             if (!apk.isFile || apk.length() == 0L) {
                 return@withContext Result(false, null, "APK not found or empty: ${apk.absolutePath}")
@@ -51,6 +56,15 @@ class AppInstaller(private val context: Context) {
             val pkg = packageNameOf(apk)
                 ?: return@withContext Result(false, null,
                     "not a valid APK — Android could not read a package name from ${apk.name}")
+
+            // #163: a project whose manifest declares this app's package would
+            // replace Vorv while it is running — the one install that must never
+            // happen, whoever asked for it.
+            if (installsOverSelf(pkg, context.packageName, allowSelfReplace)) {
+                return@withContext Result(false, pkg,
+                    "refusing to install $pkg over this app: it declares Vorv's own package name, " +
+                        "so installing it would replace the app that is running")
+            }
 
             val existing = installedVersion(pkg)
             if (existing != null && !replaceExisting) {
@@ -175,7 +189,17 @@ class AppInstaller(private val context: Context) {
         }
     }
 
-    private companion object {
+    companion object {
+        /**
+         * #163: an APK that declares this app's own package would be installed
+         * over the running app. Pure so it can be pinned by a unit test.
+         */
+        internal fun installsOverSelf(
+            target: String?,
+            own: String?,
+            allowSelfReplace: Boolean = false,
+        ): Boolean = !allowSelfReplace && target != null && target == own
+
         /**
          * How long the system gets to answer a committed install. PackageInstaller
          * normally answers in under a second; a verdict that has not arrived in a
