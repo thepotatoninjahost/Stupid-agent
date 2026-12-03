@@ -45,6 +45,11 @@
          PKCS#8) is raw key material when Keystore is unavailable; it must
          not leave the device even as an unused backup. -->
     <exclude domain="file" path="patchkeys" />
+    <!-- A-101: the training-ledger exports (ledger-<stamp>.jsonl) are built
+         from conversations and tool calls, and a finished export is never
+         deleted. Unlisted, every export is sent to Google backup on the next
+         pass — the data M-7 above exists to keep local. -->
+    <exclude domain="file" path="exports" />
     <exclude domain="external" path="crash_logs" />
     <exclude domain="external" path="watchdog" />
     <exclude domain="external" path="healer" />

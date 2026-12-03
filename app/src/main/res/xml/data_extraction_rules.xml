@@ -30,6 +30,8 @@
         <exclude domain="file" path="computer" />
         <exclude domain="file" path="healer" />
         <exclude domain="file" path="patchkeys" />
+        <!-- A-101: ledger exports are conversation and tool-call data. -->
+        <exclude domain="file" path="exports" />
         <exclude domain="external" path="crash_logs" />
         <exclude domain="external" path="watchdog" />
         <exclude domain="external" path="healer" />
@@ -48,6 +50,8 @@
         <exclude domain="file" path="computer" />
         <exclude domain="file" path="healer" />
         <exclude domain="file" path="patchkeys" />
+        <!-- A-101: ledger exports are conversation and tool-call data. -->
+        <exclude domain="file" path="exports" />
         <exclude domain="external" path="crash_logs" />
         <exclude domain="external" path="watchdog" />
         <exclude domain="external" path="healer" />
