@@ -258,6 +258,38 @@ class CharBrain(
      * "a file has been completely written and sync'd to disk before renaming
      * it to the original file."
      */
+    /**
+     * A copy of this brain whose vocabulary also covers [extra], keeping every
+     * weight already learned. Weights are copied by character rather than by
+     * index (a format-1 file's vocabulary is not sorted), and the new rows and
+     * columns start at zero, so the old characters keep exactly the logits
+     * they had before anything new is trained.
+     *
+     * This is what stops a training run on text with one unseen character from
+     * replacing the user's whole model with a fresh one.
+     */
+    fun withVocabulary(extra: Collection<Char>): CharBrain {
+        val merged = (vocab + extra).distinct().sorted()
+        if (merged == vocab) return this
+        val grown = CharBrain(merged, context, dim, hidden, random)
+        for (p in grown.params) p.data = 0.0
+        val oldAt = HashMap<Char, Int>(vocab.size)
+        vocab.forEachIndexed { i, c -> oldAt[c] = i }
+        val newAt = HashMap<Char, Int>(merged.size)
+        merged.forEachIndexed { i, c -> newAt[c] = i }
+        for ((c, oi) in oldAt) {
+            val ni = newAt.getValue(c)
+            for (d in 0 until dim) grown.embed[ni][d].data = embed[oi][d].data
+        }
+        w1.forEachIndexed { i, row -> row.forEachIndexed { j, v -> grown.w1[i][j].data = v.data } }
+        b1.forEachIndexed { j, v -> grown.b1[j].data = v.data }
+        w2.forEachIndexed { j, row ->
+            row.forEachIndexed { k, v -> grown.w2[j][newAt.getValue(vocab[k])].data = v.data }
+        }
+        b2.forEachIndexed { k, v -> grown.b2[newAt.getValue(vocab[k])].data = v.data }
+        return grown
+    }
+
     fun save(file: File) = synchronized(saveLock) {
         file.parentFile?.mkdirs()
         val part = File(file.parentFile, "${file.name}.part")

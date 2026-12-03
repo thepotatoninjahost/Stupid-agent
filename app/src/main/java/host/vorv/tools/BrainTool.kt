@@ -84,7 +84,10 @@ class BrainTool(private val appContext: Context) : Tool {
                 "the saved brain is damaged (${read.reason}); it was left untouched rather than overwritten",
             )
         }
-        val brain = saved?.takeIf { existing -> text.all { it in existing.vocab } } ?: CharBrain(vocab)
+        // Keep what was learned: a text with one unseen character used to
+        // throw the whole trained model away and save a fresh one over it.
+        val brain = saved?.withVocabulary(text.toList()) ?: CharBrain(vocab)
+        val added = if (saved == null) 0 else brain.vocab.size - saved.vocab.size
         val report = brain.train(text, capped, seed = System.nanoTime())
         try {
             // Publish only a file that loads back as this model: the brain on
@@ -103,7 +106,11 @@ class BrainTool(private val appContext: Context) : Tool {
             output = report.sentence() +
                 "\nparameters: ${brain.parameterCount} (${size} KB on disk at ${brainFile.parentFile?.name}/brain.txt)" +
                 "\nlearned from ${text.length} characters over $capped steps" +
-                if (saved == null) "\nstarted a fresh model for this vocabulary" else "\ncontinued from the saved weights",
+                when {
+                    saved == null -> "\nstarted a fresh model for this vocabulary"
+                    added > 0 -> "\nkept the saved weights and added $added new characters to the vocabulary"
+                    else -> "\ncontinued from the saved weights"
+                },
             durationMs = System.currentTimeMillis() - started,
             citation = Citation("learn", "brain", "trained Vorv's own model on this phone"),
         )
