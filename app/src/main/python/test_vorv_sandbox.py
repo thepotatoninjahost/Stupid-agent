@@ -233,6 +233,18 @@ expect_timeout("pure-python infinite loop", "x = 0\nwhile True:\n    x += 1")
 # thread. This is the documented residual limit of an in-process sandbox
 # (see SECURITY.md) — a subprocess boundary would be needed to do better.
 
+# ---------------------------------------------------- A-99: capture is bounded
+# io.StringIO had no limit: this loop captured 1.08 GB in 0.9 s before the
+# tracer stopped it, so the low-memory killer, not the deadline, ended the app.
+r = vorv_runner.run_code("for _ in range(200):\n    print('x' * 4096)", 5000)
+if (r["ok"] is True and len(r["stdout"]) <= 300 * 1024
+        and "output truncated" in r["stdout"]):
+    print("  PASS  [bounded] stdout capture stops at the cap")
+else:
+    print("  FAIL  [bounded] stdout capture -> %d chars (ok=%s)"
+          % (len(r["stdout"]), r["ok"]))
+    FAILURES.append("A-99 stdout capture is not bounded")
+
 # ------------------------------------------------- #225: audit hook is run-scoped
 # The hook cannot be removed once installed, so outside a run it must be inert:
 # Chaquopy imports and every other Python caller in the app open files too.

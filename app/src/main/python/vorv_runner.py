@@ -83,6 +83,12 @@ _MIN_TIMEOUT_MS = 500
 _WALL_CLOCK_MARGIN_MS = 2_000
 _MAX_SCRUB_DICTS = 6000
 
+# Captured output is bounded: a print loop can produce gigabytes before the
+# trace watchdog fires (A-99 measured 1.08 GB in 0.9 s).
+_MAX_CAPTURE_CHARS = 256 * 1024
+_CAPTURE_TRUNCATION_MARKER = "\n... output truncated at %d KB\n" % (
+    _MAX_CAPTURE_CHARS // 1024)
+
 # --------------------------------------------------------------------------
 # Layer 3: import whitelist (pre-imported, pure computation only)
 # --------------------------------------------------------------------------
@@ -344,6 +350,49 @@ def _audit(event, args):
 
 sys.addaudithook(_audit)
 
+
+class _CappedBuffer(io.TextIOBase):
+    """Text sink for captured stdout/stderr with a hard memory bound.
+
+    ``io.StringIO`` grows without limit: a user print loop reached 1.08 GB in
+    0.9 s before the tracer stopped it (A-99). This sink stores at most
+    ``_MAX_CAPTURE_CHARS`` characters and appends one truncation marker at
+    read time, so a runaway loop costs the app a fixed few hundred KB.
+    """
+
+    def __init__(self):
+        self._parts = []
+        self._size = 0
+        self._truncated = False
+
+    def writable(self):
+        return True
+
+    def write(self, text):
+        if not isinstance(text, str):
+            raise TypeError(
+                "write() argument must be str, not %s" % type(text).__name__)
+        if self._size >= _MAX_CAPTURE_CHARS:
+            if text:
+                self._truncated = True
+            return len(text)
+        room = _MAX_CAPTURE_CHARS - self._size
+        if len(text) <= room:
+            self._parts.append(text)
+            self._size += len(text)
+        else:
+            self._parts.append(text[:room])
+            self._size = _MAX_CAPTURE_CHARS
+            self._truncated = True
+        return len(text)
+
+    def getvalue(self):
+        value = "".join(self._parts)
+        if self._truncated:
+            value += _CAPTURE_TRUNCATION_MARKER
+        return value
+
+
 # --------------------------------------------------------------------------
 # Layer 2: restricted builtins, with every exposed callable defined in a
 # CLEAN namespace (its __globals__ holds only safe values — walking
@@ -554,8 +603,8 @@ def run_code(code, timeout_ms=_TIMEOUT_DEFAULT_MS):
         result["error"] = "SyntaxError: %s" % e
         return result
 
-    buf_out = io.StringIO()
-    buf_err = io.StringIO()
+    buf_out = _CappedBuffer()
+    buf_err = _CappedBuffer()
     old_out, old_err = sys.stdout, sys.stderr
     sys.stdout, sys.stderr = buf_out, buf_err
 
