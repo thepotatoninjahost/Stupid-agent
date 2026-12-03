@@ -159,10 +159,15 @@ class MainActivity : ComponentActivity() {
         // Probation rollbacks from this boot's VorvApplication (patch gate).
         val rolledBack = app.rolledBackPatches
 
-        // Clean up legacy model files.
-        BootTracer.step(this, "cleanup_legacy_models_begin")
-        ModelManager.cleanupLegacyModelsDir(applicationContext)
-        BootTracer.step(this, "cleanup_legacy_models_end")
+        // Clean up legacy model files. A device upgraded from v0.4.0 can hold a
+        // multi-GB GGUF under filesDir/models and the recursive delete is one
+        // blocking syscall per file, so it runs on a worker thread, never on
+        // the one drawing the first frame (#178/A-1).
+        lifecycleScope.launch(Dispatchers.IO) {
+            BootTracer.step(this@MainActivity, "cleanup_legacy_models_begin")
+            ModelManager.cleanupLegacyModelsDirOnBoot(applicationContext)
+            BootTracer.step(this@MainActivity, "cleanup_legacy_models_end")
+        }
 
         // Initialize GenieX SDK — skip it in safe mode, and skip it for one
         // boot when the previous launch died while it was starting (the

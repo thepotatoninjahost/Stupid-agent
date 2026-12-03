@@ -236,9 +236,22 @@ object ModelManager {
      * path so we just wipe the old dir if it exists.
      */
     fun cleanupLegacyModelsDir(ctx: Context) {
-        val legacy = java.io.File(ctx.filesDir, "models")
+        val legacy = LegacyModels.dir(ctx.filesDir)
         if (!legacy.exists()) return
-        runCatching { legacy.deleteRecursively() }
+        try {
+            legacy.deleteRecursively()
+        } catch (e: Exception) {
+            android.util.Log.w("VorvModel", "could not remove the legacy model directory: ${e.message}")
+        }
+    }
+
+    /**
+     * The boot call site: [LegacyModels.remove] does the recursive delete on a
+     * worker thread. An upgrade from v0.4.0 can leave a multi-GB GGUF here, so
+     * the main thread must never run it (#178/A-1).
+     */
+    suspend fun cleanupLegacyModelsDirOnBoot(ctx: Context) {
+        LegacyModels.remove(ctx.filesDir)
     }
 
     /**
