@@ -2,10 +2,59 @@ package host.vorv.tools
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import com.google.gson.JsonObject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+/**
+ * A-15: `TreeDocumentFile.listFiles()` and `findFile()` catch a provider
+ * failure themselves (they log "Failed query" and return an empty array or
+ * null), so a revoked grant used to look like an empty folder or a missing
+ * file, while `createFile`/`createDirectory` failures escaped `run()`
+ * entirely. Every SAF call now runs inside [workspaceCall], and the
+ * swallowed-query cases probe the folder first with
+ * [requireWorkspaceReachable].
+ */
+internal inline fun workspaceCall(t0: Long, block: () -> ToolResult): ToolResult =
+    try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: SecurityException) {
+        workspaceAccessLost(t0, e)
+    } catch (e: IllegalStateException) {
+        workspaceAccessLost(t0, e)
+    }
+
+internal fun workspaceAccessLost(t0: Long, e: Exception): ToolResult = ToolResult(
+    ok = false,
+    output = "",
+    error = "Workspace access was lost (${e.javaClass.simpleName}" +
+        (e.message?.let { ": $it" } ?: "") + "). The folder grant may have been revoked or " +
+        "the device restarted — ask the user to open the Files tab and pick the folder again.",
+    durationMs = System.currentTimeMillis() - t0,
+)
+
+/**
+ * A-15: ask the provider one direct question about [folder]. Returns normally
+ * when the folder is reachable; throws [SecurityException] when the grant is
+ * gone, which [workspaceCall] turns into an honest failed result.
+ */
+internal fun requireWorkspaceReachable(context: Context, folder: DocumentFile) {
+    val cursor = context.contentResolver.query(
+        folder.uri,
+        arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID),
+        null,
+        null,
+        null,
+    ) ?: throw SecurityException("the workspace folder no longer answers")
+    cursor.use {
+        if (!it.moveToFirst()) throw SecurityException("the workspace folder no longer answers")
+    }
+}
 
 /**
  * file_list — recursive list of files in the SAF-granted workspace.
@@ -27,34 +76,40 @@ class FileListTool(private val appContext: Context) : Tool {
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
-        if (ctx.workspaceUri.isNullOrBlank()) {
-            return@withContext ToolResult(ok = false, output = "", error = "No workspace granted. Ask user to open Files tab and pick a folder.", durationMs = System.currentTimeMillis() - t0)
+        workspaceCall(t0) {
+            if (ctx.workspaceUri.isNullOrBlank()) {
+                return@withContext ToolResult(ok = false, output = "", error = "No workspace granted. Ask user to open Files tab and pick a folder.", durationMs = System.currentTimeMillis() - t0)
+            }
+            val sub = input.get("path")?.asString ?: ""
+            val root = DocumentFile.fromTreeUri(appContext, Uri.parse(ctx.workspaceUri))
+                ?: return@withContext ToolResult(ok = false, output = "", error = "Invalid workspace URI", durationMs = System.currentTimeMillis() - t0)
+
+            val target = if (sub.isBlank()) root else navigate(root, sub)
+                ?: return@withContext ToolResult(ok = false, output = "", error = "Path not found: $sub", durationMs = System.currentTimeMillis() - t0)
+
+            val listing = StringBuilder()
+            val budget = ListBudget()
+            listBounded(target, "", listing, budget)
+            // A-15: listFiles() hides a provider failure and returns an empty
+            // array, so an empty listing is only believed after the folder
+            // itself answers a direct query.
+            if (budget.entries == 0) requireWorkspaceReachable(appContext, target)
+            // M10: an honest truncation note — the model must KNOW the listing
+            // is partial and can ask for subfolders individually.
+            when {
+                budget.truncatedByEntries -> listing.appendLine(
+                    "…(listing truncated: $MAX_LIST_ENTRIES-entry cap reached — list subfolders individually for more)")
+                budget.truncatedByDepth -> listing.appendLine(
+                    "…(listing truncated: $MAX_LIST_DEPTH-level depth cap reached — list deeper subfolders individually)")
+            }
+
+            ToolResult(
+                ok = true,
+                output = if (listing.isEmpty()) "(empty folder)" else listing.toString().trim(),
+                durationMs = System.currentTimeMillis() - t0,
+                citation = Citation("file", ctx.workspaceUri, "workspace"),
+            )
         }
-        val sub = input.get("path")?.asString ?: ""
-        val root = DocumentFile.fromTreeUri(appContext, Uri.parse(ctx.workspaceUri))
-            ?: return@withContext ToolResult(ok = false, output = "", error = "Invalid workspace URI", durationMs = System.currentTimeMillis() - t0)
-
-        val target = if (sub.isBlank()) root else navigate(root, sub)
-            ?: return@withContext ToolResult(ok = false, output = "", error = "Path not found: $sub", durationMs = System.currentTimeMillis() - t0)
-
-        val listing = StringBuilder()
-        val budget = ListBudget()
-        listBounded(target, "", listing, budget)
-        // M10: an honest truncation note — the model must KNOW the listing
-        // is partial and can ask for subfolders individually.
-        when {
-            budget.truncatedByEntries -> listing.appendLine(
-                "…(listing truncated: $MAX_LIST_ENTRIES-entry cap reached — list subfolders individually for more)")
-            budget.truncatedByDepth -> listing.appendLine(
-                "…(listing truncated: $MAX_LIST_DEPTH-level depth cap reached — list deeper subfolders individually)")
-        }
-
-        ToolResult(
-            ok = true,
-            output = if (listing.isEmpty()) "(empty folder)" else listing.toString().trim(),
-            durationMs = System.currentTimeMillis() - t0,
-            citation = Citation("file", ctx.workspaceUri, "workspace"),
-        )
     }
 
     private fun navigate(root: DocumentFile, path: String): DocumentFile? {
@@ -86,53 +141,59 @@ class FileReadTool(private val appContext: Context) : Tool {
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
-        if (ctx.workspaceUri.isNullOrBlank()) {
-            return@withContext ToolResult(ok = false, output = "", error = "No workspace granted.", durationMs = System.currentTimeMillis() - t0)
-        }
-        val path = input.get("path")?.asString ?: return@withContext ToolResult(ok = false, output = "", error = "missing path", durationMs = System.currentTimeMillis() - t0)
-        val root = DocumentFile.fromTreeUri(appContext, Uri.parse(ctx.workspaceUri))
-            ?: return@withContext ToolResult(ok = false, output = "", error = "Invalid workspace URI", durationMs = System.currentTimeMillis() - t0)
+        workspaceCall(t0) {
+            if (ctx.workspaceUri.isNullOrBlank()) {
+                return@withContext ToolResult(ok = false, output = "", error = "No workspace granted.", durationMs = System.currentTimeMillis() - t0)
+            }
+            val path = input.get("path")?.asString ?: return@withContext ToolResult(ok = false, output = "", error = "missing path", durationMs = System.currentTimeMillis() - t0)
+            val root = DocumentFile.fromTreeUri(appContext, Uri.parse(ctx.workspaceUri))
+                ?: return@withContext ToolResult(ok = false, output = "", error = "Invalid workspace URI", durationMs = System.currentTimeMillis() - t0)
 
-        val file = navigate(root, path)
-        if (file == null || !file.isFile) {
-            return@withContext ToolResult(ok = false, output = "", error = "File not found: $path", durationMs = System.currentTimeMillis() - t0)
-        }
+            val file = navigate(root, path)
+            if (file == null || !file.isFile) {
+                // A-15: findFile() returns null for a swallowed provider
+                // failure too; a revoked grant must not be reported as a
+                // missing file.
+                requireWorkspaceReachable(appContext, root)
+                return@withContext ToolResult(ok = false, output = "", error = "File not found: $path", durationMs = System.currentTimeMillis() - t0)
+            }
 
-        try {
-            appContext.contentResolver.openInputStream(file.uri)?.use { stream ->
-                // Audit M-5: stream-read at most MAX_READ_BYTES (cap × 4 for
-                // UTF-8 safety) instead of buffering the whole file, then
-                // truncate to the character cap. A 500 MB log can no longer
-                // OOM the process before the cap applies.
-                val sb = StringBuilder()
-                val reader = stream.bufferedReader(Charsets.UTF_8)
-                var total = 0L
-                while (total < MAX_READ_BYTES) {
-                    val cbuf = CharArray(8192)
-                    val n = reader.read(cbuf)
-                    if (n <= 0) break
-                    total += n
-                    sb.append(cbuf, 0, n)
-                }
-                if (total >= MAX_READ_BYTES) sb.append("\n…(truncated at $MAX_READ_BYTES chars)")
-                val content = sb.toString()
-                // M-1 (code review, 2026-11): the output cap must announce
-                // itself — the old silent take() handed the model 50 000
-                // chars of a longer file with no sign anything was missing,
-                // so "read the whole file" beliefs were silently wrong.
-                val output = if (content.length > MAX_OUTPUT_CHARS) {
-                    content.take(MAX_OUTPUT_CHARS) +
-                        "\n…(truncated at $MAX_OUTPUT_CHARS chars — file_read caps single reads; use shell/python to page through the rest, or ask for specific sections)"
-                } else content
-                ToolResult(
-                    ok = true,
-                    output = output,  // hard cap to keep prompt small, now WITH an honest marker
-                    durationMs = System.currentTimeMillis() - t0,
-                    citation = Citation("file", file.uri.toString(), "file: $path"),
-                )
-            } ?: ToolResult(ok = false, output = "", error = "Could not open stream", durationMs = System.currentTimeMillis() - t0)
-        } catch (e: Exception) {
-            ToolResult(ok = false, output = "", error = "Read failed: ${e.message}", durationMs = System.currentTimeMillis() - t0)
+            try {
+                appContext.contentResolver.openInputStream(file.uri)?.use { stream ->
+                    // Audit M-5: stream-read at most MAX_READ_BYTES (cap × 4 for
+                    // UTF-8 safety) instead of buffering the whole file, then
+                    // truncate to the character cap. A 500 MB log can no longer
+                    // OOM the process before the cap applies.
+                    val sb = StringBuilder()
+                    val reader = stream.bufferedReader(Charsets.UTF_8)
+                    var total = 0L
+                    while (total < MAX_READ_BYTES) {
+                        val cbuf = CharArray(8192)
+                        val n = reader.read(cbuf)
+                        if (n <= 0) break
+                        total += n
+                        sb.append(cbuf, 0, n)
+                    }
+                    if (total >= MAX_READ_BYTES) sb.append("\n…(truncated at $MAX_READ_BYTES chars)")
+                    val content = sb.toString()
+                    // M-1 (code review, 2026-11): the output cap must announce
+                    // itself — the old silent take() handed the model 50 000
+                    // chars of a longer file with no sign anything was missing,
+                    // so "read the whole file" beliefs were silently wrong.
+                    val output = if (content.length > MAX_OUTPUT_CHARS) {
+                        content.take(MAX_OUTPUT_CHARS) +
+                            "\n…(truncated at $MAX_OUTPUT_CHARS chars — file_read caps single reads; use shell/python to page through the rest, or ask for specific sections)"
+                    } else content
+                    ToolResult(
+                        ok = true,
+                        output = output,  // hard cap to keep prompt small, now WITH an honest marker
+                        durationMs = System.currentTimeMillis() - t0,
+                        citation = Citation("file", file.uri.toString(), "file: $path"),
+                    )
+                } ?: ToolResult(ok = false, output = "", error = "Could not open stream", durationMs = System.currentTimeMillis() - t0)
+            } catch (e: Exception) {
+                ToolResult(ok = false, output = "", error = "Read failed: ${e.message}", durationMs = System.currentTimeMillis() - t0)
+            }
         }
     }
 
@@ -195,81 +256,95 @@ class FileWriteTool(private val appContext: Context) : Tool {
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
-        if (ctx.workspaceUri.isNullOrBlank()) {
-            return@withContext ToolResult(ok = false, output = "", error = "No workspace granted.", durationMs = System.currentTimeMillis() - t0)
-        }
-        val path = input.get("path")?.asString ?: return@withContext ToolResult(ok = false, output = "", error = "missing path", durationMs = System.currentTimeMillis() - t0)
-        val content = input.get("content")?.asString ?: return@withContext ToolResult(ok = false, output = "", error = "missing content", durationMs = System.currentTimeMillis() - t0)
-        // Models occasionally send booleans as strings ("true"); schema
-        // validation upstream enforces the type, so this is a safe fallback.
-        val append = input.get("append")?.takeIf { it.isJsonPrimitive }?.let { p ->
-            val prim = p.asJsonPrimitive
-            when {
-                prim.isBoolean -> prim.asBoolean
-                prim.isString -> prim.asString.equals("true", ignoreCase = true)
-                else -> false
+        workspaceCall(t0) {
+            if (ctx.workspaceUri.isNullOrBlank()) {
+                return@withContext ToolResult(ok = false, output = "", error = "No workspace granted.", durationMs = System.currentTimeMillis() - t0)
             }
-        } ?: false
-        if (content.length > MAX_WRITE_CHARS) {
-            return@withContext ToolResult(ok = false, output = "",
-                error = "Content too large (${content.length} chars, cap $MAX_WRITE_CHARS). " +
-                    "Write it in pieces with append=true, or use shell/python with the workspace.",
-                durationMs = System.currentTimeMillis() - t0)
-        }
-        val root = DocumentFile.fromTreeUri(appContext, Uri.parse(ctx.workspaceUri))
-            ?: return@withContext ToolResult(ok = false, output = "", error = "Invalid workspace URI", durationMs = System.currentTimeMillis() - t0)
+            val path = input.get("path")?.asString ?: return@withContext ToolResult(ok = false, output = "", error = "missing path", durationMs = System.currentTimeMillis() - t0)
+            val content = input.get("content")?.asString ?: return@withContext ToolResult(ok = false, output = "", error = "missing content", durationMs = System.currentTimeMillis() - t0)
+            // Models occasionally send booleans as strings ("true"); schema
+            // validation upstream enforces the type, so this is a safe fallback.
+            val append = input.get("append")?.takeIf { it.isJsonPrimitive }?.let { p ->
+                val prim = p.asJsonPrimitive
+                when {
+                    prim.isBoolean -> prim.asBoolean
+                    prim.isString -> prim.asString.equals("true", ignoreCase = true)
+                    else -> false
+                }
+            } ?: false
+            if (content.length > MAX_WRITE_CHARS) {
+                return@withContext ToolResult(ok = false, output = "",
+                    error = "Content too large (${content.length} chars, cap $MAX_WRITE_CHARS). " +
+                        "Write it in pieces with append=true, or use shell/python with the workspace.",
+                    durationMs = System.currentTimeMillis() - t0)
+            }
+            val root = DocumentFile.fromTreeUri(appContext, Uri.parse(ctx.workspaceUri))
+                ?: return@withContext ToolResult(ok = false, output = "", error = "Invalid workspace URI", durationMs = System.currentTimeMillis() - t0)
 
-        // Walk path, creating directories as needed
-        val segments = path.trim('/').split('/').filter { it.isNotBlank() }
-        var current = root
-        for ((i, segment) in segments.withIndex()) {
-            if (i == segments.lastIndex) {
-                // File
-                val existing = current.findFile(segment)
-                if (existing != null && existing.isDirectory) {
-                    // Audit L-6: a name collision with a DIRECTORY is an honest
-                    // error, not a provider-suffixed duplicate file.
-                    return@withContext ToolResult(ok = false, output = "",
-                        error = "'$path' exists as a DIRECTORY — pick a different file name.",
-                        durationMs = System.currentTimeMillis() - t0)
+            // Walk path, creating directories as needed
+            val segments = path.trim('/').split('/').filter { it.isNotBlank() }
+            var current = root
+            for ((i, segment) in segments.withIndex()) {
+                if (i == segments.lastIndex) {
+                    // File
+                    val existing = current.findFile(segment)
+                    if (existing != null && existing.isDirectory) {
+                        // Audit L-6: a name collision with a DIRECTORY is an honest
+                        // error, not a provider-suffixed duplicate file.
+                        return@withContext ToolResult(ok = false, output = "",
+                            error = "'$path' exists as a DIRECTORY — pick a different file name.",
+                            durationMs = System.currentTimeMillis() - t0)
+                    }
+                    val target = existing?.takeIf { it.isFile }
+                        ?: run {
+                            // A-15: findFile() hides a provider failure, so a
+                            // null here can mean the grant is gone, not that
+                            // the name is free. Probe before creating.
+                            requireWorkspaceReachable(appContext, current)
+                            current.createFile("text/plain", segment)
+                        }
+                        ?: return@withContext ToolResult(ok = false, output = "", error = "Could not create file: $segment", durationMs = System.currentTimeMillis() - t0)
+                    // "wa" appends (a new file created just above starts empty),
+                    // "wt" truncates. Appending is how a payload bigger than the
+                    // engine's output ceiling is written without truncation.
+                    val mode = fileWriteStreamMode(append)
+                    try {
+                        appContext.contentResolver.openOutputStream(target.uri, mode)?.use { os ->
+                            os.write(content.toByteArray())
+                        } ?: return@withContext ToolResult(ok = false, output = "", error = "Could not open output stream", durationMs = System.currentTimeMillis() - t0)
+                    } catch (e: Exception) {
+                        return@withContext ToolResult(ok = false, output = "", error = "Write failed: ${e.message}", durationMs = System.currentTimeMillis() - t0)
+                    }
+                    // M9 (code review, 2026-11): SAF providers may rename a file
+                    // on create (adding an extension, uniquifying a collision).
+                    // The tool reports the file's REAL name — a reported path
+                    // that does not exist is a lie the model trips over on the
+                    // next file_read.
+                    val (actualPath, renameNote) = resolveWrittenPath(path, target.name ?: segment)
+                    val verb = if (append) "Appended" else "Wrote"
+                    val total = target.length()
+                    return@withContext ToolResult(
+                        ok = true,
+                        output = "$verb ${content.length} chars to $actualPath" +
+                            (if (append) " (file is now $total bytes)" else "") + renameNote,
+                        durationMs = System.currentTimeMillis() - t0,
+                        citation = Citation("file", target.uri.toString(), "file: $actualPath"),
+                    )
+                } else {
+                    // Directory
+                    val dir = current.findFile(segment)?.takeIf { it.isDirectory }
+                        ?: current.createDirectory(segment)
+                    if (dir == null) {
+                        // A-15: distinguish "the provider refused this name"
+                        // from "the workspace grant is gone".
+                        requireWorkspaceReachable(appContext, current)
+                        return@withContext ToolResult(ok = false, output = "", error = "Could not create directory: $segment", durationMs = System.currentTimeMillis() - t0)
+                    }
+                    current = dir
                 }
-                val target = existing?.takeIf { it.isFile }
-                    ?: current.createFile("text/plain", segment)
-                    ?: return@withContext ToolResult(ok = false, output = "", error = "Could not create file: $segment", durationMs = System.currentTimeMillis() - t0)
-                // "wa" appends (a new file created just above starts empty),
-                // "wt" truncates. Appending is how a payload bigger than the
-                // engine's output ceiling is written without truncation.
-                val mode = fileWriteStreamMode(append)
-                try {
-                    appContext.contentResolver.openOutputStream(target.uri, mode)?.use { os ->
-                        os.write(content.toByteArray())
-                    } ?: return@withContext ToolResult(ok = false, output = "", error = "Could not open output stream", durationMs = System.currentTimeMillis() - t0)
-                } catch (e: Exception) {
-                    return@withContext ToolResult(ok = false, output = "", error = "Write failed: ${e.message}", durationMs = System.currentTimeMillis() - t0)
-                }
-                // M9 (code review, 2026-11): SAF providers may rename a file
-                // on create (adding an extension, uniquifying a collision).
-                // The tool reports the file's REAL name — a reported path
-                // that does not exist is a lie the model trips over on the
-                // next file_read.
-                val (actualPath, renameNote) = resolveWrittenPath(path, target.name ?: segment)
-                val verb = if (append) "Appended" else "Wrote"
-                val total = target.length()
-                return@withContext ToolResult(
-                    ok = true,
-                    output = "$verb ${content.length} chars to $actualPath" +
-                        (if (append) " (file is now $total bytes)" else "") + renameNote,
-                    durationMs = System.currentTimeMillis() - t0,
-                    citation = Citation("file", target.uri.toString(), "file: $actualPath"),
-                )
-            } else {
-                // Directory
-                current = current.findFile(segment)?.takeIf { it.isDirectory }
-                    ?: current.createDirectory(segment)
-                    ?: return@withContext ToolResult(ok = false, output = "", error = "Could not create directory: $segment", durationMs = System.currentTimeMillis() - t0)
             }
+            ToolResult(ok = false, output = "", error = "Empty path", durationMs = System.currentTimeMillis() - t0)
         }
-        ToolResult(ok = false, output = "", error = "Empty path", durationMs = System.currentTimeMillis() - t0)
     }
 
     private companion object {
