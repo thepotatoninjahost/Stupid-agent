@@ -4,6 +4,7 @@ import android.content.Context
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import host.vorv.brain.CharBrain
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -85,7 +86,17 @@ class BrainTool(private val appContext: Context) : Tool {
         }
         val brain = saved?.takeIf { existing -> text.all { it in existing.vocab } } ?: CharBrain(vocab)
         val report = brain.train(text, capped, seed = System.nanoTime())
-        brain.save(brainFile)
+        try {
+            // Publish only a file that loads back as this model: the brain on
+            // disk is the user's only copy of what was learned.
+            brain.saveVerified(brainFile)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return fail(
+                "the trained weights could not be saved (${e.message}); the brain already on disk is unchanged",
+            )
+        }
         val size = brainFile.length() / 1024
         return ToolResult(
             ok = true,

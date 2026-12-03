@@ -274,6 +274,29 @@ class CharBrain(
         }
     }
 
+    /**
+     * [save] plus a read-back before the live file is touched: the staged file
+     * must load again as this vocabulary and parameter count, and only then is
+     * it renamed over [file]. The tool that holds the user's only weights
+     * publishes through this path, so a write that produced anything
+     * unreadable leaves the previous brain in place instead of becoming the
+     * next brain.
+     */
+    fun saveVerified(file: File) = synchronized(saveLock) {
+        file.parentFile?.mkdirs()
+        val stage = File(file.parentFile, "${file.name}.next")
+        try {
+            save(stage)
+            val back = read(stage)
+            require(back is Read.Loaded && back.brain.vocab == vocab && back.brain.params.size == params.size) {
+                "the staged brain did not read back as the model that was trained"
+            }
+            replaceAtomically(stage, file)
+        } finally {
+            if (stage.exists()) stage.delete()
+        }
+    }
+
     private fun encode(): String {
         val sb = StringBuilder()
         sb.append("$HEADER $FORMAT $context $dim $hidden\n")
