@@ -3,6 +3,7 @@ package host.vorv.watchdog
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import host.vorv.tools.Attempt
 import java.io.File
 import java.security.KeyFactory
 import java.security.KeyPair
@@ -258,11 +259,9 @@ object PatchKeys {
             deleteQuietly(pubFile)
             return null
         }
-        val parsed = runCatching {
+        val parsed = Attempt.of("read the software patch key") {
             parseSoftwareKeyPair(privFile.readBytes(), pubFile.readBytes())
-        }.onFailure {
-            Log.e(TAG, "software patch key could not be read: ${it.message}", it)
-        }.getOrNull()
+        }
         if (parsed == null) {
             // #128: a torn write (or a key in an algorithm this JVM cannot
             // read) can neither sign nor verify, so it cannot be the key that
@@ -286,20 +285,19 @@ object PatchKeys {
     }
 
     /** Creates and persists a fresh software keypair. */
-    internal fun createSoftwareKeys(context: Context): String? = runCatching {
-        val dir = softwareDir(context)
-        val alg = softwareAlgorithm
-        val kpg = KeyPairGenerator.getInstance(alg)
-        if (alg == ALG_EC) kpg.initialize(ECGenParameterSpec("secp256r1"))
-        val kp = kpg.generateKeyPair()
-        File(dir, FALLBACK_PRIV).writeBytes(kp.private.encoded)
-        File(dir, FALLBACK_PUB).writeBytes(kp.public.encoded)
-        softwarePrivate = kp.private
-        cachedPublic = kp.public
-        alg
-    }.onFailure {
-        Log.e(TAG, "Software key backend failed: ${it.message}", it)
-    }.getOrNull()
+    internal fun createSoftwareKeys(context: Context): String? =
+        Attempt.of("create the software patch key") {
+            val dir = softwareDir(context)
+            val alg = softwareAlgorithm
+            val kpg = KeyPairGenerator.getInstance(alg)
+            if (alg == ALG_EC) kpg.initialize(ECGenParameterSpec("secp256r1"))
+            val kp = kpg.generateKeyPair()
+            File(dir, FALLBACK_PRIV).writeBytes(kp.private.encoded)
+            File(dir, FALLBACK_PUB).writeBytes(kp.public.encoded)
+            softwarePrivate = kp.private
+            cachedPublic = kp.public
+            alg
+        }
 
     /**
      * Parses a software keypair with the algorithm of the KEY, not of the OS.
@@ -313,13 +311,18 @@ object PatchKeys {
         pubBytes: ByteArray,
     ): Pair<String, KeyPair>? {
         for (alg in softwareParseOrder) {
-            val pair = runCatching {
+            // A wrong algorithm is an expected probe result, not a swallowed
+            // failure: the other name is tried next, and the caller decides
+            // from the null return.
+            val pair = try {
                 val kf = KeyFactory.getInstance(alg)
                 KeyPair(
                     kf.generatePublic(X509EncodedKeySpec(pubBytes)),
                     kf.generatePrivate(PKCS8EncodedKeySpec(privBytes)),
                 )
-            }.getOrNull()
+            } catch (_: Exception) {
+                null
+            }
             if (pair != null) return alg to pair
         }
         return null
