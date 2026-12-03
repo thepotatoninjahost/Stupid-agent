@@ -71,12 +71,40 @@ class CharBrain(
 
         fun vocabularyOf(text: String): List<Char> = (listOf('\u0000') + text.toList().distinct().sorted()).toList()
 
-        fun load(file: File): CharBrain? = runCatching {
+        /**
+         * Reads a brain file: the model, nothing at all, or damage. Damage is
+         * its own answer, because "no brain yet" and "the trained brain is
+         * unreadable" must not lead to the same action — the second must never
+         * be silently replaced.
+         */
+        fun read(file: File): Read {
+            if (!file.exists()) return Read.Absent
+            return try {
+                Read.Loaded(parse(file))
+            } catch (e: Exception) {
+                Read.Corrupt(e.message ?: e::class.java.simpleName)
+            }
+        }
+
+        /** The model, or null only when there is no file. A damaged file throws. */
+        fun load(file: File): CharBrain? = when (val read = read(file)) {
+            is Read.Loaded -> read.brain
+            Read.Absent -> null
+            is Read.Corrupt -> throw IOException("${file.path} is damaged: ${read.reason}")
+        }
+
+        private fun parse(file: File): CharBrain {
             val lines = file.readLines()
-            val head = lines.first().trim().split(" ")
-            require(head.size >= 5 && head[0] == HEADER)
+            require(lines.size >= 2) { "only ${lines.size} lines; the header and the vocabulary are missing" }
+            val head = lines[0].trim().split(" ")
+            require(head.size >= 5 && head[0] == HEADER) { "not a $HEADER file" }
             val format = head[1].toInt()
             val c = head[2].toInt(); val d = head[3].toInt(); val h = head[4].toInt()
+            // A damaged header must not allocate an arbitrary model before the
+            // line count can prove the weights are all there.
+            require(c in 1..64 && d in 1..256 && h in 1..1024) {
+                "context/dim/hidden out of range: $c/$d/$h"
+            }
             // Format 1 wrote the characters raw, so a newline in the training
             // text split the vocabulary across lines and every weight below it
             // was read from the wrong line. Format 2 is char codes.
@@ -85,10 +113,21 @@ class CharBrain(
                 2 -> lines[1].split(',').filter { it.isNotBlank() }.map { it.trim().toInt().toChar() }
                 else -> error("unknown brain format $format")
             }
+            require(vocab.isNotEmpty()) { "the vocabulary is empty" }
+            require(vocab.distinct().size == vocab.size) { "the vocabulary repeats a character" }
             val brain = CharBrain(vocab, c, d, h)
-            brain.params.forEachIndexed { i, v -> v.data = lines[2 + i].toDouble() }
-            brain
-        }.getOrNull()
+            // Without this check a truncated tail throws on the last weight and
+            // the old runCatching turned it into "no brain".
+            require(lines.size == 2 + brain.params.size) {
+                "expected ${2 + brain.params.size} lines for ${brain.params.size} weights, found ${lines.size}"
+            }
+            brain.params.forEachIndexed { i, v ->
+                val value = lines[2 + i].toDouble()
+                require(value.isFinite()) { "weight $i is not a finite number" }
+                v.data = value
+            }
+            return brain
+        }
     }
 
     /** Embedding table, flattened: index (char * dim + d). */
@@ -97,6 +136,13 @@ class CharBrain(
     private val b1 = List(hidden) { Value(0.0) }
     private val w2 = List(hidden) { _ -> List(vocab.size) { Value(random.nextDouble() * 0.2 - 0.1) } }
     private val b2 = List(vocab.size) { Value(0.0) }
+
+    /** What a read of a brain file found. */
+    sealed interface Read {
+        data class Loaded(val brain: CharBrain) : Read
+        object Absent : Read
+        data class Corrupt(val reason: String) : Read
+    }
 
     /** Every trainable number, in a fixed order, for the optimiser and for saving. */
     val params: List<Value> = buildList {

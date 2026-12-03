@@ -76,8 +76,14 @@ class BrainTool(private val appContext: Context) : Tool {
         val vocab = CharBrain.vocabularyOf(text)
         // Continue from the saved brain when its vocabulary can represent this
         // text, so repeated training accumulates instead of starting over.
-        val saved = CharBrain.load(brainFile)?.takeIf { existing -> text.all { it in existing.vocab } }
-        val brain = saved ?: CharBrain(vocab)
+        val saved = when (val read = CharBrain.read(brainFile)) {
+            is CharBrain.Read.Loaded -> read.brain
+            CharBrain.Read.Absent -> null
+            is CharBrain.Read.Corrupt -> return fail(
+                "the saved brain is damaged (${read.reason}); it was left untouched rather than overwritten",
+            )
+        }
+        val brain = saved?.takeIf { existing -> text.all { it in existing.vocab } } ?: CharBrain(vocab)
         val report = brain.train(text, capped, seed = System.nanoTime())
         brain.save(brainFile)
         val size = brainFile.length() / 1024
@@ -93,8 +99,12 @@ class BrainTool(private val appContext: Context) : Tool {
     }
 
     private fun generate(seed: String, started: Long): ToolResult {
-        val brain = CharBrain.load(brainFile)
-            ?: return fail("nothing learned yet — call brain with action=train first")
+        val brain = when (val read = CharBrain.read(brainFile)) {
+            is CharBrain.Read.Loaded -> read.brain
+            CharBrain.Read.Absent -> return fail("nothing learned yet — call brain with action=train first")
+            is CharBrain.Read.Corrupt ->
+                return fail("the saved brain is damaged (${read.reason}); it was left untouched rather than treated as empty")
+        }
         val out = brain.generate(seed, 160)
         return ToolResult(
             ok = true,
@@ -105,12 +115,17 @@ class BrainTool(private val appContext: Context) : Tool {
     }
 
     private fun status(started: Long): ToolResult {
-        val brain = CharBrain.load(brainFile)
-            ?: return ToolResult(
+        val brain = when (val read = CharBrain.read(brainFile)) {
+            is CharBrain.Read.Loaded -> read.brain
+            CharBrain.Read.Absent -> return ToolResult(
                 ok = true,
                 output = "no weights on this phone yet — action=train starts the first model",
                 durationMs = System.currentTimeMillis() - started,
             )
+            is CharBrain.Read.Corrupt -> return fail(
+                "the saved brain is damaged (${read.reason}); it was left untouched rather than reported as empty",
+            )
+        }
         return ToolResult(
             ok = true,
             output = "parameters: ${brain.parameterCount}" +
