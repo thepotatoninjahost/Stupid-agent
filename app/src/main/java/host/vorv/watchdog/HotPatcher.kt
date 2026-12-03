@@ -5,6 +5,11 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 /**
@@ -57,6 +62,9 @@ object HotPatcher {
 
     /** Probation window: a crash in the patched class within this window rolls the patch back. */
     private const val PROBATION_MS = 72 * 60 * 60 * 1000L
+
+    /** Serialises the JSON writes: the staging name is fixed, so two writers must not share it. */
+    private val writeLock = Any()
 
     // ================================================================
     // Boot path
@@ -295,7 +303,7 @@ object HotPatcher {
                 put("description", description)
                 put("createdAt", System.currentTimeMillis())
             })
-            manifestFile.writeText(manifest.toString())
+            writeAtomically(manifestFile, manifest.toString())
 
             // Consent record — a GENUINE JSONArray (the org.json round-trip
             // bug that silently deleted every approved patch is pinned by a
@@ -320,7 +328,7 @@ object HotPatcher {
             val ids = readApprovedIds(context).toMutableSet()
             ids.add(patchId)
             val out = JSONObject().put("applied", JSONArray(ids))
-            approvedFile.writeText(out.toString())
+            writeAtomically(approvedFile, out.toString())
         }.onFailure {
             Log.e(TAG, "markPendingApply failed: ${it.message}", it)
         }
@@ -386,7 +394,8 @@ object HotPatcher {
             val entry = manifest.patchEntry(patchId) ?: return
             if (entry.optLong("firstAppliedAt", 0L) == 0L) {
                 entry.put("firstAppliedAt", System.currentTimeMillis())
-                File(context.filesDir, "$PATCH_DIR/$MANIFEST_FILE").writeText(manifest.toString())
+                writeAtomically(
+                    File(context.filesDir, "$PATCH_DIR/$MANIFEST_FILE"), manifest.toString())
             }
         }
     }
@@ -397,7 +406,7 @@ object HotPatcher {
             ids.remove(patchId)
             val patchDir = File(context.filesDir, PATCH_DIR)
             val out = JSONObject().put("applied", JSONArray(ids))
-            File(patchDir, APPROVED_FILE).writeText(out.toString())
+            writeAtomically(File(patchDir, APPROVED_FILE), out.toString())
         }
     }
 
@@ -414,6 +423,47 @@ object HotPatcher {
                 if (o.optString("id") == id) return o
             }
             return null
+        }
+    }
+
+    /**
+     * Replace [target] with [text] in one rename.
+     *
+     * The bytes are written to a staging file beside the target, flushed and
+     * synced, and only then moved over the live file, so a reader sees either
+     * the previous JSON or the new one — never the half-written middle. A
+     * manifest cut off by a kill used to make [readManifest] return null and
+     * every patch stop loading; the consent registry had the same failure.
+     *
+     * Oracle's `Files.move` javadoc, `ATOMIC_MOVE`: "The move is performed as
+     * an atomic file system operation and all other options are ignored."
+     * `FileDescriptor.sync`: "Force all system buffers to synchronize with the
+     * underlying device."
+     */
+    private fun writeAtomically(target: File, text: String) = synchronized(writeLock) {
+        val dir = target.parentFile ?: throw IOException("no directory for ${target.path}")
+        dir.mkdirs()
+        val staging = File(dir, "${target.name}.tmp")
+        try {
+            FileOutputStream(staging).use { out ->
+                out.write(text.toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
+            try {
+                Files.move(
+                    staging.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (e: AtomicMoveNotSupportedException) {
+                // A copy fallback would reintroduce the torn-write window this
+                // exists to close, so refuse and leave the previous file live.
+                throw IOException("cannot atomically replace ${target.path}", e)
+            }
+        } finally {
+            // A failed write must not leave bytes a later reader could parse.
+            if (staging.exists()) staging.delete()
         }
     }
 

@@ -240,4 +240,61 @@ class HotPatcherTest {
             .listFiles()?.any { it.name.endsWith("forged_1.dex") } == true
         assertTrue("the refused patch is quarantined, not silently skipped", quarantined)
     }
+
+    /**
+     * #123: the manifest is rewritten on every registration, and it used to be
+     * rewritten in place. The claim pinned here is "a manifest write that
+     * cannot finish leaves the previous manifest readable", because a torn
+     * manifest makes readManifest return null and every patch stop loading.
+     */
+    @Test
+    fun `a manifest write that cannot stage leaves the previous manifest readable`() {
+        val patchDir = File(context.filesDir, "hotpatch").apply { mkdirs() }
+        val manifestFile = File(patchDir, "manifest.json")
+        manifestFile.writeText(
+            JSONObject().put("version", 2).put("patches", JSONArray().put(
+                JSONObject().apply {
+                    put("id", "keep_me")
+                    put("classes", JSONArray().put("host.vorv.tools.NotifyTool"))
+                },
+            )).toString())
+        val before = manifestFile.readText()
+
+        // Something occupies the staging path, so the new manifest cannot be
+        // written at all. The live manifest must not be opened for writing.
+        assertTrue(File(patchDir, "manifest.json.tmp").mkdirs())
+
+        val data = "dex-bytes".toByteArray()
+        val ok = HotPatcher.writeRegistration(
+            context = context,
+            patchId = "new_patch",
+            targetClass = "host.vorv.tools.NotifyTool",
+            dexBytes = data,
+            sha256 = HotPatcher.sha256Hex(data),
+            signature = PatchKeys.sign(context, data)!!,
+            description = "test",
+            approval = "EC:AAAA",
+        )
+
+        assertFalse("a registration whose manifest cannot be written must fail", ok)
+        assertEquals("the previous manifest must survive a failed write", before,
+            manifestFile.readText())
+        assertTrue("the previous entry is still loadable",
+            manifestFile.readText().contains("keep_me"))
+    }
+
+    @Test
+    fun `a consent write that cannot stage leaves the previous registry readable`() {
+        val patchDir = File(context.filesDir, "hotpatch").apply { mkdirs() }
+        HotPatcher.markPendingApply(context, "keep_me")
+        val approved = File(patchDir, "approved.json")
+        val before = approved.readText()
+
+        assertTrue(File(patchDir, "approved.json.tmp").mkdirs())
+        HotPatcher.markPendingApply(context, "second")
+
+        assertEquals("the previous registry must survive a failed write", before,
+            approved.readText())
+        assertEquals(setOf("keep_me"), HotPatcher.readApprovedIds(context))
+    }
 }
