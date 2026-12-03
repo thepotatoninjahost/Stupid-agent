@@ -297,4 +297,26 @@ class HotPatcherTest {
             approved.readText())
         assertEquals(setOf("keep_me"), HotPatcher.readApprovedIds(context))
     }
+
+    /**
+     * #125: quarantine used `renameTo` and ignored its false return. The claim
+     * pinned here is "a refused dex never stays in the patch directory to be
+     * refused again on every boot", including when the quarantine path is
+     * unusable.
+     */
+    @Test
+    fun `a refused dex that cannot be quarantined is removed instead of retried`() {
+        val patchDir = File(context.filesDir, "hotpatch").apply { mkdirs() }
+        val dex = File(patchDir, "refused.dex").apply { writeBytes("dex-bytes".toByteArray()) }
+        // Something that is not a directory occupies the quarantine path, so
+        // the move cannot succeed.
+        val blocked = File(context.filesDir, "hotpatch_quarantine")
+        blocked.writeText("in the way")
+
+        HotPatcher.loadPendingPatches(context)
+
+        assertFalse("a refused dex must not stay in the patch directory", dex.exists())
+        assertTrue("the removal must be recorded, not hidden",
+            HotPatcher.loadLog(context).any { it.contains("quarantine unavailable") })
+    }
 }

@@ -480,13 +480,39 @@ object HotPatcher {
      */
     private fun quarantine(context: Context, dexFile: File, reason: String) {
         Log.e(TAG, "PATCH REFUSED — ${dexFile.name}: $reason")
-        // A boot-time refusal used to exist only in logcat, so neither the
-        // owner nor the agent could ever learn why a patch did not run.
-        recordLoadOutcome(context, dexFile.nameWithoutExtension, "refused", reason)
-        runCatching {
-            val qDir = File(context.filesDir, QUARANTINE_DIR).apply { mkdirs() }
-            dexFile.renameTo(File(qDir, "${System.currentTimeMillis()}_${dexFile.name}"))
+        val patchId = dexFile.nameWithoutExtension
+        if (moveToQuarantine(context, dexFile)) {
+            // A boot-time refusal used to exist only in logcat, so neither the
+            // owner nor the agent could ever learn why a patch did not run.
+            recordLoadOutcome(context, patchId, "refused", reason)
+            return
         }
+        // The move was refused. Leaving the dex in the patch directory means
+        // the same refused file is reconsidered and re-logged on every boot,
+        // so remove it; the reason stays in the load log.
+        val removed = runCatching { dexFile.delete() }.getOrDefault(false)
+        val fate = if (removed) "dex removed" else "dex could not be removed"
+        Log.e(TAG, "quarantine failed for ${dexFile.name}: $fate")
+        recordLoadOutcome(context, patchId, "refused", "$reason ($fate: quarantine unavailable)")
+    }
+
+    /**
+     * Moves a refused dex out of the patch directory.
+     *
+     * `renameTo` reports failure as a false return rather than an exception,
+     * and that result used to be ignored, so a refused move was invisible. If
+     * the rename is refused we copy the bytes and delete the original; the
+     * answer is whether the dex actually left the load path.
+     */
+    private fun moveToQuarantine(context: Context, dexFile: File): Boolean {
+        val qDir = File(context.filesDir, QUARANTINE_DIR)
+        if (!qDir.isDirectory && !qDir.mkdirs()) return false
+        val target = File(qDir, "${System.currentTimeMillis()}_${dexFile.name}")
+        if (dexFile.renameTo(target)) return true
+        return runCatching {
+            dexFile.copyTo(target, overwrite = true)
+            dexFile.delete()
+        }.getOrDefault(false)
     }
 
     /**
