@@ -205,18 +205,16 @@ class LinuxSystem(private val context: Context) : GuestShell {
             )
         }
         val proot = payload.executable()
-            ?: return@withContext Shell(
-                -1, "",
+            ?: return@withContext missingPiece(
                 "Android has not unpacked this app's Linux binaries, so proot cannot run here. " +
                     "The APK does contain them" +
                     (if (payload.inspect().payloadInApk) " (lib/…/libforge-proot.so)" else "") +
                     " — the unpack happens at install time, so uninstall Vorv and install the APK again.",
-                true,
             )
         val home = File(root, "home").apply { mkdirs() }
         val tmp = File(root, "tmp").apply { mkdirs() }
         val loader = resolveLoader()
-            ?: return@withContext Shell(-1, "", missingLoaderMessage(), true)
+            ?: return@withContext missingPiece(missingLoaderMessage())
         val argv = prootArgv(proot, rootfs, home, tmp, binds, workDir, command)
         val env = guestEnv(loader, tmp, proot.parentFile ?: File("/"), proxyPort)
         val first = launch(argv, env, home, timeoutMs)
@@ -510,6 +508,14 @@ class LinuxSystem(private val context: Context) : GuestShell {
             "127.0.0.1 localhost\n" +
                 "::1 localhost ip6-localhost ip6-loopback\n" +
                 "0.0.0.0 metadata.google.internal metadata.goog instance-data\n"
+
+        /**
+         * A-58 — a missing piece of the runtime (proot, its loader) is a setup
+         * failure, not a timeout. The flag used to be true, so the tools told
+         * the model and the owner that the command had run too long when
+         * nothing had run at all.
+         */
+        internal fun missingPiece(why: String): Shell = Shell(-1, "", why, timedOut = false)
 
         /** Bumped when the payload layout changes, so provision() re-extracts. */
         internal const val STAMP = "debian-12-bookworm-arm64-proot-5.1.107"
