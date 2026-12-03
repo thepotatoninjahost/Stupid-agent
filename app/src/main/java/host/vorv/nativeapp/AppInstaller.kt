@@ -9,11 +9,10 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
-import kotlin.coroutines.resume
 
 /**
  * Installs an APK the agent built, through the ordinary Android installer.
@@ -102,78 +101,86 @@ class AppInstaller(private val context: Context) {
             // nothing when the caller was cancelled. A verdict that never arrived
             // — or a task the owner stopped — left an ACTION_PREFIX receiver
             // registered and a PackageInstaller session open, one of each per
-            // failed install. Both are now released on every exit path, and a
-            // silent installer is abandoned with an honest message instead of
-            // hanging the tool forever.
-            var receiver: BroadcastReceiver? = null
-            var verdictArrived = false
-            val result = try {
-                withTimeoutOrNull(INSTALL_VERDICT_TIMEOUT_MS) {
-                    suspendCancellableCoroutine<Pair<Boolean, String>> { cont ->
-                        val action = "$ACTION_PREFIX${System.nanoTime()}"
-                        val r = object : BroadcastReceiver() {
-                            override fun onReceive(c: Context?, intent: Intent?) {
-                                val status = intent?.getIntExtra(PackageInstaller.EXTRA_STATUS, -1) ?: -1
-                                val message = intent?.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
-                                fun finish(ok: Boolean, detail: String) {
-                                    runCatching { context.unregisterReceiver(this) }
-                                    verdictArrived = true
-                                    if (cont.isActive) cont.resume(ok to detail)
-                                }
-                                when (installVerdict(status)) {
-                                    InstallVerdict.Success -> finish(true, "")
-                                    InstallVerdict.Failure ->
-                                        finish(false, "installer said: $message (status $status)")
-                                    InstallVerdict.PendingUserAction -> {
-                                        // A-62: the system is asking the user to approve
-                                        // the install. Launch its dialog and stay
-                                        // registered — the final SUCCESS/FAILURE arrives
-                                        // on this same receiver after the answer.
-                                        val ask = intent?.parcelableIntent(Intent.EXTRA_INTENT)
-                                        if (ask == null) {
-                                            finish(false, "the installer asked for user action but supplied no approval dialog")
-                                        } else {
-                                            ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            try {
-                                                context.startActivity(ask)
-                                            } catch (e: Exception) {
-                                                finish(false, "could not show the installer's approval dialog: ${e.message}")
-                                            }
-                                        }
-                                    }
+            // failed install. Both are released on every exit path, and a silent
+            // installer is reported instead of hanging the tool forever.
+            //
+            // A-62: the wait has two phases. The system's verdict gets the short
+            // budget; STATUS_PENDING_USER_ACTION launches the approval dialog and
+            // restarts the clock on the user's longer budget, so the first one
+            // cannot expire while the owner is still deciding. While that dialog
+            // is up the session is never abandoned: abandoning destroys the
+            // staged data the owner is being asked to approve.
+            val waits = InstallWait()
+            val events = Channel<InstallEvent>(Channel.UNLIMITED)
+            val action = "$ACTION_PREFIX${System.nanoTime()}"
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(c: Context?, intent: Intent?) {
+                    val status = intent?.getIntExtra(PackageInstaller.EXTRA_STATUS, -1) ?: -1
+                    val message = intent?.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
+                    when (installVerdict(status)) {
+                        InstallVerdict.Success -> events.trySend(InstallEvent.Finished(true, ""))
+                        InstallVerdict.Failure -> events.trySend(
+                            InstallEvent.Finished(false, "installer said: $message (status $status)"),
+                        )
+                        InstallVerdict.PendingUserAction -> {
+                            // A-62: the system is asking the user to approve the
+                            // install. Launch its dialog and stay registered — the
+                            // final SUCCESS/FAILURE arrives on this same receiver
+                            // after the answer.
+                            val ask = intent?.parcelableIntent(Intent.EXTRA_INTENT)
+                            if (ask == null) {
+                                events.trySend(
+                                    InstallEvent.Finished(
+                                        false,
+                                        "the installer asked for user action but supplied no approval dialog",
+                                    ),
+                                )
+                            } else {
+                                ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                try {
+                                    context.startActivity(ask)
+                                    events.trySend(InstallEvent.NeedsUser)
+                                } catch (e: Exception) {
+                                    events.trySend(
+                                        InstallEvent.Finished(
+                                            false,
+                                            "could not show the installer's approval dialog: ${e.message}",
+                                        ),
+                                    )
                                 }
                             }
                         }
-                        receiver = r
-                        val filter = IntentFilter(action)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            context.registerReceiver(r, filter, Context.RECEIVER_NOT_EXPORTED)
-                        } else {
-                            @Suppress("UnspecifiedRegisterReceiverFlag")
-                            context.registerReceiver(r, filter)
-                        }
-                        val pending = PendingIntent.getBroadcast(
-                            context,
-                            sessionId,
-                            Intent(action).setPackage(context.packageName),
-                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
-                        )
-                        try {
-                            context.packageManager.packageInstaller
-                                .openSession(sessionId).use { session -> session.commit(pending.intentSender!!) }
-                        } catch (e: Exception) {
-                            runCatching { context.unregisterReceiver(r) }
-                            verdictArrived = true
-                            if (cont.isActive) cont.resume(false to "commit failed: ${e.message}")
-                        }
                     }
-                } ?: (false to "the installer did not answer within " +
-                    "${INSTALL_VERDICT_TIMEOUT_MS / 1000}s, so the install was abandoned — try again")
+                }
+            }
+            val result = try {
+                val filter = IntentFilter(action)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    @Suppress("UnspecifiedRegisterReceiverFlag")
+                    context.registerReceiver(receiver, filter)
+                }
+                val pending = PendingIntent.getBroadcast(
+                    context,
+                    sessionId,
+                    Intent(action).setPackage(context.packageName),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                )
+                try {
+                    context.packageManager.packageInstaller
+                        .openSession(sessionId).use { session -> session.commit(pending.intentSender!!) }
+                } catch (e: Exception) {
+                    events.trySend(InstallEvent.Finished(false, "commit failed: ${e.message}"))
+                }
+                awaitInstallOutcome(waits) { events.receive() }
             } finally {
-                receiver?.let { runCatching { context.unregisterReceiver(it) } }
+                runCatching { context.unregisterReceiver(receiver) }
                 // Cancelled (the owner pressed STOP) or no verdict: release the
-                // session, or the write we already made stays allocated.
-                if (!verdictArrived) runCatching { installer.abandonSession(sessionId) }
+                // session, or the write we already made stays allocated — unless
+                // the owner's dialog is up, where abandoning would destroy the
+                // install being approved (A-62).
+                if (waits.shouldAbandon()) runCatching { installer.abandonSession(sessionId) }
             }
 
             if (result.first) {
@@ -222,14 +229,121 @@ class AppInstaller(private val context: Context) {
         ): Boolean = !allowSelfReplace && target != null && target == own
 
         /**
-         * How long the system gets to answer a committed install. PackageInstaller
-         * normally answers in under a second; a verdict that has not arrived in a
-         * minute is not coming. (R-4)
+         * How long the system gets to answer a committed install before a person
+         * has to be involved. PackageInstaller normally answers in under a
+         * second; a verdict that has not arrived in a minute is not coming. (R-4)
          */
         const val INSTALL_VERDICT_TIMEOUT_MS = 60_000L
+
+        /**
+         * A-62: once Android hands the install to the owner, the wait belongs to
+         * a person, not the system. Its own longer budget means the 60 s clock
+         * cannot expire while the approval dialog is on screen.
+         */
+        const val INSTALL_USER_ACTION_TIMEOUT_MS = 5 * 60_000L
         const val ACTION_PREFIX = "host.vorv.INSTALL_RESULT."
         const val UNINSTALL_ACTION = "host.vorv.UNINSTALL_RESULT"
     }
+}
+
+/** What one committed install is waiting for. */
+internal enum class InstallPhase { SystemVerdict, UserAction }
+
+/**
+ * A-62 (follow-up): the two waits of one install.
+ *
+ * The system's verdict normally arrives well inside
+ * [AppInstaller.INSTALL_VERDICT_TIMEOUT_MS]. A `STATUS_PENDING_USER_ACTION`
+ * moves the install to [InstallPhase.UserAction], whose clock is
+ * [AppInstaller.INSTALL_USER_ACTION_TIMEOUT_MS]: the dialog is answered by a
+ * person, and a budget meant for a silent system must not expire the whole
+ * wait while that person is reading.
+ *
+ * [shouldAbandon] is the R-4 cleanup rule narrowed by A-62: abandoning
+ * "destroy[s] all staged data and render[s] it invalid"
+ * (PackageInstaller#abandonSession), so it must never run while the approval
+ * dialog the owner is answering is on screen.
+ */
+internal class InstallWait {
+    var phase: InstallPhase = InstallPhase.SystemVerdict
+        private set
+
+    /** True once Android's approval dialog was handed to the system UI. */
+    var dialogShown = false
+        private set
+
+    /** True once a final success/failure arrived (or the commit itself failed). */
+    var finished = false
+        private set
+
+    val budgetMs: Long
+        get() = when (phase) {
+            InstallPhase.SystemVerdict -> AppInstaller.INSTALL_VERDICT_TIMEOUT_MS
+            InstallPhase.UserAction -> AppInstaller.INSTALL_USER_ACTION_TIMEOUT_MS
+        }
+
+    /** The system asked the owner; the dialog is up and the long budget starts. */
+    fun userActionShown() {
+        dialogShown = true
+        phase = InstallPhase.UserAction
+    }
+
+    /** A final answer arrived; nothing is left to wait for. */
+    fun finish() {
+        finished = true
+    }
+
+    /** Whether leaving now must release the staged session. */
+    fun shouldAbandon(): Boolean = !finished && !dialogShown
+}
+
+/** What the install receiver can report while one install is committed. */
+internal sealed interface InstallEvent {
+    /** Android wants the owner: the approval dialog is on screen. */
+    data object NeedsUser : InstallEvent
+
+    /** A final answer: success, failure, or a commit that never left. */
+    data class Finished(val ok: Boolean, val detail: String) : InstallEvent
+}
+
+/**
+ * A-62 (follow-up): wait for one install's verdict, one event at a time.
+ *
+ * The wait restarts on [InstallWait.budgetMs] after `NeedsUser`, so the
+ * system's clock cannot run out while the owner's dialog is up. The event
+ * source is a parameter so a coroutine test drives this exact loop.
+ */
+internal suspend fun awaitInstallOutcome(
+    waits: InstallWait,
+    receive: suspend () -> InstallEvent,
+): Pair<Boolean, String> {
+    while (true) {
+        val event = withTimeoutOrNull(waits.budgetMs) { receive() }
+            ?: return false to installWaitTimeoutDetail(waits.phase)
+        when (event) {
+            InstallEvent.NeedsUser -> waits.userActionShown()
+            is InstallEvent.Finished -> {
+                waits.finish()
+                return event.ok to event.detail
+            }
+        }
+    }
+}
+
+/**
+ * The honest sentence for a wait that ran out. A system phase with no answer
+ * has no install in flight; a user phase with no answer still has the dialog
+ * on screen, so it must not claim the install was abandoned.
+ */
+internal fun installWaitTimeoutDetail(phase: InstallPhase): String = when (phase) {
+    InstallPhase.SystemVerdict ->
+        "the installer did not answer within ${AppInstaller.INSTALL_VERDICT_TIMEOUT_MS / 1000}s, " +
+            "so the install was abandoned — try again"
+    InstallPhase.UserAction ->
+        "Android's install dialog is still open after " +
+            "${AppInstaller.INSTALL_USER_ACTION_TIMEOUT_MS / 1000}s and no verdict arrived. " +
+            "The install was not abandoned: approving or cancelling the dialog still finishes it, " +
+            "but Vorv will not see the result."
 }
 
 /** What a PackageInstaller status means for the waiting install. */

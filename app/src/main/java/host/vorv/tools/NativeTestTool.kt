@@ -31,7 +31,11 @@ class NativeTestTool(private val appContext: Context) : Tool {
             "to have enabled 'Vorv app testing' in Settings > Accessibility. Always run this before " +
             "telling the user a native app is finished."
 
-    override val timeoutMs: Long get() = 180_000L
+    /**
+     * A-62: the installer's approval dialog is a person's to answer, so that
+     * wait is added to the normal budget instead of being taken out of it.
+     */
+    override val timeoutMs: Long get() = 180_000L + AppInstaller.INSTALL_USER_ACTION_TIMEOUT_MS
     override val maxCallsPerTask: Int get() = 6
 
     override fun schema() = JsonObject().apply {

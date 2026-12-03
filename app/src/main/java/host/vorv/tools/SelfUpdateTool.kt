@@ -535,7 +535,7 @@ class SelfUpdateTool(
             )
         } else {
             apk.delete()
-            failure("The installer refused it: ${result.detail}")
+            failure("The install did not finish: ${result.detail}")
         }
     }
 
