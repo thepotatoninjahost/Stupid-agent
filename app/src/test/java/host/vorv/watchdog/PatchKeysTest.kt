@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -74,6 +75,34 @@ class PatchKeysTest {
         assertEquals("Ed25519", PatchKeys.keystoreAlgorithmFor("Ed25519", 34))
         // An alias holding anything else is refused, not mis-signed.
         assertNull(PatchKeys.keystoreAlgorithmFor("RSA", 35))
+    }
+
+    @Test
+    fun `an unreadable software keypair is removed before a fresh one is generated`() {
+        softwareDir.mkdirs()
+        File(softwareDir, "patch.key").writeBytes(byteArrayOf(1, 2, 3))
+        File(softwareDir, "patch.pub").writeBytes(byteArrayOf(4, 5, 6))
+
+        assertNull(PatchKeys.loadExistingSoftwareKeys(context))
+        assertFalse(
+            "a key that cannot parse must not stay and shadow a working backend",
+            File(softwareDir, "patch.key").exists(),
+        )
+        assertFalse(File(softwareDir, "patch.pub").exists())
+
+        val alg = PatchKeys.createSoftwareKeys(context)
+        assertNotNull(alg)
+        val pair = PatchKeys.parseSoftwareKeyPair(
+            File(softwareDir, "patch.key").readBytes(),
+            File(softwareDir, "patch.pub").readBytes(),
+        )
+        assertNotNull(pair)
+        assertEquals(alg, pair!!.first)
+
+        val data = "a patch".toByteArray()
+        val signature = PatchKeys.sign(context, data)
+        assertNotNull("the regenerated pair must be a working identity", signature)
+        assertTrue(PatchKeys.verify(context, data, signature!!))
     }
 
     private fun writeSoftwarePair(alg: String) {

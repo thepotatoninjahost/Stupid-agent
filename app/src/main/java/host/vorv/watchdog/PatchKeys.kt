@@ -249,15 +249,40 @@ object PatchKeys {
         val dir = softwareDir(context)
         val privFile = File(dir, FALLBACK_PRIV)
         val pubFile = File(dir, FALLBACK_PUB)
-        if (!privFile.exists() || !pubFile.exists()) return null
+        if (!privFile.exists() && !pubFile.exists()) return null
+        if (!privFile.exists() || !pubFile.exists()) {
+            // Half a keypair cannot sign; clear it so the next step can make
+            // a complete one instead of tripping over the leftover forever.
+            Log.e(TAG, "software patch key is incomplete — removing it")
+            deleteQuietly(privFile)
+            deleteQuietly(pubFile)
+            return null
+        }
         val parsed = runCatching {
             parseSoftwareKeyPair(privFile.readBytes(), pubFile.readBytes())
         }.onFailure {
             Log.e(TAG, "software patch key could not be read: ${it.message}", it)
-        }.getOrNull() ?: return null
+        }.getOrNull()
+        if (parsed == null) {
+            // #128: a torn write (or a key in an algorithm this JVM cannot
+            // read) can neither sign nor verify, so it cannot be the key that
+            // signed an installed patch. Keeping it would make every later
+            // call fail the same way; remove it and let the caller generate a
+            // fresh pair (or use the Keystore) instead.
+            Log.e(TAG, "software patch key does not parse — removing it so a fresh one can be made")
+            deleteQuietly(privFile)
+            deleteQuietly(pubFile)
+            return null
+        }
         softwarePrivate = parsed.second.private
         cachedPublic = parsed.second.public
         return parsed.first
+    }
+
+    private fun deleteQuietly(file: File) {
+        if (!file.delete() && file.exists()) {
+            Log.w(TAG, "could not delete unreadable patch key file ${file.name}")
+        }
     }
 
     /** Creates and persists a fresh software keypair. */
