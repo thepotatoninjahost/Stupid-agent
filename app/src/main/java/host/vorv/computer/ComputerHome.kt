@@ -14,7 +14,11 @@ import java.io.File
  * Deliberately plain `java.io.File`: no Android types, so the whole thing is
  * exercised by JVM unit tests with a temp directory.
  */
-class ComputerHome(val root: File) {
+class ComputerHome(
+    val root: File,
+    /** Injectable clock so the usage window is testable. */
+    private val now: () -> Long = System::currentTimeMillis,
+) {
 
     val homeDir: File get() = dir("home")
     val projectsDir: File get() = dir("projects")
@@ -24,12 +28,30 @@ class ComputerHome(val root: File) {
 
     val auditFile: File get() = File(logDir, "audit.log")
 
-    /** Bytes currently used under [root], counted without following links out. */
-    fun usedBytes(): Long {
-        if (!root.isDirectory) return 0L
-        return root.walkTopDown()
-            .filter { it.isFile }
-            .sumOf { it.length() }
+    private val usageLock = Any()
+    private var usageAt = Long.MIN_VALUE
+    private var usageBytes = 0L
+
+    /**
+     * Bytes currently used under [root], counted without following links out.
+     *
+     * The walk costs one stat per file and [Computer.run] asks before every
+     * run, while the tree can hold 512 MB of projects, so the answer is reused
+     * for [USAGE_TTL_MS] instead of walking the whole tree for every tool call
+     * (#10). The price is stated plainly: a write that lands inside the window
+     * is counted from the next reading, so one burst can overrun the quota by
+     * what it wrote in those seconds.
+     */
+    fun usedBytes(): Long = synchronized(usageLock) {
+        val at = now()
+        val stale = usageAt == Long.MIN_VALUE || at < usageAt || at - usageAt >= USAGE_TTL_MS
+        if (stale) {
+            usageBytes = if (!root.isDirectory) 0L else root.walkTopDown()
+                .filter { it.isFile }
+                .sumOf { it.length() }
+            usageAt = at
+        }
+        usageBytes
     }
 
     /**
@@ -59,5 +81,8 @@ class ComputerHome(val root: File) {
     companion object {
         /** 512 MB. Big enough for real projects, small enough to notice. */
         const val DEFAULT_QUOTA: Long = 512L * 1024 * 1024
+
+        /** How long one usage reading is reused before the tree is walked again. */
+        const val USAGE_TTL_MS: Long = 5_000
     }
 }
