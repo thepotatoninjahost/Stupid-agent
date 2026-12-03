@@ -319,4 +319,35 @@ class HotPatcherTest {
         assertTrue("the removal must be recorded, not hidden",
             HotPatcher.loadLog(context).any { it.contains("quarantine unavailable") })
     }
+
+    /**
+     * A-95: registerApprovedPatch reported success even when the consent
+     * record could not be written, and the patch was quarantined at the next
+     * boot as unapproved. The claim pinned here is "a registration that could
+     * not record consent fails, and installs nothing".
+     */
+    @Test
+    fun `registration fails when the consent registry cannot be written`() {
+        val patchDir = File(context.filesDir, "hotpatch").apply { mkdirs() }
+        // A directory where the registry belongs: every write to it fails.
+        assertTrue(File(patchDir, "approved.json").mkdirs())
+
+        val data = "dex-bytes".toByteArray()
+        val ok = HotPatcher.writeRegistration(
+            context = context,
+            patchId = "no_consent",
+            targetClass = "host.vorv.tools.NotifyTool",
+            dexBytes = data,
+            sha256 = HotPatcher.sha256Hex(data),
+            signature = PatchKeys.sign(context, data)!!,
+            description = "test",
+            approval = "EC:AAAA",
+        )
+
+        assertFalse("a registration whose consent record was not written must fail", ok)
+        assertFalse("a patch must not be installed without a consent record",
+            File(patchDir, "no_consent.dex").exists())
+        assertFalse("no manifest entry may be left for an unregistered patch",
+            File(patchDir, "manifest.json").exists())
+    }
 }

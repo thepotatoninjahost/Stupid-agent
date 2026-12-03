@@ -275,6 +275,16 @@ object HotPatcher {
     ): Boolean {
         return runCatching {
             val patchDir = File(context.filesDir, PATCH_DIR).apply { mkdirs() }
+
+            // The consent registry is written FIRST: it is what makes the
+            // patch loadable at the next boot, and reporting success while it
+            // was missing described a registration the boot gate refuses.
+            if (!recordConsent(context, patchId)) {
+                Log.e(TAG,
+                    "refusing to register $patchId: the consent registry could not be written")
+                return@runCatching false
+            }
+
             File(patchDir, "$patchId.dex").writeBytes(dexBytes)
 
             // Manifest entry (v2 format — signed).
@@ -305,10 +315,6 @@ object HotPatcher {
             })
             writeAtomically(manifestFile, manifest.toString())
 
-            // Consent record — a GENUINE JSONArray (the org.json round-trip
-            // bug that silently deleted every approved patch is pinned by a
-            // unit test).
-            markPendingApply(context, patchId)
             Log.i(TAG, "Patch $patchId registered (signed + approved; applies at next boot)")
             true
         }.onFailure {
@@ -322,17 +328,27 @@ object HotPatcher {
      * Writes a real JSONArray — verified by round-trip in tests.
      */
     fun markPendingApply(context: Context, patchId: String) {
-        runCatching {
-            val patchDir = File(context.filesDir, PATCH_DIR).apply { mkdirs() }
-            val approvedFile = File(patchDir, APPROVED_FILE)
-            val ids = readApprovedIds(context).toMutableSet()
-            ids.add(patchId)
-            val out = JSONObject().put("applied", JSONArray(ids))
-            writeAtomically(approvedFile, out.toString())
-        }.onFailure {
-            Log.e(TAG, "markPendingApply failed: ${it.message}", it)
-        }
+        recordConsent(context, patchId)
     }
+
+    /**
+     * Writes the consent registry — a GENUINE JSONArray (the org.json
+     * round-trip bug that silently deleted every approved patch is pinned by a
+     * unit test). Returns false when the registry could not be written, so a
+     * caller that promises a registration can tell the truth.
+     */
+    private fun recordConsent(context: Context, patchId: String): Boolean = runCatching {
+        val patchDir = File(context.filesDir, PATCH_DIR).apply { mkdirs() }
+        val ids = readApprovedIds(context).toMutableSet()
+        ids.add(patchId)
+        writeAtomically(
+            File(patchDir, APPROVED_FILE),
+            JSONObject().put("applied", JSONArray(ids)).toString(),
+        )
+        true
+    }.onFailure {
+        Log.e(TAG, "consent registry write failed for $patchId: ${it.message}", it)
+    }.getOrDefault(false)
 
     /** The ids the user has approved (consent registry). */
     fun readApprovedIds(context: Context): Set<String> {
