@@ -387,7 +387,12 @@ object HotPatcher {
             if (!overrides) continue
 
             val firstAppliedAt = entry.optLong("firstAppliedAt", 0L)
-            val inProbation = firstAppliedAt > 0 && (now - firstAppliedAt) < PROBATION_MS
+            // A zero stamp means the apply-time write failed, not that the
+            // patch has outlived the probation window. Missing evidence of
+            // age must not exempt a crashing patch from rollback, so a patch
+            // with no stamp is treated as still in probation.
+            val inProbation =
+                firstAppliedAt == 0L || (now - firstAppliedAt) < PROBATION_MS
             if (!inProbation) continue
 
             val patchId = entry.optString("id")

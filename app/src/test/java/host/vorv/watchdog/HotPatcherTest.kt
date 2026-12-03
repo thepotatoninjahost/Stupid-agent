@@ -350,4 +350,34 @@ class HotPatcherTest {
         assertFalse("no manifest entry may be left for an unregistered patch",
             File(patchDir, "manifest.json").exists())
     }
+
+    /**
+     * #124: probation only ran when firstAppliedAt was non-zero, so a patch
+     * whose apply-time stamp write failed was never rolled back after a
+     * crash. The claim pinned here is "no stamp is not evidence the patch is
+     * outside probation": a crash in its class rolls it back.
+     */
+    @Test
+    fun `a crashing patch with no apply stamp is rolled back, not kept`() {
+        val patchDir = File(context.filesDir, "hotpatch").apply { mkdirs() }
+        File(patchDir, "crash_me.dex").writeBytes("dex-bytes".toByteArray())
+        File(patchDir, "manifest.json").writeText(
+            JSONObject().put("version", 2).put("patches", JSONArray().put(
+                JSONObject().apply {
+                    put("id", "crash_me")
+                    put("classes", JSONArray().put("host.vorv.tools.NotifyTool"))
+                    // No firstAppliedAt: the stamp write never landed.
+                },
+            )).toString())
+        HotPatcher.markPendingApply(context, "crash_me")
+
+        val rolledBack = HotPatcher.quarantineIfCrashed(
+            context, "host.vorv.tools.NotifyTool")
+
+        assertEquals(listOf("crash_me"), rolledBack)
+        assertFalse("the crashing patch is off the load path",
+            File(patchDir, "crash_me.dex").exists())
+        assertFalse("and it is no longer approved",
+            HotPatcher.readApprovedIds(context).contains("crash_me"))
+    }
 }
