@@ -1999,21 +1999,36 @@ class AgentViewModel(
     /**
      * Clear ALL data (audit M-4 — now actually ALL of it): every table, every
      * scheduled reminder (WorkManager unique work + the registry), every
-     * persisted tool output file, and the crash/watchdog diagnostics.
+     * persisted tool output file, the trained brain with every generation, the
+     * exported training ledgers, and the crash/watchdog diagnostics.
      * The API key is a SETTING, not agent data — it is kept, and the dialog
      * says so. The confirmation goes through the same consent bridge the
      * tools use.
      */
     fun clearAllData() {
         if (_state.value.busy) return
+        // A GPU import is writing into files/brain right now. Deleting the tree
+        // underneath it can leave the generation it is streaming behind, so the
+        // wipe waits instead of claiming a total it cannot make.
+        if (_state.value.brainImporting) {
+            _state.update {
+                it.copy(brainNote = "A GPU bundle is still being imported. Let it finish, then delete.")
+            }
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val allowed = requestConfirmation(
                 "Delete ALL Vorv data — every memory, task, tool-call log and skill stat, " +
+                    "the trained brain and every generation, the training files you exported, " +
                     "all scheduled reminders, tool output files and crash diagnostics? " +
                     "This cannot be undone. Your API key and settings are KEPT " +
                     "(they are settings, not agent data)."
             )
             if (!allowed) return@launch
+
+            // #169: a queued or paused training run would recreate the brain
+            // folder after the wipe, so it is stopped before the files go.
+            runCatching { host.vorv.learn.TrainingWorker.cancelPending(appContext) }
 
             // 1. Cancel every registered reminder's WorkManager unique work.
             runCatching {
@@ -2024,13 +2039,16 @@ class AgentViewModel(
             runCatching { prefs.setScheduledReminders("[]") }
             // 3. Recursively delete persisted tool outputs.
             runCatching { outputDir.deleteRecursively() }
-            // 4. Purge crash logs + watchdog diagnostics.
+            // 4. #169 — the trained brain, every generation and every exported
+            //    ledger. The database half is step 6; this is the disk half.
+            runCatching { DataWipe.wipeBrainAndExports(appContext) }
+            // 5. Purge crash logs + watchdog diagnostics.
             runCatching {
                 File(appContext.getExternalFilesDir(null), "crash_logs").deleteRecursively()
                 File(appContext.getExternalFilesDir(null), "watchdog").deleteRecursively()
                 File(appContext.getExternalFilesDir(null), "healer").deleteRecursively()
             }
-            // 5. Wipe every table.
+            // 6. Wipe every table.
             runCatching { withContext(Dispatchers.IO) { db.clearAllTables() } }
             // A-269: the ledger counts are not Room flows, so the wipe must
             // re-read them; otherwise "Train now" stays enabled on an empty
@@ -2039,6 +2057,10 @@ class AgentViewModel(
             lastUserText = null
             lastAssistantText = null
             refreshLedgerCounts()
+            // #169: the Brain screen must not keep showing the champion that
+            // was just deleted. refreshBrain re-reads the now-missing folder
+            // and reports an empty brain.
+            refreshBrain()
             db.episodeDao().insert(Episode(kind = "boot", summary = "All data cleared by user"))
         }
     }
