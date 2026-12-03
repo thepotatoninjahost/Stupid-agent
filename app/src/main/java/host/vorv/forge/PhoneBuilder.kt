@@ -83,6 +83,7 @@ class PhoneBuilder(
             ),
         )
         if (!javac.ok) return@withContext fail("javac", javac.tail())
+        entryPointProblem(classes)?.let { return@withContext fail("javac", it) }
         steps += "javac: ${sources.size} file(s) → ${javac.ms}ms"
 
         val classFiles = classes.walkTopDown().filter { it.extension == "class" }.toList()
@@ -220,6 +221,20 @@ internal fun clearPreviousApk(deliverable: File): String? {
     if (deliverable.delete()) return null
     return "could not remove the previous ${deliverable.name}; a stale APK would pass the test " +
         "in place of this build"
+}
+
+/**
+ * #233: the template manifest's only activity is `host.vorv.app.Main`, but the
+ * builder never looked at what javac actually produced. A project whose
+ * Main.java declares another package compiled, signed, verified and installed,
+ * then died with ClassNotFoundException on launch. The compiled entry point is
+ * the fact to check, not the source file's name.
+ */
+internal fun entryPointProblem(classes: File): String? {
+    if (File(classes, "host/vorv/app/Main.class").isFile) return null
+    return "Main.java did not compile to host.vorv.app.Main: the APK's launcher is " +
+        "host.vorv.app.Main, so the source must declare 'package host.vorv.app;' and " +
+        "'public class Main extends Activity'"
 }
 
 /**
