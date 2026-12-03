@@ -1240,19 +1240,23 @@ class AgentViewModel(
     // ------------------------------------- Linux system setup (Setup tab)
 
     /**
-     * Live status of Vorv's own computer. [provisioned] is a stamp file, so this
-     * is a cheap file check and can run on every screen entry.
+     * Live status of Vorv's own computer. The read opens the APK, lists its
+     * assets and stats the rootfs, so it runs on a worker thread and the
+     * state is published when it lands (#172) — never inline in the
+     * constructor on the main thread.
      */
     fun refreshLinuxStatus() {
-        val guest = linuxSystem
-        _state.update {
-            it.copy(
-                linuxAvailable = guest.isAvailable(),
-                linuxPayloadInApk = guest.inspectPayload().payloadInApk,
-                linuxProvisioned = guest.isProvisioned(),
-                linuxDiagnostics = guest.diagnose(),
-                toolchainInstalled = host.vorv.linux.LinuxToolchain.looksInstalled(guest.rootfs),
-            )
+        viewModelScope.launch {
+            val status = host.vorv.linux.readLinuxBootStatus(linuxSystem)
+            _state.update {
+                it.copy(
+                    linuxAvailable = status.available,
+                    linuxPayloadInApk = status.payloadInApk,
+                    linuxProvisioned = status.provisioned,
+                    linuxDiagnostics = status.diagnostics,
+                    toolchainInstalled = status.toolchainInstalled,
+                )
+            }
         }
     }
 
