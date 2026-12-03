@@ -61,6 +61,17 @@ class PhoneBuilder(
 
         runtime.provision().onFailure { return@withContext fail("runtime", it.message ?: it.javaClass.simpleName) }
 
+        // A-46: provision() proves the payload exists, not that it is still
+        // the payload this APK shipped. The files executed below live in
+        // filesDir and are writable, so their bytes must match the inventory.
+        val toolchainProblems = runtime.verifyToolchain(
+            listOf(runtime.androidJar, runtime.d8Jar, runtime.apksignerJar, File(runtime.home, "lib/modules")),
+        )
+        if (toolchainProblems.isNotEmpty()) {
+            return@withContext fail("toolchain", toolchainProblems.joinToString("; "))
+        }
+        steps += "toolchain: 4 executable payload file(s) match the pinned sha256"
+
         val sources = project.walkTopDown().filter { it.isFile && it.extension == "java" }.toList()
         if (sources.isEmpty()) return@withContext fail("sources", "no .java files in ${project.name}")
         val entry = sources.firstOrNull { it.name == "Main.java" }
@@ -155,7 +166,7 @@ class PhoneBuilder(
         // NativeTestTool refuses an APK that is not inside the project folder,
         // and the work dir is a sibling of it. The deliverable therefore lands
         // in the project; the work dir keeps the intermediate artifacts.
-        signed.copyTo(deliverable, overwrite = true)
+        deliverApk(signed, deliverable)?.let { return@withContext fail("deliver", it) }
         steps += "deliver: ${deliverable.absolutePath} (${deliverable.length()}b)"
 
         Build(true, deliverable, steps, null)
@@ -184,7 +195,6 @@ class PhoneBuilder(
             timeoutMs = 120_000,
         )
     }
-
 
     private companion object {
         const val KEY_ALIAS = "vorv"
@@ -431,6 +441,40 @@ internal fun ensureSigningKey(
         return null
     }
     return SigningKey(file, password)
+}
+
+/**
+ * #81: the signed APK used to be copied with `copyTo` straight onto the
+ * deliverable path, so a kill mid-copy left a truncated APK inside the project
+ * where native_test would try to install it. The copy is written beside it,
+ * synced, and only then renamed over the old file; a failure leaves the
+ * previous APK exactly as it was.
+ */
+internal fun deliverApk(
+    signed: File,
+    deliverable: File,
+    copy: (File, File) -> Unit = ::copyWithSync,
+): String? {
+    val part = File(deliverable.parentFile ?: File("."), "${deliverable.name}.part")
+    part.delete()
+    return try {
+        copy(signed, part)
+        if (!moveIntoPlace(part, deliverable)) "could not move the built APK into ${deliverable.path}"
+        else null
+    } catch (e: Exception) {
+        "could not write ${deliverable.name}: ${e.message ?: e.javaClass.simpleName}"
+    } finally {
+        part.delete()
+    }
+}
+
+private fun copyWithSync(from: File, to: File) {
+    from.inputStream().use { input ->
+        FileOutputStream(to).use { out ->
+            input.copyTo(out)
+            out.fd.sync()
+        }
+    }
 }
 
 private fun writeAtomically(file: File, text: String): Boolean {
