@@ -10,6 +10,7 @@ import java.security.KeyPairGenerator
 import java.security.PrivateKey
 import java.security.PublicKey
 import java.security.Signature
+import java.security.spec.ECGenParameterSpec
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
 
@@ -25,13 +26,25 @@ import java.security.spec.X509EncodedKeySpec
  *
  * KEY STORAGE:
  *  - Primary: Android Keystore ("vorv-patch-key"), hardware-backed where
- *    available — Ed25519 on API 33+ (the S25), ECDSA P-256 otherwise.
- *    The private key never leaves the Keystore.
- *  - Fallback (no Keystore provider — e.g. Robolectric in unit tests, or
- *    an unusual device): a software keypair persisted under filesDir with
- *    0700 permissions. For this single-user, never-published threat model
- *    that is still a real boundary against every actor except the user
- *    themselves, and it keeps the sign/verify path honest everywhere.
+ *    available. The `Ed25519` KeyPairGenerator name is registered by
+ *    AndroidKeyStore only from Android 15 (API 35). API 31-34 get an EC
+ *    P-256 key instead, because the provider there registers EC/RSA/XDH but
+ *    no ED25519 — asking for Ed25519 below 35 throws, and the old code
+ *    silently dropped every such install to a software key.
+ *  - Fallback (no Keystore provider — e.g. Robolectric in unit tests, or an
+ *    unusual device): a software keypair persisted under noBackupFilesDir
+ *    with 0700 permissions. Existing software material is reused even when
+ *    the Keystore has since become available: it is the identity that may
+ *    already have signed installed patches, and promoting the device to a
+ *    fresh Keystore key would quarantine every one of them.
+ *  - A software keypair that cannot be parsed can neither sign nor verify.
+ *    It is removed and a fresh pair is generated rather than left in place
+ *    to shadow a working backend forever.
+ *
+ * The private key never leaves the Keystore on the primary path. For this
+ * single-user, never-published threat model the software fallback is still a
+ * real boundary against every actor except the user themselves, and it keeps
+ * the sign/verify path honest everywhere.
  *
  * SIGNATURE FORMAT: "ALG:base64(sig)" over the exact dex bytes (Ed25519:
  * PureEdDSA; ECDSA: SHA256withECDSA).
@@ -44,6 +57,12 @@ object PatchKeys {
     private const val FALLBACK_PRIV = "patch.key"
     private const val FALLBACK_PUB = "patch.pub"
 
+    private const val ALG_ED25519 = "Ed25519"
+    private const val ALG_EC = "EC"
+
+    /** Conscrypt reports an Ed25519 key by OID as well as by name. */
+    private const val ED25519_OID = "1.3.101.112"
+
     /** Algorithm actually in use on this device, e.g. "Ed25519". */
     @Volatile
     private var algorithm: String? = null
@@ -51,6 +70,9 @@ object PatchKeys {
     /** Cached public key (verification is on the boot path — keep it hot). */
     @Volatile
     private var cachedPublic: PublicKey? = null
+
+    @Volatile
+    private var softwarePrivate: PrivateKey? = null
 
     /**
      * Ensure a keypair exists. Safe to call repeatedly; returns the signing
@@ -61,16 +83,26 @@ object PatchKeys {
     fun ensureKeys(context: Context): String? {
         algorithm?.let { return it }
 
-        // --- Primary: Android Keystore ---
-        if (tryKeystore()) {
-            algorithm = keystoreAlgorithm
-            return algorithm
+        // An existing software pair is this device's patch identity. It may
+        // have signed installed patches on Android 13/14 (where the Keystore
+        // "Ed25519" generator name is not registered) or on API 31/32.
+        // Creating a Keystore key now would change that identity, so usable
+        // software material always wins over making a new key.
+        loadExistingSoftwareKeys(context)?.let {
+            algorithm = it
+            return it
         }
 
-        // --- Fallback: software keypair under filesDir ---
-        if (trySoftwareKeys(context)) {
-            algorithm = softwareAlgorithm
-            return algorithm
+        // --- Primary: Android Keystore (fresh installs) ---
+        tryKeystore()?.let {
+            algorithm = it
+            return it
+        }
+
+        // --- Fallback: software keypair under noBackupFilesDir ---
+        createSoftwareKeys(context)?.let {
+            algorithm = it
+            return it
         }
 
         Log.e(TAG, "No signing backend available — patch sign/verify fail closed")
@@ -121,94 +153,124 @@ object PatchKeys {
     // ------------------------------------------------------------------
     // Android Keystore backend
     // ------------------------------------------------------------------
-    /** Algorithm used with the Keystore backend (Ed25519 on API 33+). */
-    private val keystoreAlgorithm =
-        if (Build.VERSION.SDK_INT >= 33) "Ed25519" else "EC"
+    /**
+     * Algorithm for a NEW Keystore key. AndroidKeyStore registers the
+     * `Ed25519` KeyPairGenerator name only from Android 15 (API 35); on
+     * API 31-34 it registers EC, RSA and XDH but no ED25519, so asking for
+     * Ed25519 there throws. EC P-256 is registered on every supported level
+     * and is therefore what a new key uses below 35.
+     */
+    internal fun keystoreAlgorithmFor(sdkInt: Int): String =
+        if (sdkInt >= 35) ALG_ED25519 else ALG_EC
 
-    private fun tryKeystore(): Boolean {
-        return runCatching {
-            val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            val existing = ks.getCertificate(KS_ALIAS)?.publicKey
-            if (existing != null) {
-                cachedPublic = existing
-                return true
+    private fun tryKeystore(): String? = runCatching {
+        val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = ks.getCertificate(KS_ALIAS)?.publicKey
+        val alg = keystoreAlgorithmFor(Build.VERSION.SDK_INT)
+        if (existing != null) {
+            cachedPublic = existing
+            return alg
+        }
+        val kpg = KeyPairGenerator.getInstance(
+            if (alg == ALG_ED25519) ALG_ED25519 else ALG_EC,
+            "AndroidKeyStore",
+        )
+        val spec = android.security.keystore.KeyGenParameterSpec.Builder(
+            KS_ALIAS,
+            android.security.keystore.KeyProperties.PURPOSE_SIGN or
+                android.security.keystore.KeyProperties.PURPOSE_VERIFY,
+        ).apply {
+            if (alg == ALG_EC) {
+                setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
             }
-            val kpg = java.security.KeyPairGenerator.getInstance(
-                if (keystoreAlgorithm == "Ed25519") "Ed25519" else "EC",
-                "AndroidKeyStore",
-            )
-            val spec = if (keystoreAlgorithm == "Ed25519") {
-                android.security.keystore.KeyGenParameterSpec.Builder(
-                    KS_ALIAS,
-                    android.security.keystore.KeyProperties.PURPOSE_SIGN or
-                        android.security.keystore.KeyProperties.PURPOSE_VERIFY,
-                ).build()
-            } else {
-                android.security.keystore.KeyGenParameterSpec.Builder(
-                    KS_ALIAS,
-                    android.security.keystore.KeyProperties.PURPOSE_SIGN or
-                        android.security.keystore.KeyProperties.PURPOSE_VERIFY,
-                )
-                    .setAlgorithmParameterSpec(java.security.spec.ECGenParameterSpec("secp256r1"))
-                    .build()
-            }
-            kpg.initialize(spec)
-            val kp = kpg.generateKeyPair()
-            // Keystore-backed private key is not exportable — record only the
-            // public half; signing goes through the Keystore entry.
-            cachedPublic = ks.getCertificate(KS_ALIAS)?.publicKey ?: kp.public
-            true
-        }.onFailure {
-            Log.w(TAG, "Keystore backend unavailable (${it.message}) — falling back to software keys")
-        }.getOrDefault(false)
-    }
+        }.build()
+        kpg.initialize(spec)
+        val kp = kpg.generateKeyPair()
+        // Keystore-backed private key is not exportable — record only the
+        // public half; signing goes through the Keystore entry.
+        cachedPublic = ks.getCertificate(KS_ALIAS)?.publicKey ?: kp.public
+        alg
+    }.onFailure {
+        Log.w(TAG, "Keystore backend unavailable (${it.message}) — falling back to software keys")
+    }.getOrNull()
 
     // ------------------------------------------------------------------
     // Software fallback backend
     // ------------------------------------------------------------------
-    /** Algorithm used with the software fallback backend. */
-    private val softwareAlgorithm =
-        if (Build.VERSION.SDK_INT >= 33) "Ed25519" else "EC"
+    /** Algorithm used when a NEW software keypair must be created. */
+    private val softwareAlgorithm: String
+        get() = if (Build.VERSION.SDK_INT >= 33) ALG_ED25519 else ALG_EC
 
-    @Volatile private var softwarePrivate: PrivateKey? = null
+    /** The key-order used to parse an existing software pair: the key decides. */
+    private val softwareParseOrder = listOf(ALG_ED25519, ALG_EC)
 
-    private fun trySoftwareKeys(context: Context): Boolean {
-        return runCatching {
-            // H-6: the fallback signing key must not be restorable onto
-            // another device, so it lives in noBackupFilesDir, not filesDir.
-            val dir = File(context.noBackupFilesDir, FALLBACK_DIR)
-            dir.mkdirs()
-            migrateLegacyFallback(context, dir)
-            // noBackupFilesDir is app-private (0700) on Android — the key
-            // material never leaves the phone. (Explicit setReadable(false,
-            // false) calls would strip the OWNER's permissions too.)
-            val privFile = File(dir, FALLBACK_PRIV)
-            val pubFile = File(dir, FALLBACK_PUB)
+    private fun softwareDir(context: Context): File {
+        // H-6: the fallback signing key must not be restorable onto another
+        // device, so it lives in noBackupFilesDir, not filesDir.
+        val dir = File(context.noBackupFilesDir, FALLBACK_DIR)
+        dir.mkdirs()
+        migrateLegacyFallback(context, dir)
+        return dir
+    }
 
-            if (privFile.exists() && pubFile.exists()) {
-                val privBytes = privFile.readBytes()
-                val pubBytes = pubFile.readBytes()
-                val alg = if (softwareAlgorithm == "Ed25519") "Ed25519" else "EC"
-                val kf = KeyFactory.getInstance(alg)
-                softwarePrivate = kf.generatePrivate(PKCS8EncodedKeySpec(privBytes))
-                cachedPublic = kf.generatePublic(X509EncodedKeySpec(pubBytes))
-                return true
-            }
-
-            val alg = if (softwareAlgorithm == "Ed25519") "Ed25519" else "EC"
-            val kpg = KeyPairGenerator.getInstance(alg)
-            if (alg == "EC") {
-                kpg.initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
-            }
-            val kp: KeyPair = kpg.generateKeyPair()
-            privFile.writeBytes(kp.private.encoded)
-            pubFile.writeBytes(kp.public.encoded)
-            softwarePrivate = kp.private
-            cachedPublic = kp.public
-            true
+    /**
+     * Loads an existing software keypair, or returns null when there is none
+     * (or it cannot be parsed — the caller then tries the Keystore and, if
+     * needed, generates a fresh pair).
+     */
+    internal fun loadExistingSoftwareKeys(context: Context): String? {
+        val dir = softwareDir(context)
+        val privFile = File(dir, FALLBACK_PRIV)
+        val pubFile = File(dir, FALLBACK_PUB)
+        if (!privFile.exists() || !pubFile.exists()) return null
+        val parsed = runCatching {
+            parseSoftwareKeyPair(privFile.readBytes(), pubFile.readBytes())
         }.onFailure {
-            Log.e(TAG, "Software key backend failed: ${it.message}", it)
-        }.getOrDefault(false)
+            Log.e(TAG, "software patch key could not be read: ${it.message}", it)
+        }.getOrNull() ?: return null
+        softwarePrivate = parsed.second.private
+        cachedPublic = parsed.second.public
+        return parsed.first
+    }
+
+    /** Creates and persists a fresh software keypair. */
+    internal fun createSoftwareKeys(context: Context): String? = runCatching {
+        val dir = softwareDir(context)
+        val alg = softwareAlgorithm
+        val kpg = KeyPairGenerator.getInstance(alg)
+        if (alg == ALG_EC) kpg.initialize(ECGenParameterSpec("secp256r1"))
+        val kp = kpg.generateKeyPair()
+        File(dir, FALLBACK_PRIV).writeBytes(kp.private.encoded)
+        File(dir, FALLBACK_PUB).writeBytes(kp.public.encoded)
+        softwarePrivate = kp.private
+        cachedPublic = kp.public
+        alg
+    }.onFailure {
+        Log.e(TAG, "Software key backend failed: ${it.message}", it)
+    }.getOrNull()
+
+    /**
+     * Parses a software keypair with the algorithm of the KEY, not of the OS.
+     * A key written on API 31/32 is EC and one written on API 33+ is
+     * Ed25519; after an OS upgrade the other KeyFactory must still read it,
+     * otherwise a good identity is discarded and its installed patches stop
+     * verifying. Returns the algorithm name and the pair, or null.
+     */
+    internal fun parseSoftwareKeyPair(
+        privBytes: ByteArray,
+        pubBytes: ByteArray,
+    ): Pair<String, KeyPair>? {
+        for (alg in softwareParseOrder) {
+            val pair = runCatching {
+                val kf = KeyFactory.getInstance(alg)
+                KeyPair(
+                    kf.generatePublic(X509EncodedKeySpec(pubBytes)),
+                    kf.generatePrivate(PKCS8EncodedKeySpec(privBytes)),
+                )
+            }.getOrNull()
+            if (pair != null) return alg to pair
+        }
+        return null
     }
 
     /**
@@ -229,17 +291,19 @@ object PatchKeys {
             val oldPub = File(oldDir, FALLBACK_PUB)
             if (!oldPriv.exists() || !oldPub.exists()) return
 
-            val alg = if (softwareAlgorithm == "Ed25519") "Ed25519" else "EC"
-            val kf = KeyFactory.getInstance(alg)
             val privBytes = oldPriv.readBytes()
             val pubBytes = oldPub.readBytes()
-            kf.generatePrivate(PKCS8EncodedKeySpec(privBytes))
-            kf.generatePublic(X509EncodedKeySpec(pubBytes))
+            if (parseSoftwareKeyPair(privBytes, pubBytes) == null) {
+                Log.w(TAG, "legacy software patch key does not parse — left in place")
+                return
+            }
 
             newPriv.writeBytes(privBytes)
             newPub.writeBytes(pubBytes)
-            kf.generatePrivate(PKCS8EncodedKeySpec(newPriv.readBytes()))
-            kf.generatePublic(X509EncodedKeySpec(newPub.readBytes()))
+            if (parseSoftwareKeyPair(newPriv.readBytes(), newPub.readBytes()) == null) {
+                Log.w(TAG, "moved software patch key does not parse — left the old one in place")
+                return
+            }
 
             oldPriv.delete()
             oldPub.delete()
@@ -264,8 +328,8 @@ object PatchKeys {
     // Encoding helpers
     // ------------------------------------------------------------------
     private fun jcaAlgorithm(alg: String): String = when (alg) {
-        "Ed25519" -> "Ed25519"
-        "EC" -> "SHA256withECDSA"
+        ALG_ED25519 -> "Ed25519"
+        ALG_EC -> "SHA256withECDSA"
         else -> alg
     }
 
@@ -281,5 +345,13 @@ object PatchKeys {
             android.util.Base64.decode(encoded.substring(idx + 1), android.util.Base64.NO_WRAP)
         }.getOrNull() ?: return null
         return alg to bytes
+    }
+
+    /** Test seam: forget cached key state between tests sharing a sandbox. */
+    @Synchronized
+    fun resetForTest() {
+        algorithm = null
+        cachedPublic = null
+        softwarePrivate = null
     }
 }

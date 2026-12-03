@@ -1,0 +1,74 @@
+package host.vorv.watchdog
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.security.KeyPairGenerator
+import java.security.spec.ECGenParameterSpec
+
+/**
+ * A-96: the AndroidKeyStore provider has no `Ed25519` KeyPairGenerator before
+ * Android 15, so a new Keystore key must be EC on API 31-34; and a software
+ * key written under an older OS must be read with its OWN algorithm after an
+ * upgrade, or the device's patch identity changes and old patches stop
+ * verifying.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class)
+class PatchKeysTest {
+
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val softwareDir: File get() = File(context.noBackupFilesDir, "patchkeys")
+
+    @Before
+    fun clearKeyState() {
+        PatchKeys.resetForTest()
+        softwareDir.deleteRecursively()
+        File(context.filesDir, "patchkeys").deleteRecursively()
+    }
+
+    @After
+    fun forgetKeyState() {
+        PatchKeys.resetForTest()
+    }
+
+    @Test
+    fun `an existing software EC key keeps its algorithm on an OS that prefers Ed25519`() {
+        // Written on API 31/32, where the software backend is EC. The OS now
+        // reports 34, where a fresh key would be Ed25519 — but the identity
+        // that may have signed installed patches is the EC one.
+        writeSoftwarePair("EC")
+
+        assertEquals("EC", PatchKeys.ensureKeys(context))
+        val data = "a patch".toByteArray()
+        val signature = PatchKeys.sign(context, data)
+        assertNotNull("the existing EC key must still sign", signature)
+        assertTrue("the signature must carry the key's own algorithm", signature!!.startsWith("EC:"))
+        assertTrue(PatchKeys.verify(context, data, signature))
+    }
+
+    @Test
+    fun `the Ed25519 keystore generator is only requested from Android 15`() {
+        assertEquals("EC", PatchKeys.keystoreAlgorithmFor(33))
+        assertEquals("EC", PatchKeys.keystoreAlgorithmFor(34))
+        assertEquals("Ed25519", PatchKeys.keystoreAlgorithmFor(35))
+    }
+
+    private fun writeSoftwarePair(alg: String) {
+        val kpg = KeyPairGenerator.getInstance(alg)
+        if (alg == "EC") kpg.initialize(ECGenParameterSpec("secp256r1"))
+        val kp = kpg.generateKeyPair()
+        softwareDir.mkdirs()
+        File(softwareDir, "patch.key").writeBytes(kp.private.encoded)
+        File(softwareDir, "patch.pub").writeBytes(kp.public.encoded)
+    }
+}
