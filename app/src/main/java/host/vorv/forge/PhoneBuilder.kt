@@ -167,17 +167,12 @@ class PhoneBuilder(
      * be regenerated under a name already in use — an update signed with a new
      * key is rejected, which is the correct, visible failure.
      */
-    private fun ensureKeystore(): Key? {
-        val file = File(context.filesDir, "forge/phone.jks")
-        val secret = File(context.filesDir, "forge/phone.pass")
-        if (file.isFile && secret.isFile) return Key(file, secret.readText().trim())
-        val password = ByteArray(24).also { SecureRandom().nextBytes(it) }
-            .joinToString("") { "%02x".format(it) }
-        val made = runtime.exec(
+    private fun ensureKeystore(): SigningKey? = ensureSigningKey(File(context.filesDir, "forge")) { dest, password ->
+        runtime.exec(
             runtime.tool(
                 "keytool",
                 "-genkeypair",
-                "-keystore", file.absolutePath,
+                "-keystore", dest.absolutePath,
                 "-storepass", password,
                 "-keypass", password,
                 "-alias", KEY_ALIAS,
@@ -188,13 +183,8 @@ class PhoneBuilder(
             ),
             timeoutMs = 120_000,
         )
-        if (!made.ok || !file.isFile) return null
-        secret.parentFile?.mkdirs()
-        secret.writeText(password)
-        return Key(file, password)
     }
 
-    private data class Key(val file: File, val password: String)
 
     private companion object {
         const val KEY_ALIAS = "vorv"
@@ -401,3 +391,79 @@ private class CountingOutputStream(private val sink: OutputStream) : OutputStrea
     override fun close() = sink.close()
 }
 
+/** The signing identity for every app this install builds. */
+internal data class SigningKey(val file: File, val password: String)
+
+/**
+ * #80: the password is written and synced BEFORE keytool creates the keystore,
+ * and keytool writes a staging file that only becomes `phone.jks` after it
+ * succeeded. The old order created the keystore first and the password second:
+ * a kill in that gap left a key nobody knows, and every later build failed to
+ * create one because the file already existed. No order can make a lost
+ * password recoverable, but this one never creates that state.
+ */
+internal fun ensureSigningKey(
+    dir: File,
+    keytool: (keystore: File, password: String) -> ForgeRuntime.Exec,
+): SigningKey? {
+    dir.mkdirs()
+    val file = File(dir, "phone.jks")
+    val secret = File(dir, "phone.pass")
+    if (file.isFile && secret.isFile) {
+        val password = secret.readText().trim()
+        if (password.isNotEmpty()) return SigningKey(file, password)
+    }
+    // A keystore with no usable password can never sign again. Remove it so a
+    // fresh identity can be created instead of keytool failing forever on it.
+    if (file.isFile && !file.delete()) return null
+    val stage = File(dir, "phone.jks.new")
+    stage.delete()
+    val password = ByteArray(24).also { SecureRandom().nextBytes(it) }
+        .joinToString("") { "%02x".format(it) }
+    if (!writeAtomically(secret, password)) return null
+    val made = keytool(stage, password)
+    if (!made.ok || !stage.isFile) {
+        stage.delete()
+        return null
+    }
+    if (!moveIntoPlace(stage, file)) {
+        stage.delete()
+        return null
+    }
+    return SigningKey(file, password)
+}
+
+private fun writeAtomically(file: File, text: String): Boolean {
+    file.parentFile?.mkdirs()
+    val tmp = File(file.parentFile ?: File("."), "${file.name}.tmp")
+    return try {
+        FileOutputStream(tmp).use { out ->
+            out.write(text.toByteArray(Charsets.UTF_8))
+            out.fd.sync()
+        }
+        moveIntoPlace(tmp, file)
+    } catch (e: IOException) {
+        false
+    } finally {
+        tmp.delete()
+    }
+}
+
+private fun moveIntoPlace(from: File, to: File): Boolean = try {
+    Files.move(
+        from.toPath(),
+        to.toPath(),
+        StandardCopyOption.REPLACE_EXISTING,
+        StandardCopyOption.ATOMIC_MOVE,
+    )
+    true
+} catch (e: AtomicMoveNotSupportedException) {
+    try {
+        Files.move(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        true
+    } catch (e: IOException) {
+        false
+    }
+} catch (e: IOException) {
+    false
+}
