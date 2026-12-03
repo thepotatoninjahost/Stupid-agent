@@ -31,6 +31,10 @@ import java.security.spec.X509EncodedKeySpec
  *    P-256 key instead, because the provider there registers EC/RSA/XDH but
  *    no ED25519 — asking for Ed25519 below 35 throws, and the old code
  *    silently dropped every such install to a software key.
+ *  - A-93: the algorithm of an EXISTING Keystore alias is read from the key
+ *    itself, never chosen from the OS version, so a key created before an
+ *    OS upgrade keeps signing and verifying with its own algorithm. A key
+ *    in any other algorithm is refused rather than mis-signed.
  *  - Fallback (no Keystore provider — e.g. Robolectric in unit tests, or an
  *    unusual device): a software keypair persisted under noBackupFilesDir
  *    with 0700 permissions. Existing software material is reused even when
@@ -154,19 +158,42 @@ object PatchKeys {
     // Android Keystore backend
     // ------------------------------------------------------------------
     /**
-     * Algorithm for a NEW Keystore key. AndroidKeyStore registers the
-     * `Ed25519` KeyPairGenerator name only from Android 15 (API 35); on
-     * API 31-34 it registers EC, RSA and XDH but no ED25519, so asking for
-     * Ed25519 there throws. EC P-256 is registered on every supported level
-     * and is therefore what a new key uses below 35.
+     * Algorithm for a new Keystore key, or for the alias already present.
+     *
+     * A new key uses the `Ed25519` generator only from Android 15 (API 35),
+     * where AndroidKeyStore registers that name; API 31-34 get EC P-256,
+     * which the provider registers on every supported level.
+     *
+     * An EXISTING key dictates its own algorithm (A-93). A phone that made an
+     * EC key before upgrading to Android 13+ must keep signing EC: choosing
+     * Ed25519 from the OS version builds an Ed25519 Signature around an EC
+     * private key (initSign throws, so signing returns null) and rejects
+     * every old "EC:" signature on the algorithm check. Conscrypt reports an
+     * Ed25519 key by OID as well as by name, so both forms are accepted.
      */
-    internal fun keystoreAlgorithmFor(sdkInt: Int): String =
-        if (sdkInt >= 35) ALG_ED25519 else ALG_EC
+    internal fun keystoreAlgorithmFor(existingKeyAlgorithm: String?, sdkInt: Int): String? = when {
+        existingKeyAlgorithm == null -> if (sdkInt >= 35) ALG_ED25519 else ALG_EC
+        isEd25519(existingKeyAlgorithm) -> ALG_ED25519
+        existingKeyAlgorithm.equals(ALG_EC, ignoreCase = true) -> ALG_EC
+        else -> null
+    }
+
+    private fun isEd25519(alg: String): Boolean =
+        alg.equals(ALG_ED25519, ignoreCase = true) ||
+            alg == ED25519_OID ||
+            alg.equals("EdDSA", ignoreCase = true)
 
     private fun tryKeystore(): String? = runCatching {
         val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val existing = ks.getCertificate(KS_ALIAS)?.publicKey
-        val alg = keystoreAlgorithmFor(Build.VERSION.SDK_INT)
+        val alg = keystoreAlgorithmFor(existing?.algorithm, Build.VERSION.SDK_INT)
+        if (alg == null) {
+            Log.w(
+                TAG,
+                "patch key alias holds an unsupported algorithm (${existing?.algorithm}) — not using it",
+            )
+            return null
+        }
         if (existing != null) {
             cachedPublic = existing
             return alg

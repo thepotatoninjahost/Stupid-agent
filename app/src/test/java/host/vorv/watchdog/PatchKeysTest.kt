@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -58,9 +59,21 @@ class PatchKeysTest {
 
     @Test
     fun `the Ed25519 keystore generator is only requested from Android 15`() {
-        assertEquals("EC", PatchKeys.keystoreAlgorithmFor(33))
-        assertEquals("EC", PatchKeys.keystoreAlgorithmFor(34))
-        assertEquals("Ed25519", PatchKeys.keystoreAlgorithmFor(35))
+        assertEquals("EC", PatchKeys.keystoreAlgorithmFor(null, 33))
+        assertEquals("EC", PatchKeys.keystoreAlgorithmFor(null, 34))
+        assertEquals("Ed25519", PatchKeys.keystoreAlgorithmFor(null, 35))
+    }
+
+    @Test
+    fun `an existing keystore key keeps its own algorithm across an OS upgrade`() {
+        // A-93: an EC key made on Android 12 must not be used with Ed25519
+        // after the upgrade just because the new OS supports Ed25519.
+        assertEquals("EC", PatchKeys.keystoreAlgorithmFor("EC", 35))
+        // Conscrypt reports Ed25519 by OID; both forms mean Ed25519.
+        assertEquals("Ed25519", PatchKeys.keystoreAlgorithmFor("1.3.101.112", 35))
+        assertEquals("Ed25519", PatchKeys.keystoreAlgorithmFor("Ed25519", 34))
+        // An alias holding anything else is refused, not mis-signed.
+        assertNull(PatchKeys.keystoreAlgorithmFor("RSA", 35))
     }
 
     private fun writeSoftwarePair(alg: String) {
