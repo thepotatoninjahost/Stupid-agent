@@ -105,6 +105,41 @@ class ProvisioningTest {
     }
 
     @Test
+    fun `a rebuilt tree is stamped again so the next run does not delete it`() {
+        // A-59: the tree-check rebuild deletes the stamp and never wrote it
+        // back. provision() answered success, but isProvisioned() stayed false,
+        // so the next launch re-extracted over the packages just installed.
+        val rootfs = rootfs()
+        File(rootfs, "etc").mkdirs()
+        File(rootfs, RootfsProvisioner.MARKER).writeText("12.5\n")
+        val provisioner = RootfsProvisioner(stampValue)
+        assertFalse(provisioner.isProvisioned(rootfs, stamp()))
+
+        val result = provisioner.acceptRebuilt(rootfs, stamp(), emptyList())
+
+        assertTrue(result.exceptionOrNull()?.message, result.isSuccess)
+        assertTrue(
+            "the next launch must see a provisioned tree, not extract again",
+            provisioner.isProvisioned(rootfs, stamp()),
+        )
+        assertEquals(stampValue, stamp().readText().trim())
+    }
+
+    @Test
+    fun `a rebuilt tree that is still broken is refused and not stamped`() {
+        val rootfs = rootfs()
+        File(rootfs, "etc").mkdirs()
+        File(rootfs, RootfsProvisioner.MARKER).writeText("12.5\n")
+
+        val result = RootfsProvisioner(stampValue)
+            .acceptRebuilt(rootfs, stamp(), listOf("bin/sh — missing"))
+
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull()!!.message!!.contains("incomplete"))
+        assertFalse("a broken rebuild must not be called provisioned", stamp().exists())
+    }
+
+    @Test
     fun `a torn stamp write leaves the previous stamp whole`() {
         // #117: writeText overwrote the stamp in place. Half a value no longer
         // matches, so the next launch deleted the rootfs and every package in it.

@@ -159,10 +159,12 @@ class LinuxSystem(private val context: Context) : GuestShell {
                 stamp.delete()
                 runCatching { extractRootfs() }
                 RootfsLinks.repair(rootfs)
-                val second = GuestTree.broken(rootfs)
-                if (second.isNotEmpty()) {
-                    return@withContext Result.failure(IllegalStateException(GuestTree.describe(second)))
-                }
+                // A-59: the rebuild deleted the stamp. It must be written
+                // back, or provision reports success while the next launch
+                // sees an unprovisioned tree and extracts again over the
+                // packages the owner just installed.
+                val recorded = provisioner.acceptRebuilt(rootfs, stamp, GuestTree.broken(rootfs))
+                recorded.exceptionOrNull()?.let { return@withContext Result.failure(it) }
             }
         }
         provisioned.map { root }
@@ -616,6 +618,22 @@ internal class RootfsProvisioner(private val stampValue: String) {
             rootfs.deleteRecursively()
             return Result.failure(e)
         }
+    }
+
+    /**
+     * A-59 — used after the tree-check rebuild in [LinuxSystem.provision]. That
+     * rebuild deletes the stamp and unpacks the tree again; nothing used to
+     * write the stamp back, so provision reported success while
+     * [isProvisioned] was false and the next launch deleted the freshly rebuilt
+     * tree and extracted it once more over the owner's packages. Record the
+     * stamp for the tree that passed the check, and refuse success if the
+     * record did not take.
+     */
+    fun acceptRebuilt(rootfs: File, stamp: File, broken: List<String>): Result<Unit> {
+        if (broken.isNotEmpty()) return Result.failure(IllegalStateException(GuestTree.describe(broken)))
+        writeStampAtomically(stamp, stampValue)
+        return if (isProvisioned(rootfs, stamp)) Result.success(Unit)
+        else Result.failure(IllegalStateException(INCOMPLETE))
     }
 
     companion object {
