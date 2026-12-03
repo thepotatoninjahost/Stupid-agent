@@ -1,6 +1,8 @@
 package host.vorv.tools
 
 import com.google.gson.JsonObject
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -234,6 +236,42 @@ class JsExecToolTest {
         assertTrue(
             "recursion must be stopped by the stack-depth bound — ${r.describe()}",
             (r.error ?: "").lowercase().contains("stack depth"),
+        )
+    }
+
+    // ---------------------------------------------------- A-83: consistent console snapshot
+
+    @Test fun `console writes and snapshots share one lock (A-83)`() {
+        val console = JsExecTool.SandboxConsole(StringBuilder(), StringBuilder())
+        // The lock is the contract: while it is held, an append and a snapshot
+        // must both wait. A torn read needs one of them to skip this lock.
+        val lock = JsExecTool.SandboxConsole::class.java
+            .getDeclaredField("writeLock")
+            .apply { isAccessible = true }
+            .get(console)
+        val emitDone = CountDownLatch(1)
+        val snapshotDone = CountDownLatch(1)
+        synchronized(lock) {
+            Thread { console.log("x"); emitDone.countDown() }
+                .apply { isDaemon = true; start() }
+            Thread { console.snapshot(); snapshotDone.countDown() }
+                .apply { isDaemon = true; start() }
+            assertFalse(
+                "emit must wait for the console lock",
+                emitDone.await(300, TimeUnit.MILLISECONDS),
+            )
+            assertFalse(
+                "snapshot must wait for the console lock",
+                snapshotDone.await(300, TimeUnit.MILLISECONDS),
+            )
+        }
+        assertTrue(
+            "emit completes once the lock is released",
+            emitDone.await(2, TimeUnit.SECONDS),
+        )
+        assertTrue(
+            "snapshot completes once the lock is released",
+            snapshotDone.await(2, TimeUnit.SECONDS),
         )
     }
 

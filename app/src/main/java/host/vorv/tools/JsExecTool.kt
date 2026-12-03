@@ -141,6 +141,14 @@ class JsExecTool(
         private val stdout: StringBuilder,
         private val stderr: StringBuilder,
     ) {
+        /**
+         * A-83: the caller can read the streams while an abandoned worker is
+         * still logging (timeout), and StringBuilder is not thread-safe. Every
+         * append and every [snapshot] take this lock, so a read sees complete
+         * lines instead of a torn length or a half-written line.
+         */
+        private val writeLock = Any()
+
         fun log(vararg args: Any?) = emit(stdout, args = args)
         fun info(vararg args: Any?) = emit(stdout, args = args)
 
@@ -155,14 +163,29 @@ class JsExecTool(
          */
         private fun emit(target: StringBuilder, prefix: String = "", args: Array<out Any?>) {
             if (target.length >= MAX_STREAM_CHARS) return
+            // Formatting stays OUTSIDE the lock: a script object's toString
+            // runs script code and may never return; the lock must cover only
+            // the bounded StringBuilder writes or a snapshot could hang.
             val line = prefix + args.joinToString(" ") { fmt(it) }
-            val room = MAX_STREAM_CHARS - target.length
-            if (line.length <= room) {
-                target.appendLine(line)
-            } else {
-                target.appendLine(line.take(room))
-                target.appendLine("… output truncated at ${MAX_STREAM_CHARS / 1024} KB")
+            synchronized(writeLock) {
+                if (target.length >= MAX_STREAM_CHARS) return
+                val room = MAX_STREAM_CHARS - target.length
+                if (line.length <= room) {
+                    target.appendLine(line)
+                } else {
+                    target.appendLine(line.take(room))
+                    target.appendLine("… output truncated at ${MAX_STREAM_CHARS / 1024} KB")
+                }
             }
+        }
+
+        /**
+         * A consistent view of both streams, taken under the lock [emit]
+         * writes with. Never call toString on the buffers directly: an
+         * abandoned worker may still be appending.
+         */
+        internal fun snapshot(): Pair<String, String> = synchronized(writeLock) {
+            stdout.toString() to stderr.toString()
         }
 
         private fun fmt(v: Any?): String = when (v) {
@@ -262,8 +285,7 @@ class JsExecTool(
             ?: return@withContext ToolResult(ok = false, output = "", error = "missing code",
                 durationMs = System.currentTimeMillis() - t0)
 
-        val stdout = StringBuilder()
-        val stderr = StringBuilder()
+        val console = SandboxConsole(StringBuilder(), StringBuilder())
         val resultRef = java.util.concurrent.atomic.AtomicReference<String?>(null)
         val errorRef = java.util.concurrent.atomic.AtomicReference<String?>(null)
         var timedOut = false
@@ -289,7 +311,7 @@ class JsExecTool(
                 cx.instructionObserverThreshold = 10_000
 
                 val global = cx.initStandardObjects(null, false)
-                global.put("console", global, SandboxConsole(stdout, stderr))
+                global.put("console", global, console)
                 for (name in liveConnectGlobals) global.delete(name)
                 global.sealObject()
 
@@ -357,18 +379,22 @@ class JsExecTool(
 
         val error = errorRef.get()
         val returnValue = resultRef.get()
+        // A-83: the worker may still be alive (timeout) and logging through
+        // SandboxConsole; snapshot under its lock instead of reading the
+        // StringBuilders while it appends.
+        val (stdout, stderr) = console.snapshot()
 
         ToolResult(
             ok = !timedOut && error == null,
             output = buildString {
-                if (stdout.isNotEmpty()) append(stdout.toString().trim())
+                if (stdout.isNotEmpty()) append(stdout.trim())
                 if (returnValue != null && returnValue != "undefined") {
                     if (isNotEmpty()) append("\n")
                     append("=> $returnValue")
                 }
                 if (isEmpty()) append("(no output)")
             },
-            stderr = stderr.toString().trim(),
+            stderr = stderr.trim(),
             error = when {
                 timedOut -> TIMEOUT_MSG
                 factory.overMemory -> MEMORY_MSG
