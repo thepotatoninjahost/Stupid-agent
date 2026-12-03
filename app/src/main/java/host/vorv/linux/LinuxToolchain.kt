@@ -409,8 +409,13 @@ class LinuxToolchain(
          * The shell program a batch of unpacks runs as. Built here, not inline,
          * so a test can pin the exact text that reaches the guest.
          */
-        internal fun batchScript(paths: List<String>): String = buildString {
-            append("d=").append(UNPACKED_DIR).append("; mkdir -p \"\$d\"; fail=''; ")
+        internal fun batchScript(
+            paths: List<String>,
+            unpackedDir: String = UNPACKED_DIR,
+            root: String = "/",
+            loader: String = "/lib/ld-linux-aarch64.so.1",
+        ): String = buildString {
+            append("d=").append(unpackedDir).append("; mkdir -p \"\$d\"; fail=''; ")
             append("for f in")
             paths.forEach { append(" '").append(it.replace("'", "")).append("'") }
             append("; do n=\${f##*/}; ")
@@ -438,14 +443,27 @@ class LinuxToolchain(
             // otherwise the retry would find the marker, answer "@@OK (already
             // unpacked)" and the install would finish on a broken system.
             append("unpacked=0; ")
-            append("if dpkg-deb --fsys-tarfile \"\$f\" | tar -x --keep-directory-symlink -C / ; then unpacked=1; echo \"@@OK \$n\"; ")
-            append("elif dpkg-deb -x \"\$f\" / ; then unpacked=1; echo \"@@OK \$n (plain tar)\"; ")
-            append("else echo \"@@FAILED \$n\"; fail=\"\$fail \$n\"; fi; ")
+            // A-60: /bin/sh in the guest is dash, and the exit status of a
+            // pipeline is the LAST command's. `dpkg-deb --fsys-tarfile | tar`
+            // therefore reported tar's success and marked the package @@OK
+            // even when dpkg-deb had failed, so the fallback never ran. No
+            // pipe, no pipefail: write the archive first, check THAT command,
+            // then check tar. The temp archive is removed either way.
+            append("t=\"\$d/\$n.tar\"; ")
+            append("if dpkg-deb --fsys-tarfile \"\$f\" > \"\$t\" && [ -s \"\$t\" ]; then ")
+            // -C stays before -f so the command still names the merged-usr
+            // route explicitly; -f points at the archive written above.
+            append("if tar -x --keep-directory-symlink -C ").append(root).append(" -f \"\$t\"")
+                .append("; then unpacked=1; echo \"@@OK \$n\"; fi; fi; ")
+            append("rm -f \"\$t\"; ")
+            append("if [ \"\$unpacked\" = 0 ]; then if dpkg-deb -x \"\$f\" ").append(root)
+                .append("; then unpacked=1; echo \"@@OK \$n (plain tar)\"; fi; fi; ")
+            append("if [ \"\$unpacked\" = 0 ]; then echo \"@@FAILED \$n\"; fail=\"\$fail \$n\"; fi; ")
             // The loader is checked after every package: if any unpack broke the
             // merged-usr links, the install stops on the package that did it,
             // before more downloads are lost to a rebuild.
-            append("if [ ! -e /lib/ld-linux-aarch64.so.1 ]; then rm -f \"\$d/\$n\"; " +
-                "echo \"@@BROKEN \$n lost /lib/ld-linux-aarch64.so.1\"; fail=\"\$fail \$n\"; continue; fi; ")
+            append("if [ ! -e ").append(loader).append(" ]; then rm -f \"\$d/\$n\"; " +
+                "echo \"@@BROKEN \$n lost ").append(loader).append("\"; fail=\"\$fail \$n\"; continue; fi; ")
             append("if [ \"\$unpacked\" = 1 ]; then : > \"\$d/\$n\"; fi; done; ")
             append("if [ -n \"\$fail\" ]; then echo \"$MISSING_MARK\$fail\"; exit 4; fi; ")
             append("echo '@@BATCH OK'")

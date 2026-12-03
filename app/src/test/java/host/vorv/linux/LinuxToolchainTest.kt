@@ -348,6 +348,50 @@ class LinuxToolchainTest {
     }
 
     @Test
+    fun `a failing dpkg-deb cannot be masked by a tar that succeeds`() {
+        // A-60: /bin/sh is dash, where `a | b` reports b's status. dpkg-deb
+        // failing while tar succeeded read as @@OK, so the fallback never ran.
+        // This runs the real script under /bin/sh with a dpkg-deb that fails
+        // and a tar that always succeeds.
+        val bin = File(work, "fakebin").apply { mkdirs() }
+        File(bin, "dpkg-deb").apply {
+            writeText("#!/bin/sh\ncase \"\$1\" in --fsys-tarfile) echo corrupt; exit 1;; -x) exit 1;; esac\nexit 1\n")
+            setExecutable(true)
+        }
+        File(bin, "tar").apply {
+            writeText("#!/bin/sh\nexit 0\n")
+            setExecutable(true)
+        }
+        val root = File(work, "script-root").apply { mkdirs() }
+        val loader = File(root, "lib/ld-linux-aarch64.so.1").apply {
+            parentFile?.mkdirs()
+            writeText("loader")
+        }
+        val unpacked = File(work, "script-unpacked").apply { mkdirs() }
+        val deb = File(work, "a_1.0.deb").apply { writeText("not an archive") }
+
+        val script = LinuxToolchain.batchScript(
+            listOf(deb.absolutePath),
+            unpackedDir = unpacked.absolutePath,
+            root = root.absolutePath,
+            loader = loader.absolutePath,
+        )
+        val process = ProcessBuilder("/bin/sh", "-c", script).apply {
+            environment()["PATH"] = bin.absolutePath + ":" + System.getenv("PATH").orEmpty()
+        }.start()
+        val output = process.inputStream.bufferedReader().readText()
+        val exit = process.waitFor()
+
+        assertEquals("the batch must fail: $output", 4, exit)
+        assertTrue("the package must be named as failed: $output", output.contains("@@FAILED a_1.0.deb"))
+        assertFalse("a successful tar must not hide dpkg-deb's failure: $output", output.contains("@@OK"))
+        assertFalse(
+            "a package that never unpacked must not get a marker",
+            File(unpacked, "a_1.0.deb").exists(),
+        )
+    }
+
+    @Test
     fun `the unpack script skips a package whose marker is already in the guest`() {
         val script = LinuxToolchain.batchScript(listOf("/var/cache/vorv-debs/a_1.0.deb"))
         assertTrue(script.contains(LinuxToolchain.UNPACKED_DIR))
