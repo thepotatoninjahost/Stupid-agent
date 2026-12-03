@@ -43,10 +43,13 @@ class UiAutomationService : AccessibilityService() {
 
     /** A flattened, readable picture of what is on screen right now. */
     data class Node(
+        val packageName: String,
         val text: String,
         val description: String,
         val viewId: String,
         val className: String,
+        val visible: Boolean,
+        val enabled: Boolean,
         val clickable: Boolean,
         val editable: Boolean,
         val checkable: Boolean,
@@ -62,45 +65,61 @@ class UiAutomationService : AccessibilityService() {
         // screen, including a password manager. It is only ever allowed to
         // look at the app the agent just installed and opened.
         if (!scopedToSession()) return emptyList()
+        val target = session.get() ?: return emptyList()
         val root = rootInActiveWindow ?: return emptyList()
         val out = ArrayList<Node>(maxNodes)
-        walk(root, out, maxNodes)
+        walk(root, out, maxNodes, target)
         return out
     }
 
-    private fun walk(node: AccessibilityNodeInfo?, out: MutableList<Node>, max: Int) {
+    private fun walk(node: AccessibilityNodeInfo?, out: MutableList<Node>, max: Int, target: String) {
         if (node == null || out.size >= max) return
-        val text = node.text?.toString().orEmpty()
-        val desc = node.contentDescription?.toString().orEmpty()
-        val id = node.viewIdResourceName.orEmpty()
-        out += Node(
-            text = text,
-            description = desc,
-            viewId = id,
-            className = node.className?.toString().orEmpty(),
-            clickable = node.isClickable,
-            editable = node.isEditable,
-            checkable = node.isCheckable,
-            checked = node.isChecked,
-        )
+        val pkg = node.packageName?.toString().orEmpty()
+        val visible = node.isVisibleToUser
+        // A-64: a window can host views from more than one package (an IME,
+        // a system dialog) and a tree carries off-screen nodes. Only nodes
+        // that belong to the app under test and are actually visible count.
+        if (nodeInSession(pkg, target, visible)) {
+            out += Node(
+                packageName = pkg,
+                text = node.text?.toString().orEmpty(),
+                description = node.contentDescription?.toString().orEmpty(),
+                viewId = node.viewIdResourceName.orEmpty(),
+                className = node.className?.toString().orEmpty(),
+                visible = visible,
+                enabled = node.isEnabled,
+                clickable = node.isClickable,
+                editable = node.isEditable,
+                checkable = node.isCheckable,
+                checked = node.isChecked,
+            )
+        }
         for (i in 0 until node.childCount) {
             if (out.size >= max) return
-            walk(node.getChild(i), out, max)
+            walk(node.getChild(i), out, max, target)
         }
     }
 
     /** Clicks the first node whose text, description or id matches. */
     fun click(lookup: Lookup): Boolean {
+        val pkg = session.get() ?: return false
         val node = find(lookup) ?: return false
         var target: AccessibilityNodeInfo? = node
         // Many UI trees put the label on a child of the clickable container.
         while (target != null && !target.isClickable) target = target.parent
-        return target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
+        val action = target ?: return false
+        // A-64: never act on an off-screen or disabled view, and never leave
+        // the app under test by climbing into another window's decor.
+        if (!nodeInSession(action.packageName?.toString(), pkg, action.isVisibleToUser)) return false
+        if (!canClick(action.isVisibleToUser, action.isEnabled, action.isClickable)) return false
+        return action.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
     /** Types into the matching editable field. */
     fun type(lookup: Lookup, text: String): Boolean {
         val node = find(lookup) ?: return false
+        // A-64: text goes only into a field the user could actually edit.
+        if (!canType(node.isEditable, node.isVisibleToUser, node.isEnabled)) return false
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
@@ -111,14 +130,17 @@ class UiAutomationService : AccessibilityService() {
 
     private fun find(lookup: Lookup): AccessibilityNodeInfo? {
         if (!scopedToSession()) return null
+        val target = session.get() ?: return null
         val root = rootInActiveWindow ?: return null
         // Id lookups are precise and cheap: try them first.
         if (lookup.viewId != null) {
-            root.findAccessibilityNodeInfosByViewId(lookup.viewId).firstOrNull()?.let { return it }
+            root.findAccessibilityNodeInfosByViewId(lookup.viewId)
+                .firstOrNull { nodeInSession(it.packageName?.toString(), target, it.isVisibleToUser) }
+                ?.let { return it }
         }
         val candidates = buildList {
             if (lookup.text != null) addAll(root.findAccessibilityNodeInfosByText(lookup.text))
-        }
+        }.filter { nodeInSession(it.packageName?.toString(), target, it.isVisibleToUser) }
         val exact = candidates.firstOrNull { node ->
             val t = node.text?.toString()
             val d = node.contentDescription?.toString()
@@ -130,18 +152,24 @@ class UiAutomationService : AccessibilityService() {
         }
         if (exact != null) return exact
         // Fall back to a full scan for descriptions the API does not index.
-        return if (lookup.text == null) null else firstMatching(root, lookup)
+        return if (lookup.text == null) null else firstMatching(root, lookup, target)
     }
 
-    private fun firstMatching(node: AccessibilityNodeInfo?, lookup: Lookup): AccessibilityNodeInfo? {
+    private fun firstMatching(
+        node: AccessibilityNodeInfo?,
+        lookup: Lookup,
+        target: String,
+    ): AccessibilityNodeInfo? {
         if (node == null) return null
-        val t = node.text?.toString().orEmpty()
-        val d = node.contentDescription?.toString().orEmpty()
-        val needle = lookup.text ?: ""
-        val hit = if (lookup.exact) t == needle || d == needle else t.contains(needle) || d.contains(needle)
-        if (hit) return node
+        if (nodeInSession(node.packageName?.toString(), target, node.isVisibleToUser)) {
+            val t = node.text?.toString().orEmpty()
+            val d = node.contentDescription?.toString().orEmpty()
+            val needle = lookup.text ?: ""
+            val hit = if (lookup.exact) t == needle || d == needle else t.contains(needle) || d.contains(needle)
+            if (hit) return node
+        }
         for (i in 0 until node.childCount) {
-            firstMatching(node.getChild(i), lookup)?.let { return it }
+            firstMatching(node.getChild(i), lookup, target)?.let { return it }
         }
         return null
     }
@@ -182,6 +210,18 @@ class UiAutomationService : AccessibilityService() {
         /** The rule itself, kept pure so it can be pinned by a plain unit test. */
         internal fun allowsRead(target: String?, foreground: String?): Boolean =
             target != null && target == foreground
+
+        /** A-64: a node counts only if it is the tested app's and on screen. */
+        internal fun nodeInSession(nodePackage: String?, target: String?, visible: Boolean): Boolean =
+            target != null && nodePackage == target && visible
+
+        /** A-64: clicking needs a view the user could actually press. */
+        internal fun canClick(visible: Boolean, enabled: Boolean, clickable: Boolean): Boolean =
+            visible && enabled && clickable
+
+        /** A-64: typing needs a field the user could actually edit. */
+        internal fun canType(editable: Boolean, visible: Boolean, enabled: Boolean): Boolean =
+            editable && visible && enabled
 
         /** Null when the service is not enabled by the user. */
         fun service(): UiAutomationService? = instance.get()
