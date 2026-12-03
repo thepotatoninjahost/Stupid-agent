@@ -74,4 +74,42 @@ class DataWipeTest {
         assertEquals(emptyList<File>(), deleted)
         assertTrue("the wipe is scoped to its named folders", unrelated.exists())
     }
+
+    @Test
+    fun `delete all takes the boot traces, the install id and the crash counter`() {
+        val ext = requireNotNull(context.getExternalFilesDir(null))
+        val main = File(ext, "boot_trace.txt").apply { writeText("main") }
+        val watchdog = File(ext, "boot_trace_watchdog.txt").apply { writeText("watchdog") }
+        val count = File(ext, "crash_count.txt").apply { writeText("2") }
+        val id = File(context.filesDir, "boot_install_id.txt").apply { writeText("uuid") }
+        val neighbour = File(ext, "not_a_trace.txt").apply { writeText("keep") }
+
+        DataWipe.wipeDiagnostics(context)
+
+        assertFalse("the main trace is boot history", main.exists())
+        assertFalse("the watchdog's trace is boot history too", watchdog.exists())
+        assertFalse("the crash counter is boot history", count.exists())
+        assertFalse("the install id is boot history", id.exists())
+        assertTrue("only boot_trace* files are swept", neighbour.exists())
+    }
+
+    @Test
+    fun `delete all takes the crash records the wipe claimed to purge`() {
+        val ext = requireNotNull(context.getExternalFilesDir(null))
+        val crash = File(ext, "crash_logs/crash_2026-12-03.txt")
+        crash.parentFile?.mkdirs()
+        crash.writeText("log")
+        val repairs = File(ext, "crash_repairs/repair_1.txt")
+        repairs.parentFile?.mkdirs()
+        repairs.writeText("repair")
+        val heartbeat = File(context.filesDir, "watchdog/heartbeat.txt")
+        heartbeat.parentFile?.mkdirs()
+        heartbeat.writeText("hb")
+
+        DataWipe.wipeDiagnostics(context)
+
+        assertFalse(crash.exists())
+        assertFalse("the repair record is a crash diagnostic", repairs.exists())
+        assertFalse("the heartbeat moved to internal storage in M6", heartbeat.exists())
+    }
 }

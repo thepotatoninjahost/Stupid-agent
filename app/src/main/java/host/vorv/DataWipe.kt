@@ -27,6 +27,26 @@ object DataWipe {
     fun wipeBrainAndExports(context: Context): List<File> =
         delete(brainRoot(context), exportsRoot(context))
 
+    /**
+     * #182: the diagnostic state the wipe missed. `crash_logs`, `watchdog`,
+     * `healer` and `crash_repairs` are directories under the external files
+     * dir; the watchdog's heartbeat moved to internal storage in M6; and
+     * [BootTracer] keeps the boot traces, the crash counter and the install id
+     * at the root of both. Returns what actually existed and was removed.
+     */
+    fun wipeDiagnostics(context: Context): List<File> {
+        val roots = mutableListOf<File>()
+        context.getExternalFilesDir(null)?.let { ext ->
+            for (name in listOf("crash_logs", "watchdog", "healer", "crash_repairs")) {
+                roots += File(ext, name)
+            }
+        }
+        // M6 moved the heartbeat here; the wipe kept deleting only the
+        // external copy that no longer exists.
+        roots += File(context.filesDir, "watchdog")
+        return delete(*roots.toTypedArray()) + BootTracer.wipe(context)
+    }
+
     private fun delete(vararg roots: File): List<File> =
         roots.filter { it.exists() && it.deleteRecursively() }
 }

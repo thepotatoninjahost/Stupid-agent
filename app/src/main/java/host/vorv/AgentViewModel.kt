@@ -2042,12 +2042,10 @@ class AgentViewModel(
             // 4. #169 — the trained brain, every generation and every exported
             //    ledger. The database half is step 6; this is the disk half.
             runCatching { DataWipe.wipeBrainAndExports(appContext) }
-            // 5. Purge crash logs + watchdog diagnostics.
-            runCatching {
-                File(appContext.getExternalFilesDir(null), "crash_logs").deleteRecursively()
-                File(appContext.getExternalFilesDir(null), "watchdog").deleteRecursively()
-                File(appContext.getExternalFilesDir(null), "healer").deleteRecursively()
-            }
+            // 5. #182 — purge crash logs, the healer's records, the watchdog's
+            //    heartbeat, and the boot traces, crash counter and install id
+            //    that used to survive the wipe.
+            runCatching { DataWipe.wipeDiagnostics(appContext) }
             // 6. Wipe every table.
             runCatching { withContext(Dispatchers.IO) { db.clearAllTables() } }
             // A-269: the ledger counts are not Room flows, so the wipe must

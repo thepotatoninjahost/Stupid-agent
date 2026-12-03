@@ -95,7 +95,7 @@ object BootTracer {
      * are history, not evidence.
      */
     fun installId(ctx: Context): String {
-        val file = File(ctx.filesDir, INSTALL_ID_FILE)
+        val file = installIdFile(ctx)
         runCatching { file.takeIf { it.exists() }?.readText()?.trim() }
             .getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
         val created = java.util.UUID.randomUUID().toString()
@@ -285,6 +285,35 @@ object BootTracer {
                 raf.close()
             } catch (_: Exception) { /* best-effort */ }
         }
+    }
+
+    internal fun installIdFile(ctx: Context): File = File(ctx.filesDir, INSTALL_ID_FILE)
+
+    /**
+     * Every boot trace this object writes: the main process's, the watchdog's
+     * and any other per-process suffix. The watchdog calls its section a crash
+     * detection, so a wipe that left it behind would keep half the boot history.
+     */
+    internal fun traceFiles(ctx: Context): List<File> {
+        val dir = ctx.getExternalFilesDir(null) ?: return emptyList()
+        return dir.listFiles()
+            ?.filter { it.isFile && it.name.startsWith("boot_trace") && it.name.endsWith(".txt") }
+            .orEmpty()
+    }
+
+    /**
+     * #182 — "Delete ALL Vorv data" removes the boot history too: every
+     * process's trace, the crash counter and the install id. The id is minted
+     * again on the next launch, so nothing in the folder can be read back as
+     * this install's previous boot.
+     *
+     * [clear] stays the narrower action — the owner acknowledged THIS crash,
+     * and the install keeps its identity. Returns what actually existed and
+     * was deleted.
+     */
+    fun wipe(ctx: Context): List<File> {
+        val files = traceFiles(ctx) + crashCountFile(ctx) + installIdFile(ctx)
+        return files.filter { it.exists() && it.delete() }
     }
 
     /**
