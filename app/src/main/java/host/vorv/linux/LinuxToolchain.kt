@@ -209,27 +209,34 @@ class LinuxToolchain(
         // of being left to a bare errno.
         ensureDir(debsDir)
         val part = File(dest.parentFile, dest.name + ".part")
-        val request = Request.Builder().url(pkg.url).build()
-        http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) error("${pkg.name}: HTTP ${response.code} from ${pkg.url}")
-            val body = response.body ?: error("${pkg.name}: empty response")
-            val stream = runCatching { part.outputStream() }.getOrElse {
-                error(
-                    "${pkg.name}: the package cannot be written into the Linux system — " +
-                        "${part.absolutePath} (${it.javaClass.simpleName}: ${it.message ?: "no reason given"}; " +
-                        "folder exists: ${debsDir.isDirectory}, " +
-                        "writable: ${debsDir.canWrite()})",
-                )
+        try {
+            val request = Request.Builder().url(pkg.url).build()
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) error("${pkg.name}: HTTP ${response.code} from ${pkg.url}")
+                val body = response.body ?: error("${pkg.name}: empty response")
+                val stream = runCatching { part.outputStream() }.getOrElse {
+                    error(
+                        "${pkg.name}: the package cannot be written into the Linux system — " +
+                            "${part.absolutePath} (${it.javaClass.simpleName}: ${it.message ?: "no reason given"}; " +
+                            "folder exists: ${debsDir.isDirectory}, " +
+                            "writable: ${debsDir.canWrite()})",
+                    )
+                }
+                stream.use { out -> body.byteStream().copyTo(out) }
             }
-            stream.use { out -> body.byteStream().copyTo(out) }
-        }
-        val got = sha256(part)
-        if (got != pkg.sha256) {
+            val got = sha256(part)
+            if (got != pkg.sha256) {
+                error("REFUSED ${pkg.name}: sha256 is $got, the plan says ${pkg.sha256}")
+            }
+            if (!part.renameTo(dest)) error("${pkg.name}: could not store the package")
+            return dest
+        } catch (t: Throwable) {
+            // #115: a transfer that died midway left its .part file in the guest,
+            // so every retry added another partial package. A .part is a
+            // transfer artifact, never a package: remove it on every failure.
             part.delete()
-            error("REFUSED ${pkg.name}: sha256 is $got, the plan says ${pkg.sha256}")
+            throw t
         }
-        if (!part.renameTo(dest)) error("${pkg.name}: could not store the package")
-        return dest
     }
 
     /**

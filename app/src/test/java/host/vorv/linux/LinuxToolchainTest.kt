@@ -3,6 +3,7 @@ package host.vorv.linux
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.apache.commons.compress.archivers.ar.ArArchiveEntry
 import org.apache.commons.compress.archivers.ar.ArArchiveOutputStream
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
@@ -420,6 +421,42 @@ class LinuxToolchainTest {
         assertTrue("the archive must be back on disk", landed.isFile)
         assertEquals(sha(bytes), sha(landed.readBytes()))
         assertTrue(commands.isEmpty())
+    }
+
+    @Test
+    fun `a transfer that dies midway leaves no part file in the guest`() = runTest {
+        // #115: the .part file survived every failed transfer, so repeated
+        // attempts accumulated partial packages in the guest.
+        val bytes = deb(mapOf("usr/bin/javac" to ("#!/bin/sh\n" to 0b111_101_101)))
+        server.enqueue(
+            MockResponse()
+                .setBody(okio.Buffer().write(bytes))
+                .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY),
+        )
+        val rootfs = File(work, "rootfs")
+        val result = LinuxToolchain(rootfs, runInGuest = guest(rootfs))
+            .install(listOf(pkg("jdk", bytes))) { }
+
+        assertTrue(result.isFailure)
+        val debs = File(rootfs, LinuxToolchain.DEBS_IN_GUEST.trim('/'))
+        val leftovers = debs.listFiles().orEmpty().filter { it.name.endsWith(".part") }
+        assertTrue(
+            "a failed transfer must not leave ${leftovers.map { it.name }}",
+            leftovers.isEmpty(),
+        )
+    }
+
+    @Test
+    fun `a package with the wrong hash leaves no part file either`() = runTest {
+        val bytes = deb(mapOf("usr/bin/javac" to ("#!/bin/sh\n" to 0b111_101_101)))
+        server.enqueue(MockResponse().setBody(okio.Buffer().write(bytes)))
+        val rootfs = File(work, "rootfs")
+        val result = LinuxToolchain(rootfs, runInGuest = guest(rootfs))
+            .install(listOf(pkg("jdk", bytes, shaOverride = "0".repeat(64)))) { }
+
+        assertTrue(result.isFailure)
+        val debs = File(rootfs, LinuxToolchain.DEBS_IN_GUEST.trim('/'))
+        assertTrue(debs.listFiles().orEmpty().none { it.name.endsWith(".part") })
     }
 
     @Test
