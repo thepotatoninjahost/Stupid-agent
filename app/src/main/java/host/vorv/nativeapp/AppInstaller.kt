@@ -115,11 +115,32 @@ class AppInstaller(private val context: Context) {
                             override fun onReceive(c: Context?, intent: Intent?) {
                                 val status = intent?.getIntExtra(PackageInstaller.EXTRA_STATUS, -1) ?: -1
                                 val message = intent?.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
-                                val ok = status == PackageInstaller.STATUS_SUCCESS
-                                runCatching { context.unregisterReceiver(this) }
-                                verdictArrived = true
-                                if (cont.isActive) {
-                                    cont.resume(ok to if (ok) "" else "installer said: $message (status $status)")
+                                fun finish(ok: Boolean, detail: String) {
+                                    runCatching { context.unregisterReceiver(this) }
+                                    verdictArrived = true
+                                    if (cont.isActive) cont.resume(ok to detail)
+                                }
+                                when (installVerdict(status)) {
+                                    InstallVerdict.Success -> finish(true, "")
+                                    InstallVerdict.Failure ->
+                                        finish(false, "installer said: $message (status $status)")
+                                    InstallVerdict.PendingUserAction -> {
+                                        // A-62: the system is asking the user to approve
+                                        // the install. Launch its dialog and stay
+                                        // registered — the final SUCCESS/FAILURE arrives
+                                        // on this same receiver after the answer.
+                                        val ask = intent?.parcelableIntent(Intent.EXTRA_INTENT)
+                                        if (ask == null) {
+                                            finish(false, "the installer asked for user action but supplied no approval dialog")
+                                        } else {
+                                            ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            try {
+                                                context.startActivity(ask)
+                                            } catch (e: Exception) {
+                                                finish(false, "could not show the installer's approval dialog: ${e.message}")
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -210,3 +231,26 @@ class AppInstaller(private val context: Context) {
         const val UNINSTALL_ACTION = "host.vorv.UNINSTALL_RESULT"
     }
 }
+
+/** What a PackageInstaller status means for the waiting install. */
+internal enum class InstallVerdict { PendingUserAction, Success, Failure }
+
+/**
+ * A-62: STATUS_PENDING_USER_ACTION is not a failure — it carries the approval
+ * dialog that must be launched before the final verdict.
+ */
+internal fun installVerdict(status: Int): InstallVerdict = when (status) {
+    PackageInstaller.STATUS_PENDING_USER_ACTION -> InstallVerdict.PendingUserAction
+    PackageInstaller.STATUS_SUCCESS -> InstallVerdict.Success
+    else -> InstallVerdict.Failure
+}
+
+/** Typed on API 33+, untyped below it; the extras are the same either way. */
+private fun Intent.parcelableIntent(key: String): Intent? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        getParcelableExtra(key, Intent::class.java)
+    } else {
+        @Suppress("DEPRECATION")
+        getParcelableExtra(key)
+    }
+
