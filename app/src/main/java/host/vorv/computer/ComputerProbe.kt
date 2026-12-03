@@ -20,7 +20,7 @@ object ComputerProbe {
 
     fun home(context: Context): ComputerHome = ComputerHome(File(context.filesDir, "computer"))
 
-    fun capabilities(context: Context): List<Capability> = listOf(
+    suspend fun capabilities(context: Context): List<Capability> = listOf(
         Capability("js", true, "built-in interpreter"),
         Capability(
             "python",
@@ -41,7 +41,7 @@ object ComputerProbe {
     }.getOrDefault(false)
 
     /** Null when at least one engine can run — the honest gate for tools. */
-    fun readinessError(context: Context): String? {
+    suspend fun readinessError(context: Context): String? {
         val ready = capabilities(context).filter { it.ready }
         if (ready.isNotEmpty()) return null
         return "The app's computer has no runnable engine: " +

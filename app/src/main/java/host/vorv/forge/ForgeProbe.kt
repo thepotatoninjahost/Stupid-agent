@@ -1,6 +1,10 @@
 package host.vorv.forge
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -9,6 +13,10 @@ import java.io.File
  *
  * Nothing here asks the user to install anything: the only inputs are the
  * files this APK shipped and the runtime it can execute.
+ *
+ * Every gate is `suspend` because the inventory gate hashes the provisioned
+ * payload (~250 MB on a cold check) and the others stat the APK's files: none
+ * of it may run on the thread drawing frames (#75).
  */
 object ForgeProbe {
 
@@ -21,7 +29,7 @@ object ForgeProbe {
     fun runtimeExecutable(context: Context): File =
         File(context.applicationInfo.nativeLibraryDir, "libforge-java.so")
 
-    fun gates(context: Context, paths: ForgePaths = ForgePaths(context)): List<Gate> {
+    suspend fun gates(context: Context, paths: ForgePaths = ForgePaths(context)): List<Gate> {
         val runtime = runtimeExecutable(context)
         // The compiler, dexer and API jar are APK assets until the payload
         // is provisioned into filesDir/forge/tools (ForgeRuntime.provision).
@@ -64,40 +72,57 @@ object ForgeProbe {
      * checked. The manifest is now generated at build time and verified here.
      * The result is cached per provisioned payload: hashing ~250 MB on every
      * readiness call would be a stall, and the `payload` stamp changes exactly
-     * when the provisioned tree does.
+     * when the provisioned tree does. The mutex makes a cold check
+     * single-flight, so two callers cannot hash the same payload twice.
      */
     @Volatile private var inventoryCache: Pair<Long, Gate>? = null
+    private val inventoryLock = Mutex()
 
-    private fun inventory(context: Context, paths: ForgePaths): Gate {
+    private suspend fun inventory(context: Context, paths: ForgePaths): Gate = inventoryLock.withLock {
         val stamp = File(paths.root, "payload").lastModified()
-        inventoryCache?.let { (at, gate) -> if (at == stamp) return gate }
-        val gate = computeInventory(context, paths)
+        inventoryCache?.let { (at, gate) -> if (at == stamp) return@withLock gate }
+        val text = try {
+            withContext(Dispatchers.IO) {
+                context.assets.open("forge/toolchain.manifest").bufferedReader().use { it.readText() }
+            }
+        } catch (e: java.io.IOException) {
+            return@withLock Gate("Inventory", false, "this build ships no toolchain.manifest — nothing can vouch for the payload")
+        }
+        val gate = inventoryGate(text, paths.root)
         inventoryCache = stamp to gate
-        return gate
+        gate
     }
 
-    private fun computeInventory(context: Context, paths: ForgePaths): Gate {
-        val text = try {
-            context.assets.open("forge/toolchain.manifest").bufferedReader().use { it.readText() }
-        } catch (e: java.io.IOException) {
-            return Gate("Inventory", false, "this build ships no toolchain.manifest — nothing can vouch for the payload")
-        }
-        val parsed = ToolchainManifest.parse(text)
+    /**
+     * Parses and verifies one inventory **on a worker thread**: this is where
+     * the ~250 MB of SHA-256 I/O happens, and a cold readiness query must not
+     * pay for it on the caller's thread (#75).
+     *
+     * [digest] is injectable so a test can see which thread the hashing runs
+     * on; production passes [ToolchainManifest.sha256].
+     */
+    internal suspend fun inventoryGate(
+        manifestText: String,
+        root: File,
+        digest: (File) -> String = ToolchainManifest::sha256,
+    ): Gate = withContext(Dispatchers.IO) {
+        val parsed = ToolchainManifest.parse(manifestText)
         if (parsed is ToolchainManifest.Parsed.Invalid) {
-            return Gate("Inventory", false, "toolchain.manifest is invalid: ${parsed.reason}")
+            return@withContext Gate("Inventory", false, "toolchain.manifest is invalid: ${parsed.reason}")
         }
         val entries = (parsed as ToolchainManifest.Parsed.Ok).entries
-        val problems = ToolchainManifest.verify(entries, paths.root, ToolchainManifest::sha256)
+        val problems = ToolchainManifest.verify(entries, root, digest)
         if (problems.isEmpty()) {
-            return Gate("Inventory", true, "${entries.size} payload file(s) match their sha256")
+            Gate("Inventory", true, "${entries.size} payload file(s) match their sha256")
+        } else {
+            val shown = problems.take(3).joinToString("; ")
+            val rest = if (problems.size > 3) " (+${problems.size - 3} more)" else ""
+            Gate("Inventory", false, shown + rest)
         }
-        val shown = problems.take(3).joinToString("; ")
-        val rest = if (problems.size > 3) " (+${problems.size - 3} more)" else ""
-        return Gate("Inventory", false, shown + rest)
     }
 
     /** One line for the model/tool layer: null when the forge is usable. */
-    fun readinessError(context: Context): String? {
+    suspend fun readinessError(context: Context): String? {
         val bad = gates(context).filterNot { it.ok }
         if (bad.isEmpty()) return null
         return "Forge not ready: " + bad.joinToString("; ") { "${it.name} — ${it.detail}" }
