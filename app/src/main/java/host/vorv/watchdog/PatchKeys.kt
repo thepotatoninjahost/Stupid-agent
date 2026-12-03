@@ -179,21 +179,6 @@ object PatchKeys {
         else -> null
     }
 
-    /**
-     * Digests a new Keystore signing key is authorized for. The
-     * KeyGenParameterSpec documentation requires this for EC signing keys
-     * ("Digests must be specified for: RSA and EC signing/verification
-     * keys"); without it the certificate-signing path reports "Key not
-     * authorized for any digests -- can't sign". Ed25519 is pure EdDSA and
-     * CTS generates it with DIGEST_NONE.
-     */
-    internal fun keystoreDigestsFor(alg: String): List<String> =
-        if (alg == ALG_EC) {
-            listOf(android.security.keystore.KeyProperties.DIGEST_SHA256)
-        } else {
-            listOf(android.security.keystore.KeyProperties.DIGEST_NONE)
-        }
-
     private fun isEd25519(alg: String): Boolean =
         alg.equals(ALG_ED25519, ignoreCase = true) ||
             alg == ED25519_OID ||
@@ -223,10 +208,17 @@ object PatchKeys {
             android.security.keystore.KeyProperties.PURPOSE_SIGN or
                 android.security.keystore.KeyProperties.PURPOSE_VERIFY,
         ).apply {
+            // The KeyGenParameterSpec documentation requires digests for EC
+            // signing keys; without them the key "can't sign". Ed25519 is
+            // pure EdDSA and CTS generates it with DIGEST_NONE. The constants
+            // are written out here because lint verifies this call against
+            // @KeyProperties.DigestEnum and cannot see through a helper.
             if (alg == ALG_EC) {
                 setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                setDigests(android.security.keystore.KeyProperties.DIGEST_SHA256)
+            } else {
+                setDigests(android.security.keystore.KeyProperties.DIGEST_NONE)
             }
-            setDigests(*keystoreDigestsFor(alg).toTypedArray())
         }.build()
         kpg.initialize(spec)
         val kp = kpg.generateKeyPair()

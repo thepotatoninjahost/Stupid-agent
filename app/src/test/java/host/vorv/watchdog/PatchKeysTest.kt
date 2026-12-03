@@ -66,14 +66,6 @@ class PatchKeysTest {
     }
 
     @Test
-    fun `a new keystore signing key names its digests`() {
-        // setDigests is required for EC signing keys; Ed25519 is pure EdDSA
-        // and CTS generates it with DIGEST_NONE.
-        assertEquals(listOf("SHA-256"), PatchKeys.keystoreDigestsFor("EC"))
-        assertEquals(listOf("NONE"), PatchKeys.keystoreDigestsFor("Ed25519"))
-    }
-
-    @Test
     fun `an existing keystore key keeps its own algorithm across an OS upgrade`() {
         // A-93: an EC key made on Android 12 must not be used with Ed25519
         // after the upgrade just because the new OS supports Ed25519.
