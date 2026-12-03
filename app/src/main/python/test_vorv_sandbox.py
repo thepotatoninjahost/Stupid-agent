@@ -245,6 +245,42 @@ else:
           % (len(r["stdout"]), r["ok"]))
     FAILURES.append("A-99 stdout capture is not bounded")
 
+# ------------------------------------------------- A-98: streams survive a throw
+# If the worker cannot even start, run_code must put the real streams back.
+# The old restore sat after t.join, so the throw left sys.stdout/stderr
+# pointing at the run's dead buffers for the rest of the process.
+_real_stdout, _real_stderr = sys.stdout, sys.stderr
+_real_thread = vorv_runner.threading.Thread
+
+
+class _NoStartThread:
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def start(self):
+        raise RuntimeError("can't start new thread")
+
+    def join(self, timeout=None):
+        return None
+
+
+vorv_runner.threading.Thread = _NoStartThread
+try:
+    vorv_runner.run_code("print('unreachable')", 500)
+    _start_raised = False
+except RuntimeError:
+    _start_raised = True
+finally:
+    vorv_runner.threading.Thread = _real_thread
+if (_start_raised and sys.stdout is _real_stdout
+        and sys.stderr is _real_stderr):
+    print("  PASS  [restore] real streams survive a failed Thread.start")
+else:
+    print("  FAIL  [restore] stdout restored=%s stderr restored=%s (raised=%s)"
+          % (sys.stdout is _real_stdout, sys.stderr is _real_stderr,
+             _start_raised))
+    FAILURES.append("A-98 streams not restored when Thread.start raises")
+
 # ------------------------------------------------- #225: audit hook is run-scoped
 # The hook cannot be removed once installed, so outside a run it must be inert:
 # Chaquopy imports and every other Python caller in the app open files too.

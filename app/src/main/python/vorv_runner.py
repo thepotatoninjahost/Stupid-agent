@@ -607,53 +607,58 @@ def run_code(code, timeout_ms=_TIMEOUT_DEFAULT_MS):
     buf_err = _CappedBuffer()
     old_out, old_err = sys.stdout, sys.stderr
     sys.stdout, sys.stderr = buf_out, buf_err
+    # The swap is process-wide, so every exit path must put the real streams
+    # back: Thread.start can raise ("can't start new thread") and join can be
+    # interrupted, and the old restore after the join then never ran (#A-98).
+    try:
+        state = {"error": None, "timed_out": False}
 
-    state = {"error": None, "timed_out": False}
-
-    def _worker():
-        deadline = time.monotonic() + (timeout_ms / 1000.0)
-        tracer = _TRACER_NS["_make_tracer"](time.monotonic, deadline)
-        _AUDIT_SCOPE.active = getattr(_AUDIT_SCOPE, "active", 0) + 1
-        try:
-            saved = _gate_builtins()
+        def _worker():
+            deadline = time.monotonic() + (timeout_ms / 1000.0)
+            tracer = _TRACER_NS["_make_tracer"](time.monotonic, deadline)
+            _AUDIT_SCOPE.active = getattr(_AUDIT_SCOPE, "active", 0) + 1
             try:
-                sys.settrace(tracer)
+                saved = _gate_builtins()
                 try:
-                    # The gate replaces builtins.exec for everyone, so the
-                    # runner calls the original it saved a moment ago.
-                    saved["exec"](code_obj, {"__builtins__": _safe_builtins,
-                                             "__name__": "__vorv_sandbox__"})
+                    sys.settrace(tracer)
+                    try:
+                        # The gate replaces builtins.exec for everyone, so the
+                        # runner calls the original it saved a moment ago.
+                        saved["exec"](code_obj, {
+                            "__builtins__": _safe_builtins,
+                            "__name__": "__vorv_sandbox__"})
+                    finally:
+                        sys.settrace(None)
+                except TimeoutError as e:
+                    state["timed_out"] = True
+                    state["error"] = str(e)
+                except BaseException as e:  # SystemExit, KeyboardInterrupt, …
+                    state["error"] = "%s: %s" % (type(e).__name__, e)
                 finally:
-                    sys.settrace(None)
-            except TimeoutError as e:
-                state["timed_out"] = True
-                state["error"] = str(e)
-            except BaseException as e:  # SystemExit, KeyboardInterrupt, everything
-                state["error"] = "%s: %s" % (type(e).__name__, e)
+                    _ungate_builtins(saved)
             finally:
-                _ungate_builtins(saved)
-        finally:
-            _AUDIT_SCOPE.active -= 1
+                _AUDIT_SCOPE.active -= 1
 
-    t = threading.Thread(target=_worker, daemon=True)
-    t.start()
-    t.join((timeout_ms + _WALL_CLOCK_MARGIN_MS) / 1000.0)
+        t = threading.Thread(target=_worker, daemon=True)
+        t.start()
+        t.join((timeout_ms + _WALL_CLOCK_MARGIN_MS) / 1000.0)
 
-    if t.is_alive():
-        # Uninterruptible C-level call (shouldn't happen — time/os/socket are
-        # blocked — but honest reporting beats a hang).
-        result["ok"] = False
-        result["timed_out"] = True
-        result["error"] = (
-            "Execution hard-timed-out after %dms (thread could not be "
-            "interrupted)" % timeout_ms
-        )
-    elif state["error"] is not None:
-        result["ok"] = False
-        result["timed_out"] = state["timed_out"]
-        result["error"] = state["error"]
+        if t.is_alive():
+            # Uninterruptible C-level call (shouldn't happen — time/os/socket
+            # are blocked — but honest reporting beats a hang).
+            result["ok"] = False
+            result["timed_out"] = True
+            result["error"] = (
+                "Execution hard-timed-out after %dms (thread could not be "
+                "interrupted)" % timeout_ms
+            )
+        elif state["error"] is not None:
+            result["ok"] = False
+            result["timed_out"] = state["timed_out"]
+            result["error"] = state["error"]
+    finally:
+        sys.stdout, sys.stderr = old_out, old_err
 
-    sys.stdout, sys.stderr = old_out, old_err
     result["stdout"] = buf_out.getvalue()
     result["stderr"] = buf_err.getvalue()
     return result
