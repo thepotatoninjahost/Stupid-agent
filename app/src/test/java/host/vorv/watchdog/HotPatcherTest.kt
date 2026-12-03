@@ -380,4 +380,23 @@ class HotPatcherTest {
         assertFalse("and it is no longer approved",
             HotPatcher.readApprovedIds(context).contains("crash_me"))
     }
+
+    /**
+     * #126: the load log was parsed with JSONArray(readText), so one write cut
+     * off by a kill made every later outcome throw before it could be saved.
+     * The claim pinned here is "a damaged log is replaced by a readable one at
+     * the next outcome", not "the log survives damage".
+     */
+    @Test
+    fun `a damaged load log is replaced by the next outcome`() {
+        val patchDir = File(context.filesDir, "hotpatch").apply { mkdirs() }
+        File(patchDir, "load_log.json").writeText("[{\"at\":1,")  // cut off mid-record
+        File(patchDir, "refused.dex").writeBytes("dex-bytes".toByteArray())
+
+        HotPatcher.loadPendingPatches(context)
+
+        val lines = HotPatcher.loadLog(context)
+        assertEquals("the new refusal must be recorded despite the damaged log", 1, lines.size)
+        assertTrue(lines[0].contains("refused"))
+    }
 }

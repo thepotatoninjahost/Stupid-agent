@@ -544,7 +544,7 @@ object HotPatcher {
     private fun recordLoadOutcome(context: Context, patchId: String, outcome: String, detail: String?) {
         try {
             val f = File(context.filesDir, "$PATCH_DIR/$LOAD_LOG_FILE")
-            val arr = JSONArray(f.takeIf { it.isFile }?.readText()?.ifBlank { "[]" } ?: "[]")
+            val arr = readLoadLog(f)
             arr.put(
                 JSONObject()
                     .put("at", System.currentTimeMillis())
@@ -555,17 +555,30 @@ object HotPatcher {
             )
             val keep = JSONArray()
             for (i in maxOf(0, arr.length() - 40) until arr.length()) keep.put(arr.getJSONObject(i))
-            f.writeText(keep.toString())
+            writeAtomically(f, keep.toString())
         } catch (e: Exception) {
             Log.e(TAG, "could not record patch outcome for $patchId: ${e.message}", e)
         }
+    }
+
+    /**
+     * Reads the load log, starting a fresh one when the file on disk is not
+     * JSON. A log cut off by a kill used to make `JSONArray(readText())` throw
+     * on every later boot, so from that write on the app could never record
+     * another outcome — the one file that explains refusals went silent for
+     * good.
+     */
+    private fun readLoadLog(file: File): JSONArray {
+        if (!file.isFile) return JSONArray()
+        return runCatching { JSONArray(file.readText().ifBlank { "[]" }) }
+            .getOrElse { JSONArray() }
     }
 
     /** The recorded outcomes, newest last; empty when no patch was ever seen. */
     fun loadLog(context: Context): List<String> {
         return try {
             val f = File(context.filesDir, "$PATCH_DIR/$LOAD_LOG_FILE")
-            val arr = JSONArray(if (f.isFile) f.readText().ifBlank { "[]" } else "[]")
+            val arr = readLoadLog(f)
             val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
             (0 until arr.length()).map { i ->
                 val o = arr.getJSONObject(i)
