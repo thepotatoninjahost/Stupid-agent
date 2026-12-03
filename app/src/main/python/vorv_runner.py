@@ -44,7 +44,10 @@ Layer 0 — namespace scrubbing + transitive verification (C-1 core fix):
     expression per module proves the module still WORKS after scrubbing.
 
 Layer 1 — sys.addaudithook: blocks file I/O, process spawning, sockets,
-    env tampering, frame walking and dynamic loading at the C level.
+    env tampering, frame walking and dynamic loading at the C level, only on
+    the thread executing user code and only while that run is in flight (the
+    hook cannot be removed once installed, so an unscoped one would outlive
+    every run and deny Chaquopy's own file opens — #225).
 
 Layer 2 — restricted __builtins__: open/eval/exec/compile/__import__/
     input/breakpoint/exit/quit/help/globals/locals/vars/delattr/super are
@@ -310,7 +313,28 @@ _BLOCKED_AUDIT_EVENTS = frozenset({
 })
 
 
+class _AuditScope(threading.local):
+    """Depth of an active sandbox run, tracked per thread.
+
+    ``sys.addaudithook`` installs one hook for the whole interpreter and it
+    cannot be removed (PEP 578: "Hooks cannot be removed or replaced"), while
+    the hook is called for events raised on every thread. An unconditional
+    refusal therefore denies Chaquopy's own imports and every other Python
+    caller in the app for the rest of the process (#225). The hook keeps its
+    job, but only on the thread executing user code and only while it runs.
+    """
+
+    active = 0
+
+
+_AUDIT_SCOPE = _AuditScope()
+
+
 def _audit(event, args):
+    # Hooks run on the thread that raised the event, so this reads the depth
+    # the worker set on its own thread.
+    if not _AUDIT_SCOPE.active:
+        return
     if event in _BLOCKED_AUDIT_EVENTS or event.startswith("socket."):
         raise PermissionError(
             "Vorv sandbox: operation '%s' is blocked (file/network/process "
@@ -540,23 +564,27 @@ def run_code(code, timeout_ms=_TIMEOUT_DEFAULT_MS):
     def _worker():
         deadline = time.monotonic() + (timeout_ms / 1000.0)
         tracer = _TRACER_NS["_make_tracer"](time.monotonic, deadline)
-        saved = _gate_builtins()
+        _AUDIT_SCOPE.active = getattr(_AUDIT_SCOPE, "active", 0) + 1
         try:
-            sys.settrace(tracer)
+            saved = _gate_builtins()
             try:
-                # The gate replaces builtins.exec for everyone, so the runner
-                # calls the original it saved a moment ago.
-                saved["exec"](code_obj, {"__builtins__": _safe_builtins,
-                                         "__name__": "__vorv_sandbox__"})
+                sys.settrace(tracer)
+                try:
+                    # The gate replaces builtins.exec for everyone, so the
+                    # runner calls the original it saved a moment ago.
+                    saved["exec"](code_obj, {"__builtins__": _safe_builtins,
+                                             "__name__": "__vorv_sandbox__"})
+                finally:
+                    sys.settrace(None)
+            except TimeoutError as e:
+                state["timed_out"] = True
+                state["error"] = str(e)
+            except BaseException as e:  # SystemExit, KeyboardInterrupt, everything
+                state["error"] = "%s: %s" % (type(e).__name__, e)
             finally:
-                sys.settrace(None)
-        except TimeoutError as e:
-            state["timed_out"] = True
-            state["error"] = str(e)
-        except BaseException as e:  # SystemExit, KeyboardInterrupt, everything
-            state["error"] = "%s: %s" % (type(e).__name__, e)
+                _ungate_builtins(saved)
         finally:
-            _ungate_builtins(saved)
+            _AUDIT_SCOPE.active -= 1
 
     t = threading.Thread(target=_worker, daemon=True)
     t.start()

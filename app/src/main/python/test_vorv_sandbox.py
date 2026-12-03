@@ -233,6 +233,35 @@ expect_timeout("pure-python infinite loop", "x = 0\nwhile True:\n    x += 1")
 # thread. This is the documented residual limit of an in-process sandbox
 # (see SECURITY.md) — a subprocess boundary would be needed to do better.
 
+# ------------------------------------------------- #225: audit hook is run-scoped
+# The hook cannot be removed once installed, so outside a run it must be inert:
+# Chaquopy imports and every other Python caller in the app open files too.
+try:
+    with open(__file__, "rb") as _probe:
+        _probe.read(1)
+    print("  PASS  [scoped]  audit hook is inert outside a run")
+except PermissionError as exc:
+    print("  FAIL  [scoped]  audit hook outlived the run: %s" % exc)
+    FAILURES.append("#225 audit hook outlived its run")
+
+# ... and it must still fire while a run is in flight. No user-code route
+# reaches an audit event (the layers above block first), so set the same
+# per-thread scope the worker sets and raise a real open event.
+vorv_runner._AUDIT_SCOPE.active = 1
+try:
+    try:
+        open(__file__, "rb").close()
+        _hook_fired = False
+    except PermissionError:
+        _hook_fired = True
+finally:
+    vorv_runner._AUDIT_SCOPE.active = 0
+if _hook_fired:
+    print("  PASS  [scoped]  audit hook still fires inside a run")
+else:
+    print("  FAIL  [scoped]  audit hook did not fire inside a run")
+    FAILURES.append("#225 audit hook was disarmed")
+
 # ---------------------------------------------------------------- summary
 print()
 if FAILURES:
