@@ -66,14 +66,27 @@ object BootTracer {
      * of a crash report the watchdog's two-line section instead of the session
      * that died (2026-11-27: pid 2768 in the trace, pid 2733 in the crash).
      */
+    /**
+     * Where the traces and the crash counter live: external storage when it is
+     * mounted, the app's own files directory when it is not.
+     *
+     * `getExternalFilesDir` may return "null if shared storage is not currently
+     * available" (Android `Context`), and `File(null, name)` is a relative path
+     * at the process working directory — not writable — so every breadcrumb
+     * failed inside `runCatching` and a native crash left no trace at all. The
+     * synchronous crash report already falls back this way
+     * (`VorvApplication.writeCrashReportNow`).
+     */
+    internal fun traceDir(ctx: Context): File = ctx.getExternalFilesDir(null) ?: ctx.filesDir
+
     fun traceFile(ctx: Context, processSuffix: String? = null): File =
-        File(ctx.getExternalFilesDir(null), traceFileName(processSuffix))
+        File(traceDir(ctx), traceFileName(processSuffix))
 
     internal fun traceFileName(processSuffix: String?): String =
         if (processSuffix.isNullOrBlank()) TRACE_FILE else "boot_trace_$processSuffix.txt"
 
     fun crashCountFile(ctx: Context): File =
-        File(ctx.getExternalFilesDir(null), CRASH_COUNT_FILE)
+        File(traceDir(ctx), CRASH_COUNT_FILE)
 
     /**
      * Start a fresh boot trace. Writes a separator + the BOOT_STARTED marker.
@@ -295,7 +308,7 @@ object BootTracer {
      * detection, so a wipe that left it behind would keep half the boot history.
      */
     internal fun traceFiles(ctx: Context): List<File> {
-        val dir = ctx.getExternalFilesDir(null) ?: return emptyList()
+        val dir = traceDir(ctx)
         return dir.listFiles()
             ?.filter { it.isFile && it.name.startsWith("boot_trace") && it.name.endsWith(".txt") }
             .orEmpty()
