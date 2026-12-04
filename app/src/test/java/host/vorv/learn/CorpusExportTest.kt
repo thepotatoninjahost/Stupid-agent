@@ -74,6 +74,23 @@ class CorpusExportTest {
     }
 
     /**
+     * The claim: two exports made in the same second are two files. With a
+     * one-second name and an in-place write, the second export replaced the
+     * first, so the owner's earlier training file vanished without a message.
+     */
+    @Test
+    fun `two exports in the same second are both kept`() {
+        val now = 1_700_000_123_000
+        val first = CorpusExport.write(context, "{\"a\":1}", 1, now = now)
+        val second = CorpusExport.write(context, "{\"a\":2}", 1, now = now)
+        assertTrue(first.message, first.ok)
+        assertTrue(second.message, second.ok)
+        assertNotEqualsFile(first.file, second.file)
+        assertEquals("{\"a\":1}", first.file!!.readText())
+        assertEquals("{\"a\":2}", second.file!!.readText())
+    }
+
+    /**
      * The claim: an export is replaced by one rename, so a reader that opened
      * the previous file keeps a whole document. An in-place `writeText` fails
      * this: it truncates the same file the reader is holding.

@@ -40,8 +40,31 @@ object CorpusExport {
             return Result(false, null, rows, "The ledger is empty, so there is nothing to export.")
         }
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(now))
-        val target = File(folder(context), "ledger-$stamp.jsonl")
+        val target = try {
+            reserve(folder(context), stamp)
+        } catch (t: Throwable) {
+            return Result(false, null, rows, "Could not save the training file: ${t.message ?: t.javaClass.simpleName}")
+        }
         return writeInto(target, jsonl, rows)
+    }
+
+    /**
+     * A name no other export holds.
+     *
+     * `File.createNewFile` "atomically creates a new, empty file named by this
+     * abstract pathname if and only if a file with this name does not yet
+     * exist", so two exports in the same second cannot take one name: the
+     * second gets `-2`, the third `-3`, and the first file is never
+     * overwritten. The reserved empty file is the one [writeInto] replaces.
+     */
+    private fun reserve(folder: File, stamp: String): File {
+        var n = 1
+        while (true) {
+            val name = if (n == 1) "ledger-$stamp.jsonl" else "ledger-$stamp-$n.jsonl"
+            val candidate = File(folder, name)
+            if (candidate.createNewFile()) return candidate
+            n++
+        }
     }
 
     /**
