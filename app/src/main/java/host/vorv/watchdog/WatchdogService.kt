@@ -413,6 +413,14 @@ class WatchdogService : Service() {
         // user taps "Attempt self-repair".
         try { Thread.sleep(RESTART_DELAY_MS) } catch (_: InterruptedException) {}
 
+        // M-7: a background service startActivity is usually refused on
+        // Android 10+, so the owner gets a tappable notification even when
+        // the relaunch is not delivered.
+        // A-94: post it BEFORE the circuit breaker. The one crash that is not
+        // relaunched is the one the owner most needs to hear about, and the
+        // breaker branch used to return before this line.
+        notifyStoppedUnexpectedly()
+
         if (!relaunchAllowed()) {
             Log.e(TAG, "Relaunch circuit breaker tripped ($MAX_RELAUNCHES crashes in " +
                 "${RELAUNCH_WINDOW_MS / 60_000} min) — NOT relaunching; the user must open " +
@@ -425,10 +433,6 @@ class WatchdogService : Service() {
             return
         }
 
-        // M-7: a background service startActivity is usually refused on
-        // Android 10+, so the owner gets a tappable notification even when the
-        // relaunch is not delivered.
-        notifyStoppedUnexpectedly()
         appendToCrashFile(
             crashFile,
             "Relaunch attempted from a background service; Android may refuse it.",

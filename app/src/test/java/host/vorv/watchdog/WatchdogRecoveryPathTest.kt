@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -37,6 +38,7 @@ class WatchdogRecoveryPathTest {
     fun reset() {
         UserCloseMarker.clear(context)
         CrashEvents.file(context).delete()
+        relaunchHistory().clear()
     }
 
     @Test
@@ -59,6 +61,35 @@ class WatchdogRecoveryPathTest {
             shadowOf(service).nextStartedActivity,
         )
         controller.destroy()
+    }
+
+    @Test
+    fun `the crash the breaker will not relaunch is still announced`() {
+        relaunchHistory().apply { repeat(5) { addLast(System.currentTimeMillis()) } }
+
+        val controller = Robolectric.buildService(WatchdogService::class.java).create()
+        val service = controller.get()
+
+        invokeDeath(service, "binder death")
+
+        assertTrue(
+            "the final crash of the window still posts its notification",
+            notifications(service).isNotEmpty(),
+        )
+        assertNull(
+            "and the breaker still refuses to relaunch it",
+            shadowOf(service).nextStartedActivity,
+        )
+        controller.destroy()
+    }
+
+    /** The breaker's shared history, so each test starts from a known state. */
+    private fun relaunchHistory(): java.util.ArrayDeque<Long> {
+        val field = WatchdogService::class.java
+            .getDeclaredField("relaunchTimestamps")
+            .apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        return field.get(null) as java.util.ArrayDeque<Long>
     }
 
     private fun invokeDeath(service: WatchdogService, method: String) {
