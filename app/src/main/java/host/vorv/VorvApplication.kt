@@ -389,7 +389,7 @@ class VorvApplication : Application() {
             what = "read the boot trace for the crash report",
             fallback = "(boot trace unavailable)",
         ) { BootTracer.readTrace(this).takeLast(BootTracer.EMBED_BYTES) }
-        file.writeText(CrashText.format(thread.name, throwable, trace))
+        writeCrashReportFile(file, CrashText.format(thread.name, throwable, trace))
         Log.e(TAG, "crash report written before exit: ${file.absolutePath}")
         return file
     }
@@ -611,5 +611,30 @@ class VorvApplication : Application() {
 
     private companion object {
         const val TAG = "Vorv/Application"
+    }
+}
+
+/**
+ * Writes the dying process's crash report and syncs it to the device before
+ * returning.
+ *
+ * `FileDescriptor.sync` "Force[s] all system buffers to synchronize with the
+ * underlying device. This method returns after all modified data and
+ * attributes of this FileDescriptor have been written to the relevant
+ * device(s)" (Android `FileDescriptor`). `writeText` never syncs, so a kill
+ * between the write and the kernel's next flush could leave the one report
+ * that must survive empty or cut short.
+ *
+ * [sync] is a parameter so a test can prove the sync is on the path before
+ * this returns; production always uses the real one.
+ */
+internal fun writeCrashReportFile(
+    file: java.io.File,
+    text: String,
+    sync: (java.io.FileDescriptor) -> Unit = { it.sync() },
+) {
+    java.io.FileOutputStream(file).use { out ->
+        out.write(text.toByteArray(Charsets.UTF_8))
+        sync(out.fd)
     }
 }
