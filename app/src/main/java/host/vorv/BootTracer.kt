@@ -1,6 +1,7 @@
 package host.vorv
 
 import android.content.Context
+import host.vorv.learn.writeAtomically
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -172,7 +173,13 @@ object BootTracer {
     fun incrementCrashCount(ctx: Context): Int {
         val current = getCrashCount(ctx)
         val next = current + 1
-        runCatching { crashCountFile(ctx).writeText(next.toString()) }
+        runCatching {
+            val file = crashCountFile(ctx)
+            file.parentFile?.mkdirs()
+            // One rename, never a truncation: a torn counter reads as 0 below,
+            // so safe mode would silently never be reached.
+            writeAtomically(file, next.toString())
+        }
         return next
     }
 
