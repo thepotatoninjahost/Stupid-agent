@@ -360,9 +360,9 @@ class WatchdogService : Service() {
                 ?.readText() ?: ""
         }.getOrDefault("")
 
-        val crashDir = File(getExternalFilesDir(null), "watchdog").apply { mkdirs() }
+        val crashDir = File(getExternalFilesDir(null), "watchdog")
         val crashFile = File(crashDir, "crash_detected_${ts}.txt")
-        crashFile.writeText(buildString {
+        val report = buildString {
             appendLine("========================================")
             appendLine("Watchdog crash detection")
             appendLine("========================================")
@@ -389,9 +389,23 @@ class WatchdogService : Service() {
             appendLine()
             appendLine("Self-repair: offered in the restarted app (crash dialog).")
             appendLine("The watchdog itself never runs the LLM (audit M-8).")
-        })
+        }
 
-        Log.e(TAG, "Crash log written to ${crashFile.absolutePath}")
+        // A-92: the report is the one diagnostic step that must never abort
+        // recovery. getExternalFilesDir is null while external storage is
+        // unmounted (the path turns CWD-relative) and writeText throws on a
+        // full or unwritable volume; the death is already claimed above, so
+        // an exception here used to leave the owner with no file, no
+        // notification and no relaunch. Notify and relaunch must run either
+        // way.
+        val reportWritten = runCatching {
+            crashDir.mkdirs()
+            crashFile.writeText(report)
+        }.onFailure {
+            Log.e(TAG, "crash report could not be written to ${crashFile.absolutePath} " +
+                "(${it.javaClass.simpleName}: ${it.message}) — continuing with notify and relaunch", it)
+        }.isSuccess
+        if (reportWritten) Log.e(TAG, "Crash log written to ${crashFile.absolutePath}")
 
         // Wait briefly, then relaunch — unless the circuit breaker tripped.
         // NO LLM here — the heal runs in the restarted MAIN process when the
