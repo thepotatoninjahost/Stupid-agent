@@ -246,6 +246,7 @@ class MainActivity : ComponentActivity() {
 
                 // Load crash log text for the dialog.
                 var crashLogText by remember { mutableStateOf<String?>(null) }
+                var crashDialogDismissed by remember { mutableStateOf(false) }
                 LaunchedEffect(crashLogFile) {
                     crashLogFile?.let { file ->
                         withContext(Dispatchers.IO) {
@@ -317,15 +318,22 @@ class MainActivity : ComponentActivity() {
 
                     // Show crash dialog if the agent did NOT take over the
                     // diagnosis (fallback path), or report a probation
-                    // rollback.
-                    if (crashLogText != null && !agentHandlingCrash) {
+                    // rollback. #179: a crashed boot with no Java report —
+                    // a native death leaves none — still explains itself.
+                    val fallbackCrashText = crashFallbackText(
+                        previousBootCrashed = previousBootCrashed,
+                        crashLogText = crashLogText,
+                        previousTrace = previousTrace,
+                        verdict = app.lastExitVerdict,
+                    )
+                    if (fallbackCrashText != null && !agentHandlingCrash && !crashDialogDismissed) {
                         CrashLogDialog(
-                            crashText = crashLogText!!,
+                            crashText = fallbackCrashText,
                             rolledBackPatches = rolledBack,
                             repairSummary = app.lastRepairSummary,
                             onCopy = {
                                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                clipboard.setPrimaryClip(ClipData.newPlainText("vorv_crash_log", crashLogText!!))
+                                clipboard.setPrimaryClip(ClipData.newPlainText("vorv_crash_log", fallbackCrashText))
                                 Toast.makeText(this, "Crash log copied to clipboard", Toast.LENGTH_SHORT).show()
                             },
                             onAnalyze = { analyzeCrash(crashLogText ?: "", previousTrace ?: "") },
@@ -345,6 +353,7 @@ class MainActivity : ComponentActivity() {
                             onDismiss = {
                                 crashLogFile?.let { app.clearCrashLog(it) }
                                 crashLogText = null
+                                crashDialogDismissed = true
                             },
                         )
                     }
@@ -979,4 +988,35 @@ private fun CrashLogDialog(
             }
         }
     }
+}
+
+/**
+ * #179: the body of the fallback crash dialog, or null when there is no crash
+ * to explain.
+ *
+ * The dialog used to be gated on the report text, so a boot the watchdog
+ * flagged as crashed with no Java report — exactly what a native death (JNI,
+ * WebView or the Linux guest) leaves behind — showed the owner nothing at
+ * all. Once the previous boot is known to have crashed, the dialog always
+ * explains it: the report when one exists, otherwise the evidence the app
+ * does have.
+ */
+internal fun crashFallbackText(
+    previousBootCrashed: Boolean,
+    crashLogText: String?,
+    previousTrace: String?,
+    verdict: String?,
+): String? {
+    if (!previousBootCrashed) return null
+    if (!crashLogText.isNullOrBlank()) return crashLogText
+    return buildString {
+        appendLine("Vorv stopped unexpectedly, before it could write a Java crash report.")
+        appendLine("That is what a native crash looks like (JNI, WebView or the Linux guest).")
+        verdict?.takeIf { it.isNotBlank() }?.let { appendLine("Evidence: $it") }
+        previousTrace?.takeIf { it.isNotBlank() }?.let {
+            appendLine()
+            appendLine("Previous boot trace (last breadcrumbs):")
+            appendLine(it)
+        }
+    }.trimEnd()
 }
