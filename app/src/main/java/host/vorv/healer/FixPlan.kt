@@ -5,6 +5,7 @@ import android.util.Log
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import host.vorv.learn.writeAtomically
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -112,7 +113,9 @@ object PlanStore {
                 add("steps", steps)
             }
             val file = File(root, "${plan.id}.json")
-            file.writeText(doc.toString())
+            // One rename, never a truncation: a kill mid-write leaves the
+            // previous plan readable instead of unparseable JSON.
+            writeAtomically(file, doc.toString())
             prune(root)
             file
         } catch (e: Exception) {
@@ -132,7 +135,9 @@ object PlanStore {
             doc.addProperty("status", if (approved) "approved" else "denied")
             doc.addProperty("decided_at", System.currentTimeMillis())
             doc.addProperty("note", note)
-            File(dir(context), "$planId.json").writeText(doc.toString())
+            // The owner's answer is the audit record: it is published in one
+            // rename, so a torn write cannot turn "approved" into no file.
+            writeAtomically(File(dir(context), "$planId.json"), doc.toString())
             true
         } catch (e: Exception) {
             Log.e(TAG, "could not record the decision for $planId: ${e.message}", e)
@@ -159,7 +164,7 @@ object PlanStore {
                 if (patchId != null) step.addProperty("patch_id", patchId)
                 if (detail != null) step.addProperty("detail", detail)
             }
-            File(dir(context), "$planId.json").writeText(doc.toString())
+            writeAtomically(File(dir(context), "$planId.json"), doc.toString())
             true
         } catch (e: Exception) {
             Log.e(TAG, "could not record step $stepIndex of $planId: ${e.message}", e)

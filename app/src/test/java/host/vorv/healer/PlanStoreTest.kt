@@ -1,6 +1,7 @@
 package host.vorv.healer
 
 import androidx.test.core.app.ApplicationProvider
+import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -9,6 +10,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 /**
  * A planned fix is only honest if the plan's fate is readable afterwards: what
@@ -64,5 +66,26 @@ class PlanStoreTest {
     fun `deciding an unknown plan changes nothing and says so`() {
         assertEquals(false, PlanStore.decide(ctx, "plan-does-not-exist", approved = true))
         assertNull(PlanStore.status(ctx, "plan-does-not-exist"))
+    }
+
+    /**
+     * The claim: a plan file is replaced by one rename, so a reader that opened
+     * the proposed document never sees it change — a kill cannot leave
+     * unparseable JSON where the owner's answer should be. An in-place
+     * `writeText` fails this: it truncates the same file the reader holds.
+     */
+    @Test
+    fun `a decision is published in one rename, so a reader never sees a torn plan`() {
+        PlanStore.save(ctx, plan("plan-atomic"))
+        val file = File(PlanStore.dir(ctx), "plan-atomic.json")
+        val before = file.inputStream()
+        try {
+            assertTrue(PlanStore.decide(ctx, "plan-atomic", approved = true))
+            val seen = before.bufferedReader().readText()
+            assertEquals("proposed", JsonParser.parseString(seen).asJsonObject["status"].asString)
+        } finally {
+            before.close()
+        }
+        assertEquals("approved", PlanStore.status(ctx, "plan-atomic"))
     }
 }
