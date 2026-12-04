@@ -73,6 +73,26 @@ class CorpusExportTest {
         blocked.delete()
     }
 
+    /**
+     * The claim: an export is replaced by one rename, so a reader that opened
+     * the previous file keeps a whole document. An in-place `writeText` fails
+     * this: it truncates the same file the reader is holding.
+     */
+    @Test
+    fun `a replaced export is one file to a reader, old or new`() {
+        val target = File(CorpusExport.folder(context), "ledger-atomic-test.jsonl")
+        target.writeText("{\"old\":1}")
+        val before = target.inputStream()
+        try {
+            val result = CorpusExport.writeInto(target, "{\"new\":2}", rows = 1)
+            assertTrue(result.message, result.ok)
+            assertEquals("{\"old\":1}", before.bufferedReader().readText())
+        } finally {
+            before.close()
+        }
+        assertEquals("{\"new\":2}", target.readText())
+    }
+
     private fun assertNotEqualsFile(a: File?, b: File?) {
         assertNotNull(a)
         assertNotNull(b)

@@ -41,24 +41,35 @@ object CorpusExport {
         }
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(now))
         val target = File(folder(context), "ledger-$stamp.jsonl")
-        return try {
-            target.writeText(jsonl, Charsets.UTF_8)
-            val written = target.length()
-            if (written <= 0L) {
-                target.delete()
-                Result(false, null, rows, "The training file came out empty, so it was not kept.")
-            } else {
-                Result(
-                    true,
-                    target,
-                    rows,
-                    "Saved $rows rows (${written / 1024} KB) as ${target.name}.",
-                )
-            }
-        } catch (t: Throwable) {
+        return writeInto(target, jsonl, rows)
+    }
+
+    /**
+     * Writes the whole export to [target] in one rename.
+     *
+     * The share sheet and any file manager can read this path while it
+     * exists, so the document is staged in a synced part file and renamed over
+     * it: a reader sees the previous export or the new one, never half of
+     * either. Internal so a test can hold the old file open across a
+     * replacement of the same path; [write] always picks the name first.
+     */
+    internal fun writeInto(target: File, jsonl: String, rows: Int): Result = try {
+        writeAtomically(target, jsonl)
+        val written = target.length()
+        if (written <= 0L) {
             target.delete()
-            Result(false, null, rows, "Could not save the training file: ${t.message ?: t.javaClass.simpleName}")
+            Result(false, null, rows, "The training file came out empty, so it was not kept.")
+        } else {
+            Result(
+                true,
+                target,
+                rows,
+                "Saved $rows rows (${written / 1024} KB) as ${target.name}.",
+            )
         }
+    } catch (t: Throwable) {
+        target.delete()
+        Result(false, null, rows, "Could not save the training file: ${t.message ?: t.javaClass.simpleName}")
     }
 
     /** A share sheet for [file], or null when the system has nothing to share with. */
