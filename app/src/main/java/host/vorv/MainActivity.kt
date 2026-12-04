@@ -648,15 +648,23 @@ class MainActivity : ComponentActivity() {
                     return@launch
                 }
                 if (!onPlanConsent(plan)) {
-                    PlanStore.decide(
+                    val notRecorded = PlanStore.requireDecision(
                         applicationContext, plan.id, approved = false,
                         note = "owner denied the plan",
                     )
-                    onDone(false, "You DENIED plan ${plan.id} — nothing was generated and " +
-                        "nothing was changed.", false)
+                    onDone(
+                        false,
+                        notRecorded ?: ("You DENIED plan ${plan.id} — nothing was generated " +
+                            "and nothing was changed."),
+                        false,
+                    )
                     return@launch
                 }
-                PlanStore.decide(applicationContext, plan.id, approved = true)
+                val notApproved = PlanStore.requireDecision(applicationContext, plan.id, approved = true)
+                if (notApproved != null) {
+                    onDone(false, notApproved, false)
+                    return@launch
+                }
 
                 // M-3 (code review, 2026-11): engine acquisition through the
                 // repository — single H-4 ledger, and REUSE of the resident

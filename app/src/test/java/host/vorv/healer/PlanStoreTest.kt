@@ -69,6 +69,25 @@ class PlanStoreTest {
     }
 
     /**
+     * The claim: an answer that is not on disk is reported as a refusal, so a
+     * caller has something to stop on instead of executing an unapproved plan.
+     */
+    @Test
+    fun `an approval that cannot be recorded is a refusal, not a pass`() {
+        val refusal = PlanStore.requireDecision(ctx, "plan-missing", approved = true)
+        assertNotNull("an unrecorded approval must not read as success", refusal)
+        assertTrue(refusal!!.contains("NOT recorded"))
+        assertNull(PlanStore.status(ctx, "plan-missing"))
+    }
+
+    @Test
+    fun `a recorded approval is a pass`() {
+        PlanStore.save(ctx, plan("plan-gate"))
+        assertNull(PlanStore.requireDecision(ctx, "plan-gate", approved = true))
+        assertEquals("approved", PlanStore.status(ctx, "plan-gate"))
+    }
+
+    /**
      * The claim: a plan file is replaced by one rename, so a reader that opened
      * the proposed document never sees it change — a kill cannot leave
      * unparseable JSON where the owner's answer should be. An in-place

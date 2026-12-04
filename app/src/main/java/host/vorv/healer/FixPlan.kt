@@ -145,6 +145,27 @@ object PlanStore {
         }
     }
 
+    /**
+     * The owner's answer as a gate: null only when the answer is on disk.
+     *
+     * A plan that could not be read, or an answer that could not be written,
+     * must stop the caller before it executes anything it authorised —
+     * otherwise code runs while the plan file still says `proposed`, and the
+     * audit record has no approval for what happened. The returned sentence is
+     * what the caller shows instead of running.
+     */
+    fun requireDecision(
+        context: Context,
+        planId: String,
+        approved: Boolean,
+        note: String = "",
+    ): String? {
+        if (decide(context, planId, approved, note)) return null
+        val answer = if (approved) "approval" else "denial"
+        return "The owner's $answer for plan $planId could not be read back or written " +
+            "to storage, so it is NOT recorded — nothing was run."
+    }
+
     /** Per-step outcome, so the plan file says what actually ran. */
     fun recordStep(
         context: Context,

@@ -260,7 +260,12 @@ class SelfFixTool(
 
             // ONE question, about the whole plan.
             if (!confirm(planMessage(plan))) {
-                PlanStore.decide(appContext, plan.id, approved = false, note = "owner denied the plan")
+                val notRecorded = PlanStore.requireDecision(
+                    appContext, plan.id, approved = false, note = "owner denied the plan",
+                )
+                if (notRecorded != null) {
+                    return ToolResult(ok = false, output = "", durationMs = elapsed(t0), error = notRecorded)
+                }
                 return ToolResult(
                     ok = false, output = "", durationMs = elapsed(t0),
                     error = "The user DENIED the plan ${plan.id} — nothing was generated, " +
@@ -268,7 +273,10 @@ class SelfFixTool(
                         "idea or propose a different plan.",
                 )
             }
-            PlanStore.decide(appContext, plan.id, approved = true)
+            val notApproved = PlanStore.requireDecision(appContext, plan.id, approved = true)
+            if (notApproved != null) {
+                return ToolResult(ok = false, output = "", durationMs = elapsed(t0), error = notApproved)
+            }
 
             val lines = StringBuilder()
             lines.appendLine("Plan ${plan.id} APPROVED by the user — executing its ${plan.steps.size} step(s).")
