@@ -26,6 +26,10 @@ import java.util.Locale
  *
  *   (For native SIGSEGV crashes, no Java handler fires at all — see
  *   [BootTracer] and [host.vorv.healer.NativeCrashHistory].)
+ *
+ *   The second chance is bounded: a permanent fault (no storage, a full disk,
+ *   a read-only directory) is attempted [MAX_ATTEMPTS] times and then given
+ *   up, instead of retrying the same report forever in the background.
  */
 class CrashReportWorker(
     appContext: Context,
@@ -71,8 +75,17 @@ class CrashReportWorker(
             android.util.Log.e(TAG, "Crash log written to ${crashFile.absolutePath}")
             Result.success()
         }.getOrElse {
-            android.util.Log.e(TAG, "Failed to write crash log: ${it.message}", it)
-            Result.retry()
+            android.util.Log.e(
+                TAG,
+                "Failed to write crash log (attempt ${runAttemptCount + 1} of $MAX_ATTEMPTS): ${it.message}",
+                it,
+            )
+            if (shouldRetry(runAttemptCount)) {
+                Result.retry()
+            } else {
+                android.util.Log.e(TAG, "Giving up after $MAX_ATTEMPTS attempts; this report will not be written.")
+                Result.failure()
+            }
         }
     }
 
@@ -89,5 +102,14 @@ class CrashReportWorker(
         const val KEY_REPORT_PATH = "report_path"
 
         const val UNIQUE_WORK_NAME = "vorv_crash_report"
+
+        /**
+         * One crash report is attempted this many times at most. A permanent
+         * fault must not retry the same report forever in the background.
+         */
+        internal const val MAX_ATTEMPTS = 5
+
+        /** `runAttemptCount` is 0 on the first run; the fifth failure gives up. */
+        internal fun shouldRetry(attempt: Int): Boolean = attempt + 1 < MAX_ATTEMPTS
     }
 }
