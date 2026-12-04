@@ -93,6 +93,18 @@ class AgentService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> { stopForeground(Service.STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
+            null -> {
+                // #175: START_STICKY plus a null intent is the system
+                // restarting this service after the process — and the task it
+                // was reporting on — died. Nothing will ever send ACTION_STOP
+                // for that run, so posting "Vorv is thinking…" here left a
+                // permanent, undismissable notification with no task behind
+                // it. There is nothing to report: stop, and do not ask to be
+                // restarted again.
+                stopForeground(Service.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
             else -> {
                 val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Vorv is thinking…"
                 // Audit L-9: the service type is specialUse (compute), so the
