@@ -136,8 +136,12 @@ object WeightsStore {
     fun active(root: File): Int? {
         val f = File(root, ACTIVE)
         if (!f.exists()) return null
-        val n = f.readText().trim().toIntOrNull() ?: return null
-        return if (File(dirFor(root, n), WEIGHTS).exists()) n else null
+        // Unreadable (a directory in its place, no permission) is no active
+        // generation, not a crash.
+        val text = try { f.readText() } catch (e: java.io.IOException) { null } ?: return null
+        val n = text.trim().toIntOrNull() ?: return null
+        // dirFor requires >= 1; outside that range is a corrupt pointer.
+        return if (n >= 1 && File(dirFor(root, n), WEIGHTS).exists()) n else null
     }
 
     fun generations(root: File): List<Int> =

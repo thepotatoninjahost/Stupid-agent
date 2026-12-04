@@ -51,6 +51,32 @@ class WeightsStoreTest {
     }
 
     @Test
+    fun aMalformedPointerIsNoActiveGeneration() {
+        val root = tmp.newFolder("brain")
+        WeightsStore.save(root, VorvCore(cfg, seed = 1), meta(1))
+        val pointer = File(root, WeightsStore.ACTIVE)
+        // 0 and negatives are outside dirFor's contract and used to throw out
+        // of active(); a pointer truncated to nothing parses as no number at
+        // all. All three mean "no active generation", like a missing pointer.
+        for (bad in listOf("0", "-3", "")) {
+            pointer.writeText(bad)
+            assertNull("\"$bad\" must not be reported as active", WeightsStore.active(root))
+        }
+        WeightsStore.setActive(root, 1)
+        assertEquals(1, WeightsStore.active(root))
+    }
+
+    @Test
+    fun anUnreadablePointerIsNoActiveGeneration() {
+        val root = tmp.newFolder("brain")
+        WeightsStore.save(root, VorvCore(cfg, seed = 1), meta(1))
+        // A directory in the pointer's place is a pointer that exists but
+        // cannot be read: File.readText throws instead of returning text.
+        assertTrue(File(root, WeightsStore.ACTIVE).mkdirs())
+        assertNull("an unreadable pointer must not crash active()", WeightsStore.active(root))
+    }
+
+    @Test
     fun savingTwiceReplacesWithoutLeavingParts() {
         val root = tmp.newFolder("brain")
         val first = VorvCore(cfg, seed = 1)
