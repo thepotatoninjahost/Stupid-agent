@@ -92,7 +92,9 @@ class HealingAgent(
         private const val MAX_COMPILE_RETRIES = 3
 
         /** Hard budget for the whole heal (model load + attempts + verify). */
-        private const val TOTAL_HEAL_BUDGET_MS = 15 * 60_000L
+        // #42: three full compiles (3 × 10 min) plus d8 and LLM time must
+        // fit, or the budget aborts an attempt that was still allowed to run.
+        private const val TOTAL_HEAL_BUDGET_MS = 40 * 60_000L
 
         /** Wall-clock budget for ONE in-app compile. H3a (code review,
          *  2026-11): raised 150 s → 600 s. Real cold compiler starts
@@ -249,6 +251,7 @@ class HealingAgent(
         // ---- 3. the retry loop ----
         var lastCompilerError: String? = null
         var lastVerifierFeedback: String? = null
+        var lastCallFailure: String? = null
         var attempts = 0
         var compiled: CompiledPatch? = null
 
@@ -260,12 +263,35 @@ class HealingAgent(
                 problem, request.diagnostics.take(MAX_DIAGNOSTICS_CHARS),
                 targetClass, buggySource!!, lastCompilerError, lastVerifierFeedback,
             )
-            val llmResponse = callLlm(prompt)
-                ?: continue  // LLM transport failure — honest retry
+            // #39: remember WHY no answer came back, so three transport
+            // failures are not reported as the contentless "all 3 attempts
+            // failed" while the real cause (the model never answered) is lost.
+            val llmResponse = when (val answer = callLlm(prompt)) {
+                is Answer.Text -> answer.text
+                is Answer.Failed -> {
+                    lastCallFailure = answer.reason
+                    continue
+                }
+            }
             val fixedSource = extractKotlinCode(llmResponse)
             if (fixedSource == null) {
                 lastCompilerError = "The previous answer contained no ```kotlin code block. " +
                     "Output the COMPLETE fixed class in a single kotlin code block."
+                continue
+            }
+
+            // #37: the owner approved ONE class, but the model rewrites the
+            // whole file. Anything else in that file changed here is outside
+            // the approval, so the attempt is refused before compiling and
+            // the model is asked to reproduce those declarations as they were.
+            val siblingProblems = changedSiblingCode(
+                buggySource, fixedSource, targetClass.substringAfterLast('.'),
+            )
+            if (siblingProblems.isNotEmpty()) {
+                lastCompilerError = "The rewrite left $targetClass's file changed outside that " +
+                    "class: ${siblingProblems.joinToString()}. The owner approved only $targetClass. " +
+                    "Output the COMPLETE file with every other declaration exactly as it was."
+                Log.w(TAG, "refused attempt $attempt: ${siblingProblems.joinToString()}")
                 continue
             }
 
@@ -293,7 +319,8 @@ class HealingAgent(
             return HealResult(
                 false,
                 targetClass = targetClass,
-                error = lastVerifierFeedback ?: lastCompilerError ?: "all $attempts attempts failed",
+                error = lastVerifierFeedback ?: lastCompilerError ?: lastCallFailure
+                    ?: "all $attempts attempts failed",
                 attempts = attempts,
             )
         }
@@ -389,7 +416,7 @@ class HealingAgent(
             appendLine("or, when none of the patchable classes can fix it:")
             appendLine("TARGET: NONE")
         }
-        val response = callLlm(prompt) ?: return null
+        val response = (callLlm(prompt) as? Answer.Text)?.text ?: return null
         val match = Regex("TARGET:\\s*([A-Za-z0-9_.]+)", RegexOption.IGNORE_CASE)
             .find(response) ?: return null
         val target = match.groupValues[1].trim()
@@ -573,9 +600,15 @@ class HealingAgent(
         // classpath second, so host.vorv.* resolve to this build's classes.
         val targetClasspath = listOfNotNull(runtime.androidJar, appClasses)
 
-        val result = runCatching {
+        val result = try {
             compiler.compileAndDex(runId, listOf(source), targetClasspath, minApi = 31)
-        }.getOrElse { return@withContext failed("compiler crashed: ${it.message}") }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // The compile is killed by exec's finally; the heal itself was
+            // cancelled, and that must not be reported as a compiler crash.
+            throw e
+        } catch (e: Exception) {
+            return@withContext failed("compiler crashed: ${e.message}")
+        }
 
         lastCompileDurationMs = System.currentTimeMillis() - t0
         when (result) {
@@ -609,8 +642,18 @@ class HealingAgent(
         Log.i(TAG, "Diagnostic bundle for crashed class: $crashedClass")
 
         val ts = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
-        val bundleDir = File(context.getExternalFilesDir(null), "healer/diag_$ts")
-            .apply { mkdirs() }
+        // #41: getExternalFilesDir(null) can be null, and File(null, path)
+        // then produces a RELATIVE path in the process CWD. Fall back to the
+        // app's own files dir; a bundle that cannot be written is an error the
+        // caller must see, not a silent write into nowhere.
+        val external = context.getExternalFilesDir(null)
+        val base = external?.takeIf { it.isDirectory || it.mkdirs() } ?: context.filesDir
+        val bundleDir = File(base, "healer/diag_$ts")
+        if (!bundleDir.isDirectory && !bundleDir.mkdirs()) {
+            throw IllegalStateException(
+                "could not create the diagnostic bundle folder ${bundleDir.absolutePath}",
+            )
+        }
 
         var buggySource: String? = null
         if (crashedClass != null) {
@@ -623,7 +666,7 @@ class HealingAgent(
         val analysis: String? = runCatching {
             withTimeout(180_000L) {
                 val prompt = buildAnalysisPrompt(stackTrace, bootTrace, crashedClass, buggySource)
-                val response = callLlm(prompt)
+                val response = (callLlm(prompt) as? Answer.Text)?.text
                 response?.takeIf { it.isNotBlank() }
             }
         }.onFailure {
@@ -760,8 +803,18 @@ class HealingAgent(
     // Internals
     // ================================================================
 
-    /** Call the LLM and return its response text. */
-    private suspend fun callLlm(prompt: String): String? {
+    private sealed interface Answer {
+        data class Text(val text: String) : Answer
+        data class Failed(val reason: String) : Answer
+    }
+
+    /**
+     * Call the LLM and say what came back. #40: a ToolUse reply used to be
+     * flattened to its reasoning text (often empty), which the fence parser
+     * then rejected — a wasted attempt with no stated cause. It is a failure
+     * with a reason now.
+     */
+    private suspend fun callLlm(prompt: String): Answer {
         return runCatching {
             val messages = listOf(
                 Llm.Message("system", "You are a Kotlin code-healing agent. Generate complete, compilable fixes."),
@@ -769,8 +822,12 @@ class HealingAgent(
             )
             val resp = llm.step(messages, emptyList())
             when (resp) {
-                is Llm.LlmResponse.Text -> resp.content
-                is Llm.LlmResponse.ToolUse -> resp.reasoning ?: ""
+                is Llm.LlmResponse.Text -> Answer.Text(resp.content)
+                is Llm.LlmResponse.ToolUse -> Answer.Failed(
+                    "the model answered with a tool call" +
+                        (resp.reasoning?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "") +
+                        " instead of code or text",
+                )
             }
         }.onFailure {
             // M-7 (code review, 2026-11): a cancelled coroutine must STAY
@@ -780,13 +837,9 @@ class HealingAgent(
             // REAL failures are logged and nulled.
             if (it is kotlinx.coroutines.CancellationException) throw it
             Log.e(TAG, "LLM call failed: ${it.message}", it)
-        }.getOrNull()
-    }
-
-    /** Extract the Kotlin code block from the LLM response. */
-    internal fun extractKotlinCode(response: String): String? {
-        val regex = Regex("```(?:kotlin)?\\s*\\n([\\s\\S]*?)\\n```")
-        return regex.find(response)?.groupValues?.get(1)
+        }.getOrElse {
+            Answer.Failed("the model call failed: ${it.message ?: it.javaClass.simpleName}")
+        }
     }
 
     /** Read a file from the app's assets. */

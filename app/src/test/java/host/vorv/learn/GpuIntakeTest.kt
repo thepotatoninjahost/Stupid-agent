@@ -110,6 +110,15 @@ class GpuIntakeTest {
         assertTrue(failed.message, failed.message.contains("cannot be compared"))
         assertTrue(GenerationStore(root).generations().isEmpty())
         assertFalse(java.io.File(root, "gpu/generation-1/model.gguf").exists())
+        // #70: a structural refusal must not leave an empty generation folder.
+        assertFalse(java.io.File(root, "gpu/generation-1").exists())
+        assertNoStagingLeft(root)
+    }
+
+    private fun assertNoStagingLeft(root: File) {
+        val gpu = File(root, "gpu")
+        val staging = (gpu.listFiles() ?: emptyArray()).filter { it.name.startsWith(".intake-") }
+        assertTrue("staging folders left: $staging", staging.isEmpty())
     }
 
     @Test
@@ -120,6 +129,9 @@ class GpuIntakeTest {
         val failed = result as GpuIntake.Result.Failed
         assertTrue(failed.message, failed.message.contains("not a zip file"))
         assertTrue(GenerationStore(root).generations().isEmpty())
+        // #70: nothing was kept, so no generation folder may exist.
+        assertFalse(java.io.File(root, "gpu/generation-1").exists())
+        assertNoStagingLeft(root)
     }
 
     @Test
@@ -140,6 +152,9 @@ class GpuIntakeTest {
             as GpuIntake.Result.Failed
         assertTrue(failed.message, failed.message.contains("stub"))
         assertTrue(GenerationStore(root).generations().isEmpty())
+        // #70: the size refusal is structural, so it leaves no folder either.
+        assertFalse(java.io.File(root, "gpu/generation-1").exists())
+        assertNoStagingLeft(root)
     }
 
     @Test

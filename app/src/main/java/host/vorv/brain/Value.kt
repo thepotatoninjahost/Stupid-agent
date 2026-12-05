@@ -58,7 +58,10 @@ class Value(var data: Double, val label: String = "") {
     fun pow(n: Double): Value {
         val out = Value(Math.pow(data, n), "pow")
         out.parents = listOf(this)
-        out.localGrads = listOf(n * Math.pow(data, n - 1))
+        // d/dx x^0 is 0 everywhere. The old expression evaluated to
+        // 0 * Infinity = NaN at x = 0 and poisoned the whole graph (code
+        // review finding 9).
+        out.localGrads = listOf(if (n == 0.0) 0.0 else n * Math.pow(data, n - 1))
         return out
     }
 

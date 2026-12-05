@@ -99,13 +99,25 @@ object NativeCrashHistory {
     fun latestCrash(ctx: Context, sinceMs: Long = 0L): Exit? =
         recent(ctx).firstOrNull { it.crashed && it.timestampMs >= sinceMs }
 
+    /**
+     * #48: a tombstone's useful half is its END — the abort message and the
+     * backtrace. Keeping the first 60 K chars dropped exactly that. The cap is
+     * still enforced, from the top, and the cut is stated.
+     */
+    internal fun traceTail(text: String, cap: Int = MAX_TRACE_CHARS): String {
+        if (text.length <= cap) return text
+        val omitted = text.length - cap
+        return "…($omitted characters omitted from the top; the abort message and " +
+            "backtrace are at the end)…\n" + text.takeLast(cap)
+    }
+
     private fun read(info: ApplicationExitInfo): Exit {
         var trace: String? = null
         var note: String? = null
         runCatching {
             info.traceInputStream?.use { input ->
                 val bytes = input.readBytes()
-                trace = String(bytes, Charsets.UTF_8).take(MAX_TRACE_CHARS)
+                trace = traceTail(String(bytes, Charsets.UTF_8))
             }
         }.onFailure { note = "the trace could not be read: ${it.message}" }
         if (trace == null && note == null) {

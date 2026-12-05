@@ -82,9 +82,22 @@ class SecretsStore(context: Context, prefsOverride: SharedPreferences? = null) {
     private val seedScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
 
-    /** M5: set the moment a WRITE is attempted; a seed still in flight must
-     *  never overwrite a newer save or migration with a stale read. */
-    @Volatile private var savedDuringSeed = false
+    /**
+     * M5: every write bumps this before its disk write and again before it
+     * publishes. A seed captures the value before its disk read and publishes
+     * only if no write happened in between, so a stale seed can never overwrite
+     * a newer save or migration. The seed's check-and-publish runs under
+     * [seedLock], which closes the check-then-assign window the old boolean
+     * had: a write that lands between the check and the assignment has already
+     * bumped the generation, so the seed skips.
+     */
+    private val seedLock = Any()
+    @Volatile private var writes = 0L
+
+    /** Call before and after the disk write; both bumps are deliberate (see [writes]). */
+    private fun noteWrite() {
+        synchronized(seedLock) { writes++ }
+    }
 
     private val _zaiApiKey = kotlinx.coroutines.flow.MutableStateFlow("")
 
@@ -108,14 +121,20 @@ class SecretsStore(context: Context, prefsOverride: SharedPreferences? = null) {
             // M5: production — read the encrypted file OFF the main thread.
             // First access builds EncryptedSharedPreferences here too.
             seedScope.launch {
+                val generation = writes
                 val stored = runCatching { prefs.getString(KEY_ZAI, "") ?: "" }
                     .onFailure { e ->
                         _readError.value = "the encrypted key store could not be opened: " +
                             (e.message ?: e.javaClass.simpleName)
                     }
                     .getOrDefault("")
-                if (!savedDuringSeed) _zaiApiKey.value = stored
-                if (!savedDuringSeed) _keys.value = runCatching { readAllKeys(prefs) }.getOrDefault(emptyMap())
+                val all = runCatching { readAllKeys(prefs) }.getOrDefault(emptyMap())
+                synchronized(seedLock) {
+                    if (writes == generation) {
+                        _zaiApiKey.value = stored
+                        _keys.value = all
+                    }
+                }
                 seedScope.cancel()
             }
         }
@@ -135,27 +154,46 @@ class SecretsStore(context: Context, prefsOverride: SharedPreferences? = null) {
     fun keyFor(providerId: String): String =
         _keys.value[providerId] ?: if (providerId == "z.ai") _zaiApiKey.value else ""
 
-    suspend fun setProviderKey(providerId: String, key: String) {
+    /**
+     * Saves one provider key. Returns false when the encrypted file did not
+     * accept the write; the in-memory value is left unchanged in that case, so
+     * the store never reports a key that a restart would not have.
+     *
+     * `commit()` is used, not `apply()`: apply returns before the disk write
+     * lands, so a process kill right after "saved" could lose the key the UI
+     * had just promised to keep (code review finding 1).
+     */
+    suspend fun setProviderKey(providerId: String, key: String): Boolean {
         val trimmed = key.trim()
-        savedDuringSeed = true
-        withContext(Dispatchers.IO) {
-            prefs.edit().putString(prefName(providerId), trimmed).apply()
+        noteWrite()
+        val written = withContext(Dispatchers.IO) {
+            prefs.edit().putString(prefName(providerId), trimmed).commit()
         }
+        if (!written) {
+            _readError.value = "the encrypted key store could not be written; the key was not saved"
+            return false
+        }
+        noteWrite()
         _keys.value = _keys.value + (providerId to trimmed)
         if (providerId == "z.ai") _zaiApiKey.value = trimmed
         _readError.value = null
+        return true
     }
 
-    suspend fun removeProviderKey(providerId: String) {
-        savedDuringSeed = true
-        withContext(Dispatchers.IO) {
-            prefs.edit().remove(prefName(providerId)).apply()
+    /** Removes one provider key; returns false when the disk write failed. */
+    suspend fun removeProviderKey(providerId: String): Boolean {
+        noteWrite()
+        val removed = withContext(Dispatchers.IO) {
+            prefs.edit().remove(prefName(providerId)).commit()
         }
+        if (!removed) {
+            _readError.value = "the encrypted key store could not be written; the key was not removed"
+            return false
+        }
+        noteWrite()
         _keys.value = _keys.value - providerId
-        if (providerId == "z.ai") {
-            _zaiApiKey.value = ""
-            withContext(Dispatchers.IO) { prefs.edit().remove(KEY_ZAI).apply() }
-        }
+        if (providerId == "z.ai") _zaiApiKey.value = ""
+        return true
     }
 
     private fun readAllKeys(p: SharedPreferences): Map<String, String> =
@@ -192,11 +230,18 @@ class SecretsStore(context: Context, prefsOverride: SharedPreferences? = null) {
         if (legacyKey.isBlank()) return
         val current = withContext(Dispatchers.IO) { prefs.getString(KEY_ZAI, "") ?: "" }
         if (current.isBlank()) {
-            // M5: same seed guard as setZaiApiKey.
-            savedDuringSeed = true
-            withContext(Dispatchers.IO) {
-                prefs.edit().putString(KEY_ZAI, legacyKey).apply()
+            noteWrite()
+            val written = withContext(Dispatchers.IO) {
+                prefs.edit().putString(KEY_ZAI, legacyKey).commit()
             }
+            // The plaintext key is only erased once the encrypted copy has
+            // landed; otherwise a failed migration would delete the only copy.
+            if (!written) {
+                _readError.value =
+                    "the encrypted key store could not be written; the legacy key was kept"
+                return
+            }
+            noteWrite()
             // B-1: a migrated key must reach collectors too, not only the
             // next process launch.
             _zaiApiKey.value = legacyKey

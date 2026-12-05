@@ -42,7 +42,15 @@ class VorvCore(val config: CoreConfig, seed: Long = 1234) {
      * A rung of the model ladder together with the memory it needs and the
      * sentence that explains why it was chosen.
      */
-    data class Rung(val config: CoreConfig, val requiredBytes: Long, val reason: String)
+    // #52: a refusal must be a fact the caller can test, not a phrase in a
+    // sentence. Control flow read `reason.contains("cannot train here")`, so a
+    // rewording would silently turn a refusal into a training run.
+    data class Rung(
+        val config: CoreConfig,
+        val requiredBytes: Long,
+        val reason: String,
+        val fits: Boolean = true,
+    )
 
     companion object {
         /** 4M — low-RAM devices and the engine's own tests. */
@@ -79,7 +87,9 @@ class VorvCore(val config: CoreConfig, seed: Long = 1234) {
          */
         fun chooseTrainingRung(budgetBytes: Long): Rung {
             val skipped = ArrayList<String>()
-            for (c in listOf(XLARGE, LARGE, MEDIUM, SMALL)) {
+            // #63: XLARGE is explicit opt-in only (see its KDoc); iterating it
+            // first chose it automatically whenever the heap allowed.
+            for (c in listOf(LARGE, MEDIUM, SMALL)) {
                 val need = trainingBytes(c)
                 if (need <= budgetBytes) {
                     val why = (skipped + "${c.name} needs $need bytes of $budgetBytes available").joinToString("; ")
@@ -88,7 +98,11 @@ class VorvCore(val config: CoreConfig, seed: Long = 1234) {
                 skipped += "${c.name} needs $need bytes, over the $budgetBytes allowed"
             }
             val need = trainingBytes(SMALL)
-            return Rung(SMALL, need, "SMALL needs $need bytes and only $budgetBytes are allowed: it cannot train here")
+            return Rung(
+                SMALL, need,
+                "SMALL needs $need bytes and only $budgetBytes are allowed: it cannot train here",
+                fits = false,
+            )
         }
 
         fun paramCount(c: CoreConfig): Long {

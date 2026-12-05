@@ -117,6 +117,59 @@ class GpuBundleZipTest {
         assertTrue(result.message, result.message.contains("is not a zip file"))
     }
 
+    /**
+     * #68: the model entry is read first, then a bad manifest refuses the
+     * bundle. The old code had already written model.gguf, so a refused bundle
+     * left a model at the path a later import serves from.
+     */
+    @Test
+    fun a_read_that_fails_after_the_model_leaves_no_model_and_no_part() {
+        val file = zip(
+            mapOf(
+                "vorv/model.gguf" to payload,
+                "vorv/manifest.json" to ByteArray(2 * 1024 * 1024) { 'a'.code.toByte() },
+            )
+        )
+        val dir = tmp.newFolder()
+        val out = File(dir, "model.gguf")
+        val result = GpuBundleZip.read(file, out) as GpuBundleZip.Result.Failed
+        assertTrue(result.message, result.message.contains("oversized or unreadable manifest"))
+        assertTrue("no model at the serving path", !out.exists())
+        assertEquals("no part file is left behind", 0, dir.listFiles()!!.size)
+    }
+
+    /** #69: a second .gguf used to be ignored without a word. */
+    @Test
+    fun two_models_in_one_bundle_are_refused_rather_than_one_silently_chosen() {
+        val file = zip(
+            mapOf(
+                "vorv/manifest.json" to "{}".toByteArray(),
+                "vorv/a.gguf" to payload,
+                "vorv/b.gguf" to payload,
+            )
+        )
+        val dir = tmp.newFolder()
+        val out = File(dir, "model.gguf")
+        val result = GpuBundleZip.read(file, out) as GpuBundleZip.Result.Failed
+        assertTrue(result.message, result.message.contains("more than one .gguf"))
+        assertTrue("no model at the serving path", !out.exists())
+        assertEquals("no part file is left behind", 0, dir.listFiles()!!.size)
+    }
+
+    @Test
+    fun a_complete_bundle_leaves_only_the_model() {
+        val file = zip(
+            mapOf(
+                "vorv/manifest.json" to "{}".toByteArray(),
+                "vorv/model.gguf" to payload,
+            )
+        )
+        val dir = tmp.newFolder()
+        val out = File(dir, "model.gguf")
+        assertTrue(GpuBundleZip.read(file, out) is GpuBundleZip.Result.Ok)
+        assertEquals(listOf("model.gguf"), dir.listFiles()!!.map { it.name }.sorted())
+    }
+
     @Test
     fun an_empty_file_is_refused() {
         val empty = tmp.newFile("bundle.zip")

@@ -1,11 +1,15 @@
 package host.vorv.learn
 
-import java.io.ByteArrayOutputStream
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.FilterOutputStream
+import java.io.OutputStream
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.zip.CRC32
 
@@ -15,8 +19,18 @@ import java.util.zip.CRC32
  * A generation is a byte-identical set of weight floats plus the config that
  * produced them. Loading verifies the magic, the format, the parameter count
  * and a CRC32 of the payload, so a truncated or partial file cannot be served
- * as if it were a real model. Every write lands in a `.part` file and is
- * renamed only after it is complete and verified.
+ * as if it were a real model.
+ *
+ * `weights.bin` is written to a `.part` file, synced, and renamed into place
+ * only when complete; `active` is replaced the same way. `manifest.json` is
+ * descriptive only — `load` never reads it — and is written in place with
+ * `writeText` after the weights land, so a crash between the two writes can
+ * leave it missing or partial.
+ *
+ * Neither direction holds the file in memory: save writes through one 64 KB
+ * window and load parses straight from the file after a streaming checksum
+ * pass. A model that fits on disk must also fit in the heap next to its own
+ * weights, and the earlier versions did not.
  */
 object WeightsStore {
 
@@ -50,35 +64,44 @@ object WeightsStore {
         require(meta.generation >= 1) { "generation must be at least 1" }
         val dir = dirFor(root, meta.generation)
         if (!dir.exists() && !dir.mkdirs()) throw java.io.IOException("cannot create ${dir.path}")
-        val payload = ByteArrayOutputStream()
-        DataOutputStream(payload).use { out ->
+        val part = File(dir, "$WEIGHTS.part")
+        val crc = CRC32()
+        FileOutputStream(part).use { fos ->
+            // One 64 KB window, not four copies of the model. The old version
+            // built the whole payload in a ByteArrayOutputStream, copied it out
+            // with toByteArray(), wrote that, then read the file back whole to
+            // hash it, so weights + buffer + copy + read-back were all alive at
+            // once: an XLARGE save needed more heap than the phone has.
+            val buffered = BufferedOutputStream(fos, 1 shl 16)
+            val out = DataOutputStream(CrcOutput(buffered, crc))
             out.writeInt(MAGIC)
             out.writeInt(FORMAT)
             val c = core.config
             out.writeUTF(c.name)
             for (v in intArrayOf(c.vocab, c.d, c.layers, c.heads, c.kvHeads, c.ff, c.ctx)) out.writeInt(v)
             out.writeInt(core.params.size)
+            val chunk = ByteBuffer.allocate(64 * 1024)
             for (p in core.params) {
                 out.writeInt(p.size)
-                for (v in p.data) out.writeFloat(v)
+                var i = 0
+                while (i < p.size) {
+                    chunk.clear()
+                    while (i < p.size && chunk.remaining() >= 4) {
+                        chunk.putFloat(p.data[i])
+                        i++
+                    }
+                    out.write(chunk.array(), 0, chunk.position())
+                }
             }
             out.flush()
-        }
-        val body = payload.toByteArray()
-        val crc = CRC32().also { it.update(body) }.value
-        val part = File(dir, "$WEIGHTS.part")
-        FileOutputStream(part).use { fos ->
-            val out = DataOutputStream(fos)
-            out.write(body)
-            out.writeLong(crc)
-            out.flush()
+            // The checksum trailer sits outside the checksum, exactly as before.
+            buffered.write(ByteBuffer.allocate(8).putLong(crc.value).array())
+            buffered.flush()
             fos.fd.sync()
         }
-        val digest = MessageDigest.getInstance("SHA-256").digest(part.readBytes())
-            .joinToString("") { "%02x".format(it) }
+        val digest = sha256(part)
         val target = File(dir, WEIGHTS)
-        if (target.exists() && !target.delete()) throw java.io.IOException("cannot replace ${target.path}")
-        if (!part.renameTo(target)) throw java.io.IOException("cannot rename ${part.path} to ${target.path}")
+        replaceAtomically(part, target)
         File(dir, MANIFEST).writeText(manifestJson(core, meta, target.length(), digest))
         return Saved(dir, target.length(), digest)
     }
@@ -86,16 +109,14 @@ object WeightsStore {
     fun load(root: File, generation: Int): VorvCore {
         val file = File(dirFor(root, generation), WEIGHTS)
         if (!file.exists()) throw BadGeneration("generation $generation has no $WEIGHTS at ${file.path}")
-        val raw = file.readBytes()
-        if (raw.size < 32) throw BadGeneration("generation $generation is only ${raw.size} bytes: not a model")
-        val body = raw.copyOfRange(0, raw.size - 8)
-        var storedCrc = 0L
-        for (i in raw.size - 8 until raw.size) storedCrc = (storedCrc shl 8) or (raw[i].toLong() and 0xFF)
-        val actualCrc = CRC32().also { it.update(body) }.value
-        if (storedCrc != actualCrc) {
-            throw BadGeneration("generation $generation failed its checksum (stored $storedCrc, computed $actualCrc)")
-        }
-        DataInputStream(body.inputStream()).use { input ->
+        val length = file.length()
+        if (length < 32) throw BadGeneration("generation $generation is only $length bytes: not a model")
+        verifyChecksum(file, generation, length - 8)
+        // Parsed straight from the file. The old version held the file as a
+        // ByteArray and then copied everything but the trailer into a second
+        // array, so loading needed twice the file's size in heap before the
+        // weights themselves were even allocated.
+        DataInputStream(BufferedInputStream(FileInputStream(file), 1 shl 16)).use { input ->
             if (input.readInt() != MAGIC) throw BadGeneration("generation $generation is not a Vorv model (bad magic)")
             val format = input.readInt()
             if (format != FORMAT) throw BadGeneration("generation $generation uses format $format, this build reads $FORMAT")
@@ -127,10 +148,11 @@ object WeightsStore {
 
     fun setActive(root: File, generation: Int) {
         val part = File(root, "$ACTIVE.part")
-        part.writeText(generation.toString())
-        val target = File(root, ACTIVE)
-        if (target.exists() && !target.delete()) throw java.io.IOException("cannot replace ${target.path}")
-        if (!part.renameTo(target)) throw java.io.IOException("cannot rename ${part.path}")
+        FileOutputStream(part).use { fos ->
+            fos.write(generation.toString().toByteArray())
+            fos.fd.sync()
+        }
+        replaceAtomically(part, File(root, ACTIVE))
     }
 
     fun active(root: File): Int? {
@@ -149,6 +171,57 @@ object WeightsStore {
             .filter { it.isDirectory && it.name.startsWith("gen-") && File(it, WEIGHTS).exists() }
             .mapNotNull { it.name.removePrefix("gen-").toIntOrNull() }
             .sorted()
+
+    /**
+     * One streaming pass over the body through a fixed buffer, then the stored
+     * trailer is compared with the computed CRC. 64 KB of heap whatever the
+     * model size; the old version read the whole file and copied it to strip
+     * the trailer before it could check anything.
+     */
+    private fun verifyChecksum(file: File, generation: Int, bodyLength: Long) {
+        val crc = CRC32()
+        FileInputStream(file).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            var remaining = bodyLength
+            while (remaining > 0) {
+                val wanted = minOf(buffer.size.toLong(), remaining).toInt()
+                val read = input.read(buffer, 0, wanted)
+                if (read <= 0) {
+                    throw BadGeneration(
+                        "generation $generation ended early: ${bodyLength - remaining} of $bodyLength bytes",
+                    )
+                }
+                crc.update(buffer, 0, read)
+                remaining -= read
+            }
+            val trailer = ByteArray(8)
+            var got = 0
+            while (got < trailer.size) {
+                val read = input.read(trailer, got, trailer.size - got)
+                if (read <= 0) break
+                got += read
+            }
+            if (got != trailer.size) throw BadGeneration("generation $generation has no checksum trailer")
+            var stored = 0L
+            for (b in trailer) stored = (stored shl 8) or (b.toLong() and 0xFF)
+            if (stored != crc.value) {
+                throw BadGeneration("generation $generation failed its checksum (stored $stored, computed ${crc.value})")
+            }
+        }
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered(1 shl 16).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
 
     private fun manifestJson(core: VorvCore, meta: Meta, bytes: Long, sha: String): String {
         val c = core.config
@@ -170,5 +243,18 @@ object WeightsStore {
             append("  \"note\": \"$note\"\n")
             append("}\n")
         }
+    }
+}
+
+/** Passes bytes through and folds them into [crc] on the way. */
+private class CrcOutput(out: OutputStream, private val crc: CRC32) : FilterOutputStream(out) {
+    override fun write(b: Int) {
+        out.write(b)
+        crc.update(b)
+    }
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        out.write(b, off, len)
+        crc.update(b, off, len)
     }
 }

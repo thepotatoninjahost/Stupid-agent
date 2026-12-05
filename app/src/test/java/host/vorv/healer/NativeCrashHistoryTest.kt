@@ -1,6 +1,7 @@
 package host.vorv.healer
 
 import android.app.ApplicationExitInfo
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,6 +43,15 @@ class NativeCrashHistoryTest {
         val text = NativeCrashHistory.format(exit(null, "Android kept no trace for this exit"))
         assertTrue(text.contains("No trace from the OS"))
         assertTrue(text.contains("not a guess"))
+    }
+
+    @Test
+    fun `a long tombstone keeps its end, where the abort message is`() {
+        val tail = "*** abort message ***\nbacktrace: #0 pc 0001"
+        val kept = NativeCrashHistory.traceTail("x".repeat(70_000) + tail, cap = 60_000)
+        assertTrue("the end of the tombstone was dropped", kept.endsWith(tail))
+        assertTrue(kept.contains("omitted from the top"))
+        assertFalse(kept.startsWith("x"))
     }
 
     @Test

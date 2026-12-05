@@ -5,7 +5,8 @@ The phone refuses anything it cannot check, so this writer fails loudly when a
 piece of evidence is missing instead of producing a bundle that will be turned
 away later:
 
-  * the model file must exist and be over 1 GiB (the 9B at Q4_0 is ~5.3 GB);
+  * the model file must exist and be at least 64 MiB (the stub floor the phone
+    applies; a real 9B at Q4_0 is ~5.3 GB);
   * ``--probes`` must record a passed/total count for every probe kind the
     phone's suite grades, measured with the same suite version;
   * the model's SHA-256 and byte length are computed here and written into the
@@ -29,8 +30,8 @@ import time
 import zipfile
 
 KINDS = ("INSTRUCTION", "TOOL_CHOICE", "STILL_KNOWS", "REFUSAL", "PROJECT")
-SUITE_VERSION = 1
-MIN_MODEL_BYTES = 1024 * 1024 * 1024
+SUITE_VERSION = 2
+MIN_MODEL_BYTES = 64 * 1024 * 1024
 MANIFEST = "manifest.json"
 METRICS = "metrics.json"
 
@@ -104,8 +105,8 @@ def build_manifest(
     # is wrong in a specific way is told that instead of "too small".
     if size < MIN_MODEL_BYTES:
         raise BundleError(
-            f"{model} is {size} bytes; a real 9B model is over {MIN_MODEL_BYTES}. "
-            "Refusing to pack a stub."
+            f"{model} is {size} bytes, below the {MIN_MODEL_BYTES}-byte floor the phone "
+            "applies; no real weights fit in that. Refusing to pack a stub."
         )
     return {
         "origin": "gpu",

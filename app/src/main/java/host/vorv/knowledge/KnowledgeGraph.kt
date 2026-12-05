@@ -99,16 +99,26 @@ object KnowledgeGraph {
             adjacency.getOrPut(e.to) { mutableListOf() }.add(e)
         }
         val scores = HashMap<String, Float>(seed)
+        // An edge is identified by its endpoints and relation, not by object
+        // identity: two rows for the same relation are one association, and
+        // the old `e2 === e` skip only caught the very same object, so a
+        // duplicate walked the second hop twice (finding 24).
+        fun key(e: Edge): String =
+            "${minOf(e.from, e.to)}|${maxOf(e.from, e.to)}|${e.relation}"
         for ((seedId, seedScore) in seed) {
+            val firstHop = HashSet<String>()
             for (e in adjacency[seedId].orEmpty()) {
+                if (!firstHop.add(key(e))) continue
                 val other = if (e.from == seedId) e.to else e.from
                 val gain = 0.45f * e.weight * seedScore
                 scores[other] = (scores[other] ?: 0f) + gain
                 // Second hop from the first-hop node.
+                val secondHop = HashSet<String>()
                 for (e2 in adjacency[other].orEmpty()) {
-                    if (e2 === e) continue
+                    if (e2 === e || key(e2) == key(e)) continue
                     val third = if (e2.from == other) e2.to else e2.from
                     if (seed.containsKey(third)) continue // already seeded
+                    if (!secondHop.add(key(e2))) continue
                     scores[third] = (scores[third] ?: 0f) + 0.15f * e2.weight * gain
                 }
             }

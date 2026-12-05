@@ -3,6 +3,7 @@ package host.vorv.healer
 import androidx.test.core.app.ApplicationProvider
 import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -28,6 +29,17 @@ class PlanStoreTest {
         problem = "NotifyTool crashes when the title is empty",
         steps = listOf(FixStep(1, "host.vorv.tools.NotifyTool", "Guard the empty title.")),
     )
+
+    @Test
+    fun `two plans proposed in the same millisecond do not replace each other`() {
+        val a = PlanStore.newId(1_700_000_000_000)
+        val b = PlanStore.newId(1_700_000_000_000)
+        assertNotEquals("the id is the filename: a collision overwrites the first plan", a, b)
+        PlanStore.save(ctx, plan(a))
+        PlanStore.save(ctx, plan(b))
+        assertNotNull(PlanStore.read(ctx, a))
+        assertNotNull(PlanStore.read(ctx, b))
+    }
 
     @Test
     fun `a saved plan starts proposed with pending steps`() {

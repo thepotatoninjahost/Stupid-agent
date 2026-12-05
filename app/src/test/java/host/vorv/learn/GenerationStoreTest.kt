@@ -169,6 +169,28 @@ class GenerationStoreTest {
     }
 
     @Test
+    fun `a damaged index is never replaced with one holding only the new record`() {
+        val s = store()
+        s.add(generation(1, "g1.bin", "one"), accept = true)
+        val index = File(root, "generations.json")
+        index.writeText("{not json")
+        val result = s.add(generation(2, "g2.bin", "two"), accept = true)
+        assertTrue("a write built on an unreadable index must be refused", result is GenerationStore.Result.Refused)
+        assertEquals("the unreadable index must be left for repair", "{not json", index.readText())
+    }
+
+    @Test
+    fun `the previous index is kept beside the live one and read when the live one is damaged`() {
+        val s = store()
+        s.add(generation(1, "g1.bin", "one"), accept = true)
+        s.add(generation(2, "g2.bin", "two"), accept = true)
+        assertTrue(File(root, "generations.json.bak").isFile)
+        File(root, "generations.json").writeText("")
+        assertEquals(listOf(1), s.generations().map { it.id })
+        assertEquals(1, s.champion()?.id)
+    }
+
+    @Test
     fun `a gpu champion whose file changed is not served`() {
         store().add(generation(1, "g1.gguf", "trained one", origin = GenerationStore.ORIGIN_GPU), accept = true)
         File(root, "g1.gguf").writeText("trained two")

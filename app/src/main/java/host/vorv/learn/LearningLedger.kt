@@ -234,16 +234,23 @@ object LearningLedger {
      * fitted. A row that was used for validation is never also trained on.
      */
     fun assignSplits(rows: List<Row>): List<Row> {
-        val answerable = rows.filter { it.kind.isTrainingTarget }.sortedWith(compareBy({ it.ts }, { it.dedupeKey }))
+        // #59: mark by POSITION, not dedupeKey. A row constructed without a
+        // key has "", and the old key-set then made every blank-key row VAL
+        // as soon as one of them was in the newest slice.
+        val answerable = rows.withIndex()
+            .filter { it.value.kind.isTrainingTarget }
+            .sortedWith(compareBy({ it.value.ts }, { it.value.dedupeKey }, { it.index }))
         if (answerable.isEmpty()) return rows.map { if (it.split == Split.VAL) it else it.copy(split = Split.TRAIN) }
         // Fewer than ten answerable rows means there is no "newest tenth" worth
         // holding out: everything trains, so the first generation can exist.
         val newestCount = if (answerable.size < MIN_FOR_VAL) 0 else
             kotlin.math.max(1, kotlin.math.round(answerable.size * VAL_FRACTION).toInt())
         // Sticky: what was already held out plus the current newest slice.
-        val valKeys = rows.filter { it.split == Split.VAL }.map { it.dedupeKey }.toMutableSet()
-        valKeys += answerable.takeLast(newestCount).map { it.dedupeKey }
-        return rows.map { if (it.dedupeKey in valKeys) it.copy(split = Split.VAL) else it.copy(split = Split.TRAIN) }
+        val valIndices = rows.indices.filter { rows[it].split == Split.VAL }.toMutableSet()
+        valIndices += answerable.takeLast(newestCount).map { it.index }
+        return rows.mapIndexed { i, row ->
+            if (i in valIndices) row.copy(split = Split.VAL) else row.copy(split = Split.TRAIN)
+        }
     }
 
     /**
@@ -293,12 +300,21 @@ object LearningLedger {
     fun exportCount(rows: List<Row>): Int = dataset(rows, includeVal = true).size
 
     fun forget(rows: List<Row>, topic: String): List<Row> {
-        val needle = topic.trim().lowercase()
-        if (needle.isEmpty()) return rows
+        // #58: a plain substring match deleted "start", "party" and "article"
+        // when the owner asked to forget "art". A topic matches only as whole
+        // words, and every word of a multi-word topic must be present.
+        val needles = topic.trim().lowercase().split(Regex("[^a-z0-9]+"))
+            .filter { it.isNotEmpty() }
+        if (needles.isEmpty()) return rows
+        fun matches(text: String?): Boolean {
+            if (text.isNullOrBlank()) return false
+            val lower = text.lowercase()
+            return needles.all { n ->
+                Regex("(?<![a-z0-9])" + Regex.escape(n) + "(?![a-z0-9])").containsMatchIn(lower)
+            }
+        }
         return rows.filterNot {
-            it.inputText.lowercase().contains(needle) ||
-                it.outputText.lowercase().contains(needle) ||
-                (it.quote?.lowercase()?.contains(needle) == true)
+            matches(it.inputText) || matches(it.outputText) || matches(it.quote)
         }
     }
 

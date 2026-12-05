@@ -71,6 +71,17 @@ class ConversationPromptTest {
     }
 
     @Test
+    fun `blank turns never take a window slot from a real one`() {
+        val history = (1..4).map { Turn("user", "real %02d".format(it)) } +
+            (1..4).map { Turn("user", "   ") }
+        val prompt = ConversationPrompt.build("now", history, localEngine = true)
+
+        assertTrue("history must survive four blank turns", prompt.contains("[Recent conversation"))
+        assertTrue(prompt.contains("real 01"))
+        assertTrue(prompt.contains("real 04"))
+    }
+
+    @Test
     fun `oversized turns are truncated to the per-message budget`() {
         val fat = "x".repeat(5000)
         val prompt = ConversationPrompt.build("now", listOf(Turn("user", fat)), localEngine = true)

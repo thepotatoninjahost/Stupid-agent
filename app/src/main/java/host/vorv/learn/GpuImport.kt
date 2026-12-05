@@ -25,8 +25,14 @@ object GpuImport {
     const val MANIFEST = "manifest.json"
     const val METRICS = "metrics.json"
 
-    /** A 9B-class model at 4-bit is over 5 GB; anything this small is a stub. */
-    const val MIN_MODEL_BYTES = 1L * 1024 * 1024 * 1024
+    /**
+     * The stub floor, not a 9B floor (#66). A real quantised small model — a
+     * 135M-parameter GGUF at Q4 is about 100 MB — is legitimate and must not be
+     * refused as "a half download". The integrity of the bytes is enforced by
+     * the declared size and the SHA-256 below; this constant only rejects
+     * files too small to hold any weights at all.
+     */
+    const val MIN_MODEL_BYTES = 64L * 1024 * 1024
 
     data class Bundle(
         val manifestText: String,
@@ -82,8 +88,9 @@ object GpuImport {
         }
         if (bundle.modelBytes < minModelBytes) {
             return Result.Refused(
-                "The model file is ${megabytes(bundle.modelBytes)} MB. A real 9B model is " +
-                    "over 1000 MB, so this is a stub or a half download — nothing was imported."
+                "The model file is ${megabytes(bundle.modelBytes)} MB, below the " +
+                    "${megabytes(minModelBytes)} MB floor; no real weights fit in that, so this is a " +
+                    "stub or a half download — nothing was imported."
             )
         }
         val declared = declaredBytes(bundle.manifestText)
@@ -156,10 +163,20 @@ object GpuImport {
         }
         val passed = kindCounts(obj.objectOrNull("passed"))
         val total = kindCounts(obj.objectOrNull("total"))
-        val valLoss = if (obj.has("valLoss") && obj.get("valLoss").isJsonPrimitive) {
-            obj.get("valLoss").asDouble.takeIf { !it.isNaN() }
-        } else {
+        // #67: `asDouble` on a non-numeric string threw a NumberFormatException
+        // out of the whole import, and `!isNaN` let an infinite number through
+        // to beat any champion. Both are now refused in words.
+        val valLoss = if (!obj.has("valLoss") || obj.get("valLoss").isJsonNull) {
             null
+        } else {
+            val parsed = runCatching { obj.get("valLoss").asDouble }.getOrNull()
+            if (parsed == null || !parsed.isFinite()) {
+                return Parse.Failed(
+                    "${MANIFEST} has a valLoss that is not a finite number, so the candidate cannot " +
+                        "be compared with the champion. Nothing was imported."
+                )
+            }
+            parsed
         }
         return Parse.Ok(
             Manifest(

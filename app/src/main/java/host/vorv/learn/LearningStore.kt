@@ -34,8 +34,11 @@ class LearningStore(private val dao: LearningDao) {
             )
         }
         dao.upsert(stored)
-        if (dao.count() > LearningLedger.MAX_ROWS) {
-            dao.deleteLowestWeight(dao.count() - LearningLedger.MAX_ROWS)
+        // #60: two count() queries per inserted row on the ingest path. One
+        // count is enough to decide and to size the delete.
+        val size = dao.count()
+        if (size > LearningLedger.MAX_ROWS) {
+            dao.deleteLowestWeight(size - LearningLedger.MAX_ROWS)
         }
         return existing == null
     }

@@ -75,6 +75,26 @@ class KnowledgeGraphTest {
     }
 
     @Test
+    fun `a duplicated edge object is one association, not two`() {
+        val nodes = listOf(
+            node("seed", "alpha", "alpha topic words here", salience = 1f),
+            node("hop1", "beta", "beta content"),
+            node("hop2", "gamma", "gamma content"),
+        )
+        val edges = listOf(
+            KnowledgeGraph.Edge("seed", "hop1", "related", 1f),
+            KnowledgeGraph.Edge("hop1", "hop2", "related", 1f),
+            // The same row, read twice / stored twice: one edge, two objects.
+            KnowledgeGraph.Edge("hop1", "hop2", "related", 1f),
+        )
+        val act = KnowledgeGraph.activate("alpha topic", nodes, edges)
+        val hop2 = act.scores.getValue("hop2")
+        // Seed score is 2 (alpha + topic), so the first hop is 0.9 and the
+        // second 0.135. The duplicate edge must not double it to 0.27.
+        assertEquals(0.135f, hop2, 1e-4f)
+    }
+
+    @Test
     fun `caps are respected and edges only survive between kept nodes`() {
         val nodes = (1..20).map { node("n$it", "topic number $it", "content number $it") }
         val edges = (1..19).map { KnowledgeGraph.Edge("n$it", "n${it + 1}", "related", 0.5f) }

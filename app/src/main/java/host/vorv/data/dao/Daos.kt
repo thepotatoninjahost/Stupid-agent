@@ -210,8 +210,27 @@ interface ArtifactDao {
  */
 @Dao
 interface ChatMessageDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insert(msg: ChatMessageEntity)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(msg: ChatMessageEntity): Long
+
+    @Query(
+        "UPDATE chat_messages SET ts = :ts, role = :role, content = :content, " +
+            "citationsJson = :citations WHERE id = :id",
+    )
+    suspend fun updateById(id: String, ts: Long, role: String, content: String, citations: String)
+
+    /**
+     * The same logical message stored twice is an update, not a replacement.
+     * REPLACE deleted the row and inserted a new one with a new rowId, so an
+     * edited message moved to the end of [loadRecent]'s same-millisecond order
+     * (code review finding 3). IGNORE + UPDATE keeps the original rowId.
+     */
+    @Transaction
+    suspend fun insert(msg: ChatMessageEntity) {
+        if (insertIfAbsent(msg) == -1L) {
+            updateById(msg.id, msg.ts, msg.role, msg.content, msg.citationsJson)
+        }
+    }
 
     @Query("SELECT * FROM (SELECT * FROM chat_messages ORDER BY ts DESC, rowId DESC LIMIT :limit) ORDER BY ts ASC, rowId ASC")
     suspend fun loadRecent(limit: Int = 500): List<ChatMessageEntity>

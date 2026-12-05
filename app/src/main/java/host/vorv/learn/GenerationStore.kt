@@ -17,11 +17,15 @@ import java.security.MessageDigest
  *   * rollback moves back one accepted generation and says which one, or says
  *     there is nothing to go back to;
  *   * every write is followed by a read of what was written, because a file
- *     that claims to be saved and is not is worse than an error.
+ *     that claims to be saved and is not is worse than an error;
+ *   * the index is replaced by one rename, never rewritten in place, and the
+ *     previous readable copy is kept beside it. A damaged index is never
+ *     treated as empty: writes refuse it rather than erase what it still holds.
  */
 class GenerationStore(private val root: File) {
 
     private val indexFile = File(root, "generations.json")
+    private val backupFile = File(root, "generations.json.bak")
 
     data class Generation(
         val id: Int,
@@ -79,7 +83,11 @@ class GenerationStore(private val root: File) {
                 "The model file for generation ${generation.id} does not match its hash, so it was not recorded."
             )
         }
-        val index = read()
+        val index = readStrict() ?: return Result.Refused(
+            "The generation index at ${indexFile.path} could not be read, so generation ${generation.id} was not " +
+                "recorded. Writing now would erase the generations already on disk; the index is left untouched " +
+                "for repair.",
+        )
         if (index.generations.any { it.id == generation.id }) {
             return Result.Refused("Generation ${generation.id} is already recorded.")
         }
@@ -98,7 +106,9 @@ class GenerationStore(private val root: File) {
 
     /** Moves the pointer to [id] if that generation exists, is accepted, and its file still verifies. */
     fun promote(id: Int): Result {
-        val index = read()
+        val index = readStrict() ?: return Result.Refused(
+            "The generation index could not be read, so nothing was promoted and nothing was written.",
+        )
         val target = index.generations.firstOrNull { it.id == id }
             ?: return Result.Refused("There is no generation $id.")
         if (!target.accepted) {
@@ -112,7 +122,9 @@ class GenerationStore(private val root: File) {
 
     /** One tap back: the newest accepted generation older than the champion. */
     fun rollback(): Result {
-        val index = read()
+        val index = readStrict() ?: return Result.Refused(
+            "The generation index could not be read, so nothing was rolled back and nothing was written.",
+        )
         val current = index.championId ?: return Result.Refused("No generation is serving yet, so there is nothing to roll back.")
         val previous = index.generations
             .filter { it.accepted && it.id < current }
@@ -134,11 +146,31 @@ class GenerationStore(private val root: File) {
         return null
     }
 
-    private fun read(): Index {
-        if (!indexFile.isFile) return Index(emptyList(), null)
-        return try {
-            val parsed = JsonParser.parseString(indexFile.readText())
-            if (!parsed.isJsonObject) return Index(emptyList(), null)
+    private fun read(): Index = readStrict() ?: Index(emptyList(), null)
+
+    /**
+     * The index as stored, the backup when the primary will not parse, or null
+     * when the file exists and neither copy can be read.
+     *
+     * Null is not "no generations". It means a write built from it would erase
+     * the records still in the file, so every write path refuses instead.
+     */
+    private fun readStrict(): Index? {
+        if (!indexFile.exists()) return Index(emptyList(), null)
+        parse(indexFile)?.let { return it }
+        if (backupFile.isFile) parse(backupFile)?.let { return it }
+        return null
+    }
+
+    private fun parse(file: File): Index? = try {
+        parseText(file.readText())
+    } catch (t: Throwable) {
+        null
+    }
+
+    private fun parseText(text: String): Index? = try {
+        val parsed = JsonParser.parseString(text)
+        if (!parsed.isJsonObject) null else {
             val obj = parsed.asJsonObject
             val list = obj.getAsJsonArray("generations") ?: JsonArray()
             val generations = list.mapNotNull { element ->
@@ -158,19 +190,31 @@ class GenerationStore(private val root: File) {
                     config = o.string("config") ?: "",
                 )
             }
-            val champion = obj.int("championId")
-            Index(generations, champion)
-        } catch (t: Throwable) {
-            // A broken index must not be silently replaced with an empty one:
-            // the caller sees no champion, and the file stays on disk for repair.
-            Index(emptyList(), null)
+            Index(generations, obj.int("championId"))
         }
+    } catch (t: Throwable) {
+        // A broken index must not be silently replaced with an empty one:
+        // the caller sees no champion, and the file stays on disk for repair.
+        null
     }
 
     private fun write(index: Index) {
         if (!root.isDirectory && !root.mkdirs()) {
             throw IllegalStateException("cannot create ${root.path}")
         }
+        val text = render(index)
+        // Keep the last readable index beside the live one before replacing it.
+        // The replacement itself is one atomic rename, so a phone that dies
+        // mid-write leaves the old index intact rather than a truncated file.
+        if (indexFile.isFile) {
+            val previous = indexFile.readText()
+            if (parseText(previous) != null) writeAtomically(backupFile, previous)
+        }
+        writeAtomically(indexFile, text)
+        if (indexFile.readText() != text) throw IllegalStateException("the generation index did not survive being written")
+    }
+
+    private fun render(index: Index): String {
         val list = JsonArray()
         for (g in index.generations) {
             list.add(JsonObject().apply {
@@ -191,10 +235,7 @@ class GenerationStore(private val root: File) {
             add("generations", list)
             if (index.championId == null) add("championId", null) else addProperty("championId", index.championId)
         }
-        val text = obj.toString()
-        indexFile.writeText(text)
-        val back = indexFile.readText()
-        if (back != text) throw IllegalStateException("the generation index did not survive being written")
+        return obj.toString()
     }
 
     private fun JsonObject.string(key: String): String? =

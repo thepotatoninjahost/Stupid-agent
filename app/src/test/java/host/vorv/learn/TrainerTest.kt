@@ -2,6 +2,7 @@ package host.vorv.learn
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -48,20 +49,27 @@ class TrainerTest {
         assertTrue(dir.listFiles()!!.isEmpty())
     }
 
+    /**
+     * #65: the gate promotes a first generation only when the suite shows it
+     * can do something. The TINY model this test can train passes no probe, so
+     * the run is kept as generation 1 and is NOT made champion — the old test
+     * asserted the loophole (any first generation won) instead.
+     */
     @Test
-    fun aRealRunWritesAGenerationAndTheGateAcceptsTheFirstOne() {
+    fun aRealRunWritesAGenerationAndTheGateRecordsTheTruth() {
         val dir = tmp.newFolder("brain")
         val out = Trainer(dir).run(rows(), settings())
         assertTrue(out.message, out.ran)
         assertEquals(1, out.generation)
-        assertTrue(out.promoted)
+        assertFalse(out.message, out.promoted)
+        assertTrue(out.message, out.message.contains("probes passed"))
         assertTrue("validation loss must be measured: ${out.valLoss}", out.valLoss.isFinite())
 
         val store = GenerationStore(dir)
-        val champion = store.champion()
-        assertNotNull("a promoted first generation must be the champion", champion)
-        assertEquals(1, champion!!.id)
-        assertEquals(1, WeightsStore.active(dir))
+        assertNull("a model that passed no probe must not serve", store.champion())
+        assertEquals(1, store.generations().single().id)
+        assertFalse(store.generations().single().accepted)
+        assertNull(WeightsStore.active(dir))
         assertTrue(File(dir, "tokenizer.txt").isFile)
         assertTrue(File(dir, "gen-1/eval.json").isFile)
 
@@ -84,17 +92,10 @@ class TrainerTest {
     fun aSecondRunThatIsNotBetterIsKeptButNotPromoted() {
         val dir = tmp.newFolder("brain")
         val first = Trainer(dir).run(rows(), settings(steps = 40))
-        assertTrue(first.promoted)
-
-        // A champion that already scores perfectly cannot be beaten by a tiny
-        // model trained for ten steps, so this candidate must be refused.
-        val championDir = File(dir, "gen-1")
-        val perfect = buildString {
-            append("{\"suiteVersion\": ${EvalSuite.VERSION}, \"valLoss\": 0.0001, ")
-            append("\"passed\": {\"INSTRUCTION\": 99, \"TOOL_CHOICE\": 99, \"PROJECT\": 99, \"REFUSAL\": 99, \"STILL_KNOWS\": 99}, ")
-            append("\"total\": {\"INSTRUCTION\": 99, \"TOOL_CHOICE\": 99, \"PROJECT\": 99, \"REFUSAL\": 99, \"STILL_KNOWS\": 99}}\n")
-        }
-        File(championDir, "eval.json").writeText(perfect)
+        assertTrue(first.message, first.ran)
+        // The tiny model cannot win the gate, so install the perfect champion
+        // the comparison needs through the store's own API.
+        installChampion(dir, 1)
 
         val second = Trainer(dir).run(rows(), settings(steps = 10))
         assertTrue(second.message, second.ran)
@@ -109,7 +110,9 @@ class TrainerTest {
     @Test
     fun oneTapRollsBackToTheOlderGeneration() {
         val dir = tmp.newFolder("brain")
-        assertTrue(Trainer(dir).run(rows(), settings(steps = 20)).promoted)
+        val first = Trainer(dir).run(rows(), settings(steps = 20))
+        assertTrue(first.message, first.ran)
+        installChampion(dir, 1)
         // force a second accepted generation through the store so rollback has a target
         val core = WeightsStore.load(dir, 1)
         val saved = WeightsStore.save(dir, core, WeightsStore.Meta(2, 1L, 1.0, 0.5, 10, 10, 1))
@@ -126,6 +129,117 @@ class TrainerTest {
         val back = store.rollback()
         assertTrue(back is GenerationStore.Result.Ok)
         assertEquals(1, store.champion()!!.id)
+    }
+
+    /**
+     * Records [id] as an accepted, perfect champion. The TINY model cannot
+     * pass a probe, and #65 forbids promoting a generation that has no
+     * evidence, so tests about the champion install one the way the store
+     * itself would accept: a matching hash, an accepted record, and an
+     * evaluation the gate can compare against.
+     */
+    private fun installChampion(dir: File, id: Int) {
+        val core = WeightsStore.load(dir, id)
+        val saved = WeightsStore.save(dir, core, WeightsStore.Meta(id, 1L, 1.0, 1.0, 10, 10, 1))
+        File(dir, "generations.json").delete()
+        File(dir, "generations.json.bak").delete()
+        val store = GenerationStore(dir)
+        val added = store.add(
+            GenerationStore.Generation(
+                id = id, createdAt = 1L, origin = GenerationStore.ORIGIN_PHONE,
+                artifactPath = "gen-$id/weights.bin", artifactSha256 = saved.sha256,
+                sizeBytes = saved.bytes, valLoss = 1.0, accepted = true,
+                decision = "test champion", corpusSha256 = "", config = "TINY",
+            ),
+            accept = true,
+        )
+        assertTrue(added.toString(), added is GenerationStore.Result.Ok)
+        WeightsStore.setActive(dir, id)
+        val perfect = buildString {
+            append("{\"suiteVersion\": ${EvalSuite.VERSION}, \"valLoss\": 0.0001, ")
+            append("\"passed\": {\"INSTRUCTION\": 99, \"TOOL_CHOICE\": 99, \"PROJECT\": 99, \"REFUSAL\": 99, \"STILL_KNOWS\": 99}, ")
+            append("\"total\": {\"INSTRUCTION\": 99, \"TOOL_CHOICE\": 99, \"PROJECT\": 99, \"REFUSAL\": 99, \"STILL_KNOWS\": 99}}\n")
+        }
+        File(File(dir, "gen-$id"), "eval.json").writeText(perfect)
+    }
+
+    /**
+     * #49: the stored loss, the gate's loss and the Brain screen's loss all
+     * used `bestVal` measured at an earlier step than the weights saved to
+     * disk. The tiny model overfits quickly, so the best-seen value and the
+     * saved weights' value are different numbers here; the recorded one must
+     * be the saved weights'.
+     */
+    @Test
+    fun theLossRecordedWithAGenerationIsTheSavedWeightsLoss() {
+        val dir = tmp.newFolder("brain")
+        val out = Trainer(dir).run(
+            rows(20),
+            settings(steps = 60).copy(evalEvery = 2, earlyStopPatience = 1, lr = 1e-2f),
+        )
+        assertTrue(out.message, out.ran)
+        val shown = Regex("best seen ([0-9.]+) at step").find(out.message)
+        assertNotNull("the message must keep the best-seen diagnostic: ${out.message}", shown)
+        val bestSeen = shown!!.groupValues[1].toDouble()
+        assertNotEquals(
+            "the best checkpoint and the saved weights must be different losses in this run",
+            bestSeen,
+            out.valLoss,
+            1e-9,
+        )
+        assertEquals(out.valLoss, out.eval!!.valLoss!!, 0.0)
+        assertEquals(out.valLoss, GenerationStore(dir).generations().single().valLoss!!, 0.0)
+    }
+
+    /**
+     * #50: the trainer used `hashCode % 7` while the ledger held out the newest
+     * tenth, so `LearningStore.stats()` reported a different validation count
+     * than the trainer used. Both are now the ledger's split.
+     */
+    @Test
+    fun theHeldOutCountTheTrainerUsedIsTheLedgersNewestTenth() {
+        val dir = tmp.newFolder("brain")
+        val data = rows(20)
+        val out = Trainer(dir).run(data, settings(steps = 10))
+        assertTrue(out.message, out.ran)
+        val expected = LearningLedger.assignSplits(data)
+            .count { it.split == LearningLedger.Split.VAL }
+        assertEquals("the newest tenth of 20 answerable rows", 2, expected)
+        assertEquals(Integer.valueOf(expected), Integer.valueOf(out.heldOutRows))
+    }
+
+    /**
+     * #54: an existing tokenizer was accepted whenever its vocabulary size was
+     * in range, even when it had been trained on something else, so the corpus
+     * hash recorded for the generation described a corpus the tokenizer never
+     * saw. The sidecar ties the tokenizer to its corpus.
+     */
+    @Test
+    fun aTokenizerFromAnotherCorpusIsNotReused() {
+        val dir = tmp.newFolder("brain")
+        val first = Trainer(dir).run(rows(14), settings(steps = 5))
+        assertTrue(first.message, first.ran)
+        val file = File(dir, "tokenizer.txt")
+        val before = file.readBytes()
+        assertTrue("the corpus fingerprint must be written beside the tokenizer",
+            File(dir, "tokenizer.corpus.sha256").isFile)
+        File(dir, "tokenizer.corpus.sha256").delete()
+
+        val other = (0 until 14).map { i ->
+            LearningLedger.Row(
+                ts = 1_700_000_500_000 + i,
+                kind = LearningLedger.Kind.CHAT_ASSISTANT,
+                sessionId = "other$i",
+                inputText = "zzqq$i www jjjj $i",
+                outputText = "QQQ ZZZ vvvv $i jjjj",
+            )
+        }
+        val second = Trainer(dir).run(other, settings(steps = 5))
+        assertTrue(second.message, second.ran)
+        assertFalse(
+            "a tokenizer trained on the first corpus must not be reused for a different one",
+            before.contentEquals(file.readBytes()),
+        )
     }
 
     @Test
@@ -180,8 +294,8 @@ class TrainerTest {
     @Test
     fun `rows that cannot yield a held-out window are refused before the tokenizer is trained`() {
         val dir = tmp.newFolder("brain")
-        // Deliberately pick only rows the split sends to training, so the
-        // held-out set is empty however the hashes fall.
+        // Only three answerable rows: below the ledger's minimum for a
+        // validation tenth, so the held-out set is empty.
         val noHeld = (0 until 200).map { i ->
             LearningLedger.Row(
                 ts = 1_700_000_000_000 + i,
@@ -190,8 +304,6 @@ class TrainerTest {
                 inputText = "the owner asks question number $i about the build",
                 outputText = "the answer explains step $i and names the test that proves it",
             )
-        }.filter { row ->
-            !Trainer.isHeldOut("${row.inputText.trim()}\n${row.outputText.trim()}")
         }.take(3)
         assertEquals(3, noHeld.size)
 
@@ -203,7 +315,7 @@ class TrainerTest {
     }
 
     @Test
-    fun `the held-out split follows the text, so a row inserted above changes nothing`() {
+    fun `an older row inserted at the top does not change the held-out split`() {
         val dir = tmp.newFolder("brain")
         val base = rows()
         val withInsert = listOf(

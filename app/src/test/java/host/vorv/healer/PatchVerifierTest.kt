@@ -1,5 +1,6 @@
 package host.vorv.healer
 
+import host.vorv.healer.fixture.DependsTarget
 import host.vorv.healer.fixture.FixtureTarget
 import host.vorv.testutil.JavacFixture
 import host.vorv.watchdog.UrlShadowLoader
@@ -22,10 +23,12 @@ class PatchVerifierTest {
 
     private val fqcn = FixtureTarget::class.java.name
 
-    private fun patchLoader(source: String): ClassLoader = UrlShadowLoader(
-        JavacFixture.compile(fqcn, source).urls,
+    private fun patchLoader(source: String): ClassLoader = loaderFor(fqcn, source)
+
+    private fun loaderFor(target: String, source: String): ClassLoader = UrlShadowLoader(
+        JavacFixture.compile(target, source).urls,
         javaClass.classLoader,
-        setOf(fqcn),
+        setOf(target),
     )
 
     @Test
@@ -91,6 +94,54 @@ class PatchVerifierTest {
             "the reason must say the patch dex was not used: ${v.problems}",
             v.problems.any { it.contains("running original") },
         )
+    }
+
+    /** #45: one.Bar and two.Bar share a simple name; only the binary name is identity. */
+    @Test
+    fun `a parameter type with the same simple name in another package is rejected`() {
+        val v = PatchVerifier.verifyWithLoader(
+            loaderFor(
+                DependsTarget::class.java.name,
+                """
+                package host.vorv.healer.fixture;
+                import host.vorv.healer.fixture.two.Bar;
+                public class DependsTarget {
+                    public DependsTarget() {}
+                    public void take(Bar value) {}
+                }
+                """.trimIndent(),
+            ),
+            DependsTarget::class.java,
+        )
+        assertFalse(v.ok)
+        // The feedback names the ORIGINAL signature that the patch no longer
+        // provides; the simple name alone (Bar) would have matched two.Bar.
+        assertTrue(
+            "the missing full signature must be named: ${v.missingMethods}",
+            v.missingMethods.any { it.contains("one.Bar") },
+        )
+        assertTrue("only take() may be missing: ${v.missingMethods}", v.missingMethods.size == 1)
+    }
+
+    /** #46: an unreadable surface is a reported failure, never an escaping Error. */
+    @Test
+    fun `a patch whose parameter type cannot be resolved is reported, not thrown`() {
+        val patch = JavacFixture.compile(
+            DependsTarget::class.java.name,
+            """
+            package host.vorv.healer.fixture;
+            import host.vorv.healer.fixture.one.Bar;
+            public class DependsTarget {
+                public DependsTarget() {}
+                public void take(Bar value) {}
+            }
+            """.trimIndent(),
+        )
+        // No parent loader: one.Bar cannot be resolved when the surface is read.
+        val isolated = java.net.URLClassLoader(patch.urls, null)
+        val v = PatchVerifier.verifyWithLoader(isolated, DependsTarget::class.java)
+        assertFalse("a surface that cannot be read must not pass", v.ok)
+        assertTrue("the reason must be stated: ${v.problems}", v.problems.isNotEmpty())
     }
 
     @Test

@@ -52,11 +52,19 @@ class ConsentGate(
         }
     }
 
-    /** The screen's answer. Ignores an id that is no longer on screen. */
+    /**
+     * The screen's answer. Ignores an id that is no longer on screen, and
+     * completes the deferred OUTSIDE `update`: that lambda can be re-run on
+     * CAS contention, and a side effect inside a retried block is a defect
+     * (finding 27). The deferred is idempotent, but the answer must be given
+     * once, from one place.
+     */
     fun respond(id: String, allowed: Boolean) {
+        val pending = state.value.pendingConfirmation
+        if (pending == null || pending.id != id) return
         state.update { s ->
-            s.pendingConfirmation?.let { if (it.id == id) it.response.complete(allowed) }
             if (s.pendingConfirmation?.id == id) s.copy(pendingConfirmation = null) else s
         }
+        pending.response.complete(allowed)
     }
 }

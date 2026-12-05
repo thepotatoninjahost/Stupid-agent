@@ -17,7 +17,8 @@ import kotlinx.coroutines.withContext
  * and the rebuild is incremental — unchanged files are reused by fingerprint.
  *
  * Every failure is a stated [Snapshot] with its reason. Null means "do not know
- * yet, and the caller must say so", never "no project".
+ * yet, and the caller must say so", never "no project" — and never another
+ * folder's index.
  */
 object ProjectIndexCache {
 
@@ -30,7 +31,15 @@ object ProjectIndexCache {
     private var failure: String? = null
 
     /** The current index for [treeUri], building or refreshing it if needed. */
-    suspend fun get(context: Context, treeUri: String, force: Boolean = false): Result {
+    suspend fun get(context: Context, treeUri: String, force: Boolean = false): Result =
+        cached(treeUri, force) { DocTreeFileSource(context, Uri.parse(treeUri)) }
+
+    /**
+     * The cache body. [open] builds the source for [treeUri] and is not called
+     * when a fresh index is already held, so the public entry point does not
+     * touch SAF on a cache hit.
+     */
+    internal suspend fun cached(treeUri: String, force: Boolean = false, open: () -> FileSource): Result {
         if (treeUri.isBlank()) return Result(null, "No project folder is open.")
         mutex.withLock {
             if (!force && uri == treeUri) {
@@ -39,22 +48,28 @@ object ProjectIndexCache {
                 if (fresh) return Result(snapshot, null)
             }
             return withContext(Dispatchers.IO) {
-                val source = DocTreeFileSource(context, Uri.parse(treeUri))
+                // Only this folder's own index may be reused. The old code read
+                // this after the failure branch had already pointed the cache at
+                // the new folder, so a folder that could not be opened was
+                // answered with the previous folder's code.
                 val previous = if (uri == treeUri) snapshot else null
-                source.problem?.let {
-                    // M-10 (code review, 2026-11-20): this used to set uri
-                    // BEFORE the takeIf, so a failed open of a DIFFERENT
-                    // folder returned the previous project's snapshot and the
-                    // prompt showed another project's code as this one's.
+                fun failed(problem: String): Result {
+                    // The cache now describes the folder that was asked for, and
+                    // nothing else: its own previous index if it had one, or
+                    // null. A failure for one folder must not be reported
+                    // against another.
                     uri = treeUri
-                    failure = it
-                    return@withContext Result(previous, it)
+                    snapshot = previous
+                    builtAt = 0L
+                    failure = problem
+                    return Result(previous, problem)
                 }
+                val source = open()
+                source.problem?.let { return@withContext failed(it) }
                 val next = try {
                     ProjectIndexer(source).build(previous).copy(root = treeUri)
                 } catch (e: Exception) {
-                    failure = "Indexing the project failed: ${e.message ?: e::class.java.simpleName}"
-                    return@withContext Result(previous, failure)
+                    return@withContext failed("Indexing the project failed: ${e.message ?: e::class.java.simpleName}")
                 }
                 uri = treeUri
                 snapshot = next

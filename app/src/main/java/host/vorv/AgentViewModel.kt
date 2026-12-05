@@ -122,6 +122,14 @@ class AgentViewModel(
         db.knowledgeDao(),
     )
 
+    // Persistent task checkpoint: the running task's completed tool steps are
+    // written after every call, so a process death leaves a resume point
+    // instead of a lost task.
+    internal val taskStateStore = host.vorv.kernel.TaskStateStore(appContext)
+    @Volatile private var activeTaskState: host.vorv.kernel.TaskState? = null
+    /** True when this task's prompt carried an interrupted checkpoint. */
+    @Volatile private var resumedArchiveThisTask = false
+
     // v0.6.8 dispatch: the kernel is created through PatchRegistry so a
     // verified, approved patch of CognitiveKernel actually RUNS (same-FQCN
     // classes under different classloaders are different runtime identities —
@@ -280,6 +288,30 @@ class AgentViewModel(
      * build succeed — every build taught it nothing. A ledger write must never
      * interrupt a task, so a failure is logged; cancellation still propagates.
      */
+    /** Writes the running task's checkpoint after a completed tool call. */
+    private suspend fun checkpointToolStep(step: TraceStep.ToolEnd) {
+        val current = activeTaskState ?: return
+        if (current.status != host.vorv.kernel.TaskState.RUNNING) return
+        val now = System.currentTimeMillis()
+        val next = current.withStep(
+            host.vorv.kernel.TaskState.Step(
+                iteration = step.iteration,
+                tool = step.tool,
+                ok = step.result.ok,
+                output = host.vorv.kernel.TaskState.bounded(step.result.output),
+                stderr = host.vorv.kernel.TaskState.bounded(step.result.stderr),
+                error = step.result.error,
+                durationMs = step.result.durationMs,
+                ts = now,
+            ),
+            now,
+        )
+        activeTaskState = next
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            runCatching { taskStateStore.checkpoint(next, now) }
+        }
+    }
+
     private suspend fun recordToolOutcome(step: TraceStep.ToolEnd) {
         try {
             learningStore.record(
@@ -468,6 +500,21 @@ class AgentViewModel(
                 }
                 _state.update { s -> if (s.messages.isEmpty()) s.copy(messages = restored) else s }
             }
+            // A checkpoint left in "running" belongs to a process that died.
+            // Move it to the interrupted slot and say so in the chat; a
+            // continuation prompt carries it (TaskStatePrompt) until the
+            // resumed task succeeds.
+            val interrupted = runCatching { taskStateStore.markBootInterrupted() }.getOrNull()
+            if (interrupted != null) {
+                val notice = ChatMessage(
+                    role = "assistant",
+                    content = "I was interrupted while working on \"${interrupted.prompt.take(160)}\". " +
+                        "${interrupted.steps.size} completed tool step(s) are saved. " +
+                        "Say \"continue\" and I will pick up from the checkpoint.",
+                    learnable = false,
+                )
+                _state.update { it.copy(messages = it.messages + notice) }
+            }
         }
         viewModelScope.launch(Dispatchers.IO) {
             // One-shot cleanup of orphaned files from prior versions. Safe to
@@ -511,7 +558,10 @@ class AgentViewModel(
                 // Every tool call becomes a ledger row — including the ones
                 // that failed. Without this the trainer only ever saw chat, so
                 // Vorv could learn how it talks and never how it builds.
-                if (step is TraceStep.ToolEnd) recordToolOutcome(step)
+                if (step is TraceStep.ToolEnd) {
+                    recordToolOutcome(step)
+                    checkpointToolStep(step)
+                }
             }
         }
     }
@@ -1431,6 +1481,16 @@ class AgentViewModel(
             val self = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
             val task = AgentTask(prompt = trimmed, status = "in_progress", startedAt = System.currentTimeMillis())
             db.taskDao().insert(task)
+            // Checkpoint before the first LLM call: a crash during planning is
+            // still a task worth resuming.
+            val started = host.vorv.kernel.TaskState(
+                taskId = task.id,
+                prompt = trimmed,
+                startedAt = task.startedAt ?: task.createdAt,
+                updatedAt = System.currentTimeMillis(),
+            )
+            activeTaskState = started
+            runCatching { taskStateStore.checkpoint(started) }
 
             host.vorv.service.AgentService.start(appContext, "Working: ${trimmed.take(40)}")
 
@@ -1557,6 +1617,26 @@ class AgentViewModel(
                 }
                 persistChat(assistantMsg)   // M1
                 db.taskDao().complete(task.id, result.answer.take(500), if (result.ok) "completed" else "failed")
+                // Success retires the checkpoint; a failed attempt stays as the
+                // resume point so "try again" starts from real progress.
+                val finished = activeTaskState
+                if (result.ok) {
+                    // Only a task that actually carried the checkpoint retires
+                    // it; an unrelated success must not erase saved work.
+                    if (resumedArchiveThisTask) {
+                        runCatching { taskStateStore.clear() }
+                    } else {
+                        runCatching { taskStateStore.clearCurrent() }
+                    }
+                } else if (finished != null) {
+                    runCatching {
+                        taskStateStore.fail(
+                            finished,
+                            lastAnswer = result.answer,
+                            replaceExisting = resumedArchiveThisTask,
+                        )
+                    }
+                }
 
                 // v0.8.0 — the task's outcome becomes a lesson node wired
                 // into the knowledge web, with the REAL tool roster.
@@ -1584,6 +1664,15 @@ class AgentViewModel(
                 }
                 persistChat(stoppedMsg)   // M1
                 withContext(kotlinx.coroutines.NonCancellable) {
+                    runCatching {
+                        activeTaskState?.let {
+                            taskStateStore.interrupt(
+                                it,
+                                lastAnswer = "Stopped by the user.",
+                                replaceExisting = resumedArchiveThisTask,
+                            )
+                        }
+                    }
                     runCatching { db.taskDao().fail(task.id, "stopped by user") }
                 }
                 throw e
@@ -1601,6 +1690,15 @@ class AgentViewModel(
                 // with no outer guard. If the database is unavailable the
                 // original error would be replaced by an unexplained second one
                 // and the task row would stay in_progress forever.
+                runCatching {
+                    activeTaskState?.let {
+                        taskStateStore.fail(
+                            it,
+                            lastAnswer = "Error: ${e.message ?: e.javaClass.simpleName}",
+                            replaceExisting = resumedArchiveThisTask,
+                        )
+                    }
+                }
                 runCatching { db.taskDao().fail(task.id, e.message ?: "unknown") }
             } finally {
                 // Only the OWNER of currentTaskJob may clear it. A second task
@@ -1609,6 +1707,8 @@ class AgentViewModel(
                 // model be swapped out from under it.
                 if (currentTaskJob === self) {
                     currentTaskJob = null
+                    activeTaskState = null
+                    resumedArchiveThisTask = false
                     modelRepository.markBusy(false)
                     host.vorv.service.AgentService.stop(appContext)
                 }
@@ -1649,7 +1749,17 @@ class AgentViewModel(
         )
         val web = runCatching { knowledgeSection(newMessage, localEngine) }.getOrDefault("")
         val withWeb = if (web.isBlank()) base else "$base\n\n$web"
-        return "$withWeb\n\n${projectSection(newMessage)}"
+        resumedArchiveThisTask = false
+        val checkpoint = runCatching { taskStateStore.readInterrupted() }.getOrNull()
+        val resume = checkpoint != null &&
+            host.vorv.kernel.TaskStatePrompt.isResumeRequest(newMessage, checkpoint)
+        if (resume) resumedArchiveThisTask = true
+        val withTask = if (checkpoint != null && resume) {
+            "$withWeb\n\n${host.vorv.kernel.TaskStatePrompt.section(checkpoint, System.currentTimeMillis())}"
+        } else {
+            withWeb
+        }
+        return "$withTask\n\n${projectSection(newMessage)}"
     }
 
     /**
@@ -1802,12 +1912,21 @@ class AgentViewModel(
             // Same ownership rule as send(): the tail must not clear a task
             // the user started in the meantime.
             val self = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+            val bootPrompt = "[boot self-diagnosis] $situation"
             val task = AgentTask(
-                prompt = "[boot self-diagnosis] $situation",
+                prompt = bootPrompt,
                 status = "in_progress",
                 startedAt = System.currentTimeMillis(),
             )
             db.taskDao().insert(task)
+            val bootState = host.vorv.kernel.TaskState(
+                taskId = task.id,
+                prompt = bootPrompt,
+                startedAt = task.startedAt ?: task.createdAt,
+                updatedAt = System.currentTimeMillis(),
+            )
+            activeTaskState = bootState
+            runCatching { taskStateStore.checkpoint(bootState) }
             host.vorv.service.AgentService.start(appContext, "Working: boot self-diagnosis")
             try {
                 val chosenMode = prefs.llmMode.first()
@@ -1872,6 +1991,12 @@ class AgentViewModel(
                 }
                 persistChat(assistantMsg)
                 db.taskDao().complete(task.id, result.answer.take(500), if (result.ok) "completed" else "failed")
+                val bootFinished = activeTaskState
+                if (result.ok) {
+                    runCatching { taskStateStore.clearCurrent() }
+                } else if (bootFinished != null) {
+                    runCatching { taskStateStore.fail(bootFinished, lastAnswer = result.answer) }
+                }
                 // v0.8.0 — boot-diagnosis outcomes learn too (they are the
                 // richest lessons: what crashed and what fixed it).
                 runCatching {
@@ -1906,6 +2031,11 @@ class AgentViewModel(
                 }
                 persistChat(stoppedMsg)
                 withContext(kotlinx.coroutines.NonCancellable) {
+                    runCatching {
+                        activeTaskState?.let {
+                            taskStateStore.interrupt(it, lastAnswer = "Stopped by the user.")
+                        }
+                    }
                     runCatching { db.taskDao().fail(task.id, "stopped by user") }
                 }
                 throw e
@@ -1924,10 +2054,19 @@ class AgentViewModel(
                     )
                 }
                 persistChat(errMsg)
+                runCatching {
+                    activeTaskState?.let {
+                        taskStateStore.fail(
+                            it,
+                            lastAnswer = "Error: ${e.message ?: e.javaClass.simpleName}",
+                        )
+                    }
+                }
                 runCatching { db.taskDao().fail(task.id, e.message ?: "unknown") }
             } finally {
                 if (currentTaskJob === self) {
                     currentTaskJob = null
+                    activeTaskState = null
                     modelRepository.markBusy(false)
                     host.vorv.service.AgentService.stop(appContext)
                 }
@@ -2055,6 +2194,9 @@ class AgentViewModel(
             runCatching { DataWipe.wipeDiagnostics(appContext) }
             // 6. Wipe every table.
             runCatching { withContext(Dispatchers.IO) { db.clearAllTables() } }
+            // A checkpoint names a task row that no longer exists; resuming it
+            // after a total wipe would be impossible and misleading.
+            runCatching { taskStateStore.clear() }
             // A-269: the ledger counts are not Room flows, so the wipe must
             // re-read them; otherwise "Train now" stays enabled on an empty
             // table. The pairing fields must go too, or the next assistant

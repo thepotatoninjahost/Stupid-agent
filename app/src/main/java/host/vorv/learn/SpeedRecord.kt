@@ -24,7 +24,11 @@ object SpeedRecord {
         val tokensPerSecond: Double,
         val at: Long,
     ) {
-        fun line(): String = "$generation\t$config\t${"%.3f".format(tokensPerSecond)}\t$at"
+        // #62: "%.3f".format is locale-dependent (a German phone writes
+        // "12,345"), and read() parses with toDoubleOrNull — every row it wrote
+        // became unreadable on such a phone. The file format is fixed to ".".
+        fun line(): String =
+            "$generation\t$config\t${"%.3f".format(java.util.Locale.US, tokensPerSecond)}\t$at"
     }
 
     /**

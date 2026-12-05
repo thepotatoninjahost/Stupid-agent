@@ -20,19 +20,31 @@ object ComputerProbe {
 
     fun home(context: Context): ComputerHome = ComputerHome(File(context.filesDir, "computer"))
 
-    suspend fun capabilities(context: Context): List<Capability> = listOf(
-        Capability("js", true, "built-in interpreter"),
-        Capability(
-            "python",
-            pythonStarted(context),
-            if (pythonStarted(context)) "CPython in the APK" else "interpreter failed to start",
-        ),
-        Capability(
-            "kotlin-patch",
-            ForgeProbe.readinessError(context) == null,
-            ForgeProbe.readinessError(context) ?: "toolchain verified",
-        ),
-    )
+    suspend fun capabilities(context: Context): List<Capability> =
+        capabilities({ pythonStarted(context) }, { ForgeProbe.readinessError(context) })
+
+    /**
+     * One question per engine. The old build called pythonStarted() twice
+     * (and readinessError() twice more) for one answer, so a cold Python start
+     * ran twice and the whole list was built twice (code review finding 15).
+     * The seam exists so a JVM test can count the questions.
+     */
+    internal suspend fun capabilities(
+        askPython: suspend () -> Boolean,
+        askForge: suspend () -> String?,
+    ): List<Capability> {
+        val pythonReady = askPython()
+        val forgeError = askForge()
+        return listOf(
+            Capability("js", true, "built-in interpreter"),
+            Capability(
+                "python",
+                pythonReady,
+                if (pythonReady) "CPython in the APK" else "interpreter failed to start",
+            ),
+            Capability("kotlin-patch", forgeError == null, forgeError ?: "toolchain verified"),
+        )
+    }
 
     private fun pythonStarted(context: Context): Boolean = runCatching {
         if (Python.isStarted()) return@runCatching true
@@ -41,10 +53,12 @@ object ComputerProbe {
     }.getOrDefault(false)
 
     /** Null when at least one engine can run — the honest gate for tools. */
-    suspend fun readinessError(context: Context): String? {
-        val ready = capabilities(context).filter { it.ready }
-        if (ready.isNotEmpty()) return null
+    suspend fun readinessError(context: Context): String? = readinessErrorOn(capabilities(context))
+
+    /** Built from one capability list, so the list is not built again. */
+    internal fun readinessErrorOn(all: List<Capability>): String? {
+        if (all.any { it.ready }) return null
         return "The app's computer has no runnable engine: " +
-            capabilities(context).joinToString("; ") { "${it.id} — ${it.detail}" }
+            all.joinToString("; ") { "${it.id} — ${it.detail}" }
     }
 }

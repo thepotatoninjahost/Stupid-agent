@@ -52,7 +52,33 @@ class JsEngineTest {
         val small = JsEngine(maxOutput = 64)
         val r = small.run("for (var i = 0; i < 100; i++) console.log('x'.repeat(50));", 2_000)
         assertTrue(r.output.size < 100)
-        assertTrue(r.output.joinToString("\n").length <= 64 + 51)
+        assertTrue(
+            "cap was ${r.output.joinToString("\n").length} chars: ${r.output}",
+            r.output.joinToString("\n").length <= 64,
+        )
+    }
+
+    @Test
+    fun `one very long line is cut to the cap, not allowed to overshoot it`() {
+        val r = JsEngine(maxOutput = 64).run("console.log('x'.repeat(500));", 2_000)
+        assertEquals(1, r.output.size)
+        assertEquals("the cap counts the line plus its newline", 63, r.output[0].length)
+    }
+
+    @Test
+    fun `the caller's budget is the budget that is enforced`() {
+        val started = System.currentTimeMillis()
+        val r = engine.run("while (true) { }", timeoutMs = 100)
+        val elapsed = System.currentTimeMillis() - started
+        assertTrue(r.timedOut)
+        assertTrue("a 100 ms budget took ${elapsed}ms", elapsed < 900)
+    }
+
+    @Test
+    fun `a normal timeout does not wedge the engine`() {
+        assertTrue(engine.run("while (true) { }", timeoutMs = 100).timedOut)
+        val after = engine.run("console.log('after');", timeoutMs = 2_000)
+        assertEquals(listOf("after"), after.output)
     }
 
     @Test
@@ -61,4 +87,15 @@ class JsEngineTest {
         assertTrue(r.output.isNotEmpty())
         assertEquals(false, r.timedOut)
     }
+
+    @Test
+    fun `the deadline stops the interpreter instead of abandoning its thread`() {
+        val r = runJs("try { while (true) { } } catch (e) { console.log('caught'); }", timeoutMs = 500)
+        assertTrue(r.timedOut)
+        assertTrue("the script regained control after its deadline", r.output.none { it.contains("caught") })
+        assertTrue("the interpreter thread outlived the run", jsThreads().isEmpty())
+    }
+
+    private fun jsThreads(): List<Thread> =
+        Thread.getAllStackTraces().keys.filter { it.name == "vorv-js" && it.isAlive }
 }

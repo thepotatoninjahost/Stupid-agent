@@ -11,18 +11,32 @@ data class FileMeta(val path: String, val size: Long, val mtime: Long)
  * rules are testable on a laptop and the walk is testable without a device.
  */
 interface FileSource {
+    /**
+     * Why this source cannot be read at all, or null when it can. The index
+     * cache reports this instead of an index: a folder that cannot be opened
+     * must never be answered with another folder's code.
+     */
+    val problem: String? get() = null
+
     fun list(): List<FileMeta>
 
     /** File text, or null when the file is binary or over the size cap. */
     fun read(meta: FileMeta): String?
 
     /**
-     * The first [bytes] bytes, for the change fingerprint. Reading 4 KB must
-     * not cost a full file read, or a re-index of 10,000 files would be as
-     * expensive as the first one.
+     * The whole file, for the change fingerprint. A check that hashes only the
+     * first bytes can call a changed file unchanged; the hash therefore covers
+     * every byte, and [ProjectIndexer] reads each file once per index (see its
+     * KDoc for the cost this buys).
+     */
+    fun readBytes(meta: FileMeta): ByteArray? = read(meta)?.toByteArray(Charsets.UTF_8)
+
+    /**
+     * The first [bytes] bytes. Used for small side files such as `.gitignore`,
+     * not for the change check.
      */
     fun readHead(meta: FileMeta, bytes: Int): ByteArray? =
-        read(meta)?.toByteArray(Charsets.UTF_8)?.let { if (it.size <= bytes) it else it.copyOf(bytes) }
+        readBytes(meta)?.let { if (it.size <= bytes) it else it.copyOf(bytes) }
 }
 
 /** In-memory source for tests and for re-indexing an export. */

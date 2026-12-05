@@ -116,6 +116,10 @@ class Tokenizer(private val merges: List<Pair<Int, Int>>, val name: String = "vo
             }
             val name = lines.getOrNull(1)?.removePrefix("name ") ?: "vorv-bpe"
             val merges = ArrayList<Pair<Int, Int>>()
+            // #61: a repeated pair kept only the LATER rank in the map, so a
+            // loaded tokenizer encoded differently from the one trained. The
+            // file is refused instead of silently re-ranked.
+            val seenPairs = HashSet<Pair<Int, Int>>()
             for (line in lines.drop(2)) {
                 if (line.isBlank()) continue
                 val parts = line.trim().split(" ")
@@ -125,6 +129,7 @@ class Tokenizer(private val merges: List<Pair<Int, Int>>, val name: String = "vo
                 require(a in 0 until FIRST_MERGE + merges.size && b in 0 until FIRST_MERGE + merges.size) {
                     "merge $line refers to a token that does not exist yet"
                 }
+                require(seenPairs.add(a to b)) { "duplicate merge $line: its rank depends on file order" }
                 merges.add(a to b)
             }
             return Tokenizer(merges, name)
@@ -194,7 +199,19 @@ class Tokenizer(private val merges: List<Pair<Int, Int>>, val name: String = "vo
         }
         val part = File(file.parentFile, file.name + ".part")
         part.writeText(body)
-        if (file.exists() && !file.delete()) throw java.io.IOException("cannot replace ${file.path}")
-        if (!part.renameTo(file)) throw java.io.IOException("cannot rename ${part.path}")
+        // #61: the old order deleted the live file BEFORE renaming the new one,
+        // so a crash in between left no tokenizer at all. Replace in one move.
+        try {
+            java.nio.file.Files.move(
+                part.toPath(), file.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (e: java.nio.file.AtomicMoveNotSupportedException) {
+            java.nio.file.Files.move(
+                part.toPath(), file.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
+        }
     }
 }

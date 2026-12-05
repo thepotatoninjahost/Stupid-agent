@@ -65,8 +65,12 @@ object Inference {
         return Speed(if (seconds > 0) tokens / seconds else Double.MAX_VALUE, seconds, tokens)
     }
 
-    /** Bits per byte, the model-size-independent form of the same loss. */
-    fun bitsPerByte(core: VorvCore, ids: IntArray): Double {
+    /**
+     * Bits per TOKEN, the model-size-independent form of the same loss. It is
+     * not bits per byte: nothing here divides by the probe's byte length, and
+     * calling it per-byte was #51.
+     */
+    fun bitsPerToken(core: VorvCore, ids: IntArray): Double {
         val ppl = perplexity(core, ids)
         return if (ppl <= 0.0) 0.0 else ln(ppl) / ln(2.0)
     }

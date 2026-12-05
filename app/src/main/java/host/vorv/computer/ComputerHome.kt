@@ -1,6 +1,12 @@
 package host.vorv.computer
 
 import java.io.File
+import java.io.IOException
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * The app's own computer, on disk.
@@ -32,6 +38,9 @@ class ComputerHome(
     private var usageAt = Long.MIN_VALUE
     private var usageBytes = 0L
 
+    /** Bytes promised to runs that have passed the check but not finished. */
+    private var reservedBytes = 0L
+
     /**
      * Bytes currently used under [root], counted without following links out.
      *
@@ -46,12 +55,59 @@ class ComputerHome(
         val at = now()
         val stale = usageAt == Long.MIN_VALUE || at < usageAt || at - usageAt >= USAGE_TTL_MS
         if (stale) {
-            usageBytes = if (!root.isDirectory) 0L else root.walkTopDown()
-                .filter { it.isFile }
-                .sumOf { it.length() }
+            usageBytes = if (!root.isDirectory) 0L else measure(root)
             usageAt = at
         }
         usageBytes
+    }
+
+    /**
+     * Sums regular files only. The old walk used `isFile` + `length()`, which
+     * follows a symlink and counted a file outside the tree as if it lived
+     * here; `walkFileTree` without FOLLOW_LINKS does not descend a link and
+     * reports a link as a link, not a regular file (code review finding 12).
+     */
+    private fun measure(start: File): Long {
+        var total = 0L
+        try {
+            Files.walkFileTree(
+                start.toPath(),
+                object : SimpleFileVisitor<Path>() {
+                    override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                        if (attrs.isRegularFile) total += attrs.size()
+                        return FileVisitResult.CONTINUE
+                    }
+
+                    override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult =
+                        FileVisitResult.CONTINUE
+                },
+            )
+        } catch (_: IOException) {
+            // An unreadable subtree is not counted; the next reading retries.
+        }
+        return total
+    }
+
+    /**
+     * Promises [bytes] to one run before it starts. Two runs that start
+     * together used to both pass the check and then both write, because the
+     * check and the write were not one decision (code review finding 13).
+     * Callers must [release] in a finally, including when provision fails.
+     */
+    fun reserve(bytes: Long, quotaBytes: Long = DEFAULT_QUOTA): Boolean = synchronized(usageLock) {
+        if (usedBytes() + reservedBytes + bytes > quotaBytes) {
+            false
+        } else {
+            reservedBytes += bytes
+            true
+        }
+    }
+
+    /** Returns a reservation made by [reserve]. */
+    fun release(bytes: Long) {
+        synchronized(usageLock) {
+            reservedBytes = (reservedBytes - bytes).coerceAtLeast(0L)
+        }
     }
 
     /**
@@ -69,12 +125,23 @@ class ComputerHome(
             .map { "cannot create $it" }
 
     /**
-     * A fresh, empty scratch directory for one task. Callers own cleanup; a
-     * leftover directory is a bug the audit log will show, not a crash.
+     * A fresh, empty scratch directory for one task, created on the spot.
+     *
+     * The old version only computed a name — it never created or cleared the
+     * directory — and two different ids that sanitise to the same string
+     * ("a b" and "ab") shared one folder. The suffix comes from the raw id,
+     * so it is stable for one task and different for those two (finding 14).
+     * Callers own cleanup after this.
      */
-    fun scratchFor(taskId: String): File =
-        File(scratchDir, taskId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(64)
-            .ifEmpty { "task" })
+    fun scratchFor(taskId: String): File {
+        val safe = taskId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(64)
+            .ifEmpty { "task" }
+        val suffix = if (safe == taskId) "" else "-" + Integer.toHexString(taskId.hashCode())
+        val dir = File(scratchDir, safe + suffix)
+        dir.deleteRecursively()
+        dir.mkdirs()
+        return dir
+    }
 
     private fun dir(name: String): File = File(root, name)
 

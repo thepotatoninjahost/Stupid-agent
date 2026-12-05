@@ -48,9 +48,11 @@ object ConversationPrompt {
         val perMsgChars = if (localEngine) 200 else 400
         val totalBudget = if (localEngine) 900 else 3000
 
+        // Drop blanks first: the old order let empty turns take window slots
+        // and push a real turn out (finding 28).
         val window = history
-            .takeLast(maxTurns)
             .filter { it.content.isNotBlank() }
+            .takeLast(maxTurns)
 
         if (window.isEmpty()) return newMessage
 

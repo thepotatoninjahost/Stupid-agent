@@ -25,7 +25,7 @@ class DocTreeFileSource(
     private val root: DocumentFile? = DocumentFile.fromTreeUri(context, treeUri)
 
     /** Why the walk could not even start, for the screen and the prompt. */
-    val problem: String? =
+    override val problem: String? =
         if (root == null) "The project folder could not be opened — pick it again in Settings."
         else if (!root.isDirectory) "The saved workspace is a file, not a folder."
         else if (!root.canRead()) "The storage permission for this folder was lost — grant it again."
@@ -55,10 +55,13 @@ class DocTreeFileSource(
         return out.sortedBy { it.path }
     }
 
-    override fun read(meta: FileMeta): String? {
+    override fun read(meta: FileMeta): String? =
+        readBytes(meta)?.let { if (it.isEmpty()) "" else String(it, Charsets.UTF_8) }
+
+    override fun readBytes(meta: FileMeta): ByteArray? {
         val file = find(meta.path) ?: return null
         if (!file.isFile || file.length() > ProjectIndexer.MAX_FILE_BYTES) return null
-        return openLimited(file.uri, ProjectIndexer.MAX_FILE_BYTES.toInt())
+        return openBytes(file.uri, ProjectIndexer.MAX_FILE_BYTES.toInt())
     }
 
     /** The change fingerprint needs the first bytes only, not the whole file. */

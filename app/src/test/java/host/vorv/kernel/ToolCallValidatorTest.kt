@@ -99,6 +99,31 @@ class ToolCallValidatorTest {
         assertTrue(args.get("surprise").asJsonPrimitive.isString)
     }
 
+    @Test fun `a list-valued type does not throw and is still checked`() {
+        val listed = object : Tool {
+            override val name = "listed"
+            override val description = "listed"
+            override fun schema() = JsonObject().apply {
+                addProperty("type", "object")
+                add("properties", JsonObject().apply {
+                    add("name", JsonObject().apply {
+                        add("type", com.google.gson.JsonArray().apply {
+                            add("string")
+                            add("null")
+                        })
+                    })
+                })
+            }
+            override suspend fun run(input: JsonObject, ctx: ToolContext) = ToolResult(true, "ok", 0)
+        }
+
+        assertNull(ToolCallValidator.validate(listed, json("""{"name":"a"}""")))
+        assertNotNull("a number is not a string", ToolCallValidator.validate(listed, json("""{"name":7}""")))
+        // coerce must not throw on the list either, and 7 becomes "7".
+        val coerced = ToolCallValidator.coerce(listed, json("""{"name":7}"""))
+        assertNull(ToolCallValidator.validate(listed, coerced))
+    }
+
     @Test fun `schema without required accepts empty object`() {
         val loose = object : Tool {
             override val name = "loose"

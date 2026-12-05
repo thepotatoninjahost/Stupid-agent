@@ -77,10 +77,23 @@ class Retriever(private val embedder: Embedder = HashedEmbedder()) {
  */
 object RepoMap {
 
-    @Volatile private var cachedRoot: String? = null
-    @Volatile private var cachedRevision = Int.MIN_VALUE
-    @Volatile private var cachedBudget = -1
-    @Volatile private var cachedMap: String? = null
+    private data class CacheKey(
+        val root: String?,
+        val revision: Int,
+        val budgetTokens: Int,
+        val maxFilesPerDir: Int,
+    )
+
+    private data class Entry(val key: CacheKey, val map: String)
+
+    /**
+     * One immutable entry behind one volatile reference. The old cache used
+     * four separate @Volatile fields written in sequence, so a reader could
+     * see a new revision with a map built for another project or budget — a
+     * torn combination with no single point of publication (code review
+     * finding 7).
+     */
+    @Volatile private var cached: Entry? = null
 
     /**
      * Cached per index revision and budget: built once per request, not per
@@ -92,16 +105,10 @@ object RepoMap {
      * file list for a directory it was never shown.
      */
     fun map(snapshot: IndexSnapshot, budgetTokens: Int, maxFilesPerDir: Int = 6): String {
-        val cached = cachedMap
-        if (cached != null && snapshot.root == cachedRoot && snapshot.revision == cachedRevision &&
-            budgetTokens == cachedBudget && maxFilesPerDir == CACHED_MAX_FILES
-        ) return cached
+        val key = CacheKey(snapshot.root, snapshot.revision, budgetTokens, maxFilesPerDir)
+        cached?.let { if (it.key == key) return it.map }
         val text = build(snapshot, budgetTokens, maxFilesPerDir)
-        cachedRoot = snapshot.root
-        cachedRevision = snapshot.revision
-        cachedBudget = budgetTokens
-        CACHED_MAX_FILES = maxFilesPerDir
-        cachedMap = text
+        cached = Entry(key, text)
         return text
     }
 
@@ -147,7 +154,7 @@ object RepoMap {
         return "$out\n$note"
     }
 
-    @Volatile private var CACHED_MAX_FILES = -1
+
 
     private const val CHARS_PER_TOKEN = 4
     private const val MAX_SYMBOLS = 8
@@ -253,7 +260,31 @@ data class ProjectRecord(
                 record.conventions.forEach { append("convention\t").append(oneLine(it)).append('\n') }
                 record.lastPlan?.let { append("plan\t").append(oneLine(it)).append('\n') }
             }
-            file.writeText(text)
+            // Write beside the record, sync, then rename over it. writeText()
+            // truncated the live file first, so a kill mid-write left load()
+            // with a partial file and the project's root line lost (code
+            // review finding 4).
+            val temp = java.io.File(directory, "$FILE_NAME.tmp")
+            java.io.FileOutputStream(temp).use { out ->
+                out.write(text.toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
+            try {
+                java.nio.file.Files.move(
+                    temp.toPath(),
+                    file.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (e: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(
+                    temp.toPath(),
+                    file.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                )
+            } finally {
+                temp.delete()
+            }
             return file
         }
 

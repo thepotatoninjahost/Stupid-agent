@@ -89,7 +89,9 @@ class ToolchainArgsTest {
             androidJar = null,
             workRoot = empty,
         )
-        val result = compiler.compileAndDex("run1", listOf(File("/s.kt")), emptyList(), 31)
+        val result = kotlinx.coroutines.runBlocking {
+            compiler.compileAndDex("run1", listOf(File("/s.kt")), emptyList(), 31)
+        }
         assertTrue(result is ForgeCompiler.Result.Failed)
         assertTrue((result as ForgeCompiler.Result.Failed).detail.startsWith("toolchain incomplete"))
         assertEquals(5, compiler.toolchainProblems().size)

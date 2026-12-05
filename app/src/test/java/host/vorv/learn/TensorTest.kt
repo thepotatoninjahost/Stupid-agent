@@ -186,6 +186,32 @@ class TensorTest {
         assertEquals(0f, p.grad!![0], 0f)
     }
 
+    @Test(expected = IllegalArgumentException::class)
+    fun backwardFromANonScalarIsRefused() {
+        Tensor(floatArrayOf(1f, 2f), intArrayOf(2)).backward()
+    }
+
+    @Test
+    fun mergingATensorWithItselfAddsEachOccurrenceOnce() {
+        val p = Tensor(floatArrayOf(1f, 2f), intArrayOf(1, 2))
+        val merged = Tensor.mergeCols(listOf(p, p))
+        val scalar = Tensor(floatArrayOf(1f), intArrayOf(1))
+        scalar.parents = arrayOf(merged)
+        scalar.backwardFn = { g -> merged.ensureGrad().fill(g[0]) }
+        scalar.backward()
+        assertEquals(2f, p.grad!![0], 1e-6f)
+        assertEquals(2f, p.grad!![1], 1e-6f)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun restoringMomentsFromAnotherConfigIsRefused() {
+        val p = Tensor(floatArrayOf(1f, 2f), intArrayOf(2))
+        AdamW(listOf(p), lr = 0.1f).restore(
+            emptyArray<FloatArray>() to emptyArray<FloatArray>(),
+            step = 1,
+        )
+    }
+
     private fun randomFixed(rows: Int, cols: Int): Tensor {
         val rng = Random(11)
         return Tensor(FloatArray(rows * cols) { (rng.nextDouble() * 2 - 1).toFloat() * 0.3f }, intArrayOf(rows, cols))

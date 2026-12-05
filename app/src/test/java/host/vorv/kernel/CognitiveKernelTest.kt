@@ -104,6 +104,33 @@ class CognitiveKernelTest {
             reasoning = "need $name",
         )
 
+    /** #33: the task_started log write fails; run() must still return a result. */
+    private class ThrowingStartSink : KernelEventSink {
+        val episodes = mutableListOf<String>()
+        override suspend fun logEpisode(kind: String, summary: String, detailsJson: String) {
+            if (kind == "task_started") throw IllegalStateException("database closed")
+            episodes.add(kind)
+        }
+        override suspend fun insertToolCall(call: ToolCall) {}
+        override suspend fun recordSkillResult(toolName: String, ok: Boolean) {}
+        override suspend fun setTaskIterations(taskId: String, iterations: Int) {}
+    }
+
+    @Test
+    fun `a failing task_started log does not escape run without a result`() = runTest {
+        val sink = ThrowingStartSink()
+        val llm = FakeLlm(listOf(Llm.LlmResponse.Text("done", done = true)))
+
+        val result = CognitiveKernel(sink, emptyList(), tmp.newFolder("start-log"))
+            .run("t-start", "q", llm, null)
+
+        assertTrue("the task must still answer", result.ok)
+        // The answer is still subject to the citation gate; the claim here is
+        // that run() returned a result at all after the log write failed.
+        assertTrue("the task answered: ${result.answer}", result.answer.endsWith("done"))
+        assertTrue("the task still completes", sink.episodes.contains("task_completed"))
+    }
+
     private fun kernel(sink: FakeSink, tools: List<Tool>): CognitiveKernel =
         CognitiveKernel(sink, tools, tmp.newFolder("outputs"))
 
@@ -415,6 +442,12 @@ class CognitiveKernelTest {
         val file = File(call.outputFilePath!!)
         assertTrue(file.exists())
         assertEquals(5_000, file.readText().length)
+        // The first call in a task is call 1, not call 2 (finding 32).
+        assertEquals(
+            "filename must number the first call 1: ${file.name}",
+            "1",
+            file.name.removeSuffix(".txt").split("_")[1],
+        )
     }
 
     /**
@@ -723,6 +756,29 @@ class CognitiveKernelTest {
         assertFalse(CognitiveKernel.looksLikeActionRequest("tell me about termux"))
         // Word boundaries: "install" must not fire inside "installation".
         assertFalse(CognitiveKernel.looksLikeActionRequest("I love your installation of android"))
+    }
+
+    @Test
+    fun `a composed prompt is judged by its new message, not its history`() {
+        val statementAfterHistory = ConversationPrompt.build(
+            "the app runs slowly",
+            listOf(ConversationPrompt.Turn("user", "install the tools you need")),
+            localEngine = false,
+        )
+        assertFalse(
+            "a verb in the history block must not turn a statement into an order",
+            CognitiveKernel.looksLikeActionRequest(statementAfterHistory),
+        )
+
+        val requestAfterHistory = ConversationPrompt.build(
+            "install git",
+            listOf(ConversationPrompt.Turn("user", "the app runs slowly")),
+            localEngine = false,
+        )
+        assertTrue(
+            "the new message is still an order",
+            CognitiveKernel.looksLikeActionRequest(requestAfterHistory),
+        )
     }
 
     @Test

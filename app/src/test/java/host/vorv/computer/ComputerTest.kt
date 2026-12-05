@@ -1,6 +1,8 @@
 package host.vorv.computer
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -89,12 +91,52 @@ class ComputerTest {
     }
 
     @Test
+    fun `the audit log is bounded and keeps one previous file`() {
+        val home = tmpHome()
+        val computer = Computer(home, listOf(FakeEngine("js")))
+
+        // Each run appends one short line; enough runs must roll the file over.
+        repeat(2_500) { computer.run("js", "1", 1_000) }
+
+        // The cap is Computer.MAX_AUDIT_BYTES (64 KB); the literal keeps this
+        // test compilable against the pre-fix file during the failing probe.
+        assertTrue(
+            "audit.log grew past its cap: ${home.auditFile.length()}",
+            home.auditFile.length() <= 64L * 1024,
+        )
+        val previous = File(home.logDir, "audit.log.1")
+        assertTrue("the rollover must keep the previous file", previous.isFile)
+        assertTrue(previous.length() > 0)
+    }
+
+    @Test
     fun `scratch directories are per task and cannot escape the workspace`() {
         val home = tmpHome()
         home.provision()
         val a = home.scratchFor("../../etc/passwd")
         assertEquals(home.scratchDir, a.parentFile)
-        assertEquals("etcpasswd", a.name)
+        assertTrue("path text must not escape the name: ${a.name}", a.name.startsWith("etcpasswd-"))
+        assertFalse(a.name.contains('/'))
+    }
+
+    @Test
+    fun `scratch is empty for each task and unlike ids do not share one`() {
+        val home = tmpHome()
+        home.provision()
+
+        val dir = home.scratchFor("t1")
+        assertTrue("scratchFor must create the directory", dir.isDirectory)
+        File(dir, "leftover.txt").writeText("x")
+
+        val again = home.scratchFor("t1")
+        assertEquals(dir, again)
+        assertFalse("an earlier run's files must be gone", File(again, "leftover.txt").exists())
+
+        assertNotEquals(
+            "two ids that sanitise alike must not share a folder",
+            home.scratchFor("a b").name,
+            home.scratchFor("ab").name,
+        )
     }
 
     @Test

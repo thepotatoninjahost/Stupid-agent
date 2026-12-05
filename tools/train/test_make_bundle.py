@@ -23,8 +23,8 @@ def probes(passed=None, total=None, suite=make_bundle.SUITE_VERSION):
 
 class MakeBundleTest(unittest.TestCase):
     def setUp(self):
-        # The 1 GiB floor is a real rail for real models; tests use a toy file and
-        # lower the floor so the other checks are what is being measured.
+        # The size floor is a real rail for real models; tests use a toy file
+        # and lower the floor so the other checks are what is being measured.
         self._floor = make_bundle.MIN_MODEL_BYTES
         make_bundle.MIN_MODEL_BYTES = 1024
         self.tmp = tempfile.TemporaryDirectory()
@@ -85,7 +85,7 @@ class MakeBundleTest(unittest.TestCase):
 
     def test_a_suite_mismatch_is_refused(self):
         with self.assertRaises(make_bundle.BundleError) as caught:
-            self.build(probes=probes(suite=2))
+            self.build(probes=probes(suite=make_bundle.SUITE_VERSION + 1))
         self.assertIn("cannot be compared", str(caught.exception))
 
     def test_a_missing_probe_kind_is_named(self):

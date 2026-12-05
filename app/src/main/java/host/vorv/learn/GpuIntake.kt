@@ -38,17 +38,24 @@ object GpuIntake {
         minModelBytes: Long = GpuImport.MIN_MODEL_BYTES,
     ): Result {
         val store = GenerationStore(root)
-        val nextId = (store.generations().maxOfOrNull { it.id } ?: 0) + 1
-        val target = File(File(root, "gpu"), "generation-$nextId")
-        if (!target.isDirectory && !target.mkdirs()) {
-            return Result.Failed("The brain folder could not be created at ${target.path}, so nothing was imported.")
+        val gpuRoot = File(root, "gpu")
+        if (!gpuRoot.isDirectory && !gpuRoot.mkdirs()) {
+            return Result.Failed("The brain folder could not be created at ${gpuRoot.path}, so nothing was imported.")
         }
-        val model = File(target, "model.gguf")
+        // #70: the bundle is unwrapped into a staging folder, not into its
+        // final generation folder. A structural refusal therefore leaves no
+        // empty gpu/generation-N behind: the directory is created only when
+        // there is something to keep.
+        val staging = File(gpuRoot, ".intake-${java.util.UUID.randomUUID()}")
+        if (!staging.mkdirs()) {
+            return Result.Failed("The import staging folder could not be created at ${staging.path}, so nothing was imported.")
+        }
+        val staged = File(staging, "model.gguf")
 
-        val unwrapped = when (val read = GpuBundleZip.read(zip, model)) {
+        val unwrapped = when (val read = GpuBundleZip.read(zip, staged)) {
             is GpuBundleZip.Result.Ok -> read
             is GpuBundleZip.Result.Failed -> {
-                model.delete()
+                staging.deleteRecursively()
                 return Result.Failed(read.message)
             }
         }
@@ -62,8 +69,25 @@ object GpuIntake {
         if (verdict is GpuImport.Result.Refused && verdict.structural) {
             // Nothing about this file can ever serve, so it is not kept: the
             // owner asked for no half pieces, and 4 GB is a fifth of the budget.
-            model.delete()
+            staging.deleteRecursively()
             return Result.Failed(decisionText)
+        }
+        val nextId = (store.generations().maxOfOrNull { it.id } ?: 0) + 1
+        val target = File(gpuRoot, "generation-$nextId")
+        if (!target.isDirectory && !target.mkdirs()) {
+            staging.deleteRecursively()
+            return Result.Failed("The brain folder could not be created at ${target.path}, so nothing was imported.")
+        }
+        val model = File(target, "model.gguf")
+        val moved = staged.renameTo(model) || runCatching {
+            staged.copyTo(model, overwrite = true)
+            staged.delete()
+            true
+        }.getOrDefault(false)
+        staging.deleteRecursively()
+        if (!moved) {
+            target.deleteRecursively()
+            return Result.Failed("The model could not be moved into generation $nextId, so nothing was imported.")
         }
         val record = GenerationStore.Generation(
             id = nextId,
@@ -85,6 +109,7 @@ object GpuIntake {
 
             is GenerationStore.Result.Refused -> {
                 model.delete()
+                target.deleteRecursively()
                 Result.Failed(added.message)
             }
         }

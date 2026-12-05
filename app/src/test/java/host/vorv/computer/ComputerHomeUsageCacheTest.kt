@@ -1,6 +1,8 @@
 package host.vorv.computer
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
@@ -38,6 +40,36 @@ class ComputerHomeUsageCacheTest {
 
         clock = 1_000 + ComputerHome.USAGE_TTL_MS
         assertEquals("the window expired, so the tree is walked again", 2_000L, home.usedBytes())
+    }
+
+    @Test
+    fun `a symlink to a file or folder outside is not counted`() {
+        val home = home()
+        home.provision()
+        File(home.homeDir, "real.bin").writeBytes(ByteArray(1_000))
+
+        val outside = File(System.getProperty("java.io.tmpdir"), "computer-outside-${System.nanoTime()}")
+        outside.mkdirs()
+        val big = File(outside, "big.bin").apply { writeBytes(ByteArray(50_000)) }
+        java.nio.file.Files.createSymbolicLink(File(home.homeDir, "link.bin").toPath(), big.toPath())
+        java.nio.file.Files.createSymbolicLink(File(home.homeDir, "linkdir").toPath(), outside.toPath())
+
+        clock = 1_000
+        assertEquals("only the regular file under the home is ours", 1_000L, home.usedBytes())
+    }
+
+    @Test
+    fun `two overlapping reservations cannot both pass the quota`() {
+        val home = home()
+        home.provision()
+        File(home.homeDir, "used.bin").writeBytes(ByteArray(50))
+
+        clock = 1_000
+        assertTrue(home.reserve(40, quotaBytes = 100))
+        assertFalse("the second run must see the first run's promise", home.reserve(40, quotaBytes = 100))
+        home.release(40)
+        assertTrue(home.reserve(40, quotaBytes = 100))
+        home.release(40)
     }
 
     @Test

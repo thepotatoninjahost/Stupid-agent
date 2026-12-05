@@ -46,8 +46,8 @@ not silently substituted.
   file is refused by CRC and by SHA-256, a tokenizer wider than the model is
   refused instead of crashing, the gate refuses flat and regressing candidates,
   rollback moves the champion pointer back and leaves both generations on disk.
-- Held-out loss is measured in bits per byte, so it can be compared against
-  published 9B results later without a unit change.
+- Held-out loss is measured in bits per token — the unit the metric actually
+  computes (`ln(perplexity)/ln 2`); it is not normalised per byte.
 
 ## The way back from the GPU (Step 10a)
 
@@ -67,7 +67,7 @@ phone is the judge, not the recipient:
 
 What the phone does with it, in order: unwraps it, hashes the model as it writes
 it, compares that fingerprint and the byte count with the manifest, refuses a
-model under 1 GiB as a stub, checks the suite version matches this build, checks
+model under 64 MiB as a stub, checks the suite version matches this build, checks
 every probe kind is counted, and then asks the promotion gate whether this model
 beats the generation currently serving. Accepted → it becomes the champion. It
 lost on the gate → the file is kept as a generation with the sentence that says

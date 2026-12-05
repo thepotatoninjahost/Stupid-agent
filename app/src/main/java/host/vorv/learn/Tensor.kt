@@ -45,6 +45,9 @@ class Tensor(val data: FloatArray, val shape: IntArray) {
             order.add(t)
         }
         visit(this)
+        // #57: a backward pass from a non-scalar silently trained on element
+        // 0 only. The API takes a LOSS; anything but one value is a bug.
+        require(size == 1) { "backward needs a scalar loss; this tensor has $size values" }
         ensureGrad()[0] = 1f
         for (i in order.indices.reversed()) {
             val t = order[i]
@@ -437,15 +440,17 @@ class Tensor(val data: FloatArray, val shape: IntArray) {
                 }
             }
             return of2d(out, m, width, parts) { g ->
-                for (p in parts) {
+                // #56: `q === p` matched every occurrence of the same tensor,
+                // so merging a tensor with itself added its gradient twice per
+                // occurrence. Walk the occurrences once, each with its own
+                // column offset.
+                for ((index, p) in parts.withIndex()) {
                     val gp = p.ensureGrad()
+                    var at = 0
+                    for (k in 0 until index) at += parts[k].shape[1]
                     for (i in 0 until m) {
-                        var at = 0
-                        for (q in parts) {
-                            if (q === p) {
-                                for (j in 0 until p.shape[1]) gp[i * p.shape[1] + j] += g[i * width + at + j]
-                            }
-                            at += q.shape[1]
+                        for (j in 0 until p.shape[1]) {
+                            gp[i * p.shape[1] + j] += g[i * width + at + j]
                         }
                     }
                 }
@@ -508,8 +513,20 @@ class AdamW(
     fun state(): Pair<Array<FloatArray>, Array<FloatArray>> = m.toTypedArray() to v.toTypedArray()
 
     fun restore(state: Pair<Array<FloatArray>, Array<FloatArray>>, step: Int) {
-        state.first.forEachIndexed { i, arr -> arr.copyInto(m[i]) }
-        state.second.forEachIndexed { i, arr -> arr.copyInto(v[i]) }
+        // #55: copyInto silently copied a prefix when the checkpoint came from
+        // a different config, keeping old moments and zero-filled tails. A
+        // mismatch is a refusal, not a partial restore.
+        require(state.first.size == m.size && state.second.size == v.size) {
+            "checkpoint has ${state.first.size}/${state.second.size} moment arrays; this run has ${m.size}/${v.size}"
+        }
+        state.first.forEachIndexed { i, arr ->
+            require(arr.size == m[i].size) { "moment $i has ${arr.size} values; this run has ${m[i].size}" }
+            arr.copyInto(m[i])
+        }
+        state.second.forEachIndexed { i, arr ->
+            require(arr.size == v[i].size) { "moment $i has ${arr.size} values; this run has ${v[i].size}" }
+            arr.copyInto(v[i])
+        }
         this.step = step
     }
 }

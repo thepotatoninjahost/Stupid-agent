@@ -97,7 +97,12 @@ class CognitiveKernel(
          * NPU time — a missed lecture costs the user's trust in the agent.
          */
         fun looksLikeActionRequest(prompt: String): Boolean {
-            val p = prompt.trim().lowercase()
+            // AgentViewModel hands run() the COMPOSED prompt, whose history
+            // block also contains verbs. Judging that text made every
+            // statement after a chat look like an order and burned a nudge
+            // turn (finding 30). Only the new message is judged.
+            val message = prompt.substringAfterLast("[New message]", prompt).trim()
+            val p = message.lowercase()
             if (p.endsWith("?")) return false
             // L1 (code review, 2026-11): two-part rule. 1) A verb in
             // IMPERATIVE position (leading, or right after a polite /
@@ -115,7 +120,7 @@ class CognitiveKernel(
             val candidates = listOf(p) + leadIns.filter { p.startsWith(it) }.map { p.removePrefix(it) }
             if (candidates.any { matchesLeadingVerb(it) }) return true
             if (SUBJECT_STATEMENT_OPENERS.any { p.startsWith(it) }) return false
-            return ACTION_REQUEST_VERBS.any { Regex("\\b$it\\b").containsMatchIn(p) }
+            return ACTION_REQUEST_PATTERN.containsMatchIn(p)
         }
 
         private fun matchesLeadingVerb(text: String): Boolean {
@@ -147,6 +152,11 @@ class CognitiveKernel(
             "perform",
         )
 
+        /** One compiled pattern for the whole verb list, not one per verb per message. */
+        private val ACTION_REQUEST_PATTERN = Regex(
+            "\\b(?:" + ACTION_REQUEST_VERBS.joinToString("|") { Regex.escape(it) } + ")\\b",
+        )
+
         /** chars ≈ 4 per token — a conservative estimate for compaction. */
         const val CHARS_PER_TOKEN = 4
 
@@ -176,7 +186,12 @@ class CognitiveKernel(
         workspaceUri: String?,
         confirm: (suspend (String) -> Boolean)?,
     ): KernelApi.TaskResult {
-        eventSink.logEpisode("task_started", prompt.take(200), "{\"id\":\"$taskId\"}")
+        // #33: a DB failure on the very first log line used to escape run()
+        // with no TaskResult at all. The episode log is bookkeeping; the task
+        // must still run and answer.
+        runCatching {
+            eventSink.logEpisode("task_started", prompt.take(200), "{\"id\":\"$taskId\"}")
+        }
 
         val toolSpecs = tools.map { t ->
             Llm.ToolSpec(name = t.name, description = t.description, parameters = t.schema())
@@ -546,7 +561,7 @@ class CognitiveKernel(
                             // (parallel tool calls) can no longer overwrite each other's
                             // persisted output while both DB rows point at one file.
                             val (preview, outputFilePath) = persistFullOutput(
-                                taskId, iterations, tc.name, result.output, toolCallCount + 1,
+                                taskId, iterations, tc.name, result.output, toolCallCount,
                             )
 
                             // Persist verifiable log

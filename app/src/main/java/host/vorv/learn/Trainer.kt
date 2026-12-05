@@ -52,6 +52,12 @@ class Trainer(private val brainDir: File) {
         val speed: SpeedRecord.Verdict? = null,
         /** The phone stopped the run (screen touched, worker stopped); nothing was judged. */
         val paused: Boolean = false,
+        /**
+         * Held-out windows this run actually measured. #50: the trainer's
+         * split and the ledger's newest tenth are one rule, so this number must
+         * equal `LearningLedger.stats(rows).valRows` for the same rows.
+         */
+        val heldOutRows: Int = 0,
     )
 
     private fun sha256(bytes: ByteArray): String =
@@ -74,6 +80,7 @@ class Trainer(private val brainDir: File) {
         if (shouldStop()) {
             return paused("The phone stopped the run before it began. Nothing was trained or changed.")
         }
+        require(settings.batchSequences >= 1) { "batchSequences must be at least 1" }
 
         if (rows.isEmpty()) {
             return stopped("The ledger is empty, so there is nothing to learn from yet. Talk to Vorv first, then train.")
@@ -90,7 +97,7 @@ class Trainer(private val brainDir: File) {
         val startedAt = System.nanoTime()
         val rung = settings.rungOverride?.let { VorvCore.Rung(it, VorvCore.trainingBytes(it), "pinned by the caller") }
             ?: VorvCore.chooseTrainingRung(settings.budgetBytes)
-        if (rung.reason.contains("cannot train here")) return stopped(rung.reason)
+        if (!rung.fits) return stopped(rung.reason)
 
         // Cheap feasibility first: tokenising costs minutes on a phone, and a
         // corpus too small to yield a held-out window cannot be trained on
@@ -132,9 +139,14 @@ class Trainer(private val brainDir: File) {
                 return paused("The phone stopped the run at step $steps. No generation was saved, so nothing changed.")
             }
             val batch = List(settings.batchSequences) { examples.train[rng.nextInt(examples.train.size)] }
-            var total = 0.0f
-            for (seq in batch) total += core.loss(seq).data[0]
-            val averaged = Tensor.mul(sumLoss(core, batch), 1f / batch.size)
+            // One forward pass per sequence. The old loop computed every loss
+            // once just to read its value, threw the graph away, then computed
+            // the same batch a second time for backward(): every step did twice
+            // the work and held both passes' activations at once.
+            val losses = batch.map { core.loss(it) }
+            var summed = losses.first()
+            for (i in 1 until losses.size) summed = Tensor.add(summed, losses[i])
+            val averaged = Tensor.mul(summed, 1f / batch.size)
             averaged.backward()
             optimiser.step()
             lastTrain = averaged.data[0].toDouble()
@@ -162,7 +174,12 @@ class Trainer(private val brainDir: File) {
             }
         }
         val seconds = (System.nanoTime() - startedAt) / 1_000_000_000.0
-        if (!bestVal.isFinite()) {
+        // #49: `core` keeps training after the best eval, so bestVal measured
+        // an EARLIER set of weights. The number stored beside the artefact,
+        // used by the gate and shown on the Brain screen must be the saved
+        // weights' loss — measure it here. bestVal stays a training diagnostic.
+        val artifactVal = averageLoss(core, examples.heldOut)
+        if (!artifactVal.isFinite()) {
             return stopped("No held-out measurement was produced, so the run cannot be judged and was not saved.")
         }
 
@@ -172,16 +189,16 @@ class Trainer(private val brainDir: File) {
 
         val candidateReport = EvalSuite.evaluate(
             complete = { prompt -> Inference.answer(core, tokenizer, prompt, maxTokens = 32) },
-            valLoss = bestVal,
+            valLoss = artifactVal,
         )
-        val decision = PromotionGate.decide(candidateReport.toGateReport(0, bestVal), previousReport)
+        val decision = PromotionGate.decide(candidateReport.toGateReport(0, artifactVal), previousReport)
 
         val id = (store.generations().maxOfOrNull { it.id } ?: 0) + 1
         val meta = WeightsStore.Meta(
             generation = id,
             created = System.currentTimeMillis(),
             trainLoss = lastTrain,
-            valLoss = bestVal,
+            valLoss = artifactVal,
             corpusRows = rows.size,
             steps = steps,
             seed = settings.seed,
@@ -197,7 +214,7 @@ class Trainer(private val brainDir: File) {
                 artifactPath = saved.dir.name + "/" + WeightsStore.WEIGHTS,
                 artifactSha256 = saved.sha256,
                 sizeBytes = saved.bytes,
-                valLoss = bestVal,
+                valLoss = artifactVal,
                 accepted = decision.isPromote,
                 decision = describe(decision),
                 corpusSha256 = sha256(corpus.toByteArray()),
@@ -214,14 +231,16 @@ class Trainer(private val brainDir: File) {
 
         val message = buildString {
             append("Generation $id trained on ${rows.size} ledger rows for $steps steps in ${"%.1f".format(seconds)} s. ")
-            append("Validation loss ${"%.4f".format(bestVal)} (best at step $bestStep). ")
+            append("Validation loss ${"%.4f".format(artifactVal)} for the saved weights ")
+            append("(best seen ${"%.4f".format(bestVal)} at step $bestStep). ")
             append(describe(decision))
             if (speed != null) append(' ').append(speed.sentence)
         }
         return Outcome(
             ran = true, message = message, generation = id, promoted = decision.isPromote,
-            trainLoss = lastTrain, valLoss = bestVal, steps = steps, tokens = tokens, seconds = seconds,
+            trainLoss = lastTrain, valLoss = artifactVal, steps = steps, tokens = tokens, seconds = seconds,
             rung = rung, config = config, decision = decision, eval = candidateReport, speed = speed,
+            heldOutRows = examples.heldOutRows,
         )
     }
 
@@ -260,15 +279,6 @@ class Trainer(private val brainDir: File) {
         return verdict
     }
 
-    private fun sumLoss(core: VorvCore, batch: List<IntArray>): Tensor {
-        var acc: Tensor? = null
-        for (seq in batch) {
-            val l = core.loss(seq)
-            acc = if (acc == null) l else Tensor.add(acc, l)
-        }
-        return acc ?: throw IllegalArgumentException("empty batch")
-    }
-
     private fun averageLoss(core: VorvCore, windows: List<IntArray>): Double {
         var total = 0.0
         var n = 0
@@ -279,7 +289,12 @@ class Trainer(private val brainDir: File) {
         return if (n == 0) Double.NaN else total / n
     }
 
-    private data class Examples(val train: List<IntArray>, val heldOut: List<IntArray>)
+    private data class Examples(
+        val train: List<IntArray>,
+        val heldOut: List<IntArray>,
+        /** Held-out ROWS that produced a window, the number the ledger reports. */
+        val heldOutRows: Int,
+    )
 
     private fun rowText(row: LearningLedger.Row): String = buildString {
         if (row.inputText.isNotBlank()) append(row.inputText.trim()).append('\n')
@@ -294,8 +309,18 @@ class Trainer(private val brainDir: File) {
      */
     private fun byteWindows(rows: List<LearningLedger.Row>, ctx: Int): Pair<Int, Int> {
         var train = 0
+        // #50: the ledger's rule is the only split. The trainer used to hold
+        // out hashCode % 7 while LearningStore.stats() reported the ledger's
+        // newest tenth, so the two numbers described different data sets.
+        // Index, not dedupeKey: a caller may hand over rows whose key is not
+        // filled in yet, and every blank key is the same key (#59). The split
+        // maps this list position by position.
+        val assigned = LearningLedger.assignSplits(rows)
+        val valIndices = rows.indices.filter {
+            assigned[it].split == LearningLedger.Split.VAL
+        }.toSet()
         var held = 0
-        for (row in rows) {
+        for ((rowIndex, row) in rows.withIndex()) {
             val text = rowText(row)
             if (text.isBlank()) continue
             val ids = text.toByteArray(Charsets.UTF_8).size
@@ -304,7 +329,7 @@ class Trainer(private val brainDir: File) {
             while (start < ids - 1) {
                 val end = minOf(ids, start + ctx)
                 if (end - start >= 3) {
-                    if (isHeldOut(text)) held++ else train++
+                    if (rowIndex in valIndices) held++ else train++
                 }
                 if (end == ids) break
                 start += maxOf(1, (end - start) / 2)
@@ -316,12 +341,18 @@ class Trainer(private val brainDir: File) {
     private fun examplesFrom(rows: List<LearningLedger.Row>, tokenizer: Tokenizer, ctx: Int): Examples {
         val train = ArrayList<IntArray>()
         val held = ArrayList<IntArray>()
-        for (row in rows) {
+        val assigned = LearningLedger.assignSplits(rows)
+        val valIndices = rows.indices.filter {
+            assigned[it].split == LearningLedger.Split.VAL
+        }.toSet()
+        var heldRows = 0
+        for ((rowIndex, row) in rows.withIndex()) {
             val text = rowText(row)
             if (text.isBlank()) continue
             val ids = tokenizer.encode(text)
             if (ids.size < 3) continue
-            val holdRow = isHeldOut(text)
+            val holdRow = rowIndex in valIndices
+            if (holdRow) heldRows++
             var start = 0
             while (start < ids.size - 1) {
                 val end = minOf(ids.size, start + ctx)
@@ -333,7 +364,7 @@ class Trainer(private val brainDir: File) {
                 start += maxOf(1, (end - start) / 2)
             }
         }
-        return Examples(train, held)
+        return Examples(train, held, heldRows)
     }
 
     private fun loadOrTrainTokenizer(
@@ -343,15 +374,23 @@ class Trainer(private val brainDir: File) {
         shouldStop: () -> Boolean,
     ): Tokenizer {
         val file = File(brainDir, "tokenizer.txt")
+        val hashFile = File(brainDir, "tokenizer.corpus.sha256")
+        val corpusHash = sha256(corpus.toByteArray())
         val existing = if (file.exists()) {
             host.vorv.tools.Attempt.of("loading the tokenizer at ${file.path}") { Tokenizer.load(file) }
         } else {
             null
         }
-        if (existing != null && existing.vocabSize in 257..modelVocab) return existing
+        // #54: a tokenizer is only reusable when it was built from THIS corpus.
+        // The old check looked at the vocabulary size alone, so a tokenizer
+        // from another corpus encoded this one and the generation's recorded
+        // corpus hash did not describe the tokens that were trained.
+        val sameCorpus = runCatching { hashFile.readText().trim() }.getOrNull() == corpusHash
+        if (existing != null && existing.vocabSize in 257..modelVocab && sameCorpus) return existing
         val tok = Tokenizer.train(corpus, minOf(target, modelVocab), name = "owner-bpe", shouldStop = shouldStop)
         if (!brainDir.isDirectory && !brainDir.mkdirs()) throw java.io.IOException("cannot create ${brainDir.path}")
         tok.save(file)
+        hashFile.writeText(corpusHash)
         return tok
     }
 
@@ -381,7 +420,11 @@ class Trainer(private val brainDir: File) {
         }
         val f = File(WeightsStore.dirFor(dir, generation), "eval.json")
         f.writeText(body)
-        if (!f.exists()) throw java.io.IOException("eval record for generation $generation was not written")
+        // #53: `if (!f.exists())` was dead — writeText either creates the file
+        // or throws. Verify what is actually on disk instead.
+        if (f.readText() != body) {
+            throw java.io.IOException("eval record for generation $generation did not survive the write")
+        }
     }
 
     /** The stored evaluation for [generation], or null when there is none this build can read. */
@@ -440,13 +483,13 @@ class Trainer(private val brainDir: File) {
 
         fun bytesToMb(bytes: Long): String = "%.0f MB".format(bytes / (1024.0 * 1024.0))
 
-        fun bitsPerByte(valLoss: Double): Double = ln(perplexityOf(valLoss)) / ln(2.0)
+        /** Bits per TOKEN, not per byte — no byte normalisation exists (#51). */
+        fun bitsPerToken(valLoss: Double): Double = ln(perplexityOf(valLoss)) / ln(2.0)
 
         /**
          * Which rows never train. Chosen from the text itself, not from its
          * position, so a window cannot drift into the training set because a
          * row was inserted above it. Roughly one row in seven.
          */
-        fun isHeldOut(text: String): Boolean = Math.floorMod(text.hashCode(), 7) == 0
     }
 }

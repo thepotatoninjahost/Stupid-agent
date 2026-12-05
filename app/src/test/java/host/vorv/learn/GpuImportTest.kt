@@ -96,8 +96,37 @@ class GpuImportTest {
 
     @Test
     fun numbers_from_another_evaluation_suite_are_refused_not_compared() {
-        val refused = GpuImport.check(bundle(manifest(suite = 2)), champion()) as GpuImport.Result.Refused
+        val refused = GpuImport.check(
+            bundle(manifest(suite = EvalSuite.VERSION + 1)),
+            champion(),
+        ) as GpuImport.Result.Refused
         assertTrue(refused.message, refused.message.contains("cannot be compared"))
+    }
+
+    /** #66: a legitimate quantised model under 1 GiB is not a stub. */
+    @Test
+    fun a_legitimate_sub_giB_model_is_accepted() {
+        val bytes = 300L * 1024 * 1024
+        val result = GpuImport.check(bundle(manifest(bytes = bytes), bytes = bytes), champion())
+        assertTrue(result.toString(), result is GpuImport.Result.Accepted)
+    }
+
+    /** #67: a string valLoss used to throw out of check() instead of refusing in words. */
+    @Test
+    fun a_manifest_whose_loss_is_not_a_number_is_refused_in_words() {
+        val text = manifest().replace("\"valLoss\": 1.1,", "\"valLoss\": \"oops\",")
+        val refused = GpuImport.check(bundle(manifestText = text), null) as GpuImport.Result.Refused
+        assertTrue(refused.message, refused.message.contains("not a finite number"))
+        assertTrue(refused.message, refused.message.contains("Nothing was imported"))
+    }
+
+    /** #67: an infinite loss used to pass !isNaN and beat any champion. */
+    @Test
+    fun an_infinite_loss_is_refused_rather_than_beating_the_champion() {
+        val text = manifest().replace("\"valLoss\": 1.1,", "\"valLoss\": 1e400,")
+        val refused = GpuImport.check(bundle(manifestText = text), champion(1.20))
+            as GpuImport.Result.Refused
+        assertTrue(refused.message, refused.message.contains("not a finite number"))
     }
 
     @Test
@@ -135,6 +164,15 @@ class GpuImportTest {
         val text = "{\"suiteVersion\": 1, \"passed\": {}, \"total\": {}}"
         val refused = GpuImport.check(bundle(manifestText = text), null) as GpuImport.Result.Refused
         assertTrue(refused.message, refused.message.contains("base model"))
+    }
+
+    @Test
+    fun a_first_generation_that_failed_every_probe_is_refused() {
+        val refused = GpuImport.check(
+            bundle(manifest(passed = counts(allPass = false))),
+            null,
+        ) as GpuImport.Result.Refused
+        assertTrue(refused.message, refused.message.contains("0 of 40 probes passed"))
     }
 
     @Test

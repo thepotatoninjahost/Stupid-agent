@@ -153,45 +153,55 @@ object PatchVerifier {
                     "— it would never run; add it to the class declaration")
         }
 
-        // 1. public constructors
-        val originalCtors = originalClass.constructors
-        val patchedCtorSigs = patched.constructors.map { it.signature() }.toSet()
-        for (c in originalCtors) {
-            if (c.signature() !in patchedCtorSigs) {
-                missingCtors.add("constructor ${c.signature()}")
+        // #46: reading a class's own surface can throw NoClassDefFoundError
+        // when a parameter or return type is missing from the loader. That is
+        // a LinkageError, not an Exception, so it used to escape the heal
+        // instead of reporting an incomplete verification.
+        try {
+            // 1. public constructors
+            val originalCtors = originalClass.constructors
+            val patchedCtorSigs = patched.constructors.map { it.signature() }.toSet()
+            for (c in originalCtors) {
+                if (c.signature() !in patchedCtorSigs) {
+                    missingCtors.add("constructor ${c.signature()}")
+                }
             }
-        }
 
-        // 2. public methods (declared on the original; dispatch-interface
-        //    methods are checked via requirement 4 anyway, but declared ones
-        //    must all survive)
-        val patchedMethodSigs = patched.methods.map { it.signature() }.toSet()
-        for (m in originalClass.methods) {
-            // Skip Object's own methods; every class has them.
-            if (m.declaringClass == java.lang.Object::class.java) continue
-            if (m.signature() !in patchedMethodSigs) {
-                missingMethods.add("method ${m.signature()}")
+            // 2. public methods (declared on the original; dispatch-interface
+            //    methods are checked via requirement 4 anyway, but declared ones
+            //    must all survive)
+            val patchedMethodSigs = patched.methods.map { it.signature() }.toSet()
+            for (m in originalClass.methods) {
+                // Skip Object's own methods; every class has them.
+                if (m.declaringClass == java.lang.Object::class.java) continue
+                if (m.signature() !in patchedMethodSigs) {
+                    missingMethods.add("method ${m.signature()}")
+                }
             }
-        }
 
-        // 3. public fields
-        // L-4 (code review, 2026-11): fields are compared by NAME **AND
-        // TYPE**. The old name-only set let a patch change a public field's
-        // type (Long → String, Citation → String, …) and still pass — every
-        // caller then broke at runtime (NoSuchFieldError / verify error on
-        // first access) with the patch already signed and applied. A
-        // type-changed field is now reported as an omission with the exact
-        // expected and actual types, feeding the regeneration prompt.
-        val patchedFields = patched.fields.associate { it.name to it.type }
-        for (f in originalClass.fields) {
-            val patchedType = patchedFields[f.name]
-            if (patchedType == null) {
-                missingFields.add("field ${f.type.simpleName} ${f.name}")
-            } else if (patchedType != f.type) {
-                missingFields.add(
-                    "field ${f.name} changed type: ${f.type.simpleName} → " +
-                        "${patchedType.simpleName} — keep the original type ${f.type.simpleName}")
+            // 3. public fields
+            // L-4 (code review, 2026-11): fields are compared by NAME **AND
+            // TYPE**. The old name-only set let a patch change a public field's
+            // type (Long → String, Citation → String, …) and still pass — every
+            // caller then broke at runtime (NoSuchFieldError / verify error on
+            // first access) with the patch already signed and applied. A
+            // type-changed field is now reported as an omission with the exact
+            // expected and actual types, feeding the regeneration prompt.
+            val patchedFields = patched.fields.associate { it.name to it.type }
+            for (f in originalClass.fields) {
+                val patchedType = patchedFields[f.name]
+                if (patchedType == null) {
+                    missingFields.add("field ${f.type.simpleName} ${f.name}")
+                } else if (patchedType != f.type) {
+                    missingFields.add(
+                        "field ${f.name} changed type: ${f.type.name} → " +
+                            "${patchedType.name} — keep the original type ${f.type.name}")
+                }
             }
+        } catch (e: LinkageError) {
+            return Verification(false, emptyList(), emptyList(), emptyList(),
+                listOf("the patch class surface could not be read: ${e.javaClass.simpleName}: ${e.message}"),
+                shadowsOriginal = shadows)
         }
 
         val ok = shadows && missingCtors.isEmpty() && missingMethods.isEmpty() &&
@@ -209,13 +219,16 @@ object PatchVerifier {
 
     // ------------------------------------------------------------------
     private fun Constructor<*>.signature(): String {
-        val params = parameterTypes.joinToString(", ") { it.simpleName }
+        // #45: SIMPLE names made foo.Bar and baz.Bar the same signature, so a
+        // patch could change a parameter's package and still pass. Binary
+        // names are the identity of the type.
+        val params = parameterTypes.joinToString(", ") { it.name }
         return "$parameterCount params ($params)"
     }
 
     private fun Method.signature(): String {
-        val params = parameterTypes.joinToString(", ") { it.simpleName }
+        val params = parameterTypes.joinToString(", ") { it.name }
         val static = if (Modifier.isStatic(modifiers)) "static " else ""
-        return "$static${returnType.simpleName} $name($params)"
+        return "$static${returnType.name} $name($params)"
     }
 }

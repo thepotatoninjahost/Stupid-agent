@@ -45,7 +45,12 @@ object MemoryExtractor {
     )
 
     private val OPERATOR_PATTERNS = listOf(
-        Regex("""(?:my name is|call me|i am|i'm)\s+([a-z][a-z0-9' -]{1,30})""", RegexOption.IGNORE_CASE),
+        // Explicit: "my name is ...", "call me ..." — any case, names as typed.
+        Regex("""(?:my name is|call me)\s+([a-z][a-z0-9' -]{1,30})""", RegexOption.IGNORE_CASE),
+        // "I am"/"I'm" is only an introduction when a capitalised name follows.
+        // The old pattern also read "I am trying to build it" as the name
+        // "trying to" and "I'm not sure" as "not sure" (finding 25).
+        Regex("""\b(?:I am|I'm)\s+([A-Z][a-z]{1,20})\b"""),
     )
     private val PREFERENCE_PATTERNS = listOf(
         Regex("""i (?:prefer|like|want|always|never)\b[^.!?\n]{3,120}""", RegexOption.IGNORE_CASE),
@@ -372,7 +377,18 @@ class MemoryLearner(
         )
 
         // Wire `related` edges to the most-related existing nodes (max 3).
-        val neighbors = dao.recentNodes(200)
+        // recentNodes alone meant any node older than the newest 200 could
+        // never gain an edge, so the web stopped growing (finding 26). The
+        // candidate's own tokens are used to look further back.
+        val pool = LinkedHashMap<String, KnowledgeNodeEntity>()
+        dao.recentNodes(200).forEach { pool[it.id] = it }
+        // Every informative token, not an arbitrary first six: a shared word
+        // later in the sentence must still find its old node.
+        for (token in KnowledgeGraph.tokenize("${c.topic} ${c.content}")) {
+            runCatching { dao.search(token, 50) }.getOrDefault(emptyList())
+                .forEach { pool[it.id] = it }
+        }
+        val neighbors = pool.values
             .filter { it.id != id }
             .map { it to KnowledgeGraph.relatedness("${it.topic} ${it.content}", "${c.topic} ${c.content}") }
             .filter { it.second >= 0.15f }

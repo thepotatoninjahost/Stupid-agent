@@ -29,6 +29,21 @@ class MemoryExtractorTest {
     }
 
     @Test
+    fun `a bare i am is not a name`() {
+        assertTrue(
+            "'I am trying to build it' is not an introduction",
+            MemoryExtractor.fromUserMessage("I am trying to build it").none { it.kind == "operator" },
+        )
+        assertTrue(
+            "'I'm not sure' is not an introduction",
+            MemoryExtractor.fromUserMessage("I'm not sure").none { it.kind == "operator" },
+        )
+        val intro = MemoryExtractor.fromUserMessage("I am Ashley")
+        assertEquals("operator", intro.single().kind)
+        assertTrue(intro.single().content.contains("Ashley"))
+    }
+
+    @Test
     fun `preferences are mined verbatim`() {
         val out = MemoryExtractor.fromUserMessage("I prefer short answers with no filler")
         assertEquals(1, out.size)

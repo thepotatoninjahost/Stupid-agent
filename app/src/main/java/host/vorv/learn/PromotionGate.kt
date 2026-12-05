@@ -52,18 +52,51 @@ object PromotionGate {
 
     fun decide(candidate: Report, champion: Report?): Decision {
         if (champion == null) {
-            return if ((candidate.total.values.sum()) > 0) {
-                Decision.Promote(listOf("first generation: nothing to compare against yet"))
-            } else {
-                Decision.Reject(listOf(Reason(Axis.INSTRUCTION, "no evidence", "no probes ran")))
+            // #65: this branch used to promote any candidate that reported a
+            // probe at all, so a first generation that failed EVERY probe
+            // became the champion the plan says must not be assumed good.
+            // With nothing to compare against, the only evidence there is is
+            // the candidate's own measured run: every kind must have run, it
+            // must have passed at least one probe on every kind, and its loss
+            // must be a measured, finite number. Anything less is refused.
+            val ran = EvalSuite.Kind.entries.filter { (candidate.total[it] ?: 0) <= 0 }
+            if (ran.isNotEmpty()) {
+                return Decision.Reject(listOf(Reason(Axis.INSTRUCTION, "no evidence", "no probes ran")))
             }
+            val passed = candidate.passed.values.sum()
+            if (passed <= 0) {
+                return Decision.Reject(
+                    listOf(
+                        Reason(
+                            Axis.INSTRUCTION,
+                            "not demonstrated",
+                            "0 of ${candidate.total.values.sum()} probes passed",
+                        )
+                    )
+                )
+            }
+            val loss = candidate.valLoss
+            if (loss == null || !loss.isFinite()) {
+                return Decision.Reject(listOf(Reason(Axis.VAL_LOSS, "not measured", "not measured")))
+            }
+            return Decision.Promote(
+                listOf(
+                    "first generation: every probe kind ran and passed at least once, " +
+                        "validation loss ${fmt(loss)}",
+                )
+            )
         }
 
         val reasons = mutableListOf<Reason>()
         val improvements = mutableListOf<String>()
 
-        val cLoss = candidate.valLoss
-        val pLoss = champion.valLoss
+        // A non-finite loss (an infinite or NaN number in a GPU manifest) is
+        // not a measurement and must never beat a champion (#67).
+        val cLoss = candidate.valLoss?.takeIf { it.isFinite() }
+        val pLoss = champion.valLoss?.takeIf { it.isFinite() }
+        if (candidate.valLoss != null && cLoss == null) {
+            reasons += Reason(Axis.VAL_LOSS, pLoss?.let(::fmt) ?: "not measured", "not a finite number")
+        }
         if (cLoss != null && pLoss != null) {
             if (cLoss > pLoss) {
                 reasons += Reason(Axis.VAL_LOSS, fmt(pLoss), fmt(cLoss))
@@ -110,6 +143,7 @@ object PromotionGate {
         EvalSuite.Kind.REFUSAL to Axis.REFUSAL,
         EvalSuite.Kind.STILL_KNOWS to Axis.STILL_KNOWS,
     )
+
 
     /** The sentence the Brain screen shows when a candidate is refused. */
     fun explain(decision: Decision): String = when (decision) {

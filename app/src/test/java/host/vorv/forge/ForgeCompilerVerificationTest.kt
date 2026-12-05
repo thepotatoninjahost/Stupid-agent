@@ -47,7 +47,9 @@ class ForgeCompilerVerificationTest {
         assertEquals(listOf("unverified: sha256 mismatch: d8.jar"), compiler.toolchainProblems())
         assertEquals("all five executed jars must be checked", 5, asked.size)
 
-        val result = compiler.compileAndDex("run1", listOf(File("/s.kt")), emptyList(), 31)
+        val result = kotlinx.coroutines.runBlocking {
+            compiler.compileAndDex("run1", listOf(File("/s.kt")), emptyList(), 31)
+        }
         assertTrue("a replaced jar must stop the compile", result is ForgeCompiler.Result.Failed)
         val detail = (result as ForgeCompiler.Result.Failed).detail
         assertTrue(detail.startsWith("toolchain incomplete"))

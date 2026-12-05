@@ -83,6 +83,26 @@ class ProjectRecordTest {
     }
 
     @Test
+    fun `a failed save leaves the previous record intact`() {
+        val directory = temp.newFolder()
+        val record = ProjectRecord("/w", "w", "build", null, null)
+        ProjectRecord.save(record, directory)
+
+        // Make the staging path unusable. The save must fail before the live
+        // record is touched; the old writeText() truncated it first.
+        val blocker = java.io.File(directory, ProjectRecord.FILE_NAME + ".tmp")
+        blocker.mkdirs()
+        try {
+            ProjectRecord.save(record.copy(buildCommand = "other"), directory)
+            org.junit.Assert.fail("the save must fail when its staging path is blocked")
+        } catch (e: java.io.IOException) {
+            // expected
+        }
+
+        assertEquals("build", ProjectRecord.load(directory)?.buildCommand)
+    }
+
+    @Test
     fun `a value with a tab cannot break the file`() {
         val record = ProjectRecord("/w", "w", "a\tb", null, null, listOf("one\ttwo"), null)
         val directory = temp.newFolder()

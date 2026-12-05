@@ -92,6 +92,21 @@ class ChatPersistenceTest {
     }
 
     @Test
+    fun `editing the same message keeps its position`() = runBlocking {
+        val dao = db.chatMessageDao()
+        val sameTs = 42L
+        dao.insert(ChatMessageEntity(id = "a", ts = sameTs, role = "user", content = "first"))
+        dao.insert(ChatMessageEntity(id = "b", ts = sameTs, role = "assistant", content = "second"))
+        val firstRow = dao.loadRecent()[0].rowId
+
+        dao.insert(ChatMessageEntity(id = "a", ts = sameTs, role = "user", content = "edited"))
+
+        val loaded = dao.loadRecent()
+        assertEquals(listOf("edited", "second"), loaded.map { it.content })
+        assertEquals("the edited row keeps the rowId it was first written with", firstRow, loaded[0].rowId)
+    }
+
+    @Test
     fun `insert with the same id replaces - no duplicates`() = runBlocking {
         val dao = db.chatMessageDao()
         dao.insert(ChatMessageEntity(id = "dup", ts = 1, role = "user", content = "first"))

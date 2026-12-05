@@ -28,11 +28,11 @@ class InferenceTest {
     }
 
     @Test
-    fun bitsPerByteAgreesWithPerplexity() {
+    fun bitsPerTokenAgreesWithPerplexity() {
         val core = VorvCore(cfg, seed = 2)
         val ppl = Inference.perplexity(core, ids)
-        val bpb = Inference.bitsPerByte(core, ids)
-        assertEquals(kotlin.math.ln(ppl) / kotlin.math.ln(2.0), bpb, 1e-9)
+        val bits = Inference.bitsPerToken(core, ids)
+        assertEquals(kotlin.math.ln(ppl) / kotlin.math.ln(2.0), bits, 1e-9)
     }
 
     @Test

@@ -1,5 +1,6 @@
 package host.vorv.forge
 
+import kotlinx.coroutines.runInterruptible
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -73,7 +74,7 @@ class ForgeCompiler(
         return toolchainVerifier(executed).map { "unverified: $it" }
     }
 
-    fun compileAndDex(
+    suspend fun compileAndDex(
         runId: String,
         sources: List<File>,
         targetClasspath: List<File>,
@@ -148,7 +149,7 @@ class ForgeCompiler(
      * concurrently and capped: a compiler that prints a megabyte of errors
      * must not be able to grow the runtime's heap.
      */
-    private fun exec(argv: List<String>, cwd: File, timeoutMs: Long): ExecOutcome {
+    private suspend fun exec(argv: List<String>, cwd: File, timeoutMs: Long): ExecOutcome {
         val pb = ProcessBuilder(argv).directory(cwd)
         val process = pb.start()
         process.outputStream.close()
@@ -156,19 +157,30 @@ class ForgeCompiler(
         val err = StringBuilder()
         val t1 = Thread { drain(process.inputStream.bufferedReader(), out) }.apply { isDaemon = true; start() }
         val t2 = Thread { drain(process.errorStream.bufferedReader(), err) }.apply { isDaemon = true; start() }
-        val finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
-        if (!finished) {
-            process.destroyForcibly()
-            process.waitFor(5, TimeUnit.SECONDS)
+        try {
+            // #42: the wait must be interruptible, and the child must die on
+            // cancellation. Blocking waitFor() ignored withTimeout, so a
+            // 15-minute heal could leave a 10-minute kotlinc running on the
+            // phone with nobody waiting for it.
+            val finished = runInterruptible { process.waitFor(timeoutMs, TimeUnit.MILLISECONDS) }
+            if (!finished) {
+                process.destroyForcibly()
+                process.waitFor(5, TimeUnit.SECONDS)
+            }
+            t1.join(2_000)
+            t2.join(2_000)
+            return ExecOutcome(
+                exitCode = if (finished) process.exitValue() else -1,
+                stdout = out.toString(),
+                stderr = err.toString(),
+                timedOut = !finished,
+            )
+        } finally {
+            if (process.isAlive) {
+                process.destroyForcibly()
+                process.waitFor(5, TimeUnit.SECONDS)
+            }
         }
-        t1.join(2_000)
-        t2.join(2_000)
-        return ExecOutcome(
-            exitCode = if (finished) process.exitValue() else -1,
-            stdout = out.toString(),
-            stderr = err.toString(),
-            timedOut = !finished,
-        )
     }
 
     private fun drain(reader: java.io.Reader, sink: StringBuilder) {

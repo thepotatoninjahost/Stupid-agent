@@ -181,8 +181,11 @@ class CharBrain(
 
     /**
      * Cross-entropy: ln Σ exp(logit - max) - (logit_target - max).
-     * ln Z is built as Z * (1/Z) * ln(Z) so its gradient is 1/Z — the log is a
-     * constant here, and only its derivative matters to the graph.
+     *
+     * ln Z is built as Z * (1/Z) + (ln Z0 - 1), which has value ln Z0 and
+     * gradient exactly 1/Z0. The previous form multiplied by ln Z0 as well, so
+     * the graph computed ln(Z0)/Z0 — a gradient wrong by the factor ln(vocab)
+     * on every normaliser term while the printed loss looked right (finding 19).
      */
     fun crossEntropy(window: IntArray, target: Int): Value {
         val logits = forward(window)
@@ -190,8 +193,7 @@ class CharBrain(
         val shifted = logits.map { it + (-max) }
         var sum = Value(0.0)
         for (s in shifted) sum = sum + s.exp()
-        // ln(sum) as a constant times the sum: d/dsum ln(sum) = 1/sum
-        val logSum = sum * (1.0 / sum.data) * Math.log(sum.data)
+        val logSum = sum * (1.0 / sum.data) + (Math.log(sum.data) - 1.0)
         // logits are shifted by a constant, which cancels in the subtraction below
         return logSum - shifted[target]
     }
@@ -216,6 +218,7 @@ class CharBrain(
      * the first and last step so the caller can see whether learning happened.
      */
     fun train(text: String, steps: Int, learningRate: Double = 0.02, seed: Long = 1): TrainingReport {
+        require(steps > 0) { "steps must be at least 1; $steps would train nothing" }
         val ids = text.map { indexOf(it) }.toIntArray()
         require(ids.size > context + 1) { "need more than ${context + 1} characters to learn from" }
         val rng = Random(seed)
@@ -242,7 +245,11 @@ class CharBrain(
         repeat(count) {
             val window = IntArray(context) { i -> ids.elementAt(i) }
             val logits = forward(window)
-            val best = logits.indices.maxBy { logits[it].data }
+            // The zero slot is padding, not text; the old argmax could append
+            // a NUL into the generated string (finding 23).
+            val best = logits.indices
+                .filter { vocab[it] != Char(0) }
+                .maxByOrNull { logits[it].data } ?: return out.toString()
             out.append(vocab[best])
             ids.removeFirst()
             ids.addLast(best)

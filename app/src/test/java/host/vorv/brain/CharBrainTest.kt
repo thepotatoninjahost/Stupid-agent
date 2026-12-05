@@ -1,10 +1,13 @@
 package host.vorv.brain
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import kotlin.io.path.createTempDirectory
+import kotlin.random.Random
 
 /**
  * These are the tests that make the claim "it learns" checkable. If the loss
@@ -77,6 +80,50 @@ class CharBrainTest {
         val out = brain.generate("vorv ", 40)
         assertTrue("nothing generated", out.length > 5)
         assertTrue("produced a character it never learned: '$out'", out.all { it in brain.vocab })
+    }
+
+    @Test
+    fun `cross entropy gradient matches a numerical derivative`() {
+        val brain = CharBrain(CharBrain.vocabularyOf("ab"), context = 1, dim = 2, hidden = 3, random = Random(5))
+        // Deterministic, distinct weights so the check is not fooled by symmetry.
+        brain.params.forEachIndexed { i, v -> v.data = 0.1 + i * 0.013 }
+        val window = intArrayOf(1)
+        val target = 2
+
+        fun loss(): Double = brain.crossEntropy(window, target).data
+
+        val lossValue = loss()
+        brain.params.forEach { it.grad = 0.0 }
+        brain.crossEntropy(window, target).backward()
+
+        val eps = 1e-5
+        brain.params.forEachIndexed { i, p ->
+            val original = p.data
+            p.data = original + eps
+            val plus = loss()
+            p.data = original - eps
+            val minus = loss()
+            p.data = original
+            val numeric = (plus - minus) / (2 * eps)
+            assertEquals("param $i: analytic ${p.grad} vs numeric $numeric (loss $lossValue)", numeric, p.grad, 1e-4)
+        }
+    }
+
+    @Test
+    fun `zero training steps is refused instead of reporting NaN`() {
+        val brain = CharBrain(CharBrain.vocabularyOf(text))
+        assertThrows("training nothing must not print NaN", IllegalArgumentException::class.java) {
+            brain.train(text, steps = 0)
+        }
+    }
+
+    @Test
+    fun `generation never emits the padding character`() {
+        val brain = CharBrain(CharBrain.vocabularyOf("abcabcabc"))
+        // Make padding the highest-scoring output; the old argmax emitted it.
+        brain.params[brain.params.size - brain.vocab.size].data = 1_000.0
+        val out = brain.generate("a", 5)
+        assertFalse("padding leaked into '$out'", out.contains('\u0000'))
     }
 
     @Test

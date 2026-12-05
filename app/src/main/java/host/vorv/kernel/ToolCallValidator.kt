@@ -1,5 +1,6 @@
 package host.vorv.kernel
 
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
 import host.vorv.tools.Tool
@@ -33,7 +34,7 @@ object ToolCallValidator {
         for ((name, def) in props.entrySet()) {
             val v = input.get(name) ?: continue
             if (v.isJsonNull || !v.isJsonPrimitive) continue
-            val expected = (def as? JsonObject)?.get("type")?.takeIf { !it.isJsonNull }?.asString ?: continue
+            val expected = expectedTypes(def).firstOrNull { it != "null" } ?: continue
             val coerced = when (expected) {
                 "integer" -> v.asString.toLongOrNull()?.let { JsonPrimitive(it) }
                 "number" -> v.asString.toDoubleOrNull()?.let { JsonPrimitive(it) }
@@ -67,13 +68,31 @@ object ToolCallValidator {
         for ((name, def) in props.entrySet()) {
             val v = input.get(name) ?: continue
             if (v.isJsonNull) continue
-            val expected = (def as? JsonObject)?.get("type")?.takeIf { !it.isJsonNull }?.asString ?: continue
+            val expected = expectedTypes(def) - "null"
+            if (expected.isEmpty()) continue
             val actual = jsonTypeOf(v) ?: continue   // arrays/objects aren't type-checked deeply
-            if (!typesCompatible(expected, actual)) {
-                return "argument '$name' for tool '${tool.name}' must be $expected, got $actual"
+            if (expected.none { typesCompatible(it, actual) }) {
+                return "argument '$name' for tool '${tool.name}' must be " +
+                    "${expected.joinToString(" or ")}, got $actual"
             }
         }
         return null
+    }
+
+    /**
+     * A schema's "type" may be a string or a list, e.g. ["string","null"].
+     * The old `.asString` on the list threw out of validation instead of
+     * checking it (finding 29); an unreadable type is skipped, not fatal.
+     */
+    private fun expectedTypes(def: JsonElement): Set<String> {
+        val type = runCatching { (def as JsonObject).get("type") }.getOrNull() ?: return emptySet()
+        return when {
+            type.isJsonPrimitive && type.asJsonPrimitive.isString -> setOf(type.asString)
+            type.isJsonArray -> type.asJsonArray.mapNotNullTo(linkedSetOf()) {
+                if (it.isJsonPrimitive && it.asJsonPrimitive.isString) it.asString else null
+            }
+            else -> emptySet()
+        }
     }
 
     private fun jsonTypeOf(v: com.google.gson.JsonElement): String? = when {

@@ -34,6 +34,9 @@ class Computer(
 
     private val engines: Map<String, Engine> = engines.associateBy { it.id }
 
+    /** Serializes appends and rotation: concurrent runs must not interleave lines. */
+    private val auditLock = Any()
+
     sealed interface Outcome {
         data class Ok(val engine: String, val output: List<String>, val elapsedMs: Long) : Outcome
         data class Failed(val engine: String, val detail: String, val output: List<String>) : Outcome
@@ -48,26 +51,33 @@ class Computer(
         val engine = engines[kind] ?: return refuse("unknown engine '$kind' (have: ${engines.keys.joinToString()})")
         if (!engine.available()) return refuse("engine '$kind' is not available on this device")
         if (code.isBlank()) return refuse("empty program")
-        if (!home.hasRoomFor(estimatedBytes, quotaBytes)) {
+        // The check and the promise are one atomic decision: without this,
+        // two runs that start together both pass and then both write
+        // (code review finding 13).
+        if (!home.reserve(estimatedBytes, quotaBytes)) {
             return refuse("workspace full: ${home.usedBytes()} of $quotaBytes bytes used")
         }
-        if (home.provision().isNotEmpty()) return refuse("workspace cannot be created at ${home.root}")
+        try {
+            if (home.provision().isNotEmpty()) return refuse("workspace cannot be created at ${home.root}")
 
-        val started = System.currentTimeMillis()
-        val run = try {
-            engine.run(code, timeoutMs)
-        } catch (e: Exception) {
-            return Outcome.Failed(kind, "engine crashed: ${e.message ?: e.javaClass.simpleName}", emptyList())
-        }
-        val elapsed = System.currentTimeMillis() - started
+            val started = System.currentTimeMillis()
+            val run = try {
+                engine.run(code, timeoutMs)
+            } catch (e: Exception) {
+                return Outcome.Failed(kind, "engine crashed: ${e.message ?: e.javaClass.simpleName}", emptyList())
+            }
+            val elapsed = System.currentTimeMillis() - started
 
-        val outcome = when {
-            run.timedOut -> Outcome.TimedOut(kind, run.output, timeoutMs)
-            run.error != null -> Outcome.Failed(kind, run.error, run.output)
-            else -> Outcome.Ok(kind, run.output, elapsed)
+            val outcome = when {
+                run.timedOut -> Outcome.TimedOut(kind, run.output, timeoutMs)
+                run.error != null -> Outcome.Failed(kind, run.error, run.output)
+                else -> Outcome.Ok(kind, run.output, elapsed)
+            }
+            audit(kind, outcome, elapsed, code.length)
+            return outcome
+        } finally {
+            home.release(estimatedBytes)
         }
-        audit(kind, outcome, elapsed, code.length)
-        return outcome
     }
 
     private fun refuse(reason: String): Outcome {
@@ -94,10 +104,36 @@ class Computer(
         }
         val line = "${System.currentTimeMillis()} engine=$engine verdict=$verdict ms=$elapsedMs " +
             "codeChars=$codeChars $detail\n"
-        try {
-            File(home.logDir, "audit.log").appendText(line)
-        } catch (_: IOException) {
-            // Never let bookkeeping break execution.
+        val log = File(home.logDir, "audit.log")
+        synchronized(auditLock) {
+            try {
+                log.parentFile?.mkdirs()
+                if (log.length() + line.length > MAX_AUDIT_BYTES) {
+                    val previous = File(home.logDir, "audit.log.1")
+                    previous.delete()
+                    if (!log.renameTo(previous)) {
+                        // Keep the bound even when the rename fails; the line
+                        // says the older history was dropped rather than
+                        // pretending it is all here.
+                        log.writeText(
+                            "${System.currentTimeMillis()} audit history dropped at " +
+                                "$MAX_AUDIT_BYTES bytes\n",
+                        )
+                    }
+                }
+                log.appendText(line)
+            } catch (_: IOException) {
+                // Never let bookkeeping break execution.
+            }
         }
+    }
+
+    companion object {
+        /**
+         * The audit log is capped so it cannot grow without bound inside the
+         * same quota it is counting (code review finding 11). One previous
+         * file is kept; older history is dropped deliberately.
+         */
+        const val MAX_AUDIT_BYTES: Long = 64L * 1024
     }
 }

@@ -118,6 +118,39 @@ class PromotionGateTest {
         assertFalse(PromotionGate.decide(empty, null).isPromote)
     }
 
+    /** #65: a first generation that failed every probe used to become champion. */
+    @Test
+    fun `a first generation that failed every probe is refused`() {
+        val nothing = PromotionGate.Report(
+            1,
+            EvalSuite.Kind.entries.associateWith { 0 },
+            EvalSuite.Kind.entries.associateWith { 4 },
+            1.0,
+        )
+        val decision = PromotionGate.decide(nothing, null)
+        assertFalse(PromotionGate.explain(decision), decision.isPromote)
+        assertTrue(PromotionGate.explain(decision), PromotionGate.explain(decision).contains("0 of 20 probes passed"))
+    }
+
+    /** #65: with nothing to compare against, an unmeasured loss is not evidence. */
+    @Test
+    fun `a first generation with no measured loss is refused`() {
+        val decision = PromotionGate.decide(report(1, loss = null), null)
+        assertFalse(PromotionGate.explain(decision), decision.isPromote)
+        assertTrue(PromotionGate.explain(decision).contains("not measured"))
+    }
+
+    /** #67: an infinite loss is not a win, it is not a measurement at all. */
+    @Test
+    fun `an infinite loss never beats a champion`() {
+        val decision = PromotionGate.decide(
+            report(2, loss = Double.POSITIVE_INFINITY),
+            report(1, loss = 1.0),
+        )
+        assertFalse(decision.isPromote)
+        assertTrue(PromotionGate.explain(decision).contains("not a finite number"))
+    }
+
     @Test
     fun `a candidate that lost validation measurement cannot silently win`() {
         val decision = PromotionGate.decide(report(2, loss = null), report(1, loss = 1.0))

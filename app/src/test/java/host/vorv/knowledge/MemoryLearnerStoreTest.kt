@@ -81,6 +81,45 @@ class MemoryLearnerStoreTest {
     }
 
     @Test
+    fun `an old but related node can still gain an edge`() = runBlocking {
+        val dao = db.knowledgeGraphDao()
+        learner.ingestUserMessage("Remember that the greenhouse door is painted blue")
+        val oldId = dao.search("greenhouse", 5).first().id
+
+        // Push the old node out of the newest 200 without touching it.
+        val now = System.currentTimeMillis()
+        repeat(210) { i ->
+            dao.upsertNode(
+                host.vorv.data.entity.KnowledgeNodeEntity(
+                    id = "filler-$i",
+                    ts = now + i,
+                    kind = "fact",
+                    topic = "filler-$i",
+                    content = "unrelated filler $i",
+                    source = "test",
+                    citationType = "memory",
+                    citationRef = "filler-$i",
+                    salience = 0.4f,
+                    accessCount = 0,
+                    lastAccessedAt = now + i,
+                )
+            )
+        }
+        assertTrue(
+            "the old node must really be outside the recent window for this test",
+            dao.recentNodes(200).none { it.id == oldId },
+        )
+
+        learner.ingestUserMessage("Remember that the greenhouse shelf needs a new bracket")
+        val newId = dao.search("greenhouse", 5).first { it.content.contains("bracket") }.id
+        val edges = dao.recentEdges(500)
+        assertTrue(
+            "an old related node must still gain an edge, not just the newest 200",
+            edges.any { (it.fromId == newId && it.toId == oldId) || (it.fromId == oldId && it.toId == newId) },
+        )
+    }
+
+    @Test
     fun `task outcomes land as lessons`() = runBlocking {
         learner.ingestOutcome("Count the files in my workspace", true, listOf("file_list"), 3)
         val lessons = db.knowledgeGraphDao().countsByKind().first { it.kind == "lesson" }

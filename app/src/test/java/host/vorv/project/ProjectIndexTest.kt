@@ -3,6 +3,7 @@ package host.vorv.project
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -189,12 +190,40 @@ class ProjectIndexTest {
 
         files["tools/train/build.py"] = pythonJob.replace("kept", "surviving")
         val second = indexer.build(first)
-        assertEquals(1, source.reads - readsAfterFirst)
+        // The change check reads every file in full (finding 8); what stays at
+        // one is the RE-PARSE, which is what the edit costs the index.
+        assertTrue("each indexed file is read once for its full-content hash", source.reads - readsAfterFirst >= second.files.size)
+        assertNotSame(
+            first.files.first { it.path.endsWith("build.py") },
+            second.files.first { it.path.endsWith("build.py") },
+        )
         assertEquals(2, second.revision)
         // the untouched file is the same object, not a re-parse that happens to match
         val before = first.files.first { it.path.endsWith("BrainHttpClient.kt") }
         val after = second.files.first { it.path.endsWith("BrainHttpClient.kt") }
         assertTrue(before === after)
+    }
+
+    @Test
+    fun `a same-size edit past the first block is detected`() {
+        // Same length, same first 4 KB, same mtime: the old head-only hash
+        // called this unchanged and reused the stale parse (finding 8).
+        val head = "class A {\n" + "x".repeat(4087)
+        val before = head + "ONE" + "y".repeat(500) + "\n}\n"
+        val after = head + "TWO" + "y".repeat(500) + "\n}\n"
+        val files = mutableMapOf("a/A.kt" to before)
+        val source = MapFileSource(files, mtimes = mapOf("a/A.kt" to 7L))
+        val first = ProjectIndexer(source).build()
+
+        files["a/A.kt"] = after
+        val second = ProjectIndexer(source).build(first)
+
+        assertNotSame(
+            "a changed file must be re-parsed, not reused",
+            first.files.single(),
+            second.files.single(),
+        )
+        assertEquals(2, second.revision)
     }
 
     @Test

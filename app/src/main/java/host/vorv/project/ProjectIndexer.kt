@@ -5,10 +5,14 @@ import java.security.MessageDigest
 /**
  * Walks a workspace and produces an index it can rebuild for milliseconds.
  *
- * Two decisions matter. First, a re-index reads only files whose (size, mtime,
- * first-4KB hash) changed; everything else is reused by value, so editing one
- * file re-parses one file. Second, the walk is bounded by the storage caps in
- * the plan — skipping a file is recorded with the reason, never silent.
+ * Two decisions matter. First, the change check hashes the WHOLE file. A
+ * (size, mtime, first-4KB hash) check can miss a same-size edit past the first
+ * 4 KB when the timestamp is preserved, which would reuse a stale parse and
+ * report unchanged content as current (code review finding 8). The price is
+ * one full read per file per index; the gain is that "unchanged" is a fact
+ * about the bytes, not about a sample. Only files whose hash changed are
+ * re-parsed. Second, the walk is bounded by the storage caps in the plan —
+ * skipping a file is recorded with the reason, never silent.
  */
 class ProjectIndexer(
     private val source: FileSource,
@@ -30,10 +34,10 @@ class ProjectIndexer(
             if (files.size >= MAX_FILES) { skipped[meta.path] = "file cap reached"; continue }
 
             val old = prior[meta.path]
-            val head = source.readHead(meta, 4096)
-            if (head == null) { skipped[meta.path] = "unreadable"; continue }
-            if (head.any { it == 0.toByte() }) { skipped[meta.path] = "binary"; continue }
-            val fp = fingerprint(meta, head)
+            val bytes = source.readBytes(meta)
+            if (bytes == null) { skipped[meta.path] = "unreadable"; continue }
+            if (bytes.any { it == 0.toByte() }) { skipped[meta.path] = "binary"; continue }
+            val fp = fingerprint(meta, bytes)
 
             // M-12 (code review, 2026-11-20): reused chunks count against the
             // chunk cap too. They did not, so an incremental rebuild of a large
@@ -49,8 +53,7 @@ class ProjectIndexer(
                 continue
             }
 
-            val text = source.read(meta)
-            if (text == null) { skipped[meta.path] = "unreadable"; continue }
+            val text = String(bytes, Charsets.UTF_8)
             val symbols = SymbolExtractor.extract(meta.path, text)
             val all = Chunker.chunk(meta.path, text, symbols, embedder)
             val room = MAX_CHUNKS - totalChunks
@@ -75,9 +78,9 @@ class ProjectIndexer(
         )
     }
 
-    private fun fingerprint(meta: FileMeta, head: ByteArray): String {
+    private fun fingerprint(meta: FileMeta, bytes: ByteArray): String {
         val md = MessageDigest.getInstance("SHA-1")
-        md.update(head)
+        md.update(bytes)
         md.update("|${meta.size}|${meta.mtime}".toByteArray())
         return md.digest().joinToString("") { "%02x".format(it) }.take(20)
     }

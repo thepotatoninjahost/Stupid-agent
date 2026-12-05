@@ -88,6 +88,7 @@ object SymbolExtractor {
     /** (0-based line, kind, name) for each declaration in [lines]. */
     private fun defs(lines: List<String>): List<Triple<Int, Symbol.Kind, String>> {
         val out = mutableListOf<Triple<Int, Symbol.Kind, String>>()
+        val functionBodies = mutableListOf<IntRange>()
         lines.forEachIndexed { i, line ->
             if (line.isBlank()) return@forEachIndexed
             val t = TYPE_K.find(line)
@@ -104,16 +105,24 @@ object SymbolExtractor {
             val f = FUN_K.find(line)
             if (f != null) {
                 out += Triple(i, Symbol.Kind.FUNCTION, f.groupValues[1])
+                functionBodies += i..(blockEnd(lines, i) - 1)
                 return@forEachIndexed
             }
-            // properties only where they are top-level-ish: a `val` inside an
-            // expression is noise, and every local variable would drown the map.
-            val p = PROP_K.find(line)
-            if (p != null && line.trimStart().startsWith(p.groupValues[0].trimStart())) {
+        }
+        // Properties only outside a function body: the old test compared the
+        // line with the regex match, which is true for `val y = 1` inside a
+        // function too, so every local variable became a PROPERTY symbol and
+        // flooded the repo map (code review finding 6). A class member is not
+        // inside a function, so it is still listed.
+        lines.forEachIndexed { i, line ->
+            if (line.isBlank()) return@forEachIndexed
+            if (functionBodies.any { i in it }) return@forEachIndexed
+            val p = PROP_K.find(line) ?: return@forEachIndexed
+            if (line.trimStart().startsWith(p.groupValues[0].trimStart())) {
                 out += Triple(i, Symbol.Kind.PROPERTY, p.groupValues[2])
             }
         }
-        return out
+        return out.sortedBy { it.first }
     }
 
     /**
@@ -123,20 +132,38 @@ object SymbolExtractor {
     private fun blockEnd(lines: List<String>, start: Int): Int {
         var depth = 0
         var opened = false
+        // A raw string spans lines. The old scanner reset to "not in a string"
+        // at every newline and toggled on each quote, so a brace inside a
+        // multi-line """ block was counted as code and the declaration's end
+        // ran past its real end (code review finding 5).
+        var inRaw = false
         for (i in start until lines.size) {
             var inString = false
             var escape = false
-            for (ch in lines[i]) {
-                if (escape) { escape = false; continue }
-                if (ch == '\\' && inString) { escape = true; continue }
-                if (ch == '"') { inString = !inString; continue }
-                if (inString) continue
+            val line = lines[i]
+            var j = 0
+            while (j < line.length) {
+                val ch = line[j]
+                if (inRaw) {
+                    if (ch == '"' && line.startsWith("\"\"\"", j)) { inRaw = false; j += 3 } else j++
+                    continue
+                }
+                if (escape) { escape = false; j++; continue }
+                if (inString && ch == '\\') { escape = true; j++; continue }
+                if (inString) {
+                    if (ch == '"') inString = false
+                    j++
+                    continue
+                }
+                if (ch == '"' && line.startsWith("\"\"\"", j)) { inRaw = true; j += 3; continue }
+                if (ch == '"') { inString = true; j++; continue }
                 if (ch == '{') { depth++; opened = true }
                 if (ch == '}') {
                     depth--
                     if (opened && depth == 0) return i + 1
                     if (depth < 0) return i + 1
                 }
+                j++
             }
             if (!opened && i == start) {
                 // a declaration whose head does not end in "(" or "," is one line

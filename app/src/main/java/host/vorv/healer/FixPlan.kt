@@ -92,7 +92,14 @@ object PlanStore {
 
     fun dir(context: Context): File = File(context.filesDir, DIR)
 
-    fun newId(now: Long = System.currentTimeMillis()): String = "plan-$now"
+    /**
+     * #44: "plan-$now" has millisecond granularity and save() overwrites by
+     * id, so two plans proposed inside one millisecond silently replaced each
+     * other. A random suffix keeps the time prefix (sortable, readable) and
+     * makes a collision impossible in practice.
+     */
+    fun newId(now: Long = System.currentTimeMillis()): String =
+        "plan-$now-${java.util.UUID.randomUUID().toString().take(8)}"
 
     /** Writes (or overwrites) the plan as `proposed`, with every step pending. */
     fun save(context: Context, plan: FixPlan): File? {

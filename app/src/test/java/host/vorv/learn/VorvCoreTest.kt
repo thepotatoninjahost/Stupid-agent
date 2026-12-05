@@ -1,6 +1,7 @@
 package host.vorv.learn
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
@@ -33,8 +34,11 @@ class VorvCoreTest {
         assertTrue(VorvCore.trainingBytes(VorvCore.MEDIUM) < large)
         assertTrue(VorvCore.trainingBytes(VorvCore.SMALL) < VorvCore.trainingBytes(VorvCore.MEDIUM))
 
+        val huge = VorvCore.chooseTrainingRung(64L * 1024 * 1024 * 1024)
+        assertEquals("XLARGE is opt-in and must never be chosen automatically", VorvCore.LARGE, huge.config)
         val roomy = VorvCore.chooseTrainingRung(2L * 1024 * 1024 * 1024)
         assertEquals(VorvCore.LARGE, roomy.config)
+        assertTrue("a rung inside the budget must be trainable", roomy.fits)
         assertTrue(roomy.reason.contains("LARGE"))
         val tight = VorvCore.chooseTrainingRung(700L * 1024 * 1024)
         assertEquals(VorvCore.MEDIUM, tight.config)
@@ -42,6 +46,7 @@ class VorvCoreTest {
         val tinyBudget = VorvCore.chooseTrainingRung(64L * 1024 * 1024)
         assertEquals(VorvCore.SMALL, tinyBudget.config)
         assertTrue(tinyBudget.reason.contains("cannot train here"))
+        assertFalse("the refusal must be a fact, not a phrase the caller greps", tinyBudget.fits)
     }
 
     @Test
