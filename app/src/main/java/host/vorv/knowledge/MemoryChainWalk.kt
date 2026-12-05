@@ -15,11 +15,15 @@ import host.vorv.data.entity.KnowledgeEntry
  *
  *  - `<a> is in|inside <b>` (and the inverse of `<a> contains <b>`);
  *  - `<a> implies <b>`;
- *  - `<a> is true|false`.
+ *  - `<a> is true|false`;
+ *  - `<a> owns <b>`.
  *
  * Only those relations are read because only those are followed. A verb the
  * walk cannot traverse would be an edge that promises a step it never takes,
- * so `needs`, `owns`, `links to` and `depends on` are not parsed at all.
+ * so `needs`, `links to` and `depends on` are not parsed at all. `owns` is read
+ * because `who owns <a>` follows it: an owner of a container owns what the
+ * store says is inside it, so the walk climbs the `in` edges from the asked
+ * entity and takes the owner stated for any container on the way.
  *
  * It is not a parser and not a theorem prover. A sentence it cannot read
  * exactly yields no relation, a multi-clause sentence is not split, and an
@@ -49,6 +53,9 @@ object MemoryChainWalk {
 
         /** "is X true" — follow implication to a verdict. */
         data class Truth(val entity: String, val asked: Boolean, val label: String) : Goal
+
+        /** "who owns X" — climb containment and read the owner it reaches. */
+        data class Owner(val entity: String, val label: String) : Goal
     }
 
     /** One stored sentence read as a directed edge. */
@@ -57,6 +64,8 @@ object MemoryChainWalk {
         val from: String,
         val relation: String,
         val to: String,
+        /** [from] as the sentence spelled it, for a conclusion the walk emits. */
+        val fromLabel: String,
     )
 
     data class Chain(
@@ -69,6 +78,7 @@ object MemoryChainWalk {
     private const val IN = "in"
     private const val IS = "is"
     private const val IMPLIES = "implies"
+    private const val OWNS = "owns"
 
     /** The walk stops after this many followed steps. */
     private const val MAX_HOPS = 8
@@ -83,6 +93,10 @@ object MemoryChainWalk {
         """^\s*(?:is|are)\s+(?:the\s+|a\s+|an\s+)?(.+?)\s+(true|false)\s*[?!.;,]*$""",
         RegexOption.IGNORE_CASE,
     )
+    private val OWNER_QUESTION = Regex(
+        """^\s*who\s+owns\s+(?:(the|a|an)\s+)?(.+?)\s*[?!.;,]*$""",
+        RegexOption.IGNORE_CASE,
+    )
 
     private val LOCATIVE = Regex(
         """^(?:(?:the|a|an)\s+)?([\p{L}\p{N}][\p{L}\p{N}'._@/:-]*)\s+(?:is|are)\s+(?:in|inside)\s+(?:(?:the|a|an)\s+)?([\p{L}\p{N}][\p{L}\p{N}'._@/:-]*)$""",
@@ -93,7 +107,7 @@ object MemoryChainWalk {
         RegexOption.IGNORE_CASE,
     )
     private val BINARY = Regex(
-        """^(?:(?:the|a|an)\s+)?([\p{L}\p{N}][\p{L}\p{N}'._@/:-]*)\s+(implies|contains)\s+(?:(?:the|a|an)\s+)?([\p{L}\p{N}][\p{L}\p{N}'._@/:-]*)$""",
+        """^(?:(?:the|a|an)\s+)?([\p{L}\p{N}][\p{L}\p{N}'._@/:-]*)\s+(implies|contains|owns)\s+(?:(?:the|a|an)\s+)?([\p{L}\p{N}][\p{L}\p{N}'._@/:-]*)$""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -109,6 +123,16 @@ object MemoryChainWalk {
                 )
             }
         }
+        OWNER_QUESTION.find(query)?.let { m ->
+            val article = m.groupValues[1].lowercase()
+            val thing = clean(m.groupValues[2])
+            if (thing.isNotEmpty()) {
+                return Goal.Owner(
+                    entity = thing.lowercase(),
+                    label = if (article.isEmpty()) thing else "$article $thing",
+                )
+            }
+        }
         LOCATE_QUESTION.find(query)?.let { m ->
             val label = clean(m.groupValues[1])
             if (label.isNotEmpty()) return Goal.Locate(label.lowercase())
@@ -117,11 +141,11 @@ object MemoryChainWalk {
     }
 
     /**
-     * Reads [query]'s subject and walks the relations the store states from
+     * Reads [query]'s subject and walks the relations the store states around
      * it, asking [rowsMentioning] only for the active rows that mention the
      * entity the walk has just reached. Returns null when the question is not
-     * a shape this reads or when no relation starts at its subject; a chain of
-     * one row is a chain.
+     * a shape this reads or when nothing answers it; a chain of one row is a
+     * chain.
      *
      * [rowsMentioning] must return every active row whose text mentions the
      * entity — a row that states an edge out of the entity always mentions it,
@@ -139,6 +163,7 @@ object MemoryChainWalk {
         return when (goal) {
             is Goal.Locate -> locate(goal.entity, edgesFrom)
             is Goal.Truth -> truth(goal, edgesFrom)
+            is Goal.Owner -> owner(goal, edgesFrom)
         }
     }
 
@@ -146,23 +171,28 @@ object MemoryChainWalk {
     fun stepsOf(entry: KnowledgeEntry): List<Step> {
         val text = entry.content.trim().trimEnd('.', '!', ';', ',').replace(Regex("\\s+"), " ")
         LOCATIVE.find(text)?.let { m ->
-            return listOf(Step(entry, entity(m.groupValues[1]), IN, entity(m.groupValues[2])))
+            val subject = entity(m.groupValues[1])
+            return listOf(Step(entry, subject, IN, entity(m.groupValues[2]), clean(m.groupValues[1])))
         }
         COPULA_TRUTH.find(text)?.let { m ->
-            return listOf(Step(entry, entity(m.groupValues[1]), IS, m.groupValues[2].lowercase()))
+            return listOf(
+                Step(entry, entity(m.groupValues[1]), IS, m.groupValues[2].lowercase(), clean(m.groupValues[1])),
+            )
         }
         BINARY.find(text)?.let { m ->
+            val subjectLabel = clean(m.groupValues[1])
             val subject = entity(m.groupValues[1])
             val relation = m.groupValues[2].lowercase()
+            val objectLabel = clean(m.groupValues[3])
             val obj = entity(m.groupValues[3])
             return if (relation == "contains") {
                 // "The bag contains the key." states that the key is in the
                 // bag. Only that inverse edge is emitted: a location question
                 // follows `in`, and the forward `contains` direction is one
                 // the walk never traverses.
-                listOf(Step(entry, obj, IN, subject))
+                listOf(Step(entry, obj, IN, subject, objectLabel))
             } else {
-                listOf(Step(entry, subject, relation, obj))
+                listOf(Step(entry, subject, relation, obj, subjectLabel))
             }
         }
         return emptyList()
@@ -230,6 +260,53 @@ object MemoryChainWalk {
             "${goal.label} is ${if (derived) "true" else "false"}."
         }
         return Chain(followed, conclusion)
+    }
+
+    /**
+     * An owner of a container owns what the store says is inside it. Climbing
+     * the `in` edges from the asked entity therefore reaches containers whose
+     * owner is also the asked entity's owner. Every owner met is recorded: one
+     * is an answer, two are a contradiction shown without a choice, and none is
+     * no answer.
+     */
+    private suspend fun owner(
+        goal: Goal.Owner,
+        edgesFrom: suspend (String) -> List<Step>,
+    ): Chain? {
+        val inSteps = mutableListOf<Step>()
+        val ownerSteps = mutableListOf<Step>()
+        val owners = mutableSetOf<String>()
+        var ownerDepth = 0
+        val visited = mutableSetOf(goal.entity)
+        var current = goal.entity
+        while (true) {
+            val edges = edgesFrom(current)
+            val found = edges
+                .filter { it.to == current && it.relation == OWNS }
+                .distinctBy { it.from }
+            if (found.isNotEmpty()) {
+                ownerDepth = inSteps.size
+                for (step in found) {
+                    owners += step.from
+                    if (ownerSteps.none { it.entry.id == step.entry.id }) ownerSteps += step
+                }
+            }
+            if (owners.size > 1 || inSteps.size >= MAX_HOPS) break
+            val up = edges
+                .filter { it.from == current && it.relation == IN }
+                .distinctBy { it.to }
+            // No single container to climb (none, or two the store does not
+            // choose between); an owner already reached still answers.
+            if (up.size != 1) break
+            val next = up.single()
+            if (!visited.add(next.to)) break
+            inSteps += next
+            current = next.to
+        }
+        if (owners.isEmpty()) return null
+        val steps = inSteps.take(ownerDepth) + ownerSteps
+        if (owners.size > 1) return Chain(steps, null)
+        return Chain(steps, "${ownerSteps.first().fromLabel} owns ${goal.label}.")
     }
 
     /** Matches the entity spelling used by [stepsOf]. */

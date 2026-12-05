@@ -59,6 +59,56 @@ class MemoryChainWalkTest {
     }
 
     @Test
+    fun `a who-owns question follows containment to the owner`() {
+        val rows = listOf(
+            entry("ownership", "Alice owns the bag."),
+            entry("contents", "The bag contains the key."),
+        )
+        val chain = walk("who owns the key", rows)!!
+        assertEquals(listOf("contents", "ownership"), chain.steps.map { it.entry.id })
+        assertEquals("Alice owns the key.", chain.conclusion)
+    }
+
+    @Test
+    fun `the ownership sentence is the answer a who-owns chain cites`() {
+        val rows = listOf(
+            entry("ownership", "Alice owns the bag."),
+            entry("contents", "The bag contains the key."),
+        )
+        val chain = walk("who owns the key", rows)!!
+        assertEquals("ownership", chain.steps.last().entry.id)
+        assertEquals("Alice", chain.steps.last().fromLabel)
+        assertEquals("Alice owns the key.", chain.conclusion)
+    }
+
+    @Test
+    fun `the ownership sentence alone cannot answer for an unmentioned entity`() {
+        // "Alice owns the bag." says nothing about the key. Answering from this
+        // row alone would invent the containment fact the store never stated,
+        // so the walk must refuse.
+        val rows = listOf(entry("ownership", "Alice owns the bag."))
+        assertNull(walk("who owns the key", rows))
+    }
+
+    @Test
+    fun `two different owners stop the walk instead of guessing`() {
+        val rows = listOf(
+            entry("own-alice", "Alice owns the bag."),
+            entry("contents", "The bag contains the key."),
+            entry("own-bob", "Bob owns the bag."),
+        )
+        val chain = walk("who owns the key", rows)!!
+        assertEquals(listOf("contents", "own-alice", "own-bob"), chain.steps.map { it.entry.id })
+        assertNull(chain.conclusion)
+    }
+
+    @Test
+    fun `a who-owns question with no stated owner yields no chain`() {
+        val rows = listOf(entry("contents", "The bag contains the key."))
+        assertNull(walk("who owns the key", rows))
+    }
+
+    @Test
     fun `two different locations stop the walk instead of guessing`() {
         val rows = listOf(
             entry("bag", "The key is in the bag."),
@@ -198,7 +248,6 @@ class MemoryChainWalkTest {
     fun `relation verbs the walk does not follow yield no edge`() {
         for (sentence in listOf(
             "The key needs a bag.",
-            "Alice owns the bag.",
             "The key links to the bag.",
             "The key depends on the bag.",
         )) {

@@ -75,6 +75,30 @@ class MemoryRecallQueryTest {
     }
 
     @Test
+    fun `who owns the key follows containment to the owner`() {
+        runBlocking {
+            for ((id, content) in listOf(
+                "ownership" to "Alice owns the bag.",
+                "contents" to "The bag contains the key.",
+            )) {
+                db.knowledgeDao().upsert(
+                    KnowledgeEntry(
+                        id = id,
+                        topic = id,
+                        content = content,
+                        source = "memory_write",
+                        citationType = "memory",
+                    ),
+                )
+            }
+        }
+        val r = recall("who owns the key")
+        assertTrue(r.ok)
+        assertTrue(r.output, r.output.contains("Chain conclusion: Alice owns the key."))
+        assertTrue(r.output, r.output.contains("Alice owns the bag."))
+    }
+
+    @Test
     fun `quote injection is a literal, not syntax`() {
         for (q in listOf("\"", "porch\" light", "\"\"\"\"", "porch\" OR \"1\"=\"1")) {
             val r = recall(q)

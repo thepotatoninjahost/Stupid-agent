@@ -38,11 +38,12 @@ import java.util.UUID
  * Every case asserts a string the production path can actually produce: the
  * stored sentence that carries the evidence, the tool's own no-match sentence
  * when the correct answer is "no active memory", the `[id=` citation shape, or
- * a database row count. No case asserts a derivation, truth value or procedure
- * status phrase that the current code cannot emit. D, N and S therefore
- * measure whether the evidence a correct answer would need is retrievable;
- * they do not claim that derivation, truth maintenance or skill reuse is
- * implemented, and the report says so.
+ * a database row count, or — for D1 only — the ownership conclusion the chain
+ * walk derives. No case asserts a truth value or procedure status phrase that
+ * the current code cannot emit. D (except D1), N and S therefore measure
+ * whether the evidence a correct answer would need is retrievable; they do not
+ * claim truth maintenance or skill reuse is implemented, and the report says
+ * so.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
@@ -195,12 +196,13 @@ class ReasoningBenchmarkTest {
             }, expect = listOf("The staging server is down."), forbid = listOf("is up")),
 
             // D — deduction
-            // The assertion is the ownership sentence the answer rests on;
-            // transitivity itself is not implemented and is not claimed.
+            // D1 is the one derivation the walk performs: an owner of a
+            // container owns its contents. The case asserts both the premise
+            // the answer cites and the conclusion the tool emits.
             Case("D1", "D", "who owns the key", {
                 put("ownership", "Alice owns the bag.")
                 put("contents", "The bag contains the key.")
-            }, expect = listOf("Alice owns the bag.")),
+            }, expect = listOf("Alice owns the bag.", "Chain conclusion: Alice owns the key.")),
             Case("D2", "D", "is A installed", {
                 put("d2-a", "A needs B.")
                 put("d2-b", "B needs C.")
