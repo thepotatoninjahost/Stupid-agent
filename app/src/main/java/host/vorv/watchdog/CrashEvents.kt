@@ -3,6 +3,7 @@ package host.vorv.watchdog
 import android.content.Context
 import android.util.Log
 import java.io.File
+import java.io.RandomAccessFile
 
 /**
  * M-7 (code review, 2026-11): one death, one report.
@@ -20,17 +21,53 @@ internal object CrashEvents {
     private const val TAG = "Vorv/CrashEvents"
     private const val DIR = "watchdog"
     private const val FILE = ".crash_handled_at"
+    private const val LOCK_FILE = ".crash_handled.lock"
     private const val WINDOW_MS = 30_000L
 
+    /** Serialises the claim inside this JVM; [lockFile] does it across processes. */
+    private val claimGuard = Any()
+
     internal fun file(context: Context): File = File(context.filesDir, "$DIR/$FILE")
+
+    /** The cross-process lock that serialises the claim. */
+    internal fun lockFile(context: Context): File = File(context.filesDir, "$DIR/$LOCK_FILE")
 
     /**
      * True when this caller owns the death and must handle it; false when it
      * was already handled inside [windowMs]. An unreadable marker is treated
      * as "not handled yet" — reporting a death twice is worse than losing the
      * claim, but silently dropping a crash is worse than both.
+     *
+     * #35: the read-then-write used to run unlocked. The main process and the
+     * `:watchdog` process both call this, so both could read "not handled" and
+     * both handle the same death. The whole decision now runs under a file
+     * lock on [lockFile] (the two processes share `filesDir`), inside a JVM
+     * monitor as well: Java file locks are held per JVM, not per thread, so two
+     * threads here would otherwise throw OverlappingFileLockException rather
+     * than wait.
      */
-    fun claim(context: Context, source: String, windowMs: Long = WINDOW_MS): Boolean {
+    fun claim(context: Context, source: String, windowMs: Long = WINDOW_MS): Boolean =
+        synchronized(claimGuard) {
+            runCatching {
+                val lock = lockFile(context)
+                lock.parentFile?.mkdirs()
+                RandomAccessFile(lock, "rw").use { raf ->
+                    val held = raf.channel.lock()
+                    try {
+                        claimLocked(context, source, windowMs)
+                    } finally {
+                        held.release()
+                    }
+                }
+            }.getOrElse { e ->
+                // No lock, no claim: two detectors handling one death would
+                // write two reports and relaunch twice.
+                Log.w(TAG, "could not take the crash-claim lock: ${e.message} — not claiming")
+                false
+            }
+        }
+
+    private fun claimLocked(context: Context, source: String, windowMs: Long): Boolean {
         val file = file(context)
         val handledAt = if (file.exists()) {
             try {
