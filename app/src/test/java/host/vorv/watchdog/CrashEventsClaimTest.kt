@@ -3,6 +3,8 @@ package host.vorv.watchdog
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -47,5 +49,18 @@ class CrashEventsClaimTest {
                 claims.get(),
             )
         }
+    }
+
+    @Test
+    fun `a claim that cannot be recorded is not a claim`() {
+        val marker = CrashEvents.file(context)
+        marker.parentFile?.mkdirs()
+        marker.delete()
+        assertTrue("fixture: the marker path is a directory", marker.mkdir())
+
+        assertFalse(
+            "nothing was recorded, so this caller does not own the death",
+            CrashEvents.claim(context, "unwritable"),
+        )
     }
 }

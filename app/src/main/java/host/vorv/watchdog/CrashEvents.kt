@@ -83,12 +83,18 @@ internal object CrashEvents {
         // Strictly inside the window: a window of 0 means "claim every death",
         // and two claims in the same millisecond must not swallow the second.
         if (handledAt != null && now - handledAt < windowMs) return false
-        try {
+        // #36: "claimed" means the marker landed. Returning true after a
+        // failed write recorded nothing, so every later detection claimed the
+        // same death again and the one-death-one-report promise was broken.
+        // If the write cannot land, this caller does not own the death; a
+        // later detection with a working volume can.
+        return try {
             file.parentFile?.mkdirs()
             file.writeText("$now\nsource=$source\n")
+            true
         } catch (e: Exception) {
-            Log.w(TAG, "could not write the crash claim: ${e.message}")
+            Log.w(TAG, "could not write the crash claim: ${e.message} — not claiming")
+            false
         }
-        return true
     }
 }
