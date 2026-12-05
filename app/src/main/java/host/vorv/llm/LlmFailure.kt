@@ -19,10 +19,13 @@ fun explainLlmFailure(e: Throwable): String {
         http.code == 402 ->
             "this account has no credit for that model (HTTP 402). Pick a free one, or use the local " +
                 "model, which needs no account and has no quota."
+        // #90: the numbers belong to one provider's free tier. A Z.ai (or any
+        // other) key was told a limit that does not apply to it, so the
+        // sentence names no provider-specific quota at all.
         http.code == 429 ->
-            "the provider's rate limit is used up (HTTP 429), and it is not your key. Free plans are small — " +
-                "OpenRouter's free models allow 20 requests a minute and 50 a day until $10 of credit has " +
-                "been bought once. For no limit, switch to the local model: it needs no key and no quota."
+            "the provider's rate limit is used up (HTTP 429), and it is not your key: the account's " +
+                "plan has a request/token quota and this run reached it. Wait for the provider's " +
+                "window to reset, or switch to the local model, which needs no key and has no quota."
         http.code >= 500 -> "the provider is having an outage (HTTP ${http.code}). Not your configuration."
         else -> "HTTP ${http.code}: ${body.take(160)}"
     }

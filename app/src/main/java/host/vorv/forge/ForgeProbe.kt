@@ -75,11 +75,22 @@ object ForgeProbe {
      * when the provisioned tree does. The mutex makes a cold check
      * single-flight, so two callers cannot hash the same payload twice.
      */
-    @Volatile private var inventoryCache: Pair<Long, Gate>? = null
+    @Volatile private var inventoryCache: Pair<String, Gate>? = null
     private val inventoryLock = Mutex()
 
+    /**
+     * #76: `lastModified()` is 0 both for a missing payload and for one that
+     * exists but cannot be read, so two different states shared one cache
+     * entry. The stamp names the state instead of collapsing it to a number.
+     */
+    internal fun payloadStamp(payload: File): String = when {
+        payload.isFile && payload.canRead() -> "file:${payload.lastModified()}:${payload.length()}"
+        payload.exists() -> "unreadable:${payload.isDirectory}"
+        else -> "missing"
+    }
+
     private suspend fun inventory(context: Context, paths: ForgePaths): Gate = inventoryLock.withLock {
-        val stamp = File(paths.root, "payload").lastModified()
+        val stamp = payloadStamp(File(paths.root, "payload"))
         inventoryCache?.let { (at, gate) -> if (at == stamp) return@withLock gate }
         val text = try {
             withContext(Dispatchers.IO) {

@@ -87,15 +87,20 @@ class MemoryWebTool(private val dao: KnowledgeGraphDao) : Tool {
             else "Operator: not yet identified."
         )
         sb.appendLine("Top salience:")
-        dao.recentNodes(500)
-            .sortedByDescending { it.salience }
-            .take(5)
-            .forEach { sb.appendLine("  ${it.id.take(8)} | ${it.kind} | ${it.topic} (salience ${"%.2f".format(it.salience)})") }
+        // #86: the query ranks the whole store; the old code sorted only the
+        // newest 500 rows, so an older high-salience node could never appear.
+        val top = dao.topBySalience(5)
+        top.forEach { sb.appendLine("  ${it.id.take(8)} | ${it.kind} | ${it.topic} (salience ${"%.2f".format(it.salience)})") }
         return ToolResult(
             ok = true,
             output = sb.toString().trim(),
             durationMs = System.currentTimeMillis() - t0,
-            citation = Citation("memory", "web", "knowledge web"),
+            // #87: "web" is not a node id, so the proof chip pointed at
+            // nothing retrievable. Cite the real top node (null when every
+            // node is forgotten, which is honest: there is nothing to open).
+            citation = top.firstOrNull()?.let {
+                Citation("memory", it.id, "knowledge web #${it.id.take(8)}")
+            },
         )
     }
 

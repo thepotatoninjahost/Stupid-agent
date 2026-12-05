@@ -31,6 +31,8 @@ class ModelCatalog(
         val price: String? = null,
         /** Both prices are "0": the owner can use it without paying. */
         val free: Boolean = false,
+        /** True when the listing included a pricing block (so [free] is a fact). */
+        val priceKnown: Boolean = false,
     )
     data class Listing(val providerId: String, val entries: List<Entry>, val fetchedAt: Long, val error: String? = null)
 
@@ -56,9 +58,11 @@ class ModelCatalog(
     suspend fun fetch(provider: Provider, apiKey: String): Listing {
         val url = ProviderRegistry.modelsUrl(provider.baseUrl, provider.modelsPath)
         val listing = try {
-            val req = Request.Builder()
-                .url(url)
-                .apply { if (apiKey.isNotBlank()) addHeader("Authorization", "Bearer ${apiKey.trim()}") }
+            // #95: the listing header must use the provider's own auth style.
+            // The old hardcoded Bearer sent the wrong header to x-api-key /
+            // api-key providers, so their list came back empty and the UI
+            // blamed the provider.
+            val req = BrainHttp.applyAuth(Request.Builder().url(url), provider, apiKey)
                 .addHeader("Accept", "application/json")
                 .get()
                 .build()
@@ -158,6 +162,7 @@ class ModelCatalog(
                     ?.let { host.vorv.tools.Attempt.of("reading a model's context_length") { it.asLong } },
                 price = null,
                 free = zero("prompt") && zero("completion"),
+                priceKnown = pricing != null,
             )
         }.distinctBy { it.id }.sortedBy { it.id }
     }.getOrNull()

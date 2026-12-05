@@ -174,6 +174,23 @@ class ProviderRegistryTest {
         assertEquals(ProviderRouter.Health.OK, router.state("a").health)
         assertEquals(0L, router.state("a").until)
     }
+    /**
+     * #104: the family filter was a raw substring test on the whole id, so any
+     * future model whose id merely contained those three letters was hidden
+     * without a line in removedIds. A family must be a whole id segment.
+     */
+    @Test
+    fun `the removed family needs a whole id segment`() {
+        assertTrue(ProviderRegistry.isRemovedModelId("z-ai/glm-4.7"))
+        assertTrue(ProviderRegistry.isRemovedModelId("glm"))
+        assertTrue(ProviderRegistry.isRemovedModelId("vendor:glm:latest"))
+        assertFalse(
+            "a substring is not a family membership",
+            ProviderRegistry.isRemovedModelId("acme/glmthing-1"),
+        )
+        assertFalse(ProviderRegistry.isRemovedModelId("glmnet-regressor"))
+    }
+
     @Test
     fun `no preset offers a GLM model, and a live listing cannot offer one either`() {
         val offered = ProviderRegistry.presets.flatMap { it.suggestions + it.defaultModel }

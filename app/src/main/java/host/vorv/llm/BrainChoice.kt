@@ -100,6 +100,9 @@ object BrainChoice {
         val hardFailure = latest?.let { e ->
             when {
                 !e.authorizationSent && e.code in 400..499 -> "the request went out without the key header"
+                // #110: a 402 means every send is guaranteed to fail until the
+                // account/model changes, so the header must not call it usable.
+                e.code == 402 -> "HTTP 402: this account has no credit for model \"${e.model}\""
                 e.code == 401 || e.code == 403 -> "HTTP ${e.code}: the provider refused the key (${e.body.take(120)})"
                 e.code == 404 -> "HTTP 404: model \"${e.model}\" is not served there"
                 // A model that was cut off at its output ceiling said nothing

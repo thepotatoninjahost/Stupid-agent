@@ -141,6 +141,21 @@ class ShellToolTest {
         assertTrue(guest.calls.isEmpty())
     }
 
+    /**
+     * #74: the consent dialog used to be shown BEFORE the guest was asked
+     * whether it exists, so the owner approved a command the same call then
+     * refused to run. The refusal must come first.
+     */
+    @Test
+    fun `an unavailable guest is refused before the owner is asked`() = runBlocking {
+        val guest = FakeGuest(available = false)
+        var asked = 0
+        val r = ShellTool(guest, context).run(input(), ctx(confirm = { asked++; true }))
+        assertFalse(r.ok)
+        assertEquals("the owner must not approve a command that cannot run", 0, asked)
+        assertTrue(guest.calls.isEmpty())
+    }
+
     @Test
     fun `a non-zero exit keeps the code and the stderr`() = runBlocking {
         val guest = FakeGuest(result = LinuxSystem.Shell(127, "", "sh: nope: not found", false))

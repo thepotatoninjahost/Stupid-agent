@@ -37,7 +37,13 @@ object BrainDoctor {
     private const val STORAGE_FLOOR_BYTES = 1_000_000_000L
 
     fun diagnose(f: BrainFacts): List<Check> = buildList {
-        addAll(cloudChecks(f))
+        // #109: a purely local owner was shown red cloud rows for a cloud they
+        // never use (the address check even failed a valid default route).
+        if (f.llmMode == "local") {
+            add(Check("cloud", State.OK, "not in use — the on-phone coder is selected"))
+        } else {
+            addAll(cloudChecks(f))
+        }
         addAll(localChecks(f))
         add(generalCheck(f))
         add(buildCheck(f))
@@ -80,8 +86,10 @@ object BrainDoctor {
         }
 
         when {
+            // #108: a blank address is the documented default route (BrainTarget
+            // resolves it to OpenRouter), not a failure.
             f.baseUrl.isBlank() -> add(
-                Check("address", State.FAIL, "no provider address", "Setup → pick a provider"),
+                Check("address", State.OK, "the default route (OpenRouter)"),
             )
             host.vorv.llm.provider.ProviderUrl.rejectionReason(f.baseUrl) != null -> add(
                 Check(

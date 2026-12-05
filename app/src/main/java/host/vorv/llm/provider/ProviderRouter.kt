@@ -31,6 +31,9 @@ class ProviderRouter(
 
     fun state(id: String): State = states[id] ?: State()
 
+    /** True while the router says this provider should not be tried first. */
+    fun cooling(id: String): Boolean = state(id).until > clock()
+
     fun all(): Map<String, State> = states.toMap()
 
     /**

@@ -156,6 +156,38 @@ class BrainDoctorTest {
         assertTrue(roomy.any { it.name == "model file" && it.detail == "omnicoder-9b-q4_0.gguf" })
     }
 
+    /**
+     * #108: a blank address is the documented default route (BrainTarget
+     * resolves it to OpenRouter). The doctor used to report it as a FAIL and
+     * tell the owner to pick a provider that was already chosen.
+     */
+    @Test
+    fun `a blank address is the default route, not a failure`() {
+        val c = check(facts(base = ""), "address")
+        assertEquals(State.OK, c.state)
+        assertTrue(c.detail, c.detail.contains("default"))
+        assertTrue(c.detail, c.detail.contains("OpenRouter"))
+    }
+
+    /**
+     * #109: a purely local owner was shown red cloud rows for a cloud they
+     * never use — the address check even FAILED a valid default route.
+     */
+    @Test
+    fun `a purely local owner is not shown cloud failures`() {
+        val local = facts(key = false).copy(llmMode = "local")
+        val checks = BrainDoctor.diagnose(local)
+
+        assertTrue("cloud checks must not run in local mode", checks.none { it.name == "key" })
+        assertTrue(checks.none { it.name == "address" })
+        assertTrue(checks.none { it.name == "model" })
+        assertTrue(checks.any { it.name == "cloud" && it.state == State.OK })
+        assertTrue(
+            "the cloud row says why it is not shown",
+            checks.first { it.name == "cloud" }.detail.contains("not in use"),
+        )
+    }
+
     @Test
     fun `a request that went out without the key header is a bug, and is named`() {
         val c = check(

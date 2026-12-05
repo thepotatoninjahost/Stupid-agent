@@ -9,13 +9,50 @@ import org.junit.Test
 
 class ModelRescueTest {
 
+    /**
+     * #96: `free` is only true when the listing carries a pricing block with
+     * both prices at zero. A provider that publishes no pricing therefore had
+     * no rescue candidates at all, and the rescue silently never ran. Unknown
+     * price is not "paid"; a KNOWN paid model is still excluded.
+     */
+    @Test
+    fun `a provider that publishes no pricing still has rescue candidates`() {
+        val entries = listOf(
+            ModelCatalog.Entry("unknown-priced", free = false, priceKnown = false),
+            ModelCatalog.Entry("known-paid", free = false, priceKnown = true),
+        )
+        org.junit.Assert.assertEquals(
+            listOf("unknown-priced"),
+            ModelRescue.candidates(entries, emptySet()),
+        )
+    }
+
+    /**
+     * #97: the fault was recognised by matching the literal sentence
+     * "HTTP 200, but model", so a copy edit silently disabled rescue. It is a
+     * type now; a message is not a contract.
+     */
+    @Test
+    fun `a model fault is recognised by type, not by a sentence`() {
+        assertTrue(ModelRescue.isModelFault(host.vorv.llm.ModelReplyException("anything at all")))
+        assertFalse(
+            "a message alone must not be treated as the contract",
+            ModelRescue.isModelFault(
+                RuntimeException("HTTP 200, but model \"m\" returned no text"),
+            ),
+        )
+    }
+
+
     private fun entries(vararg ids: String) = ids.map { ModelCatalog.Entry(it, free = true) }
 
     @Test
     fun `an empty 200 is about the model, not the key`() {
         assertTrue(
             ModelRescue.isModelFault(
-                RuntimeException("HTTP 200, but model \"qwen/qwen3-coder-next\" returned no text (empty content)"),
+                host.vorv.llm.ModelReplyException(
+                    "HTTP 200, but model \"qwen/qwen3-coder-next\" returned no text (empty content)",
+                ),
             ),
         )
     }
@@ -23,7 +60,9 @@ class ModelRescueTest {
     @Test
     fun `a cut off model is also a model fault`() {
         assertTrue(
-            ModelRescue.isModelFault(RuntimeException("HTTP 200, but model \"x\" was still cut off at 512 tokens")),
+            ModelRescue.isModelFault(
+                host.vorv.llm.ModelReplyException("HTTP 200, but model \"x\" was still cut off at 512 tokens"),
+            ),
         )
     }
 
@@ -48,13 +87,18 @@ class ModelRescueTest {
     }
 
     @Test
-    fun `a paid model is never offered as a rescue`() {
+    fun `a known-paid model is never offered, an unpriced one still can be`() {
         val list = listOf(
-            ModelCatalog.Entry("vendor/paid-coder", free = false),
-            ModelCatalog.Entry("vendor/free-plain", free = true),
+            ModelCatalog.Entry("vendor/paid-coder", free = false, priceKnown = true),
+            ModelCatalog.Entry("vendor/free-plain", free = true, priceKnown = true),
             ModelCatalog.Entry("vendor/unknown-price"),
         )
-        assertEquals(listOf("vendor/free-plain"), ModelRescue.candidates(list, emptySet()))
+        // #96: with no pricing block the price is UNKNOWN, not paid; filtering
+        // it out left providers that publish no pricing with no rescue at all.
+        assertEquals(
+            listOf("vendor/free-plain", "vendor/unknown-price"),
+            ModelRescue.candidates(list, emptySet()),
+        )
     }
 
     @Test

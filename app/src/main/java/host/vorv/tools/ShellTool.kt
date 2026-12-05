@@ -82,6 +82,17 @@ class ShellTool(
         // wedged; retrying cannot fix that, so stop instead of burning the budget.
         SessionGrants.shellBlockedReason?.let { reason -> return@withContext fail(blockedShellMessage(reason)) }
 
+        // #74: a build with no Linux system can never run the command, so the
+        // owner must not be asked to approve one first. Test availability
+        // BEFORE the consent dialog (and before the session grant's audit).
+        if (!guest.isAvailable()) {
+            return@withContext fail(
+                "This build carries no Linux system, so there is nothing to run the command on. " +
+                    "Install a build packaged with tools/forge/fetch-linux.sh — do not claim the " +
+                    "command ran.",
+            )
+        }
+
         val timeoutMs = (input.get("timeout_ms")?.takeIf { !it.isJsonNull }?.asInt ?: 60_000)
             .coerceIn(1_000, 120_000)
 
@@ -95,14 +106,6 @@ class ShellTool(
             if (!confirm("$CONSENT_PREFIX\n\n$command\n\nAllow?")) {
                 return@withContext fail("User DENIED the shell command. Do not claim it ran.")
             }
-        }
-
-        if (!guest.isAvailable()) {
-            return@withContext fail(
-                "This build carries no Linux system, so there is nothing to run the command on. " +
-                    "Install a build packaged with tools/forge/fetch-linux.sh — do not claim the " +
-                    "command ran.",
-            )
         }
 
         val rawWorkspace = ctx.workspaceUri?.takeIf { it.isNotBlank() }?.let { SafPaths.rawWorkspacePath(it) }
@@ -193,22 +196,10 @@ class ShellTool(
                 "claim it succeeded or failed. If it legitimately needs longer (builds, package " +
                 "installs), retry with timeout_ms=120000, or split it into smaller steps."
 
-        /** Capped streaming read: content plus whether the stream held more. */
-        internal data class CappedRead(val text: String, val truncated: Boolean)
-
-        internal fun readCapped(ins: java.io.InputStream, maxChars: Int): CappedRead {
-            val reader = java.io.BufferedReader(java.io.InputStreamReader(ins, Charsets.UTF_8))
-            val sb = StringBuilder()
-            val buf = CharArray(8 * 1024)
-            var total = 0
-            while (total < maxChars) {
-                val n = reader.read(buf, 0, minOf(buf.size, maxChars - total))
-                if (n <= 0) break
-                total += n
-                sb.append(buf, 0, n)
-            }
-            val truncated = total >= maxChars && reader.read() != -1
-            return CappedRead(sb.toString(), truncated)
-        }
+        // #83: CappedRead/readCapped used to live here and nothing called them;
+        // the real cap already lives in LinuxSystem.drainCapped (the stream is
+        // bounded while it is read) and [capWithMarker] announces the final
+        // truncation. Dead policy code is deleted rather than left to imply an
+        // enforcement that does not exist.
     }
 }

@@ -1,5 +1,6 @@
 package host.vorv.forge
 
+import host.vorv.tools.Attempt
 import kotlinx.coroutines.runInterruptible
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -153,10 +154,17 @@ class ForgeCompiler(
         val pb = ProcessBuilder(argv).directory(cwd)
         val process = pb.start()
         process.outputStream.close()
-        val out = StringBuilder()
-        val err = StringBuilder()
-        val t1 = Thread { drain(process.inputStream.bufferedReader(), out) }.apply { isDaemon = true; start() }
-        val t2 = Thread { drain(process.errorStream.bufferedReader(), err) }.apply { isDaemon = true; start() }
+        // #82: CompilerOutput reads under the same monitor as its appends.
+        // A plain StringBuilder read could race a drainer that is still
+        // flushing (torn text, or an exception out of toString()).
+        val out = CompilerOutput(OUTPUT_CAP)
+        val err = CompilerOutput(OUTPUT_CAP)
+        val t1 = Thread { drain(process.inputStream.bufferedReader(), out) }.apply {
+            isDaemon = true; name = "forge-compiler-stdout"; start()
+        }
+        val t2 = Thread { drain(process.errorStream.bufferedReader(), err) }.apply {
+            isDaemon = true; name = "forge-compiler-stderr"; start()
+        }
         try {
             // #42: the wait must be interruptible, and the child must die on
             // cancellation. Blocking waitFor() ignored withTimeout, so a
@@ -169,10 +177,19 @@ class ForgeCompiler(
             }
             t1.join(2_000)
             t2.join(2_000)
+            // A drainer that outlived the join would otherwise be read while
+            // still appending. Close its pipe and wait for a definite end
+            // first; the output already collected is kept.
+            if (t1.isAlive || t2.isAlive) {
+                Attempt.of("closing the compiler's output pipe") { process.inputStream.close() }
+                Attempt.of("closing the compiler's error pipe") { process.errorStream.close() }
+                t1.join(1_000)
+                t2.join(1_000)
+            }
             return ExecOutcome(
                 exitCode = if (finished) process.exitValue() else -1,
-                stdout = out.toString(),
-                stderr = err.toString(),
+                stdout = out.text(),
+                stderr = err.text(),
                 timedOut = !finished,
             )
         } finally {
@@ -183,15 +200,13 @@ class ForgeCompiler(
         }
     }
 
-    private fun drain(reader: java.io.Reader, sink: StringBuilder) {
+    private fun drain(reader: java.io.Reader, sink: CompilerOutput) {
         val buf = CharArray(4_096)
         try {
             while (true) {
                 val n = reader.read(buf)
                 if (n < 0) break
-                synchronized(sink) {
-                    if (sink.length < OUTPUT_CAP) sink.appendRange(buf, 0, n)
-                }
+                sink.append(buf, n)
             }
         } catch (_: java.io.IOException) {
             // Process died mid-read; the exit code already carries the verdict.
@@ -203,4 +218,22 @@ class ForgeCompiler(
     private companion object {
         const val OUTPUT_CAP = 16_384
     }
+}
+
+/**
+ * #82: the compiler's drained output. Appends and [text] share one monitor, so
+ * a snapshot can never race an append (a StringBuilder read could throw or
+ * return torn text while a drainer was still writing). The character cap is
+ * enforced here, where it cannot be forgotten by a call site.
+ */
+internal class CompilerOutput(private val cap: Int) {
+    private val chars = StringBuilder()
+
+    @Synchronized
+    fun append(buf: CharArray, n: Int) {
+        if (chars.length < cap) chars.append(buf, 0, n)
+    }
+
+    @Synchronized
+    fun text(): String = chars.toString()
 }

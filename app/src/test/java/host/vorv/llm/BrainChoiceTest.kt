@@ -36,6 +36,36 @@ class BrainChoiceTest {
         assertNull(BrainChoice.notice("cloud", hasApiKey = true, localModelReady = true))
     }
 
+    /**
+     * #110: 402 (no credit) was not a hard failure, so the header called the
+     * brain usable while every send was guaranteed to fail with "no credit".
+     */
+    @Test
+    fun `no credit is a hard failure, not a usable cloud`() {
+        val facts = BrainFacts(
+            llmMode = "cloud",
+            providerId = "z.ai",
+            providerLabel = "Z.ai",
+            baseUrl = "https://api.z.ai/api/paas/v4",
+            modelId = "glm-4.7-flash",
+            keyPresent = true,
+            localDownloaded = false,
+            lastExchange = BrainFacts.Exchange(
+                url = "https://api.z.ai/api/paas/v4/chat/completions",
+                model = "glm-4.7-flash",
+                authorizationSent = true,
+                code = 402,
+                body = """{"error":"insufficient balance"}""",
+            ),
+        )
+
+        val r = BrainChoice.resolve(facts)
+
+        assertFalse("a guaranteed-failing send must not be called usable", r.usable)
+        assertTrue(r.notice!!, r.notice.contains("402"))
+        assertTrue(r.notice, r.notice.contains("no credit"))
+    }
+
     @Test
     fun `nothing downloaded and no key means no brain, said plainly`() {
         assertEquals("cloud", BrainChoice.mode("cloud", hasApiKey = false, localModelReady = false))

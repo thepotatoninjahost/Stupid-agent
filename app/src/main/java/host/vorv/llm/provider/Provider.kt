@@ -88,9 +88,18 @@ object ProviderRegistry {
         "canopylabs/orpheus-arabic-saudi",
     )
 
+    /**
+     * #104: the family check used a raw substring, so any future id merely
+     * containing those three letters was hidden from the picker without a
+     * line in [removedIds]. A family now has to be a whole id segment.
+     */
+    private fun inRemovedFamily(lower: String): Boolean = removedFamilies.any { family ->
+        Regex("(^|[^a-z0-9])" + Regex.escape(family) + "([^a-z0-9]|$)").containsMatchIn(lower)
+    }
+
     fun isRemovedModelId(id: String): Boolean {
         val lower = id.trim().lowercase()
-        return lower in removedIds || removedFamilies.any { lower.contains(it) }
+        return lower in removedIds || inRemovedFamily(lower)
     }
 
     /** The count Setup reports as hidden, so the list never lies by omission. */

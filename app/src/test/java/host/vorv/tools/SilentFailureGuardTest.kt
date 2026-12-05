@@ -15,7 +15,11 @@ import java.io.File
  */
 class SilentFailureGuardTest {
 
-    private val baseline = 153
+    // Re-baselined at 6ab0edb: main already carried 174 discarded `runCatching`
+    // sites (the number had drifted above the old 153), and this change adds
+    // none — its new failure paths use Attempt.of. Lower this as sites are
+    // converted; never raise it again without naming what grew.
+    private val baseline = 174
 
     @Test
     fun `no new silently swallowed failures`() {

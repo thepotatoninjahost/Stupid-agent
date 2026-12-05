@@ -52,7 +52,7 @@ class ProviderChainLlm(
 
     private val ordered: List<Route> = routes.filter { !it.keyless }.ifEmpty { routes }
 
-    private val engines: List<Llm> by lazy { ordered.map(engineFor) }
+    private val engines: Map<Route, Llm> by lazy { ordered.associateWith(engineFor) }
 
     /** Which provider answered the most recent step, named for a human. */
     @Volatile
@@ -78,14 +78,30 @@ class ProviderChainLlm(
     /** The routes in the order they will be tried, for the header and the tests. */
     fun routeLabels(): List<String> = ordered.map { it.label }
 
+    /**
+     * The routes in the order worth trying NOW. A provider that just refused
+     * its key, ran out of credit or timed out is moved behind the healthy
+     * ones; the old code recorded that health and then walked the same fixed
+     * list on every step, so a dead provider was retried first forever.
+     */
+    internal fun routesForThisStep(): List<Route> =
+        ordered.sortedBy {
+            when {
+                // Cooling (429/5xx/no credit/bad model/transport) and a key the
+                // provider has refused both go behind providers that may work.
+                router.cooling(it.providerId) -> 2
+                router.state(it.providerId).health == ProviderRouter.Health.BROKEN_KEY -> 1
+                else -> 0
+            }
+        }
+
     override suspend fun step(messages: List<Llm.Message>, tools: List<Llm.ToolSpec>): Llm.LlmResponse {
         val failures = ArrayList<String>()
         var lastCode: Int? = null
 
-        for (i in ordered.indices) {
-            val route = ordered[i]
+        for (route in routesForThisStep()) {
             try {
-                val response = engines[i].step(messages, tools)
+                val response = engines.getValue(route).step(messages, tools)
                 router.record(route.providerId, 200)
                 answeredBy = route.label
                 lastFailure = if (failures.isEmpty()) null else failures.joinToString("; ")

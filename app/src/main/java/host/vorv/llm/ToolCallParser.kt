@@ -78,7 +78,12 @@ object ToolCallParser {
                 "(?=</parameter>|<parameter=|</function>|$)",
         )
 
-    fun parse(text: String, knownTools: Set<String>): Llm.LlmResponse {
+    /**
+     * @param complete false when the engine hit its output ceiling: the answer
+     * is then reported as unfinished so the kernel can say it was truncated
+     * (#105). Tool-call truncation is handled by [Llm.LlmResponse.ToolUse.truncated].
+     */
+    fun parse(text: String, knownTools: Set<String>, complete: Boolean = true): Llm.LlmResponse {
         val trimmed = text.trim()
 
         // 1. Well-formed OpenAI-style call.
@@ -170,7 +175,7 @@ object ToolCallParser {
         // 4. ANSWER: prefix, or the raw text.
         val ans = answerRegex.find(trimmed)
         val body = ans?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() } ?: trimmed
-        return Llm.LlmResponse.Text(body, done = true)
+        return Llm.LlmResponse.Text(body, done = complete)
     }
 
     private fun parseOpenAiArgs(rawJson: String): Llm.LlmResponse? {

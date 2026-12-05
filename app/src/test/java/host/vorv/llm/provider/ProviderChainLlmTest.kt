@@ -126,6 +126,44 @@ class ProviderChainLlmTest {
         assertNull("nothing answered, so nothing is named", chain.answeredBy)
     }
 
+    /**
+     * #94: the router recorded health and cooldowns, but step() always walked
+     * the fixed list, so a provider that had just failed was tried first again
+     * on the very next step. The order is now read from the router each step.
+     */
+    @Test
+    fun `a provider that just failed is not tried first on the next step`() = runBlocking {
+        first.enqueue(status(503))
+        second.enqueue(reply("step one"))
+        val chain = chain(route("broken", first), route("working", second))
+
+        chain.step(messages, emptyList())
+        // Second step: the cooling provider may be tried again, but only after
+        // the healthy one. If it is tried first again, first.requestCount is 2.
+        first.enqueue(status(503))
+        second.enqueue(reply("step two"))
+        val response = chain.step(messages, emptyList())
+
+        assertEquals("step two", (response as Llm.LlmResponse.Text).content)
+        assertEquals("the failed provider must not be tried first again", 1, first.requestCount)
+        assertEquals(2, second.requestCount)
+    }
+
+    @Test
+    fun `a provider that refused the key is not tried first again`() = runBlocking {
+        first.enqueue(status(401, """{"error":"invalid api key"}"""))
+        second.enqueue(reply("step one"))
+        val chain = chain(route("wrongkey", first), route("goodkey", second))
+
+        chain.step(messages, emptyList())
+        first.enqueue(status(401, """{"error":"invalid api key"}"""))
+        second.enqueue(reply("step two"))
+        val response = chain.step(messages, emptyList())
+
+        assertEquals("step two", (response as Llm.LlmResponse.Text).content)
+        assertEquals("the refused-key provider must not be retried first", 1, first.requestCount)
+    }
+
     @Test
     fun `a provider without a key is never called`() = runBlocking {
         second.enqueue(reply("only one answer"))

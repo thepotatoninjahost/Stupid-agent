@@ -251,8 +251,12 @@ class LocalLlm(
      * Build (or reuse) the LlmWrapper. Idempotent.
      * Caller must guarantee the model has been pulled via ModelManager.pull().
      */
-    private suspend fun ensureLoaded(): LlmWrapper {
-        llmWrapper?.let { return it }
+    /** #98: one load at a time. Two concurrent callers used to build two
+     *  native engines and leak one; the generation lock only covers [step]. */
+    private val loadLock = Mutex()
+
+    private suspend fun ensureLoaded(): LlmWrapper = loadLock.withLock {
+        llmWrapper?.let { return@withLock it }
         ModelManager.ensureInit()
 
         val paths = ModelManager.getPaths(modelChoice)
@@ -270,7 +274,7 @@ class LocalLlm(
                 championFailure = null
                 llmWrapper = built.getOrThrow()
                 Log.i("Vorv/LocalLlm", "serving trained generation ${trained.generation} from ${trained.file}")
-                return built.getOrThrow()
+                return@withLock built.getOrThrow()
             }
             championFailure = built.exceptionOrNull()?.message ?: "unknown reason"
             Log.w(
@@ -291,7 +295,7 @@ class LocalLlm(
             )
         }
         llmWrapper = wrapper
-        return wrapper
+        return@withLock wrapper
     }
 
     /** The champion GPU generation, if one is recorded and its file still verifies. */
@@ -344,6 +348,9 @@ class LocalLlm(
         for (ctx in ladder) {
             val npu = attempt(ComputeUnitValue.NPU.value, ctx)
             if (npu.isSuccess) {
+                // #99: a CPU fallback from an earlier build is not a fact about
+                // this one — the label must say NPU again when the NPU answers.
+                cpuFallback = false
                 loadedCtx = ctx
                 return npu
             }
@@ -508,10 +515,20 @@ class LocalLlm(
 
         BrainState.update { it.copy(lastRuntimeError = null) }
 
+        // #105: a reply cut off by the output ceiling used to be reported as a
+        // COMPLETE answer, so the kernel's "[answer truncated…]" marker could
+        // never appear for on-device output. The engine's own stop reason and
+        // the token count are the evidence; nothing is inferred from the text.
+        val stoppedAtCeiling = profile?.let { p ->
+            p.stopReason.contains("length", ignoreCase = true) ||
+                p.stopReason.contains("max", ignoreCase = true) ||
+                p.generatedTokens >= replyTokens
+        } == true
+
         // H1b: the parser needs the real tool roster so JSON DATA carrying a
         // "name" key on the bare/prose path is treated as an answer, not
         // hijacked into a phantom tool call.
-        return ToolCallParser.parse(text, tools.map { it.name }.toSet())
+        return ToolCallParser.parse(text, tools.map { it.name }.toSet(), complete = !stoppedAtCeiling)
     }
 
     private fun estimateTokens(text: String): Int =
@@ -532,7 +549,14 @@ class LocalLlm(
         }
         llmWrapper = null
         // Nothing is loaded any more, so no window may be quoted until the
-        // next build reports one.
+        // next build reports one — and no generation, fallback or load failure
+        // may be claimed either (#100). The old release left all three, so the
+        // label could still say "your trained model, generation 3" after it was
+        // unloaded.
         loadedCtx = 0
+        loadedModelPath = ""
+        servingGeneration = 0
+        championFailure = null
+        cpuFallback = false
     }
 }

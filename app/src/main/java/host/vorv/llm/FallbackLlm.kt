@@ -52,12 +52,16 @@ class FallbackLlm(
         } catch (e: Exception) {
             if (isAuthError(e)) throw e
             val reason = e.message ?: e.javaClass.simpleName
-            // Ask the SECONDARY for its budget WITH this call's roster: on the
-            // local engine the tool schemas are prompt tokens, and the flat
-            // contextTokenBudget ignores them, so the "compacted" history still
-            // overflowed the window it was compacted for.
-            val compacted = compactFor(messages, secondary.promptBudget(tools))
+            // Tell the owner a switch happened BEFORE loading anything, so a
+            // secondary that fails to start cannot hide the detour.
             runCatching { onEngineSwitch?.invoke(primary.label, secondary.label, reason) }
+            // #107: the secondary's budget is only real AFTER it has loaded
+            // (a 16384-token engine was being compacted for the 4096-token
+            // pre-load guess, throwing most of the history away). Prepare
+            // first, then ask the budget WITH this call's roster: on the local
+            // engine the tool schemas are prompt tokens too.
+            secondary.prepare()
+            val compacted = compactFor(messages, secondary.promptBudget(tools))
             secondary.step(compacted, tools).also { lastEngineUsed = secondary.label }
         }
     }
@@ -104,9 +108,11 @@ class FallbackLlm(
             if (messages.sumOf(::size) <= budgetChars) return messages
 
             val system = messages.firstOrNull { it.role == "system" }
-            val rest = if (system != null && messages.first().role == "system") {
-                messages.drop(1)
-            } else messages
+            // #93: the system message is PREPENDED below, so it must be removed
+            // from the window wherever it sits. The old condition only dropped
+            // it when it was first; a system message in any later position was
+            // kept in `rest` and then prepended again — sent twice.
+            val rest = if (system != null) messages.filter { it !== system } else messages
 
             val window = ArrayDeque<Llm.Message>()
             var used = system?.let(::size) ?: 0

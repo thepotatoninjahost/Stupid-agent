@@ -5,6 +5,7 @@ import com.geniex.sdk.ModelManagerWrapper
 import com.geniex.sdk.bean.HubSource
 import com.geniex.sdk.bean.ModelPullInput
 import com.geniex.sdk.bean.ModelType
+import host.vorv.tools.Attempt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
@@ -108,7 +109,10 @@ object ModelManager {
      * BEFORE any pull/build call. Idempotent.
      */
     suspend fun init() {
-        ModelManagerWrapper.init("")
+        // #103: init() used to call the SDK directly without setting the
+        // initialised flag, so callers of init still paid the mutex path and a
+        // later ensureInit could initialise the SDK a second time.
+        ensureInit()
     }
 
     /**
@@ -139,6 +143,10 @@ object ModelManager {
      * Uses hfRepo (no precision suffix) — same convention as pull().
      */
     suspend fun isDownloaded(choice: ModelChoice): Boolean {
+        // #102: getPaths() answers "not downloaded" before the SDK is
+        // initialised, regardless of what is on disk. Initialise first; a
+        // failure is recorded in [initError] and still answers honestly.
+        Attempt.of("initialising the model manager") { ensureInit() }
         return ModelManagerWrapper.getPaths(choice.hfRepo) != null
     }
 

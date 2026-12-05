@@ -87,6 +87,21 @@ object NotificationIds {
 }
 
 /**
+ * #89: the share consent dialog must stay readable. A megabyte-long paste used
+ * to be interpolated whole, producing a dialog nobody can review; the preview
+ * is bounded and says how much more will be shared.
+ */
+internal const val MAX_SHARE_PREVIEW_CHARS = 800
+
+internal fun shareConsentText(data: String): String {
+    if (data.length <= MAX_SHARE_PREVIEW_CHARS) return "share the text: \"$data\""
+    val hidden = data.length - MAX_SHARE_PREVIEW_CHARS
+    return "share the text: \"${data.take(MAX_SHARE_PREVIEW_CHARS)}…\" " +
+        "[preview cut here: $hidden more character(s) will be shared with the app, " +
+        "the full text is not shown in this dialog]"
+}
+
+/**
  * app_intent — send real Android intents (audit findings H-1, L-2, L-3).
  *
  * EVERY action requires explicit user confirmation through the consent
@@ -177,7 +192,7 @@ class AppIntentTool(private val appContext: Context) : Tool {
             val summary = when (action.lowercase()) {
                 "view" -> "open $data in your browser"
                 "dial" -> "open the dialer with $data"
-                "share" -> "share the text: \"$data\""
+                "share" -> shareConsentText(data)
                 else -> "launch the app '$data'"
             }
             val allowed = confirm("Vorv wants to $summary")

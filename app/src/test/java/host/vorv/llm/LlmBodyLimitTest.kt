@@ -7,6 +7,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -38,11 +39,52 @@ class LlmBodyLimitTest {
     )
 
     @Test
-    fun `readBounded stops at the ceiling and says so`() {
+    fun `readBounded stops at the ceiling and names the byte cap that fired`() {
         val big = "x".repeat(CloudLlm.MAX_RESPONSE_BYTES + 5_000)
         val text = CloudLlm.readBounded(big.toResponseBody("text/plain".toMediaType()))
-        assertTrue("the read must be bounded", text.length <= CloudLlm.MAX_RESPONSE_CHARS + 200)
-        assertTrue(text.contains("…(truncated at ${CloudLlm.MAX_RESPONSE_CHARS} chars"))
+        assertTrue("the read must be bounded", text.length <= CloudLlm.MAX_RESPONSE_CHARS + 400)
+        // #92: the marker used to claim the CHAR cap caused a cut that the
+        // BYTE cap actually made. The sentence now names both caps precisely.
+        assertTrue(text, text.contains("the read stopped at ${CloudLlm.MAX_RESPONSE_BYTES} bytes"))
+        assertTrue(text, text.contains("first ${CloudLlm.MAX_RESPONSE_CHARS} chars"))
+    }
+
+    /** #92: a byte cap below the char cap used to produce NO marker at all. */
+    @Test
+    fun `a byte cap smaller than the char cap still announces itself`() {
+        val body = "q".repeat(100)
+        val text = CloudLlm.readBounded(body.toResponseBody("text/plain".toMediaType()), 64)
+        assertTrue(text, text.contains("the read stopped at 64 bytes"))
+        assertTrue("the body must be cut at 64 bytes", text.startsWith("q".repeat(64)))
+        assertTrue("only the marker follows the 64 bytes: ${text.length}", text.length < 64 + 200)
+    }
+
+    /**
+     * #91: a deterministic malformed 200 (choices is not an array) cannot
+     * change on a retry; the old generic catch asked and billed four times.
+     */
+    @Test
+    fun `a non-array choices field is sent once`() = runBlocking {
+        repeat(4) { server.enqueue(MockResponse().setResponseCode(200).setBody("""{"choices":"nope"}""")) }
+        val thrown = runCatching {
+            llm(attempts = 4).step(listOf(Llm.Message("user", "hi")), emptyList())
+        }.exceptionOrNull()
+
+        assertTrue("expected a non-retryable refusal, got $thrown", thrown is NonRetryableLlmException)
+        assertEquals("a deterministic malformed reply must be requested once", 1, server.requestCount)
+    }
+
+    /** #91: a tool_call with no function object is the same deterministic case. */
+    @Test
+    fun `a tool call without a function is sent once`() = runBlocking {
+        val body = """{"choices":[{"message":{"content":"","tool_calls":[{"id":"1"}]},"finish_reason":"stop"}]}"""
+        repeat(4) { server.enqueue(MockResponse().setResponseCode(200).setBody(body)) }
+        val thrown = runCatching {
+            llm(attempts = 4).step(listOf(Llm.Message("user", "hi")), emptyList())
+        }.exceptionOrNull()
+
+        assertTrue("expected a non-retryable refusal, got $thrown", thrown is NonRetryableLlmException)
+        assertEquals("a malformed tool call must be requested once", 1, server.requestCount)
     }
 
     @Test

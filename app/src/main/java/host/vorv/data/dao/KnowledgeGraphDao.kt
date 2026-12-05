@@ -31,6 +31,17 @@ interface KnowledgeGraphDao {
     @Query("SELECT * FROM knowledge_nodes WHERE forgottenAt IS NULL ORDER BY ts DESC LIMIT :limit")
     suspend fun recentNodes(limit: Int): List<KnowledgeNodeEntity>
 
+    /**
+     * #86: "top salience" must mean the whole store, not the newest window.
+     * recentNodes(500) made a high-salience node older than those 500
+     * unreachable from the list it was advertised as topping.
+     */
+    @Query(
+        "SELECT * FROM knowledge_nodes WHERE forgottenAt IS NULL " +
+            "ORDER BY salience DESC, ts DESC LIMIT :limit"
+    )
+    suspend fun topBySalience(limit: Int): List<KnowledgeNodeEntity>
+
     /** Explicit forget. The node stays for audit; activation/search skip it. */
     @Query("UPDATE knowledge_nodes SET forgottenAt = :ts WHERE id = :id AND forgottenAt IS NULL")
     suspend fun forgetNode(id: String, ts: Long = System.currentTimeMillis()): Int

@@ -111,6 +111,12 @@ internal fun ftsOrQuery(raw: String, maxTerms: Int = 8): String? =
         .joinToString(" OR ") { "\"$it*\"" }
         .ifEmpty { null }
 
+internal const val MAX_RECALL_RESULTS = 50
+
+/** #85: one clamp for the model-supplied recall limit. */
+internal fun recallLimit(requested: Int?): Int =
+    (requested ?: 5).coerceIn(1, MAX_RECALL_RESULTS)
+
 /**
  * memory_recall - search long-term memory by keyword (FTS4 + LIKE fallback).
  *
@@ -119,6 +125,9 @@ internal fun ftsOrQuery(raw: String, maxTerms: Int = 8): String? =
  * a coding agent's small knowledge base.
  */
 class MemoryRecallTool(private val db: VorvDatabase) : Tool {
+    /** The most rows one recall may put into the prompt. */
+    internal val maxResults: Int get() = MAX_RECALL_RESULTS
+
     override val name = "memory_recall"
     override val description = "Search long-term memory by keyword. Returns top matches with their memory IDs. Use when the user asks about something you may have learned before."
 
@@ -140,7 +149,10 @@ class MemoryRecallTool(private val db: VorvDatabase) : Tool {
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult {
         val t0 = System.currentTimeMillis()
         val query = input.get("query")?.asString ?: return ToolResult(ok = false, output = "", error = "missing query", durationMs = System.currentTimeMillis() - t0)
-        val limit = input.get("limit")?.takeIf { !it.isJsonNull }?.asInt ?: 5
+        // #85: `limit` comes from the model and used to be passed straight to
+        // the ranker, so limit=100000 asked for the whole memory table. The
+        // tool's own ceiling is the cap.
+        val limit = recallLimit(input.get("limit")?.takeIf { !it.isJsonNull }?.asInt)
 
         // #14 (code review, 2026-11-20): the raw query used to go straight
         // into a MATCH expression as `"$query*"`. A quote, a colon, a `-`, a

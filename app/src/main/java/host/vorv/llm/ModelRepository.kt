@@ -51,8 +51,16 @@ class ModelRepository(private val appContext: Context) {
         onFailover: ((answeredBy: String, reason: String) -> Unit)? = null,
     ): Llm = mutex.withLock {
         if (mode != "local") {
-            require(apiKey.isNotBlank()) {
-                "Cloud mode needs a provider key — add one in Setup."
+            // #106: the chosen provider's key was required before the provider
+            // chain was even built, so an owner whose key lives on a fallback
+            // provider was refused although the chain had a working route.
+            val chainHasKey = providerFallbacks.any {
+                it.apiKey.isNotBlank() && it.baseUrl.isNotBlank() && it.modelId.isNotBlank()
+            }
+            if (!chainHasKey) {
+                require(apiKey.isNotBlank()) {
+                    "Cloud mode needs a provider key — add one in Setup."
+                }
             }
             // One address, one model. A blank address is the owner's default;
             // an address with no model is refused before a request is built.

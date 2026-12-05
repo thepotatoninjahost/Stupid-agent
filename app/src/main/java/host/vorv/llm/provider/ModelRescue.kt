@@ -18,10 +18,7 @@ object ModelRescue {
      * before speaking. Every other failure (401, 429, no route) is not a reason
      * to change models.
      */
-    fun isModelFault(e: Throwable?): Boolean {
-        val m = e?.message ?: return false
-        return m.startsWith("HTTP 200, but model") || m.contains("was still cut off at")
-    }
+    fun isModelFault(e: Throwable?): Boolean = e is host.vorv.llm.ModelReplyException
 
     /**
      * Coder ids first, then the rest, never one already tried. Providers list
@@ -29,9 +26,11 @@ object ModelRescue {
      */
     fun candidates(entries: List<ModelCatalog.Entry>, tried: Set<String>): List<String> =
         entries.asSequence()
-            // The owner will never pay for a model, so a rescue that lands on a
-            // priced id is not a rescue.
-            .filter { it.free && !ProviderRegistry.isRemovedModelId(it.id) }
+            // #96: a provider that publishes no pricing block has an UNKNOWN
+            // price, not a paid one. Filtering it out left such a provider with
+            // no rescue candidates at all, so the rescue silently never ran.
+            // Free is preferred; known-paid is still excluded.
+            .filter { (it.free || !it.priceKnown) && !ProviderRegistry.isRemovedModelId(it.id) }
             .map { it.id }
             .filter { it.isNotBlank() && it !in tried }
             .distinct()

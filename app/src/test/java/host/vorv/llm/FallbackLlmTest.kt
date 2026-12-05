@@ -30,10 +30,17 @@ class FallbackLlmTest {
     ) : Llm {
         val received = mutableListOf<List<Llm.Message>>()
         val budgetAsks = mutableListOf<Int>()
+        /** #107: the order of prepare() and promptBudget() for this engine. */
+        val budgetSequence = mutableListOf<String>()
+
+        override suspend fun prepare() {
+            budgetSequence.add("prepare")
+        }
         var calls = 0
             private set
 
         override fun promptBudget(tools: List<Llm.ToolSpec>): Int {
+            budgetSequence.add("budget")
             budgetAsks.add(tools.size)
             return rosterBudget ?: contextTokenBudget
         }
@@ -182,6 +189,47 @@ class FallbackLlmTest {
         assertTrue("compaction must actually drop old turns", out.size < messages.size)
         val size = out.sumOf { it.content.length + it.toolCalls.sumOf { c -> c.arguments.length + c.name.length } }
         assertTrue("output must fit budget chars", size <= 200 * 3 + 1)
+    }
+
+    /**
+     * #93: the system message is prepended after compaction, so it must be
+     * removed from the window wherever it sits. The old condition only did so
+     * when it was first; a system message in a later position was kept in
+     * `rest` and then sent twice.
+     */
+    /**
+     * #107: the secondary's budget was asked BEFORE prepare() loaded it, so a
+     * 16384-token engine was compacted for the 4096-token pre-load guess and
+     * most of the history was thrown away on every fallback.
+     */
+    @Test
+    fun `the secondary is prepared before its budget is asked`() = runTest {
+        val secondary = FakeLlm("local", rosterBudget = 9_000) { text("offline") }
+        val fb = FallbackLlm(FakeLlm("cloud") { throw RuntimeException("HTTP 529: busy") }, secondary)
+
+        fb.step(listOf(msg("user", "hi")), emptyList())
+
+        assertEquals(listOf("prepare", "budget"), secondary.budgetSequence)
+    }
+
+    @Test
+    fun `a system message in a later position is sent once`() {
+        val messages = listOf(
+            msg("user", "oldest turn ".repeat(50)),
+            msg("system", "SYS-MID"),
+            msg("user", "recent a"),
+            msg("user", "recent b"),
+        )
+
+        val out = FallbackLlm.compactFor(messages, 40) // 120 chars: forces a window
+
+        assertEquals(
+            "the system message must appear exactly once, was: ${out.map { it.role }}",
+            1,
+            out.count { it.role == "system" },
+        )
+        assertEquals("SYS-MID", out.first().content)
+        assertEquals("system", out.first().role)
     }
 
     @Test

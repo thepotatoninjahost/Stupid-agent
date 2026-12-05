@@ -90,6 +90,52 @@ class MemoryWebToolTest {
         assertTrue(r.output.contains("Operator: Ashley"))
     }
 
+    /**
+     * #86: "Top salience" sorted only the newest 500 nodes, so a high-salience
+     * node older than that window could never appear in the list it was
+     * advertised as topping. The ranking is now a store-wide query.
+     *
+     * #87: the stats citation used ref="web", which is not a node id, so the
+     * proof chip opened nothing. It must cite the real top node.
+     */
+    @Test
+    fun `top salience reaches a node older than the newest window and cites it`() = runBlocking {
+        val dao = db.knowledgeGraphDao()
+        val oldImportant = KnowledgeNodeEntity(
+            kind = "fact",
+            topic = "old-but-important",
+            content = "The oldest node with the highest salience",
+            source = "chat-learned",
+            salience = 0.99f,
+            ts = 1L,
+        )
+        dao.upsertNode(oldImportant)
+        repeat(505) { i ->
+            dao.upsertNode(
+                KnowledgeNodeEntity(
+                    kind = "fact",
+                    topic = "filler-$i",
+                    content = "Filler node $i",
+                    source = "chat-learned",
+                    salience = 0.01f,
+                    ts = 2L + i,
+                ),
+            )
+        }
+
+        val r = act("stats")
+        assertTrue(r.ok)
+        assertTrue(
+            "the store-wide top-salience list must contain the old node: ${r.output}",
+            r.output.contains(oldImportant.id.take(8)),
+        )
+        assertEquals(
+            "the proof chip must point at a retrievable node, not the word 'web'",
+            oldImportant.id,
+            r.citation!!.ref,
+        )
+    }
+
     @Test
     fun `query matches and shows associations`() = runBlocking {
         val dao = db.knowledgeGraphDao()

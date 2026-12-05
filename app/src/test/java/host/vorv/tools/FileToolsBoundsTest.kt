@@ -102,6 +102,22 @@ class FileToolsBoundsTest {
         assertFalse("beyond the depth cap nothing appears", out.toString().contains("d${MAX_LIST_DEPTH + 4}"))
     }
 
+    /**
+     * #88: when both caps fire the model must be told about BOTH. The old
+     * `when` had no combined branch, so the depth note was silently dropped.
+     */
+    @Test
+    fun `a listing cut by both caps names both of them`() {
+        val both = ListBudget().apply {
+            truncatedByEntries = true
+            truncatedByDepth = true
+        }
+        val note = listTruncationNote(both)!!
+        assertTrue(note, note.contains("$MAX_LIST_ENTRIES-entry cap"))
+        assertTrue(note, note.contains("$MAX_LIST_DEPTH-level depth cap"))
+        assertEquals(null, listTruncationNote(ListBudget()))
+    }
+
     @Test
     fun `entry count beyond the cap is truncated`() {
         val dir = tempDir()

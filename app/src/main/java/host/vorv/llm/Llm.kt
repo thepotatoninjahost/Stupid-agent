@@ -37,12 +37,12 @@ interface Llm {
 
     /**
      * Honest prompt budget (audit M-2): the number of PROMPT tokens the
-     * engine can realistically accept. nCtx is 4096 for the local engine
-     * and GenerationConfig reserves up to 2048 output tokens plus chat-
-     * template overhead — so the kernel must keep the conversation under
-     * ~1800 tokens for local mode or the engine truncates/fails opaquely.
-     * The kernel compacts history to fit this budget. Cloud default is
-     * generous and rarely triggers compaction.
+     * engine can realistically accept for THIS call. The on-device engine
+     * loads the largest window it can (16384, then 8192, then 4096), reserves
+     * up to 2048 output tokens and the chat-template margin, and subtracts the
+     * rendered tool schemas — so the budget is not a fixed number and is only
+     * exact after [prepare]. The kernel compacts history to fit this budget.
+     * Cloud default is generous and rarely triggers compaction.
      */
     val contextTokenBudget: Int get() = 100_000
 
@@ -118,6 +118,23 @@ interface Llm {
         ) : LlmResponse()
     }
 }
+
+/**
+ * #91: an HTTP 200 whose body is not a completion object (a non-array
+ * `choices`, no assistant `message`, a `tool_call` with no `function`) is a
+ * DETERMINISTIC failure. The same request can only produce the same reply, so
+ * it is rethrown immediately instead of being billed three more times by the
+ * generic retry.
+ */
+class NonRetryableLlmException(message: String) : RuntimeException(message)
+
+/**
+ * #97: the model was reached (HTTP 200, the key worked) but produced no usable
+ * reply. This is a MODEL fault, not a key or network fault — [ModelRescue]
+ * reads the type instead of matching the wording of a sentence, which a copy
+ * edit used to disable without any test noticing.
+ */
+open class ModelReplyException(message: String) : RuntimeException(message)
 
 /**
  * A failure that came back from Z.ai with an HTTP status, so callers can tell
@@ -348,24 +365,26 @@ class CloudLlm(
                         } catch (e: Exception) {
                             // Name the real cause: a bare "Expected BEGIN_OBJECT"
                             // told nobody which provider or how big it was.
-                            throw RuntimeException(
+                            throw NonRetryableLlmException(
                                 "LLM reply was not a completion object (HTTP ${res.code}, " +
                                     "${responseBody.length} chars read): ${e.message}",
-                                e,
                             )
                         }
 
                         // Defensive: some error shapes return an empty choices array (audit M-4).
-                        val choices = json.getAsJsonArray("choices")
-                        if (choices == null || choices.size() == 0) {
-                            throw RuntimeException("LLM returned no choices: ${responseBody.take(300)}")
+                        // #91: a missing/non-array/empty choices field cannot
+                        // change on a retry, so it fails fast.
+                        val choicesEl = json.get("choices")
+                        if (choicesEl == null || !choicesEl.isJsonArray || choicesEl.asJsonArray.size() == 0) {
+                            throw NonRetryableLlmException("LLM returned no choices: ${responseBody.take(300)}")
                         }
+                        val choices = choicesEl.asJsonArray
                         val choice = choices[0].asJsonObject
                         val finish = choice.get("finish_reason")?.takeIf { !it.isJsonNull }?.asString ?: "stop"
                         // 2026-11-23: a reply without a "message" object was an
                         // NPE here, dressed up by the kernel as an engine fault.
                         val msg = choice.getAsJsonObject("message")
-                            ?: throw RuntimeException(
+                            ?: throw NonRetryableLlmException(
                                 "HTTP ${res.code} without an assistant message " +
                                     "(finish_reason=$finish): ${responseBody.take(240)}",
                             )
@@ -373,7 +392,13 @@ class CloudLlm(
                         // reading only a plain string made a real answer look
                         // empty (and retried four times for nothing).
                         val content = CompletionText.content(msg)
-                        val toolCallsArr = msg.getAsJsonArray("tool_calls")
+                        val toolCallsEl = msg.get("tool_calls")
+                        if (toolCallsEl != null && !toolCallsEl.isJsonNull && !toolCallsEl.isJsonArray) {
+                            throw NonRetryableLlmException(
+                                "HTTP ${res.code} reply has a non-array tool_calls field: ${responseBody.take(240)}",
+                            )
+                        }
+                        val toolCallsArr = toolCallsEl?.takeIf { it.isJsonArray }?.asJsonArray
                         if (content.isBlank() && (toolCallsArr == null || toolCallsArr.size() == 0)) {
                             // Never hand the kernel an empty answer as if it
                             // were one: name what the provider did. A blank
@@ -383,21 +408,30 @@ class CloudLlm(
                             } else {
                                 "the provider sent an empty message"
                             }
-                            throw RuntimeException(
+                            throw ModelReplyException(
                                 "HTTP ${res.code}, but model \"$model\" returned no text: $why " +
                                     "(${CompletionText.emptyReplyReason(responseBody)}).",
                             )
                         }
 
                         return@withContext if (toolCallsArr != null && toolCallsArr.size() > 0) {
-                            val calls = toolCallsArr.map { tcEl ->
-                                val tc = tcEl.asJsonObject
-                                val fn = tc.getAsJsonObject("function")
-                                Llm.ToolCall(
-                                    id = tc.get("id")?.takeIf { !it.isJsonNull }?.asString
-                                        ?: java.util.UUID.randomUUID().toString(),
-                                    name = fn.get("name").asString,
-                                    arguments = fn.get("arguments")?.takeIf { !it.isJsonNull }?.asString ?: "{}",
+                            val calls = try {
+                                toolCallsArr.map { tcEl ->
+                                    val tc = tcEl.asJsonObject
+                                    val fn = tc.getAsJsonObject("function")
+                                        ?: throw NonRetryableLlmException("tool_call has no function object")
+                                    Llm.ToolCall(
+                                        id = tc.get("id")?.takeIf { !it.isJsonNull }?.asString
+                                            ?: java.util.UUID.randomUUID().toString(),
+                                        name = fn.get("name").asString,
+                                        arguments = fn.get("arguments")?.takeIf { !it.isJsonNull }?.asString ?: "{}",
+                                    )
+                                }
+                            } catch (e: NonRetryableLlmException) {
+                                throw e
+                            } catch (e: Exception) {
+                                throw NonRetryableLlmException(
+                                    "HTTP ${res.code} reply had a malformed tool call: ${responseBody.take(240)}",
                                 )
                             }
                             Llm.LlmResponse.ToolUse(calls, reasoning = content.takeIf { it.isNotBlank() })
@@ -436,6 +470,9 @@ class CloudLlm(
                 } catch (e: LlmHttpException) {
                     // L-5: deterministic client-side failures fail FAST —
                     // same request, same answer, no retry theater.
+                    throw e
+                } catch (e: NonRetryableLlmException) {
+                    // #91: a malformed 200 is equally deterministic.
                     throw e
                 } catch (e: Exception) {
                     lastErr = e.message
@@ -516,7 +553,19 @@ class CloudLlm(
                 overflow = source.read(okio.Buffer(), 1L) != -1L
             }
             val text = buffer.readUtf8()
-            return if (overflow) host.vorv.tools.capWithMarker(text, MAX_RESPONSE_CHARS) else text
+            if (!overflow) return text
+            // #92: the marker used to name MAX_RESPONSE_CHARS (the later char
+            // cap) even when the BYTE cap is what stopped the read. Name the
+            // cap that actually fired, and say when the char cap shortened
+            // the text as well.
+            val cut = if (text.length > MAX_RESPONSE_CHARS) {
+                "\n…(truncated: the read stopped at $maxBytes bytes, and only the first " +
+                    "$MAX_RESPONSE_CHARS chars of the reply are shown — narrow the request or page " +
+                    "through the rest)"
+            } else {
+                "\n…(truncated: the read stopped at $maxBytes bytes — the provider sent more than shown)"
+            }
+            return if (text.length > MAX_RESPONSE_CHARS) text.take(MAX_RESPONSE_CHARS) + cut else text + cut
         }
 
         /**
@@ -553,7 +602,7 @@ class CloudLlm(
 
         /** The model hit its output ceiling with nothing to show for it. */
         private class CutOffReply(maxTokens: Int) :
-            RuntimeException("cut off at $maxTokens tokens before answering")
+            ModelReplyException("cut off at $maxTokens tokens before answering")
 
         /** Same one-call proof, against any address that speaks this format. */
         suspend fun probeAt(
@@ -639,7 +688,7 @@ class CloudLlm(
                             // proof the key works. Name what actually came
                             // back instead of blaming the model id blind.
                             return Result.failure(
-                                RuntimeException(
+                                ModelReplyException(
                                     "HTTP 200, but model \"$model\" returned no text " +
                                         "(${CompletionText.emptyReplyReason(text)}). " +
                                         "The key is not the problem. If the provider says the model is unknown, " +
@@ -660,7 +709,7 @@ class CloudLlm(
                     val retryErr = retry.exceptionOrNull()
                     if (retryErr is CutOffReply) {
                         return@withContext Result.failure(
-                            RuntimeException(
+                            ModelReplyException(
                                 "HTTP 200, but model \"$model\" was still cut off at 512 tokens " +
                                     "without answering (finish_reason=length): it spends its allowance on " +
                                     "reasoning before it speaks. The key works. Pick a model that answers " +

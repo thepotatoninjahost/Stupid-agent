@@ -29,6 +29,19 @@ class LlmFailureTest {
         assertTrue(explainLlmFailure(LlmHttpException(429, "slow down")).contains("not your key"))
     }
 
+    /**
+     * #90: the 429 sentence hardcoded OpenRouter's free-tier numbers, so the
+     * owner of a Z.ai (or any other) key was told a quota that does not apply.
+     */
+    @Test
+    fun `rate limiting names no other provider's quota`() {
+        val s = explainLlmFailure(LlmHttpException(429, "slow down"))
+        assertTrue(s, !s.contains("OpenRouter"))
+        assertTrue(s, !s.contains("20 requests"))
+        assertTrue(s, !s.contains("50 a day"))
+        assertTrue(s, s.contains("local model"))
+    }
+
     @Test
     fun `an outage is not blamed on the owner`() {
         assertTrue(explainLlmFailure(LlmHttpException(503, "maintenance")).contains("Not your configuration"))

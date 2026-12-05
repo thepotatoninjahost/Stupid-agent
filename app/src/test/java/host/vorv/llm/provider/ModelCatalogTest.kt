@@ -66,6 +66,32 @@ class ModelCatalogTest {
         }
     }
 
+    /**
+     * #95: the model-list request hardcoded `Authorization: Bearer`, ignoring
+     * the provider's authStyle, so x-api-key / api-key providers answered as
+     * if they had no models.
+     */
+    @Test
+    fun `the model list uses the provider's own auth style`() = runBlocking {
+        val server = okhttp3.mockwebserver.MockWebServer()
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"data":[]}"""))
+        server.start()
+        try {
+            val base = server.url("/").toString().trimEnd('/')
+            val p = Provider.custom(base).copy(authStyle = Provider.AuthStyle.X_API_KEY)
+            val localClient = OkHttpClient.Builder()
+                .dns { listOf(java.net.InetAddress.getLoopbackAddress()) }
+                .build()
+            ModelCatalog(localClient).fetch(p, apiKey = "secret-key")
+
+            val request = server.takeRequest()
+            assertEquals("secret-key", request.getHeader("x-api-key"))
+            assertNull("the wrong header must not be sent too", request.getHeader("Authorization"))
+        } finally {
+            server.shutdown()
+        }
+    }
+
     @Test
     fun `reads the openai models shape`() {
         val body = """

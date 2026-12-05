@@ -301,6 +301,23 @@ class MemoryRecallQueryTest {
         assertTrue(chained.output, chained.output.contains("No memories matched 'where is the key'."))
     }
 
+    /**
+     * #85: `limit` is model-supplied and used to go straight to the ranker, so
+     * limit=100000 asked for the whole memory table. The clamp is the rule the
+     * tool now applies, and it is pinned directly because the query tiers cap
+     * their own candidate pool at 50 — the end-to-end path cannot currently ask
+     * for more than this rule already allows.
+     */
+    @Test
+    fun `the model-supplied recall limit is clamped to the tool ceiling`() {
+        assertEquals(MAX_RECALL_RESULTS, recallLimit(100_000))
+        assertEquals(MAX_RECALL_RESULTS, recallLimit(MAX_RECALL_RESULTS))
+        assertEquals(5, recallLimit(null))
+        assertEquals(1, recallLimit(0))
+        assertEquals(1, recallLimit(-7))
+        assertEquals(3, recallLimit(3))
+    }
+
     @Test
     fun `ftsOrQuery asks the index for stemmed partial matches`() {
         assertEquals("\"own*\" OR \"key*\"", ftsOrQuery("who owns the key"))

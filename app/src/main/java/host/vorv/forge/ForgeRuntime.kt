@@ -44,7 +44,12 @@ class ForgeRuntime(private val context: Context) {
 
     private val stamp: File get() = File(context.filesDir, "forge/payload")
 
-    suspend fun provision(payloadRevision: String = REVISION): Result<File> = withContext(Dispatchers.IO) {
+    suspend fun provision(payloadRevision: String? = null): Result<File> = withContext(Dispatchers.IO) {
+        // #79: the revision used to be a hardcoded constant, so a repackaged
+        // payload that forgot to bump it was never re-extracted and the old
+        // jars kept running. The shipped inventory IS the payload's identity:
+        // any change to the files it pins changes this revision.
+        val revision = payloadRevision ?: shippedRevision(readManifest())
         if (!isAvailable()) {
             return@withContext Result.failure(
                 IllegalStateException(
@@ -53,7 +58,7 @@ class ForgeRuntime(private val context: Context) {
                 ),
             )
         }
-        if (stamp.isFile && stamp.readText().trim() == payloadRevision && isProvisioned()) {
+        if (stamp.isFile && stamp.readText().trim() == revision && isProvisioned()) {
             return@withContext Result.success(home)
         }
         try {
@@ -96,7 +101,7 @@ class ForgeRuntime(private val context: Context) {
                 )
             }
             stamp.parentFile?.mkdirs()
-            stamp.writeText(payloadRevision)
+            stamp.writeText(revision)
             Result.success(home)
         } catch (e: Exception) {
             Result.failure(e)
@@ -174,24 +179,69 @@ class ForgeRuntime(private val context: Context) {
         fun tail(lines: Int = 4): String = output.trim().lines().takeLast(lines).joinToString(" | ")
     }
 
-    private fun copyAssets(assetPath: String, dest: File) {
-        val assets = context.assets
-        val children = assets.list(assetPath).orEmpty()
-        if (children.isEmpty()) {
-            dest.parentFile?.mkdirs()
-            assets.open(assetPath).use { input ->
-                dest.outputStream().use { output -> input.copyTo(output) }
-            }
-            return
-        }
-        dest.mkdirs()
-        for (child in children) copyAssets("$assetPath/$child", File(dest, child))
+    /** The APK's own inventory; null when this build ships none. */
+    private fun readManifest(): String? = try {
+        context.assets.open("forge/toolchain.manifest").bufferedReader().use { it.readText() }
+    } catch (e: java.io.IOException) {
+        null
     }
 
+    private fun copyAssets(assetPath: String, dest: File) = copyAssetTree(
+        assetPath,
+        dest,
+        list = { context.assets.list(it) },
+        open = { context.assets.open(it) },
+    )
+
     private companion object {
-        const val REVISION = "openjdk-17.0.21-2+d8-37+kotlinc-2.4.21"
         const val MAX_OUTPUT = 4000
     }
+}
+
+/**
+ * #79: the payload's revision is derived from its shipped inventory, not from
+ * a constant a repackager has to remember to bump. null/blank means this build
+ * ships no inventory, which is itself a distinct revision.
+ */
+internal fun shippedRevision(manifestText: String?): String {
+    if (manifestText.isNullOrBlank()) return "no-manifest"
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(manifestText.toByteArray(Charsets.UTF_8))
+    return "manifest-" + digest.joinToString("") { "%02x".format(it) }.take(16)
+}
+
+/**
+ * #78: AssetManager.list() returns an empty array for BOTH a file and an empty
+ * directory, and the old code then opened every empty listing as a file — an
+ * empty directory in the assets tree threw FileNotFoundException out of
+ * provision(). This walks the tree with injectable list/open so the directory
+ * case is testable without an APK; production passes AssetManager.
+ */
+internal fun copyAssetTree(
+    assetPath: String,
+    dest: File,
+    list: (String) -> Array<String>?,
+    open: (String) -> java.io.InputStream,
+) {
+    val children = list(assetPath).orEmpty()
+    if (children.isEmpty()) {
+        dest.parentFile?.mkdirs()
+        val input = try {
+            open(assetPath)
+        } catch (e: java.io.FileNotFoundException) {
+            // An empty directory, not a file. A genuinely missing asset also
+            // lands here; the caller's provision-time verification refuses it
+            // by name (lib/modules, android.jar, …), so it cannot pass silently.
+            dest.mkdirs()
+            return
+        }
+        input.use { source ->
+            dest.outputStream().use { output -> source.copyTo(output) }
+        }
+        return
+    }
+    dest.mkdirs()
+    for (child in children) copyAssetTree("$assetPath/$child", File(dest, child), list, open)
 }
 
 /**

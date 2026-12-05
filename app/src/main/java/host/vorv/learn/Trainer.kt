@@ -401,6 +401,19 @@ class Trainer(private val brainDir: File) {
         }
     }
 
+    /**
+     * #53: a write is only evidence once the bytes are read back. The old
+     * `if (!file.exists())` after writeText could never fire; this check can.
+     */
+    internal fun requireTextOnDisk(file: File, expected: String, what: String) {
+        val actual = file.readText()
+        if (actual != expected) {
+            throw java.io.IOException(
+                "$what did not survive the write (${actual.length} of ${expected.length} chars on disk)",
+            )
+        }
+    }
+
     private fun writeEval(dir: File, generation: Int, vector: EvalSuite.Vector) {
         val kindTotals = EvalSuite.ALL.groupBy { it.kind }.mapValues { it.value.size }
         val kindPassed = vector.results.groupBy { it.kind }.mapValues { entry -> entry.value.count { it.passed } }
@@ -422,9 +435,7 @@ class Trainer(private val brainDir: File) {
         f.writeText(body)
         // #53: `if (!f.exists())` was dead — writeText either creates the file
         // or throws. Verify what is actually on disk instead.
-        if (f.readText() != body) {
-            throw java.io.IOException("eval record for generation $generation did not survive the write")
-        }
+        requireTextOnDisk(f, body, "eval record for generation $generation")
     }
 
     /** The stored evaluation for [generation], or null when there is none this build can read. */

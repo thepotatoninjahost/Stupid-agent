@@ -96,12 +96,7 @@ class FileListTool(private val appContext: Context) : Tool {
             if (budget.entries == 0) requireWorkspaceReachable(appContext, target)
             // M10: an honest truncation note — the model must KNOW the listing
             // is partial and can ask for subfolders individually.
-            when {
-                budget.truncatedByEntries -> listing.appendLine(
-                    "…(listing truncated: $MAX_LIST_ENTRIES-entry cap reached — list subfolders individually for more)")
-                budget.truncatedByDepth -> listing.appendLine(
-                    "…(listing truncated: $MAX_LIST_DEPTH-level depth cap reached — list deeper subfolders individually)")
-            }
+            listTruncationNote(budget)?.let { listing.appendLine(it) }
 
             ToolResult(
                 ok = true,
@@ -368,6 +363,23 @@ internal class ListBudget {
     var entries = 0
     var truncatedByEntries = false
     var truncatedByDepth = false
+}
+
+/**
+ * #88: the note that tells the model the listing is partial. The old `when`
+ * had no combined branch, so when both caps fired only the entry note was
+ * printed and the model was never told the depth cut it too.
+ */
+internal fun listTruncationNote(budget: ListBudget): String? = when {
+    budget.truncatedByEntries && budget.truncatedByDepth ->
+        "…(listing truncated: both the $MAX_LIST_ENTRIES-entry cap and the " +
+            "$MAX_LIST_DEPTH-level depth cap were reached — list subfolders individually " +
+            "and ask for deeper folders separately)"
+    budget.truncatedByEntries ->
+        "…(listing truncated: $MAX_LIST_ENTRIES-entry cap reached — list subfolders individually for more)"
+    budget.truncatedByDepth ->
+        "…(listing truncated: $MAX_LIST_DEPTH-level depth cap reached — list deeper subfolders individually)"
+    else -> null
 }
 
 /** M10: bounded recursive listing. Pure over DocumentFile, unit-testable. */

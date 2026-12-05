@@ -1,6 +1,7 @@
 package host.vorv.llm
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -438,6 +439,20 @@ class ToolCallParserTest {
     @Test fun `bare json with a KNOWN tool still parses as a call`() {
         val r = parse("""{"name":"file_read","arguments":{"path":"a.txt"}}""")
         assertEquals("file_read", parseName(r))
+    }
+
+    /**
+     * #105: the parser always returned done=true, so a local reply cut off by
+     * the output ceiling was reported as a COMPLETE answer and the kernel's
+     * truncation marker could never appear. The engine's ceiling now reaches
+     * the parser.
+     */
+    @Test fun `a reply cut off at the output ceiling is not marked complete`() {
+        val cut = ToolCallParser.parse("half an answer", knownTools, complete = false)
+        assertFalse("a cut-off reply must not claim to be done", (cut as Llm.LlmResponse.Text).done)
+
+        val whole = ToolCallParser.parse("a whole answer", knownTools)
+        assertTrue((whole as Llm.LlmResponse.Text).done)
     }
 
     @Test fun `fenced json keeps the name-key gate — an unknown fenced name is still a call`() {
