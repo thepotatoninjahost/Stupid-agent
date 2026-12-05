@@ -1,7 +1,9 @@
 package host.vorv.knowledge
 
+import host.vorv.data.dao.KnowledgeDao
 import host.vorv.data.dao.KnowledgeGraphDao
 import host.vorv.data.entity.KnowledgeEdgeEntity
+import host.vorv.data.entity.KnowledgeEntry
 import host.vorv.data.entity.KnowledgeNodeEntity
 import host.vorv.data.entity.OperatorProfileEntity
 
@@ -132,14 +134,159 @@ object MemoryExtractor {
 }
 
 /** Reads/writes the web. Every public call is safe to wrap in runCatching. */
-class MemoryLearner(private val dao: KnowledgeGraphDao) {
+class MemoryLearner(
+    private val dao: KnowledgeGraphDao,
+    /**
+     * The flat memory `memory_recall` reads. When present, a correction is
+     * written here as a superseding row; when absent (older tests), the web
+     * alone is updated exactly as before.
+     */
+    private val knowledgeDao: KnowledgeDao? = null,
+) {
 
     /** Learn from one user chat message. Returns the ids it wrote/touched. */
     suspend fun ingestUserMessage(text: String, now: Long = System.currentTimeMillis()): List<String> {
-        val candidates = MemoryExtractor.fromUserMessage(text)
         val written = mutableListOf<String>()
+
+        // An explicit forget is neither a new preference nor a fact. It retires
+        // the memory it names — in both stores — and returns. Even when it
+        // resolves nothing, the sentence must not be mined by the extractor: a
+        // request to forget is not something to remember.
+        val forget = MemoryForgetting.parse(text)
+        if (forget != null && knowledgeDao != null) {
+            return retire(forget, now)
+        }
+
+        // A correction is not a new preference and not a duplicate fact: it is
+        // a replacement with a named predecessor. Return after writing it so
+        // the same sentence does not also become a preference node.
+        val correction = MemoryCorrections.parse(text)
+        if (correction != null && knowledgeDao != null) {
+            val target = resolveCorrectionTarget(correction)
+            val id = java.util.UUID.randomUUID().toString()
+            knowledgeDao.upsert(
+                KnowledgeEntry(
+                    id = id,
+                    ts = now,
+                    topic = correction.topic,
+                    content = correction.content,
+                    source = "user-correction",
+                    citationType = "memory",
+                    citationRef = id,
+                    confidence = 0.95f,
+                    supersedesId = target?.id,
+                )
+            )
+            written.add(id)
+
+            // The associative web learns it too, and an edge records what it
+            // contradicts. A missing graph node is not an error: the flat row
+            // above already carries the supersession link.
+            val nodeId = write(
+                MemoryExtractor.Candidate(
+                    kind = "correction",
+                    topic = correction.topic,
+                    content = correction.content,
+                    salience = 0.95f,
+                ),
+                source = "user-correction",
+                now = now,
+            )
+            val graphTarget = dao.search(correction.targetQuery, 5).firstOrNull()
+            if (nodeId != null && graphTarget != null && graphTarget.id != nodeId) {
+                dao.upsertEdge(
+                    KnowledgeEdgeEntity(
+                        fromId = nodeId,
+                        toId = graphTarget.id,
+                        relation = "contradicts",
+                        weight = 0.9f,
+                        ts = now,
+                    )
+                )
+            }
+            return written
+        }
+
+        val candidates = MemoryExtractor.fromUserMessage(text)
         for (c in candidates) write(c, source = "chat-learned", now = now)?.let { written.add(it) }
         return written
+    }
+
+    /**
+     * Finds the live row a correction is replacing. It must share at least one
+     * content token with the correction's subject or named old value; a bare
+     * substring match is not enough to replace somebody's memory.
+     */
+    private suspend fun resolveCorrectionTarget(c: MemoryCorrections.Correction): KnowledgeEntry? {
+        val kd = knowledgeDao ?: return null
+        val queries = listOf(c.targetQuery, c.topic.replace('-', ' '))
+            .filter { it.isNotBlank() }
+            .distinct()
+        val candidates = queries
+            .flatMap { q -> runCatching { kd.searchLike(q, 20) }.getOrDefault(emptyList()) }
+            .distinctBy { it.id }
+            .filter { runCatching { kd.supersededBy(it.id) }.getOrNull() == null }
+        if (candidates.isEmpty()) return null
+
+        val wanted = (KnowledgeGraph.tokenize(c.targetQuery) +
+            KnowledgeGraph.tokenize(c.oldValue ?: "")).toSet()
+        return candidates
+            .map { e ->
+                val have = (KnowledgeGraph.tokenize(e.topic) + KnowledgeGraph.tokenize(e.content)).toSet()
+                e to wanted.count { it in have }
+            }
+            .filter { it.second > 0 }
+            .maxByOrNull { it.second }
+            ?.first
+    }
+
+    /**
+     * Explicit forget, applied to both memory stores.
+     *
+     * The request must share at least two informative tokens with a row, and
+     * its best match must be unique: "forget the password" with two password
+     * rows retires neither rather than guessing which one the operator meant.
+     * The rows are kept (audit); [KnowledgeDao.forget] and
+     * [KnowledgeGraphDao.forgetNode] only mark them.
+     */
+    private suspend fun retire(req: MemoryForgetting.Request, now: Long): List<String> {
+        val wanted = KnowledgeGraph.tokenize(req.statement).toSet()
+        if (wanted.size < 2) return emptyList()
+        val retired = mutableListOf<String>()
+
+        val kd = knowledgeDao
+        if (kd != null) {
+            val best = uniqueBest(kd.activeRecent(200), wanted, { it.id }, { "${it.topic} ${it.content}" })
+            if (best != null) {
+                kd.forget(best, now)
+                retired.add(best)
+            }
+        }
+        val node = uniqueBest(dao.recentNodes(200), wanted, { it.id }, { "${it.topic} ${it.content}" })
+        if (node != null) {
+            dao.forgetNode(node, now)
+            retired.add(node)
+        }
+        return retired
+    }
+
+    /**
+     * The single best row with at least two shared informative tokens, or null
+     * when there is no such row or the top two tie.
+     */
+    private fun <T> uniqueBest(
+        rows: List<T>,
+        wanted: Set<String>,
+        id: (T) -> String,
+        text: (T) -> String,
+    ): String? {
+        val scored = rows
+            .map { id(it) to KnowledgeGraph.tokenize(text(it)).count { t -> t in wanted } }
+            .filter { it.second >= 2 }
+            .sortedByDescending { it.second }
+        val best = scored.firstOrNull() ?: return null
+        if (scored.size > 1 && scored[1].second == best.second) return null
+        return best.first
     }
 
     /** Learn from one finished task. */

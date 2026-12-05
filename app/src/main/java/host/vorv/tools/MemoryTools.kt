@@ -3,6 +3,7 @@ package host.vorv.tools
 import com.google.gson.JsonObject
 import host.vorv.data.VorvDatabase
 import host.vorv.data.entity.KnowledgeEntry
+import kotlinx.coroutines.CancellationException
 
 /**
  * memory_write - persist a fact for future sessions.
@@ -28,6 +29,13 @@ class MemoryWriteTool(private val db: VorvDatabase) : Tool {
                 addProperty("type", "string")
                 addProperty("description", "The fact to remember, as a full sentence.")
             })
+            add("supersedes", JsonObject().apply {
+                addProperty("type", "string")
+                addProperty(
+                    "description",
+                    "Optional id of the memory this fact replaces. The old row is kept for history but no longer answers recall.",
+                )
+            })
         })
         add("required", com.google.gson.JsonArray().apply { add("topic"); add("content") })
     }
@@ -51,6 +59,10 @@ class MemoryWriteTool(private val db: VorvDatabase) : Tool {
             citationType = "memory",
             citationRef = id,
             confidence = 0.9f,
+            supersedesId = input.get("supersedes")
+                ?.takeIf { !it.isJsonNull }
+                ?.asString
+                ?.takeIf { it.isNotBlank() },
         )
         db.knowledgeDao().upsert(entry)
         return ToolResult(
@@ -65,17 +77,38 @@ class MemoryWriteTool(private val db: VorvDatabase) : Tool {
 /**
  * Turns arbitrary user text into a MATCH expression FTS4 cannot choke on.
  *
- * Each word becomes a quoted literal with a prefix marker (`"term"*`), joined
- * by spaces — implicit AND in both FTS4 query syntaxes, and no operator a
- * user can reach (quotes are stripped by the split, and AND/OR/NOT/NEAR only
- * count as operators unquoted). Words are capped so a pasted paragraph cannot
- * become a 500-term query. Returns null when nothing searchable is left.
+ * Each word becomes a quoted literal with the prefix marker inside the quotes
+ * (`"term*"`), joined by spaces — implicit AND, and no operator a user can
+ * reach (quotes are kept, and AND/OR/NOT/NEAR only count as operators when
+ * unquoted). The marker must be inside: FTS4 reads `"term"*` as the exact
+ * phrase `term` and silently ignores the trailing `*`, so the first version of
+ * this function never prefix-matched at all. Words are capped so a pasted
+ * paragraph cannot become a 500-term query. Returns null when nothing
+ * searchable is left.
  */
 internal fun ftsQuery(raw: String, maxTerms: Int = 8): String? =
     raw.split(Regex("[^\\p{L}\\p{N}_]+"))
         .filter { it.isNotEmpty() }
         .take(maxTerms)
-        .joinToString(" ") { "\"$it\"*" }
+        .joinToString(" ") { "\"$it*\"" }
+        .ifEmpty { null }
+
+/**
+ * The partial-match tier's candidate query: the same quoting, joined by OR.
+ *
+ * Each term is the stem [host.vorv.knowledge.MemoryLooseMatch] compares with,
+ * so "dependency" reaches a row that says "depends". Every term is still a
+ * quoted literal, so nothing the user types can become an FTS operator. The
+ * OR runs in the index instead of scanning the newest N rows, which is what
+ * the first version of this fallback did: a partial match older than the
+ * window was unreachable.
+ */
+internal fun ftsOrQuery(raw: String, maxTerms: Int = 8): String? =
+    host.vorv.knowledge.KnowledgeGraph.tokenize(raw)
+        .map { host.vorv.knowledge.MemoryLooseMatch.stem(it) }
+        .distinct()
+        .take(maxTerms)
+        .joinToString(" OR ") { "\"$it*\"" }
         .ifEmpty { null }
 
 /**
@@ -117,38 +150,147 @@ class MemoryRecallTool(private val db: VorvDatabase) : Tool {
         // different (and usually empty) search. [ftsQuery] makes every word a
         // quoted literal, so nothing the user types can be an operator.
         val fts = ftsQuery(query)
-        val results = if (fts == null) {
+        // Candidates are fetched wider than the answer so the ranker, not
+        // insertion time, chooses the order. A correction's predecessor and an
+        // explicitly forgotten row are already excluded by the ACTIVE queries.
+        val strict = if (fts == null) {
             emptyList()
         } else {
             try {
-                db.knowledgeDao().searchFts(fts, limit).ifEmpty {
-                    db.knowledgeDao().searchLike(query, limit)
+                db.knowledgeDao().searchFtsActive(fts, 50).ifEmpty {
+                    db.knowledgeDao().searchLikeActive(query, 50)
                 }
             } catch (e: Exception) {
-                db.knowledgeDao().searchLike(query, limit)
+                db.knowledgeDao().searchLikeActive(query, 50)
             }
         }
+        // Fetched at most once, and only when the partial tier's FTS query
+        // failed and its candidates have to come from the active store. A
+        // correction's predecessor and an explicitly forgotten row are
+        // already excluded.
+        var active: List<KnowledgeEntry>? = null
+        suspend fun activeRows(): List<KnowledgeEntry> {
+            active?.let { return it }
+            val rows = runCatching { db.knowledgeDao().activeRecent(500) }.getOrDefault(emptyList())
+            active = rows
+            return rows
+        }
+
+        // A question can share every content word with the sentence that
+        // answers it while sharing no complete query set: "who owns the key"
+        // and "Alice owns the bag." have no row in common. Only after the
+        // strict AND found nothing — and never for a query that spells out a
+        // boolean operator — fall back to partial-term candidates. The
+        // identifier guard in MemoryLooseMatch keeps "old.keystore" from being
+        // answered by a row that names "new.keystore".
+        val loose = strict.isEmpty() &&
+            !host.vorv.knowledge.MemoryLooseMatch.hasExplicitOperator(query)
+        val pool = when {
+            strict.isNotEmpty() -> strict
+            !loose -> emptyList()
+            else -> {
+                val orFts = ftsOrQuery(query)
+                val partial = if (orFts == null) {
+                    emptyList()
+                } else {
+                    try {
+                        db.knowledgeDao().searchFtsActive(orFts, 500)
+                    } catch (e: Exception) {
+                        // A damaged FTS index still leaves the active rows
+                        // readable; the guards below decide what matches.
+                        activeRows()
+                    }
+                }
+                runCatching {
+                    host.vorv.knowledge.MemoryLooseMatch.candidates(partial, query, 50)
+                }.getOrDefault(emptyList())
+            }
+        }
+        val ranked = host.vorv.knowledge.MemoryRanker.rank(
+            pool,
+            query,
+            System.currentTimeMillis(),
+            limit,
+        )
+        val results = ranked.map { it.entry }
+
+        // A multi-hop question has no row that answers it: "where is the key"
+        // with "the key is in the bag" and "the bag is in the car" stored.
+        // When the question is one of the shapes the walk reads, follow the
+        // relations across rows and show the chain that ended the walk.
+        //
+        // Each hop asks for the active rows that mention the entity it just
+        // reached, through the index, instead of handing the walk the newest
+        // 500 rows: a premise older than that window would silently vanish
+        // from the chain. The query is active-only, so forgetting and
+        // supersession apply. The walk parses the question before its first
+        // hop, so a question it does not read never reaches the database.
+        suspend fun chainRows(entity: String): List<KnowledgeEntry> {
+            val match = ftsQuery(entity) ?: return emptyList()
+            return db.knowledgeDao().searchFtsActiveAll(match)
+        }
+        val chain = try {
+            host.vorv.knowledge.MemoryChainWalk.walk(query) { entity -> chainRows(entity) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The chain is evidence on top of the ranked rows above; a broken
+            // index must not fail the whole recall.
+            null
+        }
+        val chainSteps = chain?.steps.orEmpty()
+        val emitted = results.mapTo(mutableSetOf()) { it.id }
+        val chainExtra = chainSteps.filter { it.entry.id !in emitted }.distinctBy { it.entry.id }
+
+        fun preview(m: KnowledgeEntry): String =
+            // M-2 family (code review, 2026-11): the 200-char preview
+            // announces itself — the model knows the full memory text
+            // is longer and can ask for it by id.
+            if (m.content.length > 200) {
+                m.content.take(200) + "…(memory preview truncated at 200 chars — full text retrievable by id)"
+            } else m.content
 
         results.forEach { db.knowledgeDao().markRecalled(it.id) }
+        chainExtra.forEach { db.knowledgeDao().markRecalled(it.entry.id) }
 
-        val output = if (results.isEmpty()) {
+        val output = if (ranked.isEmpty() && chainExtra.isEmpty() && chain?.conclusion == null) {
             "No memories matched '$query'."
         } else {
-            results.joinToString("\n") { m ->
-                // M-2 family (code review, 2026-11): the 200-char preview
-                // announces itself — the model knows the full memory text
-                // is longer and can ask for it by id.
-                val preview = if (m.content.length > 200) {
-                    m.content.take(200) + "…(memory preview truncated at 200 chars — full text retrievable by id)"
-                } else m.content
-                "[id=${m.id.take(8)}] ${m.topic}: $preview"
-            }
+            buildString {
+                if (loose && ranked.isNotEmpty()) {
+                    appendLine("(partial match: no memory contains every query word)")
+                }
+                ranked.forEach { r ->
+                    val m = r.entry
+                    appendLine(
+                        "[id=${m.id.take(8)} · score ${String.format(java.util.Locale.US, "%.2f", r.score)}] ${m.topic}: ${preview(m)}",
+                    )
+                }
+                if (chainExtra.isNotEmpty()) {
+                    appendLine("Chained evidence for '$query':")
+                    chainSteps.forEachIndexed { i, s ->
+                        if (s.entry.id in emitted) return@forEachIndexed
+                        appendLine(
+                            "[id=${s.entry.id.take(8)} · chain ${i + 1}/${chainSteps.size}] ${s.entry.topic}: ${preview(s.entry)}",
+                        )
+                    }
+                }
+                chain?.conclusion?.let { appendLine("Chain conclusion: $it") }
+            }.trimEnd()
         }
         return ToolResult(
             ok = true,
             output = output,
             durationMs = System.currentTimeMillis() - t0,
-            citation = if (results.isNotEmpty()) Citation("memory", results.first().id, "memory #${results.first().id.take(8)}") else null,
+            citation = when {
+                results.isNotEmpty() -> Citation("memory", results.first().id, "memory #${results.first().id.take(8)}")
+                chainSteps.isNotEmpty() -> Citation(
+                    "memory",
+                    chainSteps.first().entry.id,
+                    "memory #${chainSteps.first().entry.id.take(8)}",
+                )
+                else -> null
+            },
         )
     }
 }

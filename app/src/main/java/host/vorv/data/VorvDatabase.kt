@@ -23,7 +23,7 @@ import host.vorv.data.entity.*
         LearningRowEntity::class,
         TrainingRunEntity::class,
     ],
-    version = 6,
+    version = 8,
     // Schema JSON export is deliberately OFF: it's tooling sugar, and the
     // KSP arg-based export path is flaky across variants in clean CI
     // environments (Room 2.6.1 "Empty schema file" in kspReleaseKotlin).
@@ -207,6 +207,38 @@ abstract class VorvDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+        /**
+         * v6 → v7: a correction names the memory it replaces. The column is
+         * nullable; existing rows keep their meaning and remain active. The
+         * index keeps the "is this row superseded?" check cheap on a phone.
+         */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE knowledge ADD COLUMN supersedesId TEXT")
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_knowledge_supersedesId` ON `knowledge` (`supersedesId`)"
+                )
+            }
+        }
+
+        /**
+         * v7 → v8: explicit forgetting. Both memory stores gain a nullable
+         * `forgottenAt` timestamp. A forgotten row is kept for audit and
+         * excluded from every active query — the flat memory and the
+         * associative web are retired together by MemoryLearner. Separate
+         * from supersession, which has a replacement value; forgetting does
+         * not.
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE knowledge ADD COLUMN forgottenAt INTEGER")
+                database.execSQL("ALTER TABLE knowledge_nodes ADD COLUMN forgottenAt INTEGER")
+            }
+        }
+
+        val ALL_MIGRATIONS = arrayOf(
+            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
+            MIGRATION_7_8,
+        )
     }
 }

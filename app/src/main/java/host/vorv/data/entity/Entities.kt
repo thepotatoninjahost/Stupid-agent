@@ -21,7 +21,10 @@ data class Episode(
 /**
  * Long-term knowledge entries with citation tracking.
  */
-@Entity(tableName = "knowledge", indices = [Index("topic"), Index("source"), Index("citationType")])
+@Entity(
+    tableName = "knowledge",
+    indices = [Index("topic"), Index("source"), Index("citationType"), Index("supersedesId")],
+)
 data class KnowledgeEntry(
     @PrimaryKey val id: String = java.util.UUID.randomUUID().toString(),
     val ts: Long = System.currentTimeMillis(),
@@ -33,6 +36,18 @@ data class KnowledgeEntry(
     val confidence: Float = 0.5f,
     val timesRecalled: Int = 0,
     val lastRecalledAt: Long? = null,
+    /**
+     * The row this one replaces. A correction names its predecessor here; the
+     * predecessor is kept for history and excluded from active recall. Null
+     * for an ordinary fact.
+     */
+    val supersedesId: String? = null,
+    /**
+     * Explicit forget. A forgotten row is kept for audit and excluded from
+     * every active-recall query. Separate from [supersedesId]: forgetting has
+     * no replacement value.
+     */
+    val forgottenAt: Long? = null,
 )
 
 /** FTS4 mirror of KnowledgeEntry.content + topic for semantic-ish recall. */

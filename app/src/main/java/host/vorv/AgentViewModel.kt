@@ -117,7 +117,10 @@ class AgentViewModel(
     // every task outcome feeds the associative graph (owner spec,
     // 2026-11-09). All ingestion is wrapped in runCatching by the callers —
     // a failure to learn must NEVER fail a task.
-    private val memoryLearner = host.vorv.knowledge.MemoryLearner(db.knowledgeGraphDao())
+    private val memoryLearner = host.vorv.knowledge.MemoryLearner(
+        db.knowledgeGraphDao(),
+        db.knowledgeDao(),
+    )
 
     // v0.6.8 dispatch: the kernel is created through PatchRegistry so a
     // verified, approved patch of CognitiveKernel actually RUNS (same-FQCN

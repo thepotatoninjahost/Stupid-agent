@@ -232,3 +232,99 @@ CI-produced APK that carries the in-app computer.
 Release v0.9.2 carries the freshly rebuilt debug APK (345,994,945 bytes, sha256
 9ba4b4c5…), asset HTTP 200.
 
+## 2026-12-05 — retrieval, corrections, forgetting and task state measured before a new core
+
+Clean HEAD baf6b9e: 19/36 on the 36 cases. The working tree with the ranker,
+supersession, correction parsing, explicit forgetting, partial-term retrieval
+and the relation-chain walk: 36/36 (R 2→8, D 2→8, E 3→6, N 2→4; H 6→6,
+S 4→4). Seventeen cases move: R1–R5 and R8, D1/D2/D4/D5/D6/D7, E1–E3, N1
+and N4.
+
+R5 needed a real forget path. `MemoryForgetting` parses only an imperative
+"forget …" — not "I forgot", not "don't forget", not a question. The learner
+resolves at most one flat row and one web node by token overlap, requires two
+shared informative tokens and a unique best match (two office-password rows
+retire neither), and sets `forgottenAt` in both stores. The rows stay for audit
+and are excluded from `searchFtsActive`, `searchLikeActive`, `activeRecent`,
+`recentNodes` and graph `search`; migration 7→8 adds the column to both
+tables. Nothing is deleted.
+
+D1/D2/D5/D6 were structural failures for a lexical reason: the strict path is
+an AND over every query word, so a question never matched a premise that
+shared only some of them. `MemoryLooseMatch` runs only when strict search found
+nothing, requires identifier-shaped words (`old.keystore`) to match literally,
+matches informative tokens through a small suffix stem (`dependency` →
+`depends`), and is skipped for queries that spell out and/or/not/near. It
+returns a stored sentence; it does not derive one. Disabling only that tier
+puts the run at 32/36 and leaves exactly those four red, so it was kept — now
+with its candidates drawn from an indexed FTS OR instead of a scan of the
+newest 500 rows, and its output labelled as a partial match.
+
+D4 and D7 needed relations, not words: "where is the key" against key → bag →
+car, and "is X true" against X ⇒ Y ⇒ Z with `Z is false.` `MemoryChainWalk`
+reads a closed set of single-clause shapes (`is in`, the inverse of
+`contains`, `implies`, `is true|false`), follows them from the question's
+subject, stops at an ambiguity, a cycle or eight hops, and claims a truth
+value only when it reached a terminal verdict. The cases still assert the
+literal terminal sentence; neither expectation was weakened.
+
+The walk's first version was handed `activeRecent(500)`; a premise older than
+that window silently vanished. It now asks the index once per hop for the
+entity it reached (`searchFtsActiveAll`, active-only, no LIMIT), so age does
+not gate a chain and an entity the walk never reaches costs no query. A test
+seeds the chain below 520 newer unrelated rows and requires the terminal
+sentence; it fails when the walk is given the old window. The verbs `needs`,
+`owns`, `links to` and `depends on` parsed but were never traversed and are
+gone; `contains` keeps only its inverse `in` edge. At that point the
+benchmark was still 36/36; the focused suite was 98 tests, 0 failures.
+
+A review pass then cut what the change had carried without need. The per-hop
+LIKE fallback is gone: no test exercised it, and `%entity%` is a substring
+scan, which is the full scan the change exists to remove — SQLite's own
+comparison is 0.03 s for an indexed `MATCH 'linux'` against 22.5 s for
+`LIKE '%linux%'` over the same 517,430 documents. The whole-store
+`walk(query, entries)` overload is gone too (no production caller; the tests
+now drive the per-hop entry point), as are the unread `Chain.goal` field and
+the never-varied `maxHops` parameter. A truth hop used to query its entity
+twice, once for a verdict and once for an implication; it now queries once,
+and a test asserts the query sequence. A broken index therefore costs the
+chain, not the whole recall, and cancellation still propagates. That cost is
+measured below.
+
+One cost the review cut had only reasoned about is now measured. A test
+empties `knowledge_fts_segdir` — the FTS4 segment directory, one of the shadow
+tables sqlite.org/fts3.html §9.1 names — so the index holds no documents while
+every `knowledge` row survives. A direct question is still answered through
+the strict tier's LIKE fallback; "where is the key" returns the tool's exact
+`No memories matched 'where is the key'.` line and no `Chained evidence` or
+`Chain conclusion` line. With a per-hop LIKE fallback temporarily restored in
+`chainRows` (bounded to 500 rows for the probe; the test store holds three),
+the same test fails at the chain assertion and prints both premises under
+`Chained evidence for 'where is the key':` — so it measures the removed
+fallback, not an unrelated difference. The probe file was restored
+byte-for-byte before the final run.
+
+Measuring the tier exposed a real bug in the strict path: FTS4 takes the
+prefix marker inside the term, so `"term"*` is an exact quoted phrase and the
+old query had never prefix-matched. Both query builders now use `"term*"`; a
+test against the real Room FTS4 table proves `own bag` reaches "Alice owns the
+bag." and fails on the old syntax.
+
+The first version of the benchmark asserted phrases no production path can
+emit ("Z is reachable" with no Z in the seed, "confidence 0.95", "unknown",
+"reused procedure", "proof"); every expectation now names a stored evidence
+sentence, the tool's explicit no-match, the `[id=` citation shape, or a row
+count. D, N and S therefore measure evidence reachability, not derivation,
+truth maintenance or skill reuse; those remain unimplemented and are not
+claimed. The 12-task resume benchmark is 12/12 through the real checkpoint
+store; the HEAD arm is 0/12 by construction because that tree has no task-state
+mechanism, not because an agent was simulated and scored. Full per-family and
+per-case numbers, the old-to-new expectation table, commands, limits and
+sources: `docs/BENCH-RETRIEVAL-2026-12-05.md`. The benchmark ran in both
+trees; the working tree passes, and the HEAD arm is red by design because both
+of its arms are the old code. Focused run after the damage test: 99 tests, 0
+failures across `host.vorv.reason.*`, `host.vorv.knowledge.*`,
+`host.vorv.tools.MemoryRecall*` and `host.vorv.data.MigrationTest`; the
+benchmark markers are `BENCH total legacy=18/36 improved=36/36` and
+`TASKBENCH total legacy=0/12 improved=12/12`.
+

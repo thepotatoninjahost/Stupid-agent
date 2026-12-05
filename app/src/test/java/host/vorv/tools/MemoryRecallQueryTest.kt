@@ -9,6 +9,7 @@ import host.vorv.data.entity.KnowledgeEntry
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -121,10 +122,169 @@ class MemoryRecallQueryTest {
     }
 
     @Test
-    fun `ftsQuery makes every word a quoted literal`() {
-        assertEquals("\"porch\"* \"light\"*", ftsQuery("porch light"))
-        assertEquals("\"C\"* \"plus\"*", ftsQuery("C++ plus"))
+    fun `ftsQuery makes every word a quoted literal with the prefix inside the quotes`() {
+        assertEquals("\"porch*\" \"light*\"", ftsQuery("porch light"))
+        assertEquals("\"C*\" \"plus*\"", ftsQuery("C++ plus"))
         assertNull(ftsQuery("?!?"))
-        assertEquals("\"OR\"*", ftsQuery("OR"))
+        assertEquals("\"OR*\"", ftsQuery("OR"))
+    }
+
+    @Test
+    fun `a prefix query reaches an inflected stored word`() {
+        runBlocking {
+            db.knowledgeDao().upsert(
+                KnowledgeEntry(
+                    id = "id-owns",
+                    topic = "ownership",
+                    content = "Alice owns the bag.",
+                    source = "memory_write",
+                    citationType = "memory",
+                ),
+            )
+        }
+        val r = recall("own bag")
+        assertTrue(r.output, r.output.contains("Alice owns the bag."))
+        // The strict path must have found it; the partial tier would also
+        // return the row, but would label it, and that would hide the bug.
+        assertFalse(r.output, r.output.contains("partial match"))
+    }
+
+    @Test
+    fun `a partial-question match is marked and returns the premise`() {
+        runBlocking {
+            db.knowledgeDao().upsert(
+                KnowledgeEntry(
+                    id = "id-owns",
+                    topic = "ownership",
+                    content = "Alice owns the bag.",
+                    source = "memory_write",
+                    citationType = "memory",
+                ),
+            )
+            db.knowledgeDao().upsert(
+                KnowledgeEntry(
+                    id = "id-contains",
+                    topic = "contents",
+                    content = "The bag contains the key.",
+                    source = "memory_write",
+                    citationType = "memory",
+                ),
+            )
+        }
+        val r = recall("who owns the key")
+        assertTrue(r.output, r.output.contains("Alice owns the bag."))
+        assertTrue(r.output, r.output.contains("partial match"))
+    }
+
+    @Test
+    fun `a chain older than the newest 500 active rows is still walked`() {
+        runBlocking {
+            // The premises are the oldest rows in the store; everything after
+            // them is unrelated. The previous walk read activeRecent(500), so
+            // both premises fell outside the window and the chain vanished.
+            db.knowledgeDao().upsert(
+                KnowledgeEntry(
+                    id = "chain-key-bag",
+                    ts = 1_000L,
+                    topic = "location",
+                    content = "The key is in the bag.",
+                    source = "memory_write",
+                    citationType = "memory",
+                ),
+            )
+            db.knowledgeDao().upsert(
+                KnowledgeEntry(
+                    id = "chain-bag-car",
+                    ts = 1_001L,
+                    topic = "location",
+                    content = "The bag is in the car.",
+                    source = "memory_write",
+                    citationType = "memory",
+                ),
+            )
+            repeat(520) { i ->
+                db.knowledgeDao().upsert(
+                    KnowledgeEntry(
+                        id = "newer-$i",
+                        ts = 10_000L + i,
+                        topic = "garden-$i",
+                        content = "Garden note $i.",
+                        source = "memory_write",
+                        citationType = "memory",
+                    ),
+                )
+            }
+        }
+        val r = recall("where is the key")
+        assertTrue(r.output, r.output.contains("The bag is in the car."))
+        assertTrue(r.output, r.output.contains("Chained evidence"))
+    }
+
+    @Test
+    fun `a damaged fts index costs the chain but not the recall`() {
+        runBlocking {
+            db.knowledgeDao().upsert(
+                KnowledgeEntry(
+                    id = "chain-key-bag",
+                    ts = 1_000L,
+                    topic = "location",
+                    content = "The key is in the bag.",
+                    source = "memory_write",
+                    citationType = "memory",
+                ),
+            )
+            db.knowledgeDao().upsert(
+                KnowledgeEntry(
+                    id = "chain-bag-car",
+                    ts = 1_001L,
+                    topic = "location",
+                    content = "The bag is in the car.",
+                    source = "memory_write",
+                    citationType = "memory",
+                ),
+            )
+            // Damage the index the way the FTS4 manual describes one becoming
+            // inconsistent: its shadow tables are changed underneath it. The
+            // content table keeps every row; the index's segment directory now
+            // claims it holds no documents. sqlite.org/fts3.html §9.1 names
+            // `%_segdir` as the directory, and §7.3 lists direct changes to
+            // shadow tables as a cause of integrity-check failure.
+            db.openHelper.writableDatabase.execSQL("DELETE FROM knowledge_fts_segdir")
+
+            // The break is real: all three rows are present, and the index has
+            // gone blind to a word it found before the damage.
+            assertEquals(3, db.knowledgeDao().count())
+            assertTrue(db.knowledgeDao().searchFts("porch", 5).isEmpty())
+        }
+
+        // A question one stored row answers is still answered. The strict
+        // tier's FTS query returns nothing, so its LIKE fallback supplies the
+        // row: the base table is the source of truth, not the index.
+        val direct = recall("porch light")
+        assertTrue(direct.ok)
+        assertTrue(
+            direct.output,
+            direct.output.contains("The porch light is controlled by the switch by the front door."),
+        )
+
+        // A question only the chain answers is not. The removed per-hop LIKE
+        // fallback is exactly what used to let the walk read around this
+        // damage; the cost is this absent evidence and conclusion.
+        val chained = recall("where is the key")
+        assertTrue(chained.ok)
+        assertFalse(chained.output, chained.output.contains("Chained evidence"))
+        assertFalse(chained.output, chained.output.contains("Chain conclusion"))
+        assertTrue(chained.output, chained.output.contains("No memories matched 'where is the key'."))
+    }
+
+    @Test
+    fun `ftsOrQuery asks the index for stemmed partial matches`() {
+        assertEquals("\"own*\" OR \"key*\"", ftsOrQuery("who owns the key"))
+        assertEquals("\"depend*\" OR \"chain*\"", ftsOrQuery("dependency chain"))
+        // "old" is a stopword, so it is not a term of its own; the literal
+        // identifier guard in MemoryLooseMatch still requires old.keystore.
+        assertEquals("\"key*\" OR \"keystore*\"", ftsOrQuery("key old.keystore"))
+        assertNull(ftsOrQuery("?!?"))
+        assertNull(ftsOrQuery("the of it"))
     }
 }

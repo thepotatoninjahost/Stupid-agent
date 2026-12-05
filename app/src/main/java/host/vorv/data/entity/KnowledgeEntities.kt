@@ -40,6 +40,8 @@ data class KnowledgeNodeEntity(
     val salience: Float = 0.5f,
     val accessCount: Int = 0,
     val lastAccessedAt: Long? = null,
+    /** Explicit forget — kept for audit, excluded from activation and search. */
+    val forgottenAt: Long? = null,
 )
 
 /**

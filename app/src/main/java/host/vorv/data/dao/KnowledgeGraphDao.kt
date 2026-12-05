@@ -27,8 +27,13 @@ interface KnowledgeGraphDao {
     @Upsert
     suspend fun upsertEdge(edge: KnowledgeEdgeEntity)
 
-    @Query("SELECT * FROM knowledge_nodes ORDER BY ts DESC LIMIT :limit")
+    /** Nodes that can still wake: explicitly forgotten ones never activate. */
+    @Query("SELECT * FROM knowledge_nodes WHERE forgottenAt IS NULL ORDER BY ts DESC LIMIT :limit")
     suspend fun recentNodes(limit: Int): List<KnowledgeNodeEntity>
+
+    /** Explicit forget. The node stays for audit; activation/search skip it. */
+    @Query("UPDATE knowledge_nodes SET forgottenAt = :ts WHERE id = :id AND forgottenAt IS NULL")
+    suspend fun forgetNode(id: String, ts: Long = System.currentTimeMillis()): Int
 
     @Query("SELECT * FROM knowledge_edges ORDER BY ts DESC LIMIT :limit")
     suspend fun recentEdges(limit: Int): List<KnowledgeEdgeEntity>
@@ -44,8 +49,8 @@ interface KnowledgeGraphDao {
     suspend fun nodeByShortId(id: String): KnowledgeNodeEntity?
 
     @Query(
-        "SELECT * FROM knowledge_nodes WHERE topic LIKE '%' || :q || '%' " +
-            "OR content LIKE '%' || :q || '%' ORDER BY salience DESC, ts DESC LIMIT :limit"
+        "SELECT * FROM knowledge_nodes WHERE forgottenAt IS NULL AND (topic LIKE '%' || :q || '%' " +
+            "OR content LIKE '%' || :q || '%') ORDER BY salience DESC, ts DESC LIMIT :limit"
     )
     suspend fun search(q: String, limit: Int): List<KnowledgeNodeEntity>
 

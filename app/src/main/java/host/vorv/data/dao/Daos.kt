@@ -44,8 +44,78 @@ interface KnowledgeDao {
     """)
     suspend fun searchFts(query: String, limit: Int = 5): List<KnowledgeEntry>
 
+    /**
+     * FTS search over rows that no correction has replaced.
+     *
+     * A correction writes a new row with `supersedesId` pointing at the old
+     * one; the old row stays for history but must not answer a recall.
+     */
+    @Query("""
+        SELECT k.* FROM knowledge k
+        JOIN knowledge_fts f ON k.rowid = f.rowid
+        WHERE knowledge_fts MATCH :query
+          AND k.forgottenAt IS NULL
+          AND NOT EXISTS (SELECT 1 FROM knowledge s WHERE s.supersedesId = k.id)
+        ORDER BY k.ts DESC
+        LIMIT :limit
+    """)
+    suspend fun searchFtsActive(query: String, limit: Int = 5): List<KnowledgeEntry>
+
+    /**
+     * Every active row matching [query], with no recency window.
+     *
+     * The relation walk asks this once per entity it reaches. A newest-N
+     * window is the wrong bound there: an old premise would silently vanish
+     * from a chain whose terminal row is new. The query itself bounds the
+     * result — it names one entity — not an arbitrary row count.
+     */
+    @Query("""
+        SELECT k.* FROM knowledge k
+        JOIN knowledge_fts f ON k.rowid = f.rowid
+        WHERE knowledge_fts MATCH :query
+          AND k.forgottenAt IS NULL
+          AND NOT EXISTS (SELECT 1 FROM knowledge s WHERE s.supersedesId = k.id)
+        ORDER BY k.ts DESC
+    """)
+    suspend fun searchFtsActiveAll(query: String): List<KnowledgeEntry>
+
     @Query("SELECT * FROM knowledge WHERE topic LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%' ORDER BY ts DESC LIMIT :limit")
     suspend fun searchLike(query: String, limit: Int = 5): List<KnowledgeEntry>
+
+    /** LIKE search over rows that no correction has replaced. */
+    @Query("""
+        SELECT k.* FROM knowledge k
+        WHERE (k.topic LIKE '%' || :query || '%' OR k.content LIKE '%' || :query || '%')
+          AND k.forgottenAt IS NULL
+          AND NOT EXISTS (SELECT 1 FROM knowledge s WHERE s.supersedesId = k.id)
+        ORDER BY k.ts DESC
+        LIMIT :limit
+    """)
+    suspend fun searchLikeActive(query: String, limit: Int = 5): List<KnowledgeEntry>
+
+    /**
+     * Rows that can still answer: not superseded, not explicitly forgotten.
+     * Used by the loose fallback and by forget-target resolution.
+     */
+    @Query("""
+        SELECT k.* FROM knowledge k
+        WHERE k.forgottenAt IS NULL
+          AND NOT EXISTS (SELECT 1 FROM knowledge s WHERE s.supersedesId = k.id)
+        ORDER BY k.ts DESC
+        LIMIT :limit
+    """)
+    suspend fun activeRecent(limit: Int = 200): List<KnowledgeEntry>
+
+    /**
+     * Explicit forget. The row stays for audit; every active query excludes it.
+     * Returns the number of rows changed (0 when already forgotten or absent).
+     */
+    @Query("UPDATE knowledge SET forgottenAt = :ts WHERE id = :id AND forgottenAt IS NULL")
+    suspend fun forget(id: String, ts: Long = System.currentTimeMillis()): Int
+
+    /** The row that names [id] as its predecessor, if one exists. */
+    @Query("SELECT * FROM knowledge WHERE supersedesId = :id LIMIT 1")
+    suspend fun supersededBy(id: String): KnowledgeEntry?
 
     @Query("UPDATE knowledge SET timesRecalled = timesRecalled + 1, lastRecalledAt = :ts WHERE id = :id")
     suspend fun markRecalled(id: String, ts: Long = System.currentTimeMillis())

@@ -289,4 +289,188 @@ class MigrationTest {
     fun `database exposes the 3_4 migration`() {
         assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_3_4))
     }
+
+    // ------------------------------------------- v7: memory corrections
+
+    /** The v6 `knowledge` table: the v7 entity without supersedesId. */
+    private fun openV6Db(context: Context, name: String): SupportSQLiteDatabase {
+        val config = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(name)
+            .callback(object : SupportSQLiteOpenHelper.Callback(6) {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        """CREATE TABLE IF NOT EXISTS `knowledge` (
+                            `id` TEXT NOT NULL,
+                            `ts` INTEGER NOT NULL,
+                            `topic` TEXT NOT NULL,
+                            `content` TEXT NOT NULL,
+                            `source` TEXT NOT NULL,
+                            `citationType` TEXT NOT NULL,
+                            `citationRef` TEXT NOT NULL,
+                            `confidence` REAL NOT NULL,
+                            `timesRecalled` INTEGER NOT NULL,
+                            `lastRecalledAt` INTEGER,
+                            PRIMARY KEY(`id`)
+                        )""".trimIndent()
+                    )
+                }
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+            })
+            .build()
+        return FrameworkSQLiteOpenHelperFactory().create(config).writableDatabase
+    }
+
+    @Test
+    fun `migration 6_7 adds supersedesId and preserves memories`() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<Context>()
+        val db = openV6Db(context, "migration-6-7.db")
+        try {
+            db.execSQL(
+                """INSERT INTO knowledge (id, ts, topic, content, source, citationType, citationRef, confidence, timesRecalled, lastRecalledAt)
+                   VALUES ('k-1', 1, 'deployment-key', 'The deployment key is old.keystore.', 'user-taught', 'memory', 'k-1', 0.9, 2, NULL)"""
+            )
+
+            VorvDatabase.MIGRATION_6_7.migrate(db)
+
+            val cols = mutableListOf<String>()
+            db.query("PRAGMA table_info(knowledge)").use { c ->
+                while (c.moveToNext()) cols.add(c.getString(1))
+            }
+            assertTrue("supersedesId must exist, got $cols", cols.contains("supersedesId"))
+
+            val idx = mutableListOf<String>()
+            db.query("PRAGMA index_list(knowledge)").use { c ->
+                while (c.moveToNext()) idx.add(c.getString(1))
+            }
+            assertTrue(
+                "supersedesId index must exist, got $idx",
+                idx.contains("index_knowledge_supersedesId"),
+            )
+
+            // Existing memory survives, unmarked as superseded.
+            db.query("SELECT content, confidence, timesRecalled, supersedesId FROM knowledge WHERE id = 'k-1'").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals("The deployment key is old.keystore.", c.getString(0))
+                assertEquals(0.9f, c.getFloat(1), 0.0001f)
+                assertEquals(2, c.getInt(2))
+                assertTrue("legacy rows are active", c.isNull(3))
+            }
+
+            // The new link is writable and resolvable by the production query.
+            db.execSQL(
+                """INSERT INTO knowledge (id, ts, topic, content, source, citationType, citationRef, confidence, timesRecalled, lastRecalledAt, supersedesId)
+                   VALUES ('k-2', 2, 'deployment-key', 'The deployment key is new.keystore.', 'user-correction', 'memory', 'k-2', 0.95, 0, NULL, 'k-1')"""
+            )
+            db.query("SELECT id FROM knowledge WHERE supersedesId = 'k-1' LIMIT 1").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals("k-2", c.getString(0))
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `database exposes the 6_7 migration`() {
+        assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_6_7))
+    }
+
+    // ------------------------------------------- v8: explicit forgetting
+
+    /** The v7 shape: `knowledge` has supersedesId, the web exists without a marker. */
+    private fun openV7Db(context: Context, name: String): SupportSQLiteDatabase {
+        val config = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(name)
+            .callback(object : SupportSQLiteOpenHelper.Callback(7) {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        """CREATE TABLE IF NOT EXISTS `knowledge` (
+                            `id` TEXT NOT NULL,
+                            `ts` INTEGER NOT NULL,
+                            `topic` TEXT NOT NULL,
+                            `content` TEXT NOT NULL,
+                            `source` TEXT NOT NULL,
+                            `citationType` TEXT NOT NULL,
+                            `citationRef` TEXT NOT NULL,
+                            `confidence` REAL NOT NULL,
+                            `timesRecalled` INTEGER NOT NULL,
+                            `lastRecalledAt` INTEGER,
+                            `supersedesId` TEXT,
+                            PRIMARY KEY(`id`)
+                        )""".trimIndent()
+                    )
+                    db.execSQL(
+                        """CREATE TABLE IF NOT EXISTS `knowledge_nodes` (
+                            `id` TEXT NOT NULL,
+                            `ts` INTEGER NOT NULL,
+                            `kind` TEXT NOT NULL,
+                            `topic` TEXT NOT NULL,
+                            `content` TEXT NOT NULL,
+                            `source` TEXT NOT NULL,
+                            `citationType` TEXT NOT NULL,
+                            `citationRef` TEXT NOT NULL,
+                            `salience` REAL NOT NULL,
+                            `accessCount` INTEGER NOT NULL,
+                            `lastAccessedAt` INTEGER,
+                            PRIMARY KEY(`id`)
+                        )""".trimIndent()
+                    )
+                }
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+            })
+            .build()
+        return FrameworkSQLiteOpenHelperFactory().create(config).writableDatabase
+    }
+
+    @Test
+    fun `migration 7_8 marks both memory stores and preserves their rows`() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<Context>()
+        val db = openV7Db(context, "migration-7-8.db")
+        try {
+            db.execSQL(
+                """INSERT INTO knowledge (id, ts, topic, content, source, citationType, citationRef, confidence, timesRecalled, lastRecalledAt, supersedesId)
+                   VALUES ('k-1', 1, 'wifi', 'The wifi password is hunter2.', 'memory_write', 'memory', 'k-1', 0.9, 3, NULL, NULL)"""
+            )
+            db.execSQL(
+                """INSERT INTO knowledge_nodes (id, ts, kind, topic, content, source, citationType, citationRef, salience, accessCount, lastAccessedAt)
+                   VALUES ('n-1', 1, 'fact', 'wifi', 'Operator taught: the wifi password is hunter2.', 'chat-learned', 'memory', 'n-1', 0.9, 1, NULL)"""
+            )
+
+            VorvDatabase.MIGRATION_7_8.migrate(db)
+
+            for (table in listOf("knowledge", "knowledge_nodes")) {
+                val cols = mutableListOf<String>()
+                db.query("PRAGMA table_info($table)").use { c ->
+                    while (c.moveToNext()) cols.add(c.getString(1))
+                }
+                assertTrue("$table must gain forgottenAt, got $cols", cols.contains("forgottenAt"))
+                db.query("SELECT forgottenAt FROM $table LIMIT 1").use { c ->
+                    assertTrue(c.moveToFirst())
+                    assertTrue("existing rows stay active", c.isNull(0))
+                }
+            }
+
+            // Existing content survives untouched.
+            db.query("SELECT content FROM knowledge WHERE id = 'k-1'").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals("The wifi password is hunter2.", c.getString(0))
+            }
+
+            // The marker excludes a row from the active predicate, without deleting it.
+            db.execSQL("UPDATE knowledge SET forgottenAt = 123 WHERE id = 'k-1'")
+            db.query("SELECT COUNT(*) FROM knowledge WHERE forgottenAt IS NULL").use { c ->
+                c.moveToFirst(); assertEquals(0, c.getInt(0))
+            }
+            db.query("SELECT COUNT(*) FROM knowledge").use { c ->
+                c.moveToFirst(); assertEquals(1, c.getInt(0))
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `database exposes the 7_8 migration`() {
+        assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_7_8))
+    }
 }
