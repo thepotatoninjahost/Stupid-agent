@@ -17,7 +17,11 @@ import java.io.IOException
  * restart, and excluded from both backup paths by where it is, not by a rule
  * someone can forget to keep.
  */
-class BrainFactsStore(private val context: Context) {
+class BrainFactsStore(
+    private val context: Context,
+    /** #112: injectable so a test can make the atomic rename fail. */
+    private val move: (File, File) -> Boolean = { from, to -> from.renameTo(to) },
+) {
 
     private val file: File get() = File(context.noBackupFilesDir, "llm/brain_facts.json")
 
@@ -33,9 +37,14 @@ class BrainFactsStore(private val context: Context) {
             dir.mkdirs()
             val tmp = File(dir, target.name + ".tmp")
             tmp.writeText(json)
-            if (!tmp.renameTo(target)) {
-                target.writeText(json)
+            if (!move(tmp, target)) {
+                // #112: never fall back to a plain write over the live file.
+                // That is exactly the non-atomic write the .tmp exists to
+                // avoid: a kill midway would leave a half JSON document.
+                // Keeping the previous complete file is the safe answer; the
+                // next update will try the rename again.
                 tmp.delete()
+                Log.w(TAG, "could not replace the brain facts file atomically; kept the previous one")
             }
         } catch (e: IOException) {
             Log.w(TAG, "could not save the brain facts: ${e.message}")

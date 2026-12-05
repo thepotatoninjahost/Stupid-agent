@@ -48,6 +48,26 @@ class BrainFactsStoreTest {
         assertTrue(path.canonicalPath.startsWith(context.noBackupFilesDir.canonicalPath))
     }
 
+    /**
+     * #112: when the atomic rename failed, save() fell back to writeText over
+     * the live file — the non-atomic write the .tmp exists to avoid. The old
+     * complete file must survive a failed rename instead.
+     */
+    @Test
+    fun `a failed atomic move keeps the previous file instead of writing in place`() {
+        val seed = BrainFactsStore(context)
+        seed.save("""{"old":true}""")
+
+        val failing = BrainFactsStore(context) { _, _ -> false }
+        failing.save("""{"new":true}""")
+
+        assertEquals("the previous complete file must survive", """{"old":true}""", seed.load())
+        assertTrue(
+            "the tmp file must not be left behind",
+            !File(context.noBackupFilesDir, "llm/brain_facts.json.tmp").exists(),
+        )
+    }
+
     @Test
     fun `a missing file loads as null`() {
         File(context.noBackupFilesDir, "llm/brain_facts.json").delete()

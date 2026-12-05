@@ -163,6 +163,74 @@ class GuestEgressProxyTest {
         assertFalse("the upstream must never be contacted", accepted.get())
     }
 
+    // ----------------------------------------------------------------- cap
+
+    /**
+     * #113: one guest connection used to mean one unbounded bare thread. A
+     * guest opening thousands of sockets became thousands of live threads.
+     */
+    @Test
+    fun `connections past the cap are refused instead of one thread each`() {
+        val guard = GuestEgressProxy().also { proxy = it }
+        val port = guard.ensureStarted()
+        val clients = (1..GuestEgressProxy.MAX_CONNECTIONS + 15).map {
+            Socket("127.0.0.1", port).apply { soTimeout = 5_000 }
+        }
+        try {
+            val deadline = System.currentTimeMillis() + 5_000
+            var live = 0
+            while (System.currentTimeMillis() < deadline) {
+                live = Thread.getAllStackTraces().keys
+                    .count { it.isAlive && it.name == "vorv-guest-egress-conn" }
+                if (live >= GuestEgressProxy.MAX_CONNECTIONS) break
+                Thread.sleep(20)
+            }
+            assertEquals("the cap must be reached, not exceeded", GuestEgressProxy.MAX_CONNECTIONS, live)
+
+            Socket("127.0.0.1", port).use { extra ->
+                extra.soTimeout = 2_000
+                val response = readAll(extra.getInputStream())
+                assertTrue("a connection past the cap must be told why: $response", response.startsWith("HTTP/1.1 503"))
+                assertTrue(response, response.contains("connection limit"))
+            }
+        } finally {
+            clients.forEach { runCatching { it.close() } }
+        }
+    }
+
+    /**
+     * #114: only the first resolved address was tried, so an IPv6-first answer
+     * whose v6 address is unroutable failed although a working IPv4 address was
+     * in the same answer.
+     */
+    @Test
+    fun `a refused first address falls through to the next vetted address`() {
+        val server = listener()
+        val handler = Thread {
+            runCatching {
+                server.accept().use { s ->
+                    BufferedReader(InputStreamReader(s.getInputStream())).readLine()
+                    s.getOutputStream().apply {
+                        write("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nworks".toByteArray())
+                        flush()
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+
+        val vetted = listOf(InetAddress.getByName("::1"), InetAddress.getByName("127.0.0.1"))
+        val guard = GuestEgressProxy(resolve = { vetted }).also { proxy = it }
+        val port = guard.ensureStarted()
+
+        val response = request(
+            port,
+            "GET http://multi.test:${server.localPort}/x HTTP/1.1\r\nHost: multi.test\r\n\r\n",
+        )
+        handler.join(5_000)
+        assertTrue("the working second address must be used: $response", response.startsWith("HTTP/1.1 200 OK"))
+        assertTrue(response, response.endsWith("works"))
+    }
+
     // -------------------------------------------------------------- liveness
 
     /**

@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -24,6 +25,18 @@ object BrainState {
     /** Persistence is injected (prefs on device, no-op in tests). */
     private val saver = AtomicReference<((String) -> Unit)?>(null)
     private val loader = AtomicReference<(() -> String?)?>(null)
+
+    // #111: a fact is now saved on ONE background thread, never on the thread
+    // that recorded it. A cloud exchange used to pay a JSON serialisation and
+    // a synchronous file write on whatever thread called update(). While a
+    // write is in flight only the newest snapshot is kept, so a burst of
+    // updates collapses into one write instead of one write each.
+    private val saveExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "vorv-brain-facts-save").apply { isDaemon = true }
+    }
+    private val saveLock = Any()
+    private var savePending: BrainFacts? = null
+    private var saveQueued = false
 
     fun attachStore(save: (String) -> Unit, load: () -> String?) {
         saver.set(save)
@@ -45,8 +58,29 @@ object BrainState {
 
     fun update(block: (BrainFacts) -> BrainFacts) {
         _facts.update { block(it) }
-        val next = _facts.value
-        saver.get()?.let { save -> runCatching { save(gson.toJson(next)) } }
+        persistLater(_facts.value)
+    }
+
+    private fun persistLater(facts: BrainFacts) {
+        if (saver.get() == null) return
+        synchronized(saveLock) {
+            savePending = facts
+            if (saveQueued) return
+            saveQueued = true
+        }
+        saveExecutor.execute { drainSaves() }
+    }
+
+    private fun drainSaves() {
+        while (true) {
+            val next = synchronized(saveLock) {
+                val facts = savePending
+                savePending = null
+                if (facts == null) saveQueued = false
+                facts
+            } ?: return
+            saver.get()?.let { save -> runCatching { save(gson.toJson(next)) } }
+        }
     }
 
     fun recordProbe(e: BrainFacts.Exchange) = update { it.copy(lastProbe = e) }

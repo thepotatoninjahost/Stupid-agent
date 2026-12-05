@@ -7,6 +7,7 @@ import okhttp3.Request
 import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
@@ -56,7 +57,9 @@ class LinuxToolchain(
         val current: String,
     ) {
         fun line(): String {
-            fun mb(v: Long) = String.format("%.1f MB", v / 1e6)
+            // #116: without a Locale, a comma-decimal locale prints "1,5 MB"
+            // in a line the owner reads to judge progress.
+            fun mb(v: Long) = String.format(Locale.ROOT, "%.1f MB", v / 1e6)
             return "$done/$total packages — ${mb(bytesDone)} of ${mb(bytesTotal)} — $current"
         }
     }

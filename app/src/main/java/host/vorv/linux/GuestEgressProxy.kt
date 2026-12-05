@@ -10,6 +10,10 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * H-2 (code review, 2026-11): the guest used to reach the network directly —
@@ -39,6 +43,12 @@ internal class GuestEgressProxy(
     private var server: ServerSocket? = null
     private var boundPort = 0
 
+    // #113: one guest connection used to mean one bare thread, with no cap: a
+    // guest process opening thousands of sockets became thousands of live
+    // threads. A bounded pool is the cap; a connection past it is answered and
+    // closed instead of spawning anything.
+    private var handlers: ThreadPoolExecutor? = null
+
     /** Starts the proxy once and returns the loopback port; later calls reuse it. */
     @Synchronized
     fun ensureStarted(): Int {
@@ -46,9 +56,19 @@ internal class GuestEgressProxy(
         val socket = ServerSocket()
         socket.reuseAddress = true
         socket.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 50)
+        val pool = ThreadPoolExecutor(
+            0,
+            MAX_CONNECTIONS,
+            30L,
+            TimeUnit.SECONDS,
+            SynchronousQueue(),
+            { runnable -> Thread(runnable, "vorv-guest-egress-conn").apply { isDaemon = true } },
+            ThreadPoolExecutor.AbortPolicy(),
+        )
+        handlers = pool
         server = socket
         boundPort = socket.localPort
-        Thread({ acceptLoop(socket) }, "vorv-guest-egress").apply { isDaemon = true }.start()
+        Thread({ acceptLoop(socket, pool) }, "vorv-guest-egress").apply { isDaemon = true }.start()
         return boundPort
     }
 
@@ -58,9 +78,12 @@ internal class GuestEgressProxy(
         closeQuietly(server)
         server = null
         boundPort = 0
+        // No new connections after this; the ones already being served finish.
+        handlers?.shutdown()
+        handlers = null
     }
 
-    private fun acceptLoop(socket: ServerSocket) {
+    private fun acceptLoop(socket: ServerSocket, pool: ThreadPoolExecutor) {
         while (!socket.isClosed) {
             val client = try {
                 socket.accept()
@@ -70,7 +93,15 @@ internal class GuestEgressProxy(
                 note("accept failed (${e.javaClass.simpleName}: ${e.message}); the guard stops here")
                 return
             }
-            Thread({ handle(client) }, "vorv-guest-egress-conn").apply { isDaemon = true }.start()
+            try {
+                pool.execute { handle(client) }
+            } catch (e: RejectedExecutionException) {
+                respond(
+                    client.getOutputStream(), 503, "Service Unavailable",
+                    "the guest egress guard is at its $MAX_CONNECTIONS-connection limit",
+                )
+                closeQuietly(client)
+            }
         }
     }
 
@@ -175,10 +206,13 @@ internal class GuestEgressProxy(
      * was answered with 403/502 and must not continue.
      */
     private fun connectChecked(host: String, port: Int, client: Socket): Socket? {
-        // ONE resolution, and the connection uses the address that was vetted:
-        // resolving again would reopen the DNS-rebinding window.
-        val address = try {
-            resolve(host).first()
+        // ONE resolution, and the connection uses an address from that answer:
+        // resolving again would reopen the DNS-rebinding window. #114: every
+        // vetted address is tried in order, not just the first — an IPv6-first
+        // answer whose v6 address is unroutable must not hide a working IPv4
+        // address from the same lookup.
+        val addresses = try {
+            resolve(host)
         } catch (error: Exception) {
             respond(
                 client.getOutputStream(), 403, "Forbidden",
@@ -186,19 +220,26 @@ internal class GuestEgressProxy(
             )
             return null
         }
-        val upstream = try {
-            Socket().apply {
-                connect(InetSocketAddress(address, port), CONNECT_TIMEOUT_MS)
-                soTimeout = 0
-            }
-        } catch (error: java.io.IOException) {
-            respond(
-                client.getOutputStream(), 502, "Bad Gateway",
-                "the guest egress guard could not reach $host:$port (${error.message ?: "connection failed"})",
-            )
+        if (addresses.isEmpty()) {
+            respond(client.getOutputStream(), 403, "Forbidden", "Vorv network guard: '$host' resolved to no address")
             return null
         }
-        return upstream
+        var lastError: java.io.IOException? = null
+        for (address in addresses) {
+            try {
+                return Socket().apply {
+                    connect(InetSocketAddress(address, port), CONNECT_TIMEOUT_MS)
+                    soTimeout = 0
+                }
+            } catch (error: java.io.IOException) {
+                lastError = error
+            }
+        }
+        respond(
+            client.getOutputStream(), 502, "Bad Gateway",
+            "the guest egress guard could not reach $host:$port (${lastError?.message ?: "connection failed"})",
+        )
+        return null
     }
 
     // ------------------------------------------------------------------ plumbing
@@ -301,7 +342,9 @@ internal class GuestEgressProxy(
         }
     }
 
-    private companion object {
+    internal companion object {
+        /** #113: the most guest connections served at once. */
+        const val MAX_CONNECTIONS = 32
         const val MAX_HEAD = 8 * 1024
         const val CONNECT_TIMEOUT_MS = 10_000
         const val CR = '\r'.code

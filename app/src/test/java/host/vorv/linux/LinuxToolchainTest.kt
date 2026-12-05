@@ -503,6 +503,23 @@ class LinuxToolchainTest {
         assertTrue(debs.listFiles().orEmpty().none { it.name.endsWith(".part") })
     }
 
+    /**
+     * #116: `String.format` without a Locale used the phone's locale, so many
+     * owners saw "1,5 MB" in the progress line the screen shows.
+     */
+    @Test
+    fun `progress uses a dot decimal under a comma locale`() {
+        val previous = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.GERMANY)
+            val line = LinuxToolchain.Progress(0, 1, 1_500_000, 2_000_000, "fetching jdk").line()
+            assertTrue("a locale-independent line must use a dot: $line", line.contains("1.5 MB"))
+            assertFalse("no decimal comma may reach the screen: $line", line.contains("1,5"))
+        } finally {
+            java.util.Locale.setDefault(previous)
+        }
+    }
+
     @Test
     fun `an empty plan is refused before anything runs`() = runTest {
         val rootfs = File(work, "rootfs")
