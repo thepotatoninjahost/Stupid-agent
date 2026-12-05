@@ -82,9 +82,17 @@ object PatchRegistry {
                 Log.w(TAG, "ignoring non-patchable class $fqcn in patch loader")
                 continue
             }
-            loadersByClass.computeIfAbsent(fqcn) {
+            val loaders = loadersByClass.computeIfAbsent(fqcn) {
                 java.util.concurrent.CopyOnWriteArrayList()
-            }.add(loader)
+            }
+            // #129: newest first. Appending meant the first patch registered in
+            // a process was the only one [create] could ever reach, so a newer
+            // patch for the same class stayed inert until a restart. Removing
+            // first also keeps a re-registered loader from appearing twice.
+            synchronized(loaders) {
+                loaders.remove(loader)
+                loaders.add(0, loader)
+            }
             registered++
         }
         Log.i(TAG, "Patch loader registered for $registered class(es) " +
@@ -157,13 +165,25 @@ object PatchRegistry {
     inline fun <reified T : Any> create(fqcn: String, vararg args: Any?): T? =
         create(T::class.java, fqcn, *args)
 
-    /** Best-effort constructor matching by shape (Kotlin classes from kotlinc). */
+    /**
+     * Best-effort constructor matching by shape (Kotlin classes from kotlinc).
+     *
+     * #130: the choice is made on the ARGUMENT TYPES, not on arity alone.
+     * Several overloads can share a parameter count, and taking the first one
+     * meant a patch could be built with the wrong types: it either threw at
+     * construction (silently falling back to the original) or produced an
+     * object that misbehaved at first use. The exact arity is tried first; a
+     * Kotlin synthetic constructor with extra parameters is the fallback, and
+     * trailing parameters are left null as before.
+     */
     @Suppress("UNCHECKED_CAST")
     private fun <T : Any> construct(cls: Class<*>, args: Array<out Any?>): T? {
         val ctors = cls.constructors
-        // Exact-arity first, then by-arity with null tolerance.
-        val candidate = ctors.filter { it.parameterCount == args.size }.firstOrNull()
-            ?: ctors.filter { it.parameterCount >= args.size }.minByOrNull { it.parameterCount }
+        if (ctors.isEmpty()) return null
+        val exact = ctors.filter { it.parameterCount == args.size }
+        val longer = ctors.filter { it.parameterCount > args.size }
+            .sortedBy { it.parameterCount }
+        val candidate = (exact + longer).maxByOrNull { constructorScore(it, args) }
             ?: return null
         val expanded: Array<Any?> = arrayOfNulls(candidate.parameterCount)
         System.arraycopy(args, 0, expanded, 0, minOf(args.size, candidate.parameterCount))
@@ -172,6 +192,46 @@ object PatchRegistry {
         // version) is handled one level up, where the loader can be dropped so
         // it is not retried on every dispatch of this class.
         return candidate.newInstance(*expanded) as? T
+    }
+
+    /** How well [ctor]'s parameter types accept [args]; each mismatch is -100. */
+    private fun constructorScore(
+        ctor: java.lang.reflect.Constructor<*>,
+        args: Array<out Any?>,
+    ): Int {
+        var score = 0
+        for (i in args.indices) {
+            if (i >= ctor.parameterCount) break
+            score += argumentScore(ctor.parameterTypes[i], args[i])
+        }
+        return score
+    }
+
+    /**
+     * 4 = exact type, 3 = the primitive/boxed pair, 2 = a supertype or
+     * interface, 1 = null for a reference parameter, -100 = cannot be passed.
+     */
+    private fun argumentScore(type: Class<*>, arg: Any?): Int {
+        if (arg == null) return if (type.isPrimitive) -100 else 1
+        val actual = arg.javaClass
+        return when {
+            type == actual -> 4
+            boxed(type) == actual -> 3
+            type.isInstance(arg) -> 2
+            else -> -100
+        }
+    }
+
+    private fun boxed(type: Class<*>): Class<*> = when (type) {
+        java.lang.Boolean.TYPE -> java.lang.Boolean::class.java
+        java.lang.Byte.TYPE -> java.lang.Byte::class.java
+        java.lang.Character.TYPE -> java.lang.Character::class.java
+        java.lang.Short.TYPE -> java.lang.Short::class.java
+        java.lang.Integer.TYPE -> java.lang.Integer::class.java
+        java.lang.Long.TYPE -> java.lang.Long::class.java
+        java.lang.Float.TYPE -> java.lang.Float::class.java
+        java.lang.Double.TYPE -> java.lang.Double::class.java
+        else -> type
     }
 
     /**

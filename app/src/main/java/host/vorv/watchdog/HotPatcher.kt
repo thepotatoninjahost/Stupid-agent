@@ -129,18 +129,23 @@ object HotPatcher {
                         return@forEach
                     }
 
-                    // Gate 3: hash.
+                    // Gate 3+4: hash and cryptographic signature (C-2 core).
+                    // #127: the dex is read ONCE and both gates check that same
+                    // snapshot. It used to be read twice — once for the hash and
+                    // again for the signature — which doubled the boot-path
+                    // memory for a full-size patch, and let the two gates see
+                    // different bytes if the file changed between the reads.
+                    val dexBytes = dexFile.readBytes()
                     val expectedSha = entry.optString("sha256", "")
-                    val actualSha = sha256Hex(dexFile.readBytes())
+                    val actualSha = sha256Hex(dexBytes)
                     if (expectedSha.isBlank() || actualSha != expectedSha) {
                         quarantine(context, dexFile, "SHA-256 mismatch (expected=$expectedSha actual=$actualSha)")
                         return@forEach
                     }
 
-                    // Gate 4: cryptographic signature (C-2 core).
                     val signature = entry.optString("signature", "")
                     if (signature.isBlank() ||
-                        !PatchKeys.verify(context, dexFile.readBytes(), signature)
+                        !PatchKeys.verify(context, dexBytes, signature)
                     ) {
                         quarantine(context, dexFile, "signature verification FAILED — refusing to load")
                         return@forEach

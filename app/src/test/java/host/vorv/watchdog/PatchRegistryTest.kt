@@ -257,6 +257,74 @@ class PatchRegistryTest {
      * guard refuses a loader that hands back the app's own class object, so a
      * test class cannot stand in for a patch.
      */
+    /**
+     * #129: registration only appended, and `create` takes the first match, so
+     * a newer patch for a class already loaded in this process could never take
+     * effect until a restart. The claim pinned here is "the newest registered
+     * patch wins", not "a patch applies at next boot".
+     */
+    @Test
+    fun `a newer patch for an already-loaded class wins without a restart`() {
+        PatchRegistry.resetForTest()
+        val first = UrlShadowLoader(
+            JavacFixture.compile("host.vorv.tools.NotifyTool", notifyPatch("v1")).urls,
+            javaClass.classLoader, setOf("host.vorv.tools.NotifyTool"),
+        )
+        PatchRegistry.registerLoader(first, listOf("host.vorv.tools.NotifyTool"))
+        val before = PatchRegistry.create(
+            host.vorv.tools.Tool::class.java, "host.vorv.tools.NotifyTool", context,
+        )
+        assertEquals("notify-v1", before!!.name)
+
+        val second = UrlShadowLoader(
+            JavacFixture.compile("host.vorv.tools.NotifyTool", notifyPatch("v2")).urls,
+            javaClass.classLoader, setOf("host.vorv.tools.NotifyTool"),
+        )
+        PatchRegistry.registerLoader(second, listOf("host.vorv.tools.NotifyTool"))
+        val after = PatchRegistry.create(
+            host.vorv.tools.Tool::class.java, "host.vorv.tools.NotifyTool", context,
+        )
+        assertEquals(
+            "the newest registered patch must take effect without a restart",
+            "notify-v2", after!!.name,
+        )
+        assertSame("and it must be the newer loader", second, after!!.javaClass.classLoader)
+        PatchRegistry.resetForTest()
+    }
+
+    /**
+     * #130: constructor choice was by ARITY only, so an overload with the same
+     * number of parameters could be picked although the argument types do not
+     * fit — the patch then failed to construct (silently falling back to the
+     * original) or misbehaved at first use. The fixture's only two-argument
+     * constructor cannot take (String, Integer), so the old arity-first pick
+     * throws; the compatible fallback constructor must be chosen instead.
+     */
+    @Test
+    fun `a constructor is chosen by argument types, not by arity alone`() {
+        PatchRegistry.resetForTest()
+        val compiled = JavacFixture.compile(
+            "host.vorv.tools.NotifyTool", OVERLOADED_NOTIFY_PATCH_SOURCE,
+        )
+        val loader = UrlShadowLoader(
+            compiled.urls, javaClass.classLoader, setOf("host.vorv.tools.NotifyTool"),
+        )
+        PatchRegistry.registerLoader(loader, listOf("host.vorv.tools.NotifyTool"))
+        // The only two-argument constructor is (int, String), which cannot take
+        // (String, Integer); the three-argument one can (its trailing parameter
+        // is the Kotlin synthetic-marker shape the registry already supports).
+        val tool = PatchRegistry.create(
+            host.vorv.tools.Tool::class.java, "host.vorv.tools.NotifyTool", "hello", 7,
+        )
+        assertNotNull(
+            "the arity-first constructor cannot take these arguments; " +
+                "a compatible constructor must be chosen instead",
+            tool,
+        )
+        assertEquals("three", tool!!.name)
+        PatchRegistry.resetForTest()
+    }
+
     @Test
     fun `a patch whose constructor throws is contained and dropped`() {
         PatchRegistry.resetForTest()
@@ -306,6 +374,9 @@ class PatchRegistryTest {
     }
 
     private companion object {
+        fun notifyPatch(marker: String): String =
+            NOTIFY_PATCH_SOURCE.replace("notify-patched", "notify-$marker")
+
         val NOTIFY_PATCH_SOURCE = """
             package host.vorv.tools;
             import com.google.gson.JsonObject;
@@ -334,6 +405,28 @@ class PatchRegistryTest {
             public class ShellTool implements Tool {
                 public ShellTool() {}
                 @Override public String getName() { return "shell-patched"; }
+                @Override public String getDescription() { return "patched fixture"; }
+                @Override public JsonObject schema() { return new JsonObject(); }
+                @Override public long getTimeoutMs() { return 70000L; }
+                @Override public int getMaxCallsPerTask() { return 10; }
+                @Override public Object run(
+                    JsonObject input, ToolContext ctx,
+                    Continuation<? super ToolResult> continuation) {
+                    return null;
+                }
+            }
+        """.trimIndent()
+
+        val OVERLOADED_NOTIFY_PATCH_SOURCE = """
+            package host.vorv.tools;
+            import com.google.gson.JsonObject;
+            import kotlin.coroutines.Continuation;
+
+            public class NotifyTool implements Tool {
+                private final String which;
+                public NotifyTool(int number, String text) { which = "int-string"; }
+                public NotifyTool(String text, Object extra, Object marker) { which = "three"; }
+                @Override public String getName() { return which; }
                 @Override public String getDescription() { return "patched fixture"; }
                 @Override public JsonObject schema() { return new JsonObject(); }
                 @Override public long getTimeoutMs() { return 70000L; }
