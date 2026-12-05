@@ -97,7 +97,7 @@ class WatchdogService : Service() {
             ageMs >= 3 * maxOf(HEARTBEAT_INTERVAL_MS, cadenceMs ?: HEARTBEAT_INTERVAL_MS)
 
         /** Binder protocol: main registers its death token. */
-        internal const val TRANSACT_REGISTER = 1
+        private const val TRANSACT_REGISTER = 1
 
         /**
          * M-6 (code review, 2026-11): when the main process boots in the
@@ -189,7 +189,6 @@ class WatchdogService : Service() {
 
     private val running = AtomicBoolean(false)
     private lateinit var heartbeatThread: Thread
-
 
     /** Registered death tokens (one per main-process connection). */
     private val deathTokens = java.util.concurrent.CopyOnWriteArrayList<IBinder>()
@@ -541,25 +540,4 @@ class WatchdogService : Service() {
             false
         }
     }
-}
-
-/**
- * #177: the main process's death token, held for as long as its owner lives.
- *
- * The token travels to [WatchdogService] inside a Parcel, where it is the
- * identity of the main process's binder node (IBinder: "IBinder/Binder
- * objects [can] be used as a unique identity (to serve as a token or for
- * other purposes) that can be managed across processes"). While the token
- * was a local in MainActivity, nothing on the caller side held that node
- * after the transaction returned: it could be released, and the death
- * recipient linked in the watchdog would fire for a process that is still
- * alive. MainActivity keeps this holder in a field, so the node lives
- * exactly as long as the activity that registered it.
- */
-internal class WatchdogDeathToken {
-    /** The one strong reference that keeps the binder node alive. */
-    internal val binder: Binder = Binder()
-
-    /** Sends [binder] to the watchdog's register transaction. */
-    fun register(send: (Binder) -> Unit) = send(binder)
 }

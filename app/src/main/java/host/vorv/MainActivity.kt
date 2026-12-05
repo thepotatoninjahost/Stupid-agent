@@ -65,8 +65,6 @@ import host.vorv.healer.HealingAgent
 import host.vorv.healer.PatchProposal
 import host.vorv.watchdog.PatchApprovalBroker
 import host.vorv.watchdog.PatchConsent
-import host.vorv.watchdog.WatchdogDeathToken
-import host.vorv.watchdog.WatchdogService
 import host.vorv.llm.ModelManager
 import host.vorv.ui.VorvApp
 import host.vorv.ui.theme.VorvTheme
@@ -93,31 +91,19 @@ class MainActivity : ComponentActivity() {
      * never called bindService at all, so the documented binder-death signal
      * did not exist; stale heartbeats were the only (self-poisoned) signal.
      */
-    /**
-     * #177: the death token is a FIELD, not a local. The token is a local
-     * Binder written into a Parcel, and the watchdog links its death
-     * recipient to the binder node that token identifies. A local that goes
-     * unreachable after the transaction lets the node be released, and the
-     * death recipient then fires for a process that is still alive — a
-     * spurious crash report and relaunch. This field is the strong reference
-     * that ties the node to this activity.
-     */
-    private val watchdogDeathToken = WatchdogDeathToken()
-
     private val watchdogConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             runCatching {
                 // Register our death token via the binder protocol (code 1).
-                watchdogDeathToken.register { token ->
-                    val data = Parcel.obtain()
-                    val reply = Parcel.obtain()
-                    try {
-                        data.writeStrongBinder(token)
-                        service?.transact(WatchdogService.TRANSACT_REGISTER, data, reply, 0)
-                    } finally {
-                        data.recycle()
-                        reply.recycle()
-                    }
+                val token = Binder()
+                val data = Parcel.obtain()
+                val reply = Parcel.obtain()
+                try {
+                    data.writeStrongBinder(token)
+                    service?.transact(1, data, reply, 0)
+                } finally {
+                    data.recycle()
+                    reply.recycle()
                 }
                 Log.i(TAG, "Registered death token with the watchdog")
             }.onFailure {
@@ -131,6 +117,9 @@ class MainActivity : ComponentActivity() {
             Log.w(TAG, "Watchdog service disconnected (it will restart)")
         }
     }
+
+    /** A local binder object used as the death-registration token. */
+    private class Binder : android.os.Binder()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
