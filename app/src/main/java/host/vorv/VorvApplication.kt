@@ -536,7 +536,8 @@ class VorvApplication : Application() {
         // a debuggable build. Ask the OS before inventing an explanation from
         // breadcrumbs — the old builds only guessed, and their reports said
         // "unknown" for exactly that reason.
-        val real = runCatching { host.vorv.healer.NativeCrashHistory.latestCrash(this) }.getOrNull()
+        val osHistory = host.vorv.healer.NativeCrashHistory.query(this)
+        val real = osHistory.exits.firstOrNull { it.crashed }
         if (real != null) {
             val realFile = java.io.File(crashDir, "crash_native_${real.timestampMs}.txt")
             if (realFile.isFile) return // already written for this exit
@@ -551,7 +552,13 @@ class VorvApplication : Application() {
             }
             if (realFile.isFile) return
         } else {
-            BootTracer.step(this, "native_history_empty", "no crash in Android's exit history")
+            // #47: "unreadable" must not be reported as "no record".
+            BootTracer.step(
+                this,
+                "native_history_empty",
+                osHistory.failure?.let { "exit history unreadable: $it" }
+                    ?: "no crash in Android's exit history",
+            )
         }
 
         val prevTrace = BootTracer.readPreviousTrace(this)

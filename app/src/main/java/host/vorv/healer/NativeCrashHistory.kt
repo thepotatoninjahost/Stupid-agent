@@ -48,15 +48,49 @@ object NativeCrashHistory {
 
     private const val MAX_TRACE_CHARS = 60_000
 
-    /** Recent exits, newest first. Empty when the API refuses or there are none. */
-    fun recent(ctx: Context, limit: Int = 10): List<Exit> {
-        val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return emptyList()
-        return runCatching {
-            am.getHistoricalProcessExitReasons(ctx.packageName, 0, limit)
-                .mapNotNull { info -> runCatching { read(info) }.getOrNull() }
-                .sortedByDescending { it.timestampMs }
-        }.getOrDefault(emptyList())
+    /**
+     * The exits Android knows, plus why the query itself failed when it did.
+     *
+     * #47: the whole query used to be swallowed into an empty list, so an API
+     * failure reached the owner as "Android kept no exit record" — the exact
+     * conflation this class promises not to make.
+     */
+    internal data class ExitQuery(
+        val exits: List<Exit>,
+        /** Non-null when Android's exit history could not be read at all. */
+        val failure: String?,
+    )
+
+    /**
+     * Recent exits, newest first, with the failure named separately. [fetch]
+     * is the platform call, injectable so a test can make it throw.
+     */
+    internal fun query(
+        ctx: Context,
+        limit: Int = 10,
+        fetch: (ActivityManager, String, Int) -> List<ApplicationExitInfo> = { am, pkg, n ->
+            am.getHistoricalProcessExitReasons(pkg, 0, n)
+        },
+    ): ExitQuery {
+        val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            ?: return ExitQuery(emptyList(), "ActivityManager is unavailable")
+        return try {
+            ExitQuery(
+                exits = fetch(am, ctx.packageName, limit)
+                    .mapNotNull { info -> runCatching { read(info) }.getOrNull() }
+                    .sortedByDescending { it.timestampMs },
+                failure = null,
+            )
+        } catch (e: Exception) {
+            ExitQuery(emptyList(), "${e.javaClass.simpleName}: ${e.message}")
+        }
     }
+
+    /**
+     * Recent exits, newest first. Empty when there are none. A failed query is
+     * empty here too — use [query] where the difference matters.
+     */
+    fun recent(ctx: Context, limit: Int = 10): List<Exit> = query(ctx, limit).exits
 
     /**
      * The newest exit that needs explaining (crash or ANR) at or after [sinceMs].

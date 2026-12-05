@@ -66,6 +66,8 @@ object DeathEvidence {
         osAt: Long?,
         javaCrashAt: Long?,
         watchdogAt: Long?,
+        /** Non-null when Android's exit history could not be read at all. */
+        osUnavailable: String? = null,
     ): Verdict {
         // #34: a null start is not permission to accept every timestamp. It
         // means the session's start was never recorded, so no dated record
@@ -86,6 +88,9 @@ object DeathEvidence {
         val why = when {
             prevBootStart == null ->
                 "the previous session's start was not recorded, so no dated record can be tied to it"
+            // #47: an unreadable history is not an empty one.
+            osUnavailable != null ->
+                "Android's exit history could not be read: $osUnavailable"
             osReason != null && osAt != null && afterStart(osAt) && isKillReason(osReason) ->
                 "Android ended it: ${NativeCrashHistory.reasonName(osReason)} — a system kill, not a crash"
             osReason != null && osAt != null && afterStart(osAt) ->
@@ -101,7 +106,8 @@ object DeathEvidence {
     fun of(ctx: Context, prevBootStart: Long?): Verdict {
         val extDir = ctx.getExternalFilesDir(null)
 
-        val osExit = runCatching { NativeCrashHistory.latestCrash(ctx) }.getOrNull()
+        val osHistory = NativeCrashHistory.query(ctx)
+        val osExit = osHistory.exits.firstOrNull { it.crashed }
 
         val javaCrashAt = extDir?.let { dir ->
             File(dir, "crash_logs").listFiles()
@@ -124,6 +130,7 @@ object DeathEvidence {
             osAt = osExit?.timestampMs,
             javaCrashAt = javaCrashAt,
             watchdogAt = watchdogAt,
+            osUnavailable = osHistory.failure,
         )
     }
 }

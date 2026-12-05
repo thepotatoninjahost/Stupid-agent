@@ -148,6 +148,21 @@ class DeathEvidenceTest {
     }
 
     @Test
+    fun `an unreadable exit history says so instead of claiming no record`() {
+        val v = DeathEvidence.decide(
+            bootStart,
+            null,
+            null,
+            null,
+            null,
+            osUnavailable = "SecurityException: denied",
+        )
+        assertFalse(v.crashed)
+        assertTrue(v.detail, v.detail.contains("could not be read"))
+        assertFalse(v.detail, v.detail.contains("kept no exit record"))
+    }
+
+    @Test
     fun `the memory limiter reason has a name instead of a bare number`() {
         assertTrue(NativeCrashHistory.reasonName(17).contains("MEMORY_LIMITER"))
     }
