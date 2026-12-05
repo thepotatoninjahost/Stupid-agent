@@ -2,8 +2,10 @@ package host.vorv.tools
 
 import com.google.gson.JsonObject
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -52,8 +54,24 @@ class PythonExecRunawayTest {
             )
         }
 
+    @Before
+    fun resetBefore() = tool.resetSharedStateForTest()
+
+    @After
+    fun resetAfter() = tool.resetSharedStateForTest()
+
+    /**
+     * There is ONE interpreter, so a leaked run poisons every tool instance,
+     * not just the one that timed out (#132). The reset hook above is what
+     * makes the tests independent now that the state is process-global.
+     */
     @Test
-    fun `a fresh tool is not poisoned`() = runBlocking {
+    fun `a leaked interpreter poisons every instance of the one interpreter`() {
         assertFalse(tool.isRunawayForTest())
+        tool.markRunawayForTest()
+        val other = PythonExecTool(
+            appContext = androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+        )
+        assertTrue(other.isRunawayForTest())
     }
 }

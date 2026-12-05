@@ -58,16 +58,21 @@ class ComputerTool(private val appContext: Context) : Tool {
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult =
         withContext(Dispatchers.IO) {
-            val kind = input.get("kind")?.asString?.trim()?.lowercase()
+            // #139/#140: an explicit JSON null is a present value whose
+            // asString/asLong throws UnsupportedOperationException. Each read
+            // treats null like an absent field, so the tool answers honestly
+            // instead of failing out of run() with a raw exception.
+            val kind = input.get("kind")?.takeIf { !it.isJsonNull }?.asString?.trim()?.lowercase()
                 ?: return@withContext fail("kind is required (js or python)")
-            val code = input.get("code")?.asString
+            val code = input.get("code")?.takeIf { !it.isJsonNull }?.asString
                 ?: return@withContext fail("code is required")
-            val budget = (input.get("timeout_ms")?.asLong ?: 10_000L).coerceIn(1_000L, 60_000L)
+            val budget = (input.get("timeout_ms")?.takeIf { !it.isJsonNull }?.asLong ?: 10_000L)
+                .coerceIn(1_000L, 60_000L)
             val started = System.currentTimeMillis()
 
             when (kind) {
                 "js" -> runJs(code, budget, started)
-                "python" -> runPython(input, ctx, budget, started)
+                "python" -> runPython(code, ctx, budget, started)
                 else -> fail("unknown kind '$kind' — use js or python")
             }
         }
@@ -95,11 +100,16 @@ class ComputerTool(private val appContext: Context) : Tool {
      * Python goes through the existing hardened `python_exec` path rather than
      * a second sandbox: one interpreter, one set of guards, one place to fix.
      */
-    private suspend fun runPython(input: JsonObject, ctx: ToolContext, budget: Long, started: Long): ToolResult {
+    private suspend fun runPython(
+        code: String,
+        ctx: ToolContext,
+        budget: Long,
+        started: Long,
+    ): ToolResult {
         val ready = ComputerProbe.capabilities(appContext).firstOrNull { it.id == "python" }
         if (ready?.ready != true) return fail(ready?.detail ?: "python is not available on this device")
         val delegated = JsonObject().apply {
-            addProperty("code", input.get("code").asString)
+            addProperty("code", code)
             addProperty("timeout_ms", budget)
         }
         val result = PythonExecTool(appContext).run(delegated, ctx)

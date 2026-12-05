@@ -2,8 +2,10 @@ package host.vorv.tools
 
 import com.google.gson.JsonObject
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -37,6 +39,13 @@ class PythonExecConsentTest {
     )
 
     private val code = JsonObject().apply { addProperty("code", "print('hi')") }
+
+    // The consent map is process-global (#132), so each test starts clean.
+    @Before
+    fun resetBefore() = tool.resetSharedStateForTest()
+
+    @After
+    fun resetAfter() = tool.resetSharedStateForTest()
 
     @Test
     fun `a throwing consent bridge fails closed and cleans up`() = runBlocking {

@@ -7,7 +7,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * python_exec — run Python 3.11 locally via Chaquopy in a layered sandbox
@@ -62,26 +61,50 @@ class PythonExecTool(private val appContext: android.content.Context) : Tool {
         add("required", com.google.gson.JsonArray().apply { add("code") })
     }
 
-    private val started = AtomicBoolean(false)
-
     /**
-     * The Python interpreter's sys.stdout is process-global; concurrent
-     * executions would interleave their output. Every run is serialized.
+     * One interpreter, one gate — for the WHOLE process (#132).
+     *
+     * The interpreter, its sys.stdout and its sandbox are process-global, so
+     * the state that serialises and gates them must be too. ComputerTool
+     * creates a PythonExecTool per computer_run; while this state was
+     * per-instance, two of those instances ran two scripts at once inside the
+     * one interpreter (interleaved output, shared scrubbed modules) and
+     * re-asked for consent the task had already granted.
      */
-    private val runMutex = Mutex()
+    private companion object {
+        /** sys.stdout is process-global; concurrent runs would interleave. */
+        val runMutex = Mutex()
 
-    /**
-     * M-9 (code review, 2026-11-20): a run that blew the hard Kotlin wall is
-     * STILL INSIDE CPython — the daemon thread cannot be killed, and the lock
-     * is released on return. The old code therefore let the model's very next
-     * python_exec start a second script in the same interpreter while the
-     * first was still executing, with the sandbox's global state (scrubbed
-     * modules, audit hook, stdout) shared between them. Once that has
-     * happened this process can no longer promise one-run-at-a-time, so the
-     * tool refuses further executions and says why; a restart clears it.
-     */
-    @Volatile
-    private var runawayInterpreter = false
+        /**
+         * Per-task one-shot consent (audit C-1), process-global like the
+         * interpreter it gates.
+         *
+         * M-8 (code review, 2026-11): FAIL-CLOSED tri-state. The old
+         * `putIfAbsent(taskId, true)` marked the task consented BEFORE the
+         * dialog even opened — if `confirm()` threw (UI bridge glitch) or the
+         * tool timed out mid-dialog, the leftover `true` meant the model's
+         * plain RETRY skipped the gate entirely and ran the code unconsented.
+         * Now: `false` = asked/pending (a concurrent parallel call fails
+         * closed honestly), `true` = granted (written only AFTER an explicit
+         * allow), absent = not asked (denials, exceptions and cancellations
+         * all clean up so the next call re-asks — never silently runs).
+         */
+        val consentedTasks = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+        /**
+         * M-9 (code review, 2026-11-20): a run that blew the hard Kotlin wall
+         * is STILL INSIDE CPython — the daemon thread cannot be killed, and
+         * the lock is released on return. The old code therefore let the
+         * model's very next python_exec start a second script in the same
+         * interpreter while the first was still executing, with the sandbox's
+         * global state (scrubbed modules, audit hook, stdout) shared between
+         * them. Once that has happened this process can no longer promise
+         * one-run-at-a-time, so the tool refuses further executions and says
+         * why; a restart clears it.
+         */
+        @Volatile
+        var runawayInterpreter = false
+    }
 
     /** Test hook: how a hard-timeout leak is detected without a real stall. */
     internal fun isRunawayForTest(): Boolean = runawayInterpreter
@@ -89,20 +112,11 @@ class PythonExecTool(private val appContext: android.content.Context) : Tool {
     /** Test hook: simulate the state a hard timeout leaves behind. */
     internal fun markRunawayForTest() { runawayInterpreter = true }
 
-    /**
-     * Per-task one-shot consent (audit C-1): the first call prompts.
-     *
-     * M-8 (code review, 2026-11): FAIL-CLOSED tri-state. The old
-     * `putIfAbsent(taskId, true)` marked the task consented BEFORE the
-     * dialog even opened — if `confirm()` threw (UI bridge glitch) or the
-     * tool timed out mid-dialog, the leftover `true` meant the model's
-     * plain RETRY skipped the gate entirely and ran the code unconsented.
-     * Now: `false` = asked/pending (a concurrent parallel call fails
-     * closed honestly), `true` = granted (written only AFTER an explicit
-     * allow), absent = not asked (denials, exceptions and cancellations
-     * all clean up so the next call re-asks — never silently runs).
-     */
-    private val consentedTasks = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    /** Test hook: forget the process-global interpreter state between tests. */
+    internal fun resetSharedStateForTest() {
+        runawayInterpreter = false
+        consentedTasks.clear()
+    }
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
@@ -185,17 +199,26 @@ class PythonExecTool(private val appContext: android.content.Context) : Tool {
             )
         }
 
-        if (started.compareAndSet(false, true)) {
-            try {
-                if (!Python.isStarted()) Python.start(AndroidPlatform(appContext))
-            } catch (e: Exception) {
-                return@withContext ToolResult(ok = false, output = "",
-                    error = "Python init failed: ${e.message}",
-                    durationMs = System.currentTimeMillis() - t0)
-            }
-        }
-
         runMutex.withLock {
+            // #133: a start that failed used to be remembered as started (the
+            // flag was set before the attempt), so every later call skipped
+            // the start and died in Python.getInstance(). The interpreter's
+            // own state is the truth, so a failed start is retried. The mutex
+            // also keeps two callers from starting it at the same time.
+            if (!Python.isStarted()) {
+                try {
+                    Python.start(AndroidPlatform(appContext))
+                } catch (e: Throwable) {
+                    // A native runtime that is missing from this install
+                    // throws UnsatisfiedLinkError, not Exception. That is a
+                    // failed start to report, not an error to throw out of
+                    // the tool, and it must stay retryable: isStarted() is
+                    // still false, so the next call tries again.
+                    return@withContext ToolResult(ok = false, output = "",
+                        error = "Python init failed: ${e.message}",
+                        durationMs = System.currentTimeMillis() - t0)
+                }
+            }
             try {
                 val py = Python.getInstance()
                 val runner = py.getModule("vorv_runner")
