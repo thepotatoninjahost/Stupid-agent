@@ -322,7 +322,27 @@ class WatchdogService : Service() {
         // or the heartbeat thread. It waits ~2 s and writes files, so the work
         // is handed to one death thread; the caller returns at once. The claim
         // inside still makes two detections report one death.
-        Thread({ handleMainProcessDied(method) }, "vorv-watchdog-death").apply {
+        Thread({
+            // Death worker: this bare thread has no caller. An uncaught throwable on
+            // it reaches RuntimeInit.KillApplicationHandler — "The framework
+            // catches these for the main threads, so this should only matter
+            // for threads created by applications" — which ends in
+            // Process.killProcess(Process.myPid()) + System.exit(10). The
+            // watchdog would die with the death it was reporting. Nothing may
+            // leave this thread: log it, keep the notification (the owner's
+            // manual way back in), and do not relaunch — an uncounted crash
+            // loop is exactly what the breaker exists to stop.
+            try {
+                handleMainProcessDied(method)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Death handling failed (detection=$method) — the watchdog survives it", t)
+                try {
+                    notifyStoppedUnexpectedly()
+                } catch (t2: Throwable) {
+                    Log.e(TAG, "could not post the crash notification after a death-handling failure", t2)
+                }
+            }
+        }, "vorv-watchdog-death").apply {
             isDaemon = true
             start()
         }
@@ -425,7 +445,25 @@ class WatchdogService : Service() {
         // breaker branch used to return before this line.
         notifyStoppedUnexpectedly()
 
-        if (!relaunchBreaker.allow()) {
+        // Death worker: the breaker writes its history to internal storage; a damaged
+        // volume makes allow() throw. Relaunching without a recorded attempt
+        // is how a crash loop relaunches forever, so a history that cannot be
+        // written declines the relaunch — and the notification above is the
+        // way back in.
+        val breakerAllows = try {
+            relaunchBreaker.allow()
+        } catch (e: Exception) {
+            Log.e(TAG, "Relaunch history could not be written (${e.javaClass.simpleName}: " +
+                "${e.message}) — declining the relaunch; open the app manually", e)
+            appendToCrashFile(
+                crashFile,
+                "Relaunch declined: the relaunch history could not be written " +
+                    "(${e.javaClass.simpleName}: ${e.message}). Open the app manually.",
+            )
+            return
+        }
+
+        if (!breakerAllows) {
             Log.e(TAG, "Relaunch circuit breaker tripped ($MAX_RELAUNCHES crashes in " +
                 "${RELAUNCH_WINDOW_MS / 60_000} min) — NOT relaunching; the user must open " +
                 "the app manually. Diagnostics are on disk.")

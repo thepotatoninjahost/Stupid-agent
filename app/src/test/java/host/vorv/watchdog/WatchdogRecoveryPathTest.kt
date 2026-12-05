@@ -14,6 +14,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * A-92: a crash report that cannot be written must not stop the recovery.
@@ -89,6 +90,52 @@ class WatchdogRecoveryPathTest {
     }
 
     /**
+     * Death worker: the thread is bare. An uncaught throwable on it
+     * reaches RuntimeInit.KillApplicationHandler, whose comment says "The
+     * framework catches these for the main threads, so this should only
+     * matter for threads created by applications" and whose finally block is
+     * Process.killProcess(Process.myPid()) + System.exit(10) — a broken
+     * breaker write would kill the watchdog along with the death it reports.
+     * The failure must be logged and turned into a declined relaunch, never
+     * allowed to leave the worker.
+     */
+    @Test
+    fun `a relaunch history that cannot be written is declined without escaping the worker`() {
+        // The staging path is a directory, so the breaker's FileOutputStream
+        // throws "Is a directory" the way a damaged volume behaves to the
+        // writer, while CrashEvents and the user-close marker still work.
+        val breakerDir = File(context.filesDir, "watchdog")
+        breakerDir.mkdirs()
+        val staging = File(breakerDir, "relaunch_times.tmp")
+        staging.deleteRecursively()
+        assertTrue("fixture: the breaker's staging path is a directory", staging.mkdir())
+
+        val escaped = AtomicReference<Throwable?>(null)
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, t -> escaped.set(t) }
+        try {
+            val controller = Robolectric.buildService(WatchdogService::class.java).create()
+            val service = controller.get()
+
+            invokeDeath(service, "binder death")
+
+            // The worker records the declined relaunch in the crash report.
+            // The old worker threw at allow() instead and never got here.
+            await("the declined relaunch to be recorded") {
+                crashReports().any { it.readText().contains("relaunch history could not be written") }
+            }
+
+            assertTrue("the owner is still told the app stopped", notifications(service).isNotEmpty())
+            assertNull("an unrecorded relaunch must not happen", shadowOf(service).nextStartedActivity)
+            assertNull("no failure may escape the death worker", escaped.get())
+            controller.destroy()
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previous)
+            staging.deleteRecursively()
+        }
+    }
+
+    /**
      * #121: the handler used to sleep ~2 s on the binder-death callback thread
      * before writing and relaunching. It must hand the work off and return.
      */
@@ -108,6 +155,12 @@ class WatchdogRecoveryPathTest {
 
     /** #122: the breaker's history is a file now, so a restarted watchdog keeps it. */
     private fun relaunchFile(): File = File(context.filesDir, "watchdog/relaunch_times")
+
+    private fun crashReports(): List<File> =
+        File(context.getExternalFilesDir(null), "watchdog")
+            .listFiles { f -> f.isFile && f.name.startsWith("crash_detected_") }
+            ?.toList()
+            ?: emptyList()
 
     private fun seedRelaunchHistory(count: Int) {
         val file = relaunchFile()
