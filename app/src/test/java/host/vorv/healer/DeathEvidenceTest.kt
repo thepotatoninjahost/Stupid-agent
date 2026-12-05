@@ -99,15 +99,19 @@ class DeathEvidenceTest {
     }
 
     @Test
-    fun `without an epoch stamp a current crash reason still counts`() {
+    fun `without an epoch stamp no dated record can be tied to the session`() {
+        // 5_000 is not "current": it is a 1970 timestamp. The old rule accepted
+        // it because there was no start to compare with, so any old crash
+        // record proved "the last session crashed" (#34).
         val v = DeathEvidence.decide(
             null,
             ApplicationExitInfo.REASON_CRASH,
             5_000L,
-            null,
-            null,
+            5_000L,
+            5_000L,
         )
-        assertTrue(v.crashed)
+        assertFalse(v.crashed)
+        assertTrue(v.detail, v.detail.contains("start was not recorded"))
     }
 
     @Test

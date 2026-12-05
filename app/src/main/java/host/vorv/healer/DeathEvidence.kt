@@ -67,8 +67,12 @@ object DeathEvidence {
         javaCrashAt: Long?,
         watchdogAt: Long?,
     ): Verdict {
+        // #34: a null start is not permission to accept every timestamp. It
+        // means the session's start was never recorded, so no dated record
+        // can be tied to that session at all — accepting them made a
+        // week-old crash file prove a launch it never belonged to.
         fun afterStart(t: Long?): Boolean =
-            t != null && (prevBootStart == null || t >= prevBootStart)
+            t != null && prevBootStart != null && t >= prevBootStart
 
         if (osReason != null && osAt != null && afterStart(osAt) && isCrashReason(osReason)) {
             return Verdict(true, "Android's exit history says ${NativeCrashHistory.reasonName(osReason)}")
@@ -80,6 +84,8 @@ object DeathEvidence {
             return Verdict(true, "the watchdog detected this process dying")
         }
         val why = when {
+            prevBootStart == null ->
+                "the previous session's start was not recorded, so no dated record can be tied to it"
             osReason != null && osAt != null && afterStart(osAt) && isKillReason(osReason) ->
                 "Android ended it: ${NativeCrashHistory.reasonName(osReason)} — a system kill, not a crash"
             osReason != null && osAt != null && afterStart(osAt) ->
