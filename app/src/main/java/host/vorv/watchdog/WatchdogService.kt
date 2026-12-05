@@ -133,17 +133,6 @@ class WatchdogService : Service() {
          */
         private const val MAX_RELAUNCHES = 5
         private const val RELAUNCH_WINDOW_MS = 10 * 60_000L
-        private val relaunchTimestamps = java.util.ArrayDeque<Long>()
-
-        private fun relaunchAllowed(): Boolean = synchronized(relaunchTimestamps) {
-            val now = System.currentTimeMillis()
-            while (relaunchTimestamps.isNotEmpty() && now - relaunchTimestamps.first() > RELAUNCH_WINDOW_MS) {
-                relaunchTimestamps.removeFirst()
-            }
-            if (relaunchTimestamps.size >= MAX_RELAUNCHES) return false
-            relaunchTimestamps.addLast(now)
-            true
-        }
 
         /**
          * Called by the MAIN process to register a heartbeat. The watchdog
@@ -323,7 +312,23 @@ class WatchdogService : Service() {
         stopSelf()
     }
 
+    /** #122: the relaunch breaker's timestamps live on disk, not in memory. */
+    private val relaunchBreaker by lazy {
+        RelaunchBreaker(File(filesDir, "watchdog/relaunch_times"))
+    }
+
     private fun onMainProcessDied(method: String) {
+        // #121: this is called from a framework callback thread (binder death)
+        // or the heartbeat thread. It waits ~2 s and writes files, so the work
+        // is handed to one death thread; the caller returns at once. The claim
+        // inside still makes two detections report one death.
+        Thread({ handleMainProcessDied(method) }, "vorv-watchdog-death").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun handleMainProcessDied(method: String) {
         // M-7: give onTaskRemoved a moment to arrive first, then believe the
         // user-close marker over the death signal. This guard also covers the
         // stale-heartbeat caller, so neither path can relaunch a closed app.
@@ -420,7 +425,7 @@ class WatchdogService : Service() {
         // breaker branch used to return before this line.
         notifyStoppedUnexpectedly()
 
-        if (!relaunchAllowed()) {
+        if (!relaunchBreaker.allow()) {
             Log.e(TAG, "Relaunch circuit breaker tripped ($MAX_RELAUNCHES crashes in " +
                 "${RELAUNCH_WINDOW_MS / 60_000} min) — NOT relaunching; the user must open " +
                 "the app manually. Diagnostics are on disk.")

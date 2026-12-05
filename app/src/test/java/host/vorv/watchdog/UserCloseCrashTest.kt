@@ -74,6 +74,8 @@ class UserCloseCrashTest {
         val died = WatchdogService::class.java.getDeclaredMethod("onMainProcessDied", String::class.java)
             .apply { isAccessible = true }
         died.invoke(service, "binder death")
+        // #121: the death path now runs on its own thread; give it time to finish.
+        Thread.sleep(1_500)
         assertEquals("no crash file for a user close", before, crashFiles().size)
         controller.destroy()
     }
@@ -88,10 +90,20 @@ class UserCloseCrashTest {
         val died = WatchdogService::class.java.getDeclaredMethod("onMainProcessDied", String::class.java)
             .apply { isAccessible = true }
         died.invoke(service, "binder death")
+        await("the crash report") { crashFiles().size == before + 1 }
         assertEquals("one death, one report", before + 1, crashFiles().size)
         died.invoke(service, "stale heartbeat")
+        Thread.sleep(1_500)
         assertEquals("the second detection is the same death", before + 1, crashFiles().size)
         controller.destroy()
+    }
+
+    private fun await(what: String, timeoutMs: Long = 6_000, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!condition()) {
+            if (System.currentTimeMillis() > deadline) throw AssertionError("timed out waiting for $what")
+            Thread.sleep(20)
+        }
     }
 
     private fun crashFiles(): List<File> =

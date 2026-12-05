@@ -38,7 +38,7 @@ class WatchdogRecoveryPathTest {
     fun reset() {
         UserCloseMarker.clear(context)
         CrashEvents.file(context).delete()
-        relaunchHistory().clear()
+        relaunchFile().delete()
     }
 
     @Test
@@ -52,26 +52,31 @@ class WatchdogRecoveryPathTest {
 
         invokeDeath(service, "binder death")
 
+        // nextStartedActivity CONSUMES the intent, so read it once inside the wait.
+        var launched: android.content.Intent? = null
+        await("the death to be handled") {
+            notifications(service).isNotEmpty()
+        }
+        await("the relaunch") { shadowOf(service).nextStartedActivity.also { launched = it } != null }
         assertTrue(
             "the owner is still told the app stopped",
             notifications(service).isNotEmpty(),
         )
-        assertNotNull(
-            "and the relaunch still happens",
-            shadowOf(service).nextStartedActivity,
-        )
+        assertNotNull("and the relaunch still happens", launched)
         controller.destroy()
     }
 
     @Test
     fun `the crash the breaker will not relaunch is still announced`() {
-        relaunchHistory().apply { repeat(5) { addLast(System.currentTimeMillis()) } }
+        seedRelaunchHistory(5)
 
         val controller = Robolectric.buildService(WatchdogService::class.java).create()
         val service = controller.get()
 
         invokeDeath(service, "binder death")
 
+        await("the notification") { notifications(service).isNotEmpty() }
+        Thread.sleep(300) // let the worker pass the breaker branch
         assertTrue(
             "the final crash of the window still posts its notification",
             notifications(service).isNotEmpty(),
@@ -83,13 +88,40 @@ class WatchdogRecoveryPathTest {
         controller.destroy()
     }
 
-    /** The breaker's shared history, so each test starts from a known state. */
-    private fun relaunchHistory(): java.util.ArrayDeque<Long> {
-        val field = WatchdogService::class.java
-            .getDeclaredField("relaunchTimestamps")
-            .apply { isAccessible = true }
-        @Suppress("UNCHECKED_CAST")
-        return field.get(null) as java.util.ArrayDeque<Long>
+    /**
+     * #121: the handler used to sleep ~2 s on the binder-death callback thread
+     * before writing and relaunching. It must hand the work off and return.
+     */
+    @Test
+    fun `the death handler returns without sleeping on the caller`() {
+        val controller = Robolectric.buildService(WatchdogService::class.java).create()
+        val service = controller.get()
+
+        val started = System.nanoTime()
+        invokeDeath(service, "binder death")
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+
+        assertTrue("the caller waited ${elapsedMs}ms on the death path", elapsedMs < 500)
+        await("the worker to finish") { notifications(service).isNotEmpty() }
+        controller.destroy()
+    }
+
+    /** #122: the breaker's history is a file now, so a restarted watchdog keeps it. */
+    private fun relaunchFile(): File = File(context.filesDir, "watchdog/relaunch_times")
+
+    private fun seedRelaunchHistory(count: Int) {
+        val file = relaunchFile()
+        file.parentFile?.mkdirs()
+        val now = System.currentTimeMillis()
+        file.writeText((1..count).joinToString("\n") { (now - it).toString() })
+    }
+
+    private fun await(what: String, timeoutMs: Long = 6_000, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!condition()) {
+            if (System.currentTimeMillis() > deadline) throw AssertionError("timed out waiting for $what")
+            Thread.sleep(20)
+        }
     }
 
     private fun invokeDeath(service: WatchdogService, method: String) {

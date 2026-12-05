@@ -80,6 +80,24 @@ class GuestTreeTest {
         )
     }
 
+    /**
+     * #120: the "symlink to itself" branch compared a guest-relative path with
+     * File.path (absolute), so it was dead and the loop ran to the link cap.
+     */
+    @Test
+    fun `a symlink to itself is named as one, not as a link that never ends`() {
+        wholeTree()
+        val tar = File(rootfs, "usr/bin/tar")
+        tar.delete()
+        Files.createSymbolicLink(tar.toPath(), java.nio.file.Paths.get("tar"))
+
+        val broken = GuestTree.broken(rootfs)
+        assertTrue(
+            broken.toString(),
+            broken.any { it == "usr/bin/tar — is a symlink to itself" },
+        )
+    }
+
     @Test
     fun `the message tells the owner the system was refused, not half-started`() {
         val words = GuestTree.describe(listOf("bin/sh — missing"))

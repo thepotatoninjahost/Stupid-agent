@@ -787,11 +787,15 @@ internal object GuestTree {
             }
             if (++links > MAX_LINKS) return "is a symlink that never ends"
             val target = java.nio.file.Files.readSymbolicLink(file.toPath()).toString()
+            val before = current
             current = if (target.startsWith("/")) target.trimStart('/') else
                 java.nio.file.Paths.get(current).parent?.resolve(target)?.normalize()?.toString()
                     ?: target
             if (current.startsWith("..")) return "is a symlink pointing outside the Linux system"
-            if (current == file.path) return "is a symlink to itself"
+            // #120: compare with the path the link was read from, both guest-relative.
+            // The old comparison used file.path (absolute), so it never matched
+            // and a link to itself was only caught at the 16-link cap.
+            if (current == before) return "is a symlink to itself"
         }
     }
 }
@@ -862,7 +866,10 @@ internal object RootfsTar {
                         entry.isFile -> {
                             target.parentFile?.mkdirs()
                             target.outputStream().use { tar.copyTo(it) }
-                            target.setExecutable((entry.mode and 0b001_000_000) != 0, false)
+                            // #119: any exec bit makes the file executable. The
+                            // owner bit alone lost programs a payload marks
+                            // 0111/0555, which the guest then could not run.
+                            target.setExecutable((entry.mode and 0b001_001_001) != 0, false)
                         }
                         // Entries after this point are neither directory, symlink,
                         // hard link nor regular file: ignored deliberately, and the

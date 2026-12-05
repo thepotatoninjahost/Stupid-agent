@@ -74,6 +74,25 @@ class RootfsTarTest {
         dest.deleteRecursively()
     }
 
+    /**
+     * #119: executability was restored from the OWNER exec bit only, so an
+     * entry carrying 0111/0555 with no owner-exec landed non-executable.
+     */
+    @Test
+    fun `executability follows any exec bit, not only the owner's`() {
+        val dest = Files.createTempDirectory("rootfs").toFile()
+        val tar = tarGz {
+            file("./usr/bin/group-exec", "#!/bin/sh\n", mode = 0b000_001_001)
+        }
+        tar.inputStream().use { RootfsTar.extract(it, dest) }
+
+        assertTrue(
+            "a file with group/other exec bits must be executable",
+            File(dest, "usr/bin/group-exec").canExecute(),
+        )
+        dest.deleteRecursively()
+    }
+
     @Test
     fun `reads a plain uncompressed tar, which is what the asset in the apk is`() {
         val bytes = ByteArrayOutputStream()
