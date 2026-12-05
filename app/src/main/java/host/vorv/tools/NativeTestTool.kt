@@ -79,6 +79,14 @@ class NativeTestTool(private val appContext: Context) : Tool {
             val apkRel = input.get("apk")?.asString ?: return@withContext fail("apk is required")
             val steps = input.getAsJsonArray("steps")
                 ?: return@withContext fail("steps is required")
+            // #144: the kernel cuts the call at the tool's timeout, so a step
+            // list whose own budgets cannot fit is refused BEFORE installing
+            // anything, instead of dying half-way through the app.
+            val totalStepBudget = (0 until steps.size())
+                .sumOf { stepBudgetMs(steps.get(it).asJsonObject) }
+            stepsBudgetRefusal(steps.size(), totalStepBudget)?.let {
+                return@withContext fail(it)
+            }
 
             if (!UiAutomationService.isEnabled) {
                 return@withContext fail(
@@ -151,7 +159,7 @@ class NativeTestTool(private val appContext: Context) : Tool {
             val step = raw.asJsonObject
             val op = step.get("op")?.asString?.lowercase() ?: "?" 
             val text = step.get("text")?.asString.orEmpty()
-            val budget = (step.get("timeout_ms")?.asLong ?: 6_000L).coerceIn(300L, 30_000L)
+            val budget = stepBudgetMs(step)
             val label = "#${index + 1} $op${if (text.isEmpty()) "" else " '$text'"}"
             val service = UiAutomationService.service()
             if (service == null) {
@@ -164,8 +172,13 @@ class NativeTestTool(private val appContext: Context) : Tool {
                     record(label, found, if (found) "" else "not on screen")
                 }
                 "assert_not_text" -> {
-                    val found = waitForText(service, text, 800)
-                    record(label, !found, if (found) "still on screen" else "")
+                    // #142: absence must hold for the WHOLE step budget. The
+                    // old 800 ms window passed as soon as the text happened
+                    // not to be drawn yet, so a slow screen passed falsely.
+                    val absent = absentForWholeBudget(text, budget) {
+                        service.snapshot().flatMap { listOf(it.text, it.description) }
+                    }
+                    record(label, absent, if (absent) "" else "still on screen")
                 }
                 "wait_text" -> {
                     val found = waitForText(service, text, budget)
@@ -186,10 +199,13 @@ class NativeTestTool(private val appContext: Context) : Tool {
                 }
                 else -> record(label, false, "unknown op '$op'")
             }
-            val stillThere = UiAutomationService.foregroundPackage() == pkg
-            if (!stillThere) {
+            // #143: a permission sheet puts a system package in front while
+            // the app is still alive. Only a foreground that is neither the
+            // app nor a system dialog is evidence the app left the screen.
+            val foreground = UiAutomationService.foregroundPackage()
+            if (foreground != pkg && !isSystemDialogPackage(foreground)) {
                 record("app still running after step ${index + 1}", false,
-                    "foreground is ${UiAutomationService.foregroundPackage() ?: "unknown"} — it likely crashed")
+                    "foreground is ${foreground ?: "unknown"} — it likely crashed")
                 break
             }
         }
@@ -259,6 +275,62 @@ class NativeTestTool(private val appContext: Context) : Tool {
     private fun fail(message: String) = ToolResult(
         ok = false, output = "", durationMs = 0, error = message, stderr = message,
     )
+}
+
+/**
+ * #144: how much of the tool's 180 s the steps may claim. The rest pays for
+ * installing, opening the app and the per-step UI settle delays.
+ */
+internal const val STEP_PHASE_BUDGET_MS = 120_000L
+
+/** One step's budget, read the same way the runner reads it (null-safe). */
+internal fun stepBudgetMs(step: JsonObject): Long =
+    (step.get("timeout_ms")?.takeIf { !it.isJsonNull }?.asLong ?: 6_000L)
+        .coerceIn(300L, 30_000L)
+
+/**
+ * #144: null when the declared step budgets can fit the step phase; otherwise
+ * the honest refusal. The old code took an unbounded list and was killed by
+ * the tool timeout mid-run, so the answer described an unrun test as a crash.
+ */
+internal fun stepsBudgetRefusal(stepCount: Int, totalStepBudgetMs: Long): String? {
+    val worstCase = totalStepBudgetMs + stepCount * 1_000L
+    if (worstCase <= STEP_PHASE_BUDGET_MS) return null
+    return "these $stepCount steps can take up to ${worstCase / 1000} s, but native_test has " +
+        "about ${STEP_PHASE_BUDGET_MS / 1000} s for them after installing and opening the app. " +
+        "Split the run into fewer or shorter steps; nothing was installed."
+}
+
+/**
+ * #143: packages that draw a system dialog over the app under test. Seeing one
+ * in front is not evidence that the app crashed.
+ */
+internal fun isSystemDialogPackage(pkg: String?): Boolean {
+    if (pkg == null) return false
+    return pkg == "android" ||
+        pkg == "com.android.systemui" ||
+        pkg == "com.android.permissioncontroller" ||
+        pkg == "com.google.android.permissioncontroller" ||
+        pkg == "com.android.packageinstaller" ||
+        pkg == "com.google.android.packageinstaller"
+}
+
+/**
+ * #142: true only when [text] is absent on every snapshot for the whole
+ * [budgetMs]. One appearance is enough to fail, which is what makes this an
+ * assertion about the screen rather than about one frame of it.
+ */
+internal suspend fun absentForWholeBudget(
+    text: String,
+    budgetMs: Long,
+    snapshot: suspend () -> List<String>,
+): Boolean {
+    val deadline = System.currentTimeMillis() + budgetMs
+    do {
+        if (snapshot().any { it.contains(text) }) return false
+        delay(300)
+    } while (System.currentTimeMillis() < deadline)
+    return true
 }
 
 /**

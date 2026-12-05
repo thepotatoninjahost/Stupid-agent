@@ -70,11 +70,21 @@ class BuildAppTool(private val appContext: Context) : Tool {
             }
 
             val apk = build.apk
-            val inside = apk.path.startsWith(home.root.canonicalFile.path + File.separator)
+            // #145: native_test refuses an APK outside the computer's tree,
+            // so a build that lands there is not usable. Reporting ok=true
+            // with a warning made the two tools disagree about the result.
+            outsideComputerRefusal(apk, home.root.canonicalFile)?.let { refusal ->
+                return@withContext ToolResult(
+                    ok = false,
+                    output = "BUILD UNUSABLE\n$log\napk: ${apk.absolutePath} (${apk.length()} bytes)",
+                    durationMs = System.currentTimeMillis() - started,
+                    error = refusal,
+                    stderr = log,
+                )
+            }
             ToolResult(
                 ok = true,
-                output = "BUILD OK\n$log\napk: ${apk.absolutePath} (${apk.length()} bytes)" +
-                    if (inside) "" else "\nwarning: apk landed outside the computer's tree",
+                output = "BUILD OK\n$log\napk: ${apk.absolutePath} (${apk.length()} bytes)",
                 durationMs = System.currentTimeMillis() - started,
                 citation = Citation("exec", "build_app:$project", "source → signed apk on the phone"),
             )
@@ -83,4 +93,14 @@ class BuildAppTool(private val appContext: Context) : Tool {
     private fun fail(message: String) = ToolResult(
         ok = false, output = "", durationMs = 0, error = message, stderr = message,
     )
+}
+
+/**
+ * #145: null when [apk] is inside [computerRoot] (where native_test can reach
+ * it), otherwise the honest reason the build is not usable.
+ */
+internal fun outsideComputerRefusal(apk: File, computerRoot: File): String? {
+    if (apk.path.startsWith(computerRoot.path + File.separator)) return null
+    return "the build produced ${apk.path}, which is outside the app's computer tree " +
+        "(${computerRoot.path}); native_test cannot install it, so this build is not usable."
 }
