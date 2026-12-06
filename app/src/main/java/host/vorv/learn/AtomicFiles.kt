@@ -48,9 +48,16 @@ internal fun replaceAtomically(part: File, target: File) {
  */
 internal fun writeAtomically(target: File, text: String) {
     val part = File.createTempFile("part-${target.name}", ".part", target.absoluteFile.parentFile)
-    FileOutputStream(part).use { out ->
-        out.write(text.toByteArray(Charsets.UTF_8))
-        out.fd.sync()
+    try {
+        FileOutputStream(part).use { out ->
+            out.write(text.toByteArray(Charsets.UTF_8))
+            out.fd.sync()
+        }
+        replaceAtomically(part, target)
+    } catch (t: Throwable) {
+        // A failed publish leaves no part behind for the next reader to
+        // mistake for data; the target itself is untouched by the failure.
+        part.delete()
+        throw t
     }
-    replaceAtomically(part, target)
 }

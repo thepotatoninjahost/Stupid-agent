@@ -11,6 +11,7 @@ import host.vorv.nativeapp.UiAutomationService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 /**
@@ -319,18 +320,25 @@ internal fun isSystemDialogPackage(pkg: String?): Boolean {
  * #142: true only when [text] is absent on every snapshot for the whole
  * [budgetMs]. One appearance is enough to fail, which is what makes this an
  * assertion about the screen rather than about one frame of it.
+ *
+ * The deadline is enforced by cancellation rather than by comparing wall-clock
+ * reads, so a slow snapshot cannot push the check past its budget, and the
+ * rule is testable on virtual time instead of racing a real 700 ms window.
  */
 internal suspend fun absentForWholeBudget(
     text: String,
     budgetMs: Long,
     snapshot: suspend () -> List<String>,
 ): Boolean {
-    val deadline = System.currentTimeMillis() + budgetMs
-    do {
-        if (snapshot().any { it.contains(text) }) return false
-        delay(300)
-    } while (System.currentTimeMillis() < deadline)
-    return true
+    val appeared = withTimeoutOrNull(budgetMs) {
+        var seen = false
+        while (!seen) {
+            seen = snapshot().any { it.contains(text) }
+            if (!seen) delay(300)
+        }
+        true
+    }
+    return appeared == null
 }
 
 /**

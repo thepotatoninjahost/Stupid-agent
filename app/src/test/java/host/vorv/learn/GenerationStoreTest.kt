@@ -6,6 +6,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CyclicBarrier
 
 /** Step 10: the champion pointer, and the rollback that must never re-download. */
 class GenerationStoreTest {
@@ -197,5 +199,74 @@ class GenerationStoreTest {
         assertNull(store().servingGpuModel())
         // The record still exists, so the owner can see what broke.
         assertEquals(1, store().champion()?.id)
+    }
+
+    /**
+     * #146: add() was a read-modify-write with no lock, so two callers could
+     * both read the index and the later write silently drop the other's
+     * record. The trainer and a GPU import each build their own store, so this
+     * uses separate instances on one root, exactly like production.
+     */
+    @Test
+    fun `two stores adding at the same time lose no generation`() {
+        val seed = store()
+        for (i in 1..80) seed.add(generation(i, "seed$i.bin", "seed $i"), accept = true)
+        val concurrent = (1..12).map { generation(100 + it, "c$it.bin", "concurrent $it") }
+        val barrier = CyclicBarrier(concurrent.size)
+        val errors = ConcurrentLinkedQueue<Throwable>()
+        val threads = concurrent.map { g ->
+            Thread {
+                try {
+                    barrier.await()
+                    store().add(g, accept = true)
+                } catch (t: Throwable) {
+                    errors += t
+                }
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join(30_000) }
+        val ids = store().generations().map { it.id }.toSet()
+        val missing = concurrent.map { it.id }.filter { it !in ids }
+        assertTrue("concurrent writes dropped generations $missing", missing.isEmpty())
+        assertTrue("no caller may fail: $errors", errors.isEmpty())
+        assertEquals(92, ids.size)
+    }
+
+    /** #147: one missing file blocked rollback even when an older one was intact. */
+    @Test
+    fun `rollback steps past a damaged generation to an older intact one`() {
+        val s = store()
+        s.add(generation(1, "g1.bin", "one"), accept = true)
+        s.add(generation(2, "g2.bin", "two"), accept = true)
+        s.add(generation(3, "g3.bin", "three"), accept = true)
+        File(root, "g2.bin").delete()
+        val back = s.rollback()
+        assertTrue("one missing file must not block going back: $back", back is GenerationStore.Result.Ok)
+        assertEquals(1, s.champion()?.id)
+    }
+
+    /** #148: a storage failure escaped as an exception instead of a refusal. */
+    @Test
+    fun `a storage failure is refused, not thrown`() {
+        val s = store()
+        s.add(generation(1, "g1.bin", "one"), accept = true)
+        // A non-empty directory in the backup's place cannot be replaced by
+        // the backup copy, so the write fails after the new index was built.
+        val backup = File(root, "generations.json.bak")
+        assertTrue(backup.mkdirs())
+        File(backup, "cannot-be-replaced").writeText("x")
+        val attempt = runCatching { s.add(generation(2, "g2.bin", "two"), accept = true) }
+        assertNull(
+            "a storage failure must be a result, not an exception: ${attempt.exceptionOrNull()}",
+            attempt.exceptionOrNull(),
+        )
+        val refused = attempt.getOrThrow()
+        assertTrue("must be a refusal in words: $refused", refused is GenerationStore.Result.Refused)
+        assertTrue(
+            "must name the failure: ${(refused as GenerationStore.Result.Refused).message}",
+            refused.message.contains("could not be written"),
+        )
+        assertEquals("the live index must be untouched", listOf(1), s.generations().map { it.id })
     }
 }

@@ -27,6 +27,14 @@ class GenerationStore(private val root: File) {
     private val indexFile = File(root, "generations.json")
     private val backupFile = File(root, "generations.json.bak")
 
+    /**
+     * #146: one lock per index file, shared by every store pointed at the same
+     * root. The trainer and a GPU import each create their own
+     * [GenerationStore], so an instance field would let them read the same
+     * index and have the later write drop the other's record.
+     */
+    private val lock: Any = lockFor(root)
+
     data class Generation(
         val id: Int,
         val createdAt: Long,
@@ -72,7 +80,7 @@ class GenerationStore(private val root: File) {
      * not decide quality, it records the verdict and moves the pointer only
      * when the verdict was a win.
      */
-    fun add(generation: Generation, accept: Boolean): Result {
+    fun add(generation: Generation, accept: Boolean): Result = synchronized(lock) {
         val artifact = File(root, generation.artifactPath)
         if (!artifact.isFile) {
             return Result.Refused("The model file for generation ${generation.id} is missing, so it was not recorded.")
@@ -97,7 +105,7 @@ class GenerationStore(private val root: File) {
             artifactSha256 = actual,
         )
         val next = Index(index.generations + record, if (accept) record.id else index.championId)
-        write(next)
+        write(next)?.let { return Result.Refused(it) }
         if (!accept) {
             return Result.Ok("Generation ${record.id} kept, not promoted: ${record.decision}", record)
         }
@@ -105,7 +113,7 @@ class GenerationStore(private val root: File) {
     }
 
     /** Moves the pointer to [id] if that generation exists, is accepted, and its file still verifies. */
-    fun promote(id: Int): Result {
+    fun promote(id: Int): Result = synchronized(lock) {
         val index = readStrict() ?: return Result.Refused(
             "The generation index could not be read, so nothing was promoted and nothing was written.",
         )
@@ -116,24 +124,38 @@ class GenerationStore(private val root: File) {
         }
         val verify = verify(target)
         if (verify != null) return Result.Refused(verify)
-        write(Index(index.generations, id))
+        write(Index(index.generations, id))?.let { return Result.Refused(it) }
         return Result.Ok("Now serving generation $id.", target)
     }
 
-    /** One tap back: the newest accepted generation older than the champion. */
-    fun rollback(): Result {
+    /**
+     * One tap back: the newest accepted generation older than the champion
+     * whose file still verifies. #147: one damaged file used to block rollback
+     * entirely, even when an older generation was still intact.
+     */
+    fun rollback(): Result = synchronized(lock) {
         val index = readStrict() ?: return Result.Refused(
             "The generation index could not be read, so nothing was rolled back and nothing was written.",
         )
         val current = index.championId ?: return Result.Refused("No generation is serving yet, so there is nothing to roll back.")
-        val previous = index.generations
+        val older = index.generations
             .filter { it.accepted && it.id < current }
-            .maxByOrNull { it.id }
-            ?: return Result.Refused("Generation $current is the oldest one kept, so there is nothing to go back to.")
-        val verify = verify(previous)
-        if (verify != null) return Result.Refused(verify)
-        write(Index(index.generations, previous.id))
-        return Result.Ok("Went back to generation ${previous.id}. Generation $current is still kept.", previous)
+            .sortedByDescending { it.id }
+        if (older.isEmpty()) {
+            return Result.Refused("Generation $current is the oldest one kept, so there is nothing to go back to.")
+        }
+        val failures = ArrayList<String>()
+        for (candidate in older) {
+            val failure = verify(candidate)
+            if (failure == null) {
+                write(Index(index.generations, candidate.id))?.let { return Result.Refused(it) }
+                return Result.Ok("Went back to generation ${candidate.id}. Generation $current is still kept.", candidate)
+            }
+            failures += failure
+        }
+        return Result.Refused(
+            "No older generation still verifies, so nothing was rolled back: ${failures.joinToString(" ")}",
+        )
     }
 
     /** Why rollback to [g] would fail, or null when it is safe. */
@@ -198,21 +220,39 @@ class GenerationStore(private val root: File) {
         null
     }
 
-    private fun write(index: Index) {
+    /**
+     * #148: null when the new index is on disk, otherwise the honest reason it
+     * is not. Creating the directory, keeping the backup and reading the text
+     * back can all fail; that failure used to escape as an exception out of
+     * add/promote/rollback instead of a Refused message.
+     */
+    private fun write(index: Index): String? = try {
         if (!root.isDirectory && !root.mkdirs()) {
-            throw IllegalStateException("cannot create ${root.path}")
+            "The generation index could not be written: ${root.path} could not be created. The previous index is untouched."
+        } else {
+            val text = render(index)
+            // Keep the last readable index beside the live one before replacing it.
+            // The replacement itself is one atomic rename, so a phone that dies
+            // mid-write leaves the old index intact rather than a truncated file.
+            if (indexFile.isFile) {
+                val previous = indexFile.readText()
+                if (parseText(previous) != null) writeAtomically(backupFile, previous)
+            }
+            writeAtomically(indexFile, text)
+            if (indexFile.readText() == text) null
+            else "The generation index did not survive being written, so the change was not recorded. The previous index is untouched."
         }
-        val text = render(index)
-        // Keep the last readable index beside the live one before replacing it.
-        // The replacement itself is one atomic rename, so a phone that dies
-        // mid-write leaves the old index intact rather than a truncated file.
-        if (indexFile.isFile) {
-            val previous = indexFile.readText()
-            if (parseText(previous) != null) writeAtomically(backupFile, previous)
-        }
-        writeAtomically(indexFile, text)
-        if (indexFile.readText() != text) throw IllegalStateException("the generation index did not survive being written")
+    } catch (e: java.io.IOException) {
+        writeFailure(e)
+    } catch (e: IllegalStateException) {
+        writeFailure(e)
+    } catch (e: SecurityException) {
+        writeFailure(e)
     }
+
+    private fun writeFailure(e: Exception): String =
+        "The generation index could not be written (${e.message ?: e.javaClass.simpleName}), so the change was " +
+            "not recorded. The previous index is untouched."
 
     private fun render(index: Index): String {
         val list = JsonArray()
@@ -253,6 +293,19 @@ class GenerationStore(private val root: File) {
     companion object {
         const val ORIGIN_PHONE = "phone"
         const val ORIGIN_GPU = "gpu"
+
+        private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+        private fun lockFor(root: File): Any {
+            val key = try {
+                root.canonicalPath
+            } catch (e: java.io.IOException) {
+                // One store still names one index; fall back to the absolute
+                // path rather than letting a lock lookup fail the write.
+                root.absolutePath
+            }
+            return locks.computeIfAbsent(key) { Any() }
+        }
 
         fun sha256(file: File): String {
             val digest = MessageDigest.getInstance("SHA-256")

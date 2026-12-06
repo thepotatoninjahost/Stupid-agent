@@ -1,6 +1,7 @@
 package host.vorv.tools
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -16,11 +17,18 @@ import org.junit.Test
  * recorded as "likely crashed". A system dialog is not a crash.
  * #144: the step list was unbounded, so a long plan was killed by the tool
  * timeout half-way through instead of being refused up front.
+ *
+ * Proof note (#82/#85 precedent): #142 and #143 are only reachable inside the
+ * step loop, which needs an installed APK, a live accessibility service and a
+ * device screen; the old code has no seam at that point, so these cases pin
+ * the extracted rule directly rather than failing on the old loop. #144 does
+ * have a behavioural proof: see NativeTestToolPlanTest, which drives run() and
+ * fails on the old code with the later accessibility sentence instead.
  */
 class NativeTestToolGatesTest {
 
     @Test
-    fun `a text that appears during the budget fails the absence check`() = runBlocking {
+    fun `a text that appears during the budget fails the absence check`() = runTest {
         var snapshots = 0
         val absent = absentForWholeBudget("Saved", 700) {
             snapshots++
@@ -33,7 +41,7 @@ class NativeTestToolGatesTest {
     }
 
     @Test
-    fun `an absence that holds for the whole budget passes`() = runBlocking {
+    fun `an absence that holds for the whole budget passes`() = runTest {
         val absent = absentForWholeBudget("Saved", 700) { listOf("Cancel", "Continue") }
         assertTrue(absent)
     }

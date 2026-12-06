@@ -1,12 +1,18 @@
 package host.vorv.learn
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.util.zip.CRC32
 
 class WeightsStoreTest {
 
@@ -123,5 +129,74 @@ class WeightsStoreTest {
     @Test(expected = IllegalArgumentException::class)
     fun generationZeroIsNotAThing() {
         WeightsStore.dirFor(tmp.newFolder("brain"), 0)
+    }
+
+    /**
+     * #149: the manifest was written in place after the weights landed, so a
+     * kill there could truncate it. It now goes through a part file and one
+     * rename. Writing a manifest *through a symlink* is the observable
+     * difference: an in-place write follows the link and leaves it in place,
+     * an atomic replace puts a new file at the manifest path.
+     */
+    @Test
+    fun `the manifest is replaced, never written through its path`() {
+        val root = tmp.newFolder("brain")
+        val dir = WeightsStore.dirFor(root, 1)
+        assertTrue(dir.mkdirs())
+        val outside = File(root, "outside.json")
+        outside.writeText("the previous complete manifest")
+        val manifest = File(dir, WeightsStore.MANIFEST)
+        Files.createSymbolicLink(manifest.toPath(), outside.toPath())
+        WeightsStore.save(root, VorvCore(cfg, seed = 1), meta(1))
+        assertFalse(
+            "an in-place write leaves the symlink and overwrites its target",
+            Files.isSymbolicLink(manifest.toPath()),
+        )
+        assertEquals("the previous manifest must not be written through", "the previous complete manifest", outside.readText())
+        assertTrue("the new manifest is a complete file", manifest.readText().contains("\"generation\": 1"))
+    }
+
+    private fun craftGeneration(root: File, generation: Int, dims: IntArray) {
+        val dir = WeightsStore.dirFor(root, generation)
+        assertTrue(dir.mkdirs())
+        val body = ByteArrayOutputStream()
+        DataOutputStream(body).use { out ->
+            out.writeInt(WeightsStore.MAGIC)
+            out.writeInt(WeightsStore.FORMAT)
+            out.writeUTF("ABSURD")
+            for (v in dims) out.writeInt(v)
+            out.writeInt(0) // tensors; never reached by a refused config
+            out.flush()
+        }
+        val bytes = body.toByteArray()
+        val crc = CRC32().apply { update(bytes) }
+        File(dir, WeightsStore.WEIGHTS).writeBytes(bytes + ByteBuffer.allocate(8).putLong(crc.value).array())
+    }
+
+    /**
+     * #150: a valid CRC only says the bytes are intact. A hand-made generation
+     * could still declare dimensions that allocate until the app dies; the
+     * dimensions are now refused before VorvCore is constructed. On the old
+     * code this file reaches VorvCore and throws NegativeArraySizeException.
+     */
+    @Test
+    fun `absurd dimensions are refused before anything is allocated`() {
+        val root = tmp.newFolder("brain")
+        craftGeneration(root, 3, intArrayOf(4, 1_000_000, 1, 2, 1, 1, 8))
+        val failure = runCatching { WeightsStore.load(root, 3) }.exceptionOrNull()
+        assertTrue("expected a bounds refusal, got $failure", failure is WeightsStore.BadGeneration)
+        val message = failure!!.message.orEmpty()
+        assertTrue("must name the offending dimension: $message", message.contains("d=1000000"))
+        assertTrue("must say nothing was allocated: $message", message.contains("before allocating"))
+    }
+
+    /** A zero head count is an impossible config, not an ArithmeticException out of load. */
+    @Test
+    fun `a zero head count is a bad generation, not a crash`() {
+        val root = tmp.newFolder("brain")
+        craftGeneration(root, 4, intArrayOf(12, 8, 1, 0, 1, 16, 8))
+        val failure = runCatching { WeightsStore.load(root, 4) }.exceptionOrNull()
+        assertTrue("expected a refusal, got $failure", failure is WeightsStore.BadGeneration)
+        assertTrue(failure!!.message.orEmpty().contains("heads=0"))
     }
 }

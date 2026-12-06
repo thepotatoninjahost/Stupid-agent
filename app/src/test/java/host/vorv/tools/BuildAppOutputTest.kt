@@ -12,6 +12,12 @@ import java.nio.file.Files
  * landed outside the computer's tree, while native_test refuses exactly that
  * path. The two tools must agree: a build native_test cannot install is not a
  * usable build.
+ *
+ * Proof note (#82/#85 precedent): the old decision only became observable
+ * after a successful PhoneBuilder build, which needs the forge toolchain on
+ * the phone; a JVM unit test cannot produce that signed APK, so this pins the
+ * extracted rule directly. It is a documented exception, not a behavioural
+ * old-code proof.
  */
 class BuildAppOutputTest {
 

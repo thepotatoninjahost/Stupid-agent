@@ -22,10 +22,11 @@ import java.util.zip.CRC32
  * as if it were a real model.
  *
  * `weights.bin` is written to a `.part` file, synced, and renamed into place
- * only when complete; `active` is replaced the same way. `manifest.json` is
- * descriptive only — `load` never reads it — and is written in place with
- * `writeText` after the weights land, so a crash between the two writes can
- * leave it missing or partial.
+ * only when complete; `active` is replaced the same way, and so is
+ * `manifest.json`. The manifest is descriptive only — `load` never reads it —
+ * but it is replaced through the same part-file rename (#149), so a crash
+ * while writing it leaves the previous manifest intact instead of truncating
+ * it in place.
  *
  * Neither direction holds the file in memory: save writes through one 64 KB
  * window and load parses straight from the file after a streaming checksum
@@ -102,7 +103,16 @@ object WeightsStore {
         val digest = sha256(part)
         val target = File(dir, WEIGHTS)
         replaceAtomically(part, target)
-        File(dir, MANIFEST).writeText(manifestJson(core, meta, target.length(), digest))
+        // #149: a part-file rename, not writeText on the live path, so a kill
+        // here cannot leave a half-written manifest behind.
+        try {
+            writeAtomically(File(dir, MANIFEST), manifestJson(core, meta, target.length(), digest))
+        } catch (e: java.io.IOException) {
+            throw java.io.IOException(
+                "generation ${meta.generation} weights were saved, but its manifest could not be written: ${e.message}",
+                e,
+            )
+        }
         return Saved(dir, target.length(), digest)
     }
 
@@ -128,7 +138,25 @@ object WeightsStore {
             val kvHeads = input.readInt()
             val ff = input.readInt()
             val ctx = input.readInt()
-            val config = VorvCore.CoreConfig(vocab, d, layers, heads, kvHeads, ff, ctx, name)
+            // #150: the file's own numbers are checked before a single array
+            // is allocated. A valid CRC says the bytes are intact, not that
+            // the dimensions are a model this build can hold; a hand-made or
+            // imported generation could otherwise allocate until the app dies.
+            refuseAbsurdDims(generation, name, vocab, d, layers, heads, kvHeads, ff, ctx)?.let {
+                throw BadGeneration(it)
+            }
+            val config = try {
+                VorvCore.CoreConfig(vocab, d, layers, heads, kvHeads, ff, ctx, name)
+            } catch (e: IllegalArgumentException) {
+                throw BadGeneration("generation $generation has an impossible config ($name): ${e.message}")
+            }
+            val params = VorvCore.paramCount(config)
+            if (params > MAX_PARAMS) {
+                throw BadGeneration(
+                    "generation $generation ($name) needs $params parameters, more than the $MAX_PARAMS " +
+                        "this build can hold; refusing it before allocating anything.",
+                )
+            }
             val count = input.readInt()
             val core = VorvCore(config)
             if (count != core.params.size) {
@@ -208,6 +236,45 @@ object WeightsStore {
                 throw BadGeneration("generation $generation failed its checksum (stored $stored, computed ${crc.value})")
             }
         }
+    }
+
+    // #150: the largest dimensions this build can actually represent. The top
+    // of the ladder is XLARGE (vocab 8192, d 1024, layers 10, ff 2731, ctx
+    // 1024); a file this far above it is not a model to allocate on a phone.
+    private const val MAX_VOCAB = 262_144
+    private const val MAX_D = 8_192
+    private const val MAX_LAYERS = 256
+    private const val MAX_HEADS = 256
+    private const val MAX_FF = 65_536
+    private const val MAX_CTX = 1_048_576
+    private const val MAX_PARAMS = 250_000_000L
+
+    /** #150: the honest reason these dimensions are not loadable, or null. */
+    private fun refuseAbsurdDims(
+        generation: Int,
+        name: String,
+        vocab: Int,
+        d: Int,
+        layers: Int,
+        heads: Int,
+        kvHeads: Int,
+        ff: Int,
+        ctx: Int,
+    ): String? {
+        val over = ArrayList<String>()
+        fun check(label: String, value: Int, max: Int) {
+            if (value < 1 || value > max) over += "$label=$value (limit 1..$max)"
+        }
+        check("vocab", vocab, MAX_VOCAB)
+        check("d", d, MAX_D)
+        check("layers", layers, MAX_LAYERS)
+        check("heads", heads, MAX_HEADS)
+        check("kvHeads", kvHeads, MAX_HEADS)
+        check("ff", ff, MAX_FF)
+        check("ctx", ctx, MAX_CTX)
+        if (over.isEmpty()) return null
+        return "generation $generation ($name) describes a model this build cannot load: " +
+            "${over.joinToString(", ")}; refusing it before allocating anything."
     }
 
     private fun sha256(file: File): String {
