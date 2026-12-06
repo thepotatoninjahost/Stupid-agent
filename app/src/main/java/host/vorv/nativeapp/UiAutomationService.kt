@@ -30,8 +30,26 @@ class UiAutomationService : AccessibilityService() {
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             e.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
         ) {
-            e.packageName?.let { currentPackage.set(it.toString()) }
+            val pkg = e.packageName?.toString() ?: return
+            // #164: a keyboard, SystemUI or a permission controller also emits
+            // window events. None of them is an app the owner switched to, and
+            // recording one made native_test abort a valid run with "the
+            // foreground is com.google.android.inputmethod…, it likely crashed".
+            if (session.get() != null && !isAppTheOwnerCanOpen(pkg)) return
+            currentPackage.set(pkg)
         }
+    }
+
+    /**
+     * The apps a person can switch to have a launcher activity. A keyboard, a
+     * system panel or a permission dialog does not, so a window event naming one
+     * of those is not a change of foreground app.
+     */
+    private fun isAppTheOwnerCanOpen(pkg: String): Boolean = try {
+        packageManager.getLaunchIntentForPackage(pkg) != null
+    } catch (t: Throwable) {
+        // Cannot tell: keep the old behaviour rather than freezing the value.
+        true
     }
 
     override fun onInterrupt() = Unit

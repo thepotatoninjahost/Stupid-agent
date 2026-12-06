@@ -91,12 +91,19 @@ data class WebVerdict(
                 )
             }.orEmpty()
 
+            // #165: the documented contract is {ok:true, checks:[…]}. A result
+            // that never says ok is not a pass just because its checks passed:
+            // the old check read an absent field as "not false".
+            val okField = json.get("ok")
+                ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }
+                ?.asBoolean
             val reason = when {
+                okField == null ->
+                    "the test result has no boolean \"ok\" field — the contract is {ok:true, checks:[…]}"
                 checks.isEmpty() -> "no checks ran — a build you cannot exercise is not tested"
                 errors.isNotEmpty() -> "${errors.size} JavaScript error(s) on the page"
                 checks.any { !it.passed } -> "${checks.count { !it.passed }} of ${checks.size} checks failed"
-                json.get("ok")?.takeIf { !it.isJsonNull }?.asBoolean == false ->
-                    "the page reported itself as not ok"
+                !okField -> "the page reported itself as not ok"
                 else -> null
             }
             return WebVerdict(

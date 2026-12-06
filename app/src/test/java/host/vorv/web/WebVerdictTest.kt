@@ -67,6 +67,17 @@ class WebVerdictTest {
     }
 
     @Test
+    fun `a result with no ok field is refused even when every check passed`() {
+        // #165: the contract is {ok:true, checks:[…]}; an absent field used to
+        // read as "not false" and the run passed.
+        val v = WebVerdict.fromEvaluation(
+            """{"checks":[{"name":"title","pass":true}]}""", emptyList(),
+        )
+        assertFalse("a script that forgot the contract must not pass", v.ok)
+        assertTrue(v.reason!!.contains("ok"))
+    }
+
+    @Test
     fun `garbage output fails instead of being optimistically accepted`() {
         val v = WebVerdict.fromEvaluation("<html>404</html>", emptyList())
         assertFalse(v.ok)

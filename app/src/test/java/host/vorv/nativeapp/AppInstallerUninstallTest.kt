@@ -42,6 +42,9 @@ class AppInstallerUninstallTest {
     private suspend fun statusSender(): IntentSender = withTimeout(10_000) {
         var sender: IntentSender? = null
         while (sender == null) {
+            // The paused main looper also has to run: the uninstall call is made
+            // from a worker thread, and Robolectric queues work it has to deliver.
+            org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
             sender = shadowInstaller().getLastUninstalledStatusReceiver(pkg)
             if (sender == null) delay(10)
         }
