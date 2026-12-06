@@ -3,11 +3,14 @@ package host.vorv.tools
 import android.content.Context
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.await
 import androidx.work.workDataOf
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import host.vorv.data.VorvPrefs
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.TimeUnit
 
 /**
@@ -31,25 +34,45 @@ object ScheduleValidator {
 /**
  * Persistence for the pending-reminder registry: WorkManager unique names
  * keyed by title, so schedule_cancel can find them across restarts.
+ *
+ * A registry that cannot be read is NOT an empty registry (finding 154): the
+ * reminders are still queued in WorkManager, so treating the file as empty
+ * forgot every one of them and left schedule_cancel with nothing to cancel.
+ * [read] therefore tells the two apart, no method overwrites an unreadable
+ * file, and the tools refuse instead of guessing.
+ *
+ * The read-modify-write is serialised (finding 155): DataStore makes one edit
+ * atomic, not a read followed by a separate edit, so two schedules could both
+ * see 19 entries, both pass the cap and one registration vanished under the
+ * other's write.
  */
 class ReminderRegistry(private val prefs: VorvPrefs) {
 
     data class Entry(val name: String, val title: String, val etaMs: Long)
 
-    private suspend fun load(): MutableList<Entry> {
+    private sealed interface Loaded {
+        data class Entries(val list: List<Entry>) : Loaded
+        data class Unreadable(val why: String) : Loaded
+    }
+
+    private suspend fun read(): Loaded {
         val raw = prefs.scheduledReminders.first()
+        if (raw.isBlank()) return Loaded.Entries(emptyList())
         return try {
             val arr = JsonParser.parseString(raw).asJsonArray
-            arr.map { el ->
+            Loaded.Entries(arr.map { el ->
                 val o = el.asJsonObject
                 Entry(
                     name = o.get("name").asString,
                     title = o.get("title").asString,
                     etaMs = o.get("etaMs").asLong,
                 )
-            }.toMutableList()
+            })
         } catch (e: Exception) {
-            mutableListOf()
+            Loaded.Unreadable(
+                "the pending-reminder registry could not be read " +
+                    "(${e.javaClass.simpleName}: ${e.message ?: "no message"})",
+            )
         }
     }
 
@@ -65,46 +88,78 @@ class ReminderRegistry(private val prefs: VorvPrefs) {
         prefs.setScheduledReminders(arr.toString())
     }
 
-    suspend fun register(entry: Entry) {
-        val list = load()
-        // Cap pending reminders to prevent WorkManager flooding (audit M-5).
-        if (list.size >= MAX_PENDING) {
-            throw IllegalStateException("Too many pending reminders (${list.size}, max $MAX_PENDING). Cancel some first.")
+    suspend fun register(entry: Entry) = lock.withLock {
+        when (val loaded = read()) {
+            is Loaded.Unreadable -> throw IllegalStateException(
+                "refusing to schedule a reminder: ${loaded.why}. The queued reminders are still " +
+                    "in WorkManager and the registry file is left untouched, but they cannot be " +
+                    "listed or cancelled until it is readable again.",
+            )
+            is Loaded.Entries -> {
+                val list = loaded.list.toMutableList()
+                // Cap pending reminders to prevent WorkManager flooding (audit M-5).
+                if (list.size >= MAX_PENDING) {
+                    throw IllegalStateException(
+                        "Too many pending reminders (${list.size}, max $MAX_PENDING). Cancel some first.",
+                    )
+                }
+                list.add(entry)
+                save(list)
+            }
         }
-        list.add(entry)
-        save(list)
     }
 
     /** Audit M-9 rollback: remove a registry entry when its enqueue failed. */
-    suspend fun rollback(name: String) {
-        val list = load()
-        save(list.filter { it.name != name })
+    suspend fun rollback(name: String) = lock.withLock {
+        when (val loaded = read()) {
+            // Never rewrite a file we cannot read: that would erase reminders the
+            // owner still expects. If the file cannot be read, the entry was
+            // never written here anyway.
+            is Loaded.Unreadable -> android.util.Log.w(
+                "Vorv/Schedule",
+                "not rolling back $name: ${loaded.why}",
+            )
+            is Loaded.Entries -> save(loaded.list.filter { it.name != name })
+        }
     }
 
-    /** Returns the unique work names matching [title] (or all when null). */
-    suspend fun takeForCancel(title: String?): List<Entry> {
-        val list = load()
-        val now = System.currentTimeMillis()
-        // Audit M-9: entries whose reminder already fired are REMOVED from the
-        // registry and RETURNED TOO — the caller cancels their unique work,
-        // so an expired-but-still-enqueued job cannot linger uncancellable.
-        val (expired, live) = list.partition { it.etaMs <= now }
-        val current = if (expired.isNotEmpty()) {
-            save(live)
-            live
-        } else {
-            list
+    /**
+     * The entries [title] names (all when null), including ones whose time has
+     * passed. Removes nothing: a reminder leaves the registry only after its
+     * work was really cancelled (finding 156).
+     */
+    suspend fun peek(title: String?): List<Entry> = lock.withLock {
+        when (val loaded = read()) {
+            is Loaded.Unreadable -> throw IllegalStateException(
+                "cannot cancel reminders: ${loaded.why}. The queued reminders are still in " +
+                    "WorkManager; the registry file was not changed.",
+            )
+            is Loaded.Entries ->
+                if (title.isNullOrBlank()) loaded.list else loaded.list.filter { it.title == title }
         }
-        val matching = if (title.isNullOrBlank()) current else current.filter { it.title == title }
-        val remaining = current - matching.toSet()
-        if (expired.isNotEmpty() || matching.isNotEmpty()) {
-            save(remaining)
+    }
+
+    /** Removes exactly [entries] — only entries whose work was really cancelled. */
+    suspend fun forget(entries: List<Entry>) = lock.withLock {
+        if (entries.isEmpty()) return@withLock
+        when (val loaded = read()) {
+            is Loaded.Unreadable -> android.util.Log.w(
+                "Vorv/Schedule",
+                "not forgetting ${entries.size} cancelled reminder(s): ${loaded.why}",
+            )
+            is Loaded.Entries -> save(loaded.list.filterNot { it in entries })
         }
-        return matching + expired
     }
 
     private companion object {
         const val MAX_PENDING = 20
+
+        /**
+         * Process-wide, not per instance: two registries over the same
+         * preferences still share one file, and the cap is a property of that
+         * file. Guarding only one instance would leave the race open.
+         */
+        val lock = Mutex()
     }
 }
 
@@ -206,6 +261,16 @@ class ScheduleTool(
 class ScheduleCancelTool(
     appContext: Context,
     private val registry: ReminderRegistry,
+    /**
+     * Cancels one unique work name. The default asks WorkManager and waits for
+     * the answer; a test can hand in one that fails so the failure path is
+     * exercised rather than assumed (finding 156).
+     */
+    private val cancelWork: suspend (String) -> Unit = { name ->
+        // androidx.work.await() suspends until the Operation reports and throws
+        // when it failed, which is the answer the old code never asked for.
+        WorkManager.getInstance(appContext).cancelUniqueWork(name).await()
+    },
 ) : Tool {
     override val name = "schedule_cancel"
     override val description =
@@ -214,8 +279,6 @@ class ScheduleCancelTool(
 
     override val timeoutMs: Long get() = 10_000L
     override val maxCallsPerTask: Int get() = 20
-
-    private val workManager = WorkManager.getInstance(appContext)
 
     override fun schema() = JsonObject().apply {
         addProperty("type", "object")
@@ -232,19 +295,46 @@ class ScheduleCancelTool(
         val title = input.get("title")?.takeIf { !it.isJsonNull }?.asString?.takeIf { it.isNotBlank() }
 
         return try {
-            val matching = registry.takeForCancel(title)
-            matching.forEach { workManager.cancelUniqueWork(it.name) }
+            val matching = registry.peek(title)
+            val cancelled = mutableListOf<ReminderRegistry.Entry>()
+            val failed = mutableListOf<Pair<ReminderRegistry.Entry, String>>()
+            // Cancel FIRST; the registry entry goes only after WorkManager says
+            // the work is gone. The old order removed it first and ignored the
+            // result, so a cancelled-that-was-not reminder kept firing but could
+            // no longer be found or cancelled (finding 156).
+            matching.forEach { entry ->
+                try {
+                    cancelWork(entry.name)
+                    cancelled += entry
+                } catch (c: kotlinx.coroutines.CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    failed += entry to (t.message ?: t.javaClass.simpleName)
+                }
+            }
+            registry.forget(cancelled)
             val scope = if (title.isNullOrBlank()) "all pending reminders" else "reminders titled '$title'"
-            ToolResult(
-                ok = true,
-                output = if (matching.isEmpty()) {
-                    "No $scope were pending."
-                } else {
-                    "Cancelled ${matching.size} $scope: ${matching.joinToString { it.title }}"
-                },
-                durationMs = System.currentTimeMillis() - t0,
-                citation = Citation("exec", ctx.taskId, "schedule_cancel iter ${ctx.iteration}"),
-            )
+            if (failed.isNotEmpty()) {
+                ToolResult(
+                    ok = false,
+                    output = "",
+                    error = "schedule_cancel could not cancel ${failed.size} of ${matching.size} $scope: " +
+                        failed.joinToString { "${it.first.title} (${it.second})" } +
+                        ". Those are still listed and will still fire until cancelled.",
+                    durationMs = System.currentTimeMillis() - t0,
+                )
+            } else {
+                ToolResult(
+                    ok = true,
+                    output = if (matching.isEmpty()) {
+                        "No $scope were pending."
+                    } else {
+                        "Cancelled ${matching.size} $scope: ${matching.joinToString { it.title }}"
+                    },
+                    durationMs = System.currentTimeMillis() - t0,
+                    citation = Citation("exec", ctx.taskId, "schedule_cancel iter ${ctx.iteration}"),
+                )
+            }
         } catch (e: Exception) {
             ToolResult(ok = false, output = "", error = "schedule_cancel failed: ${e.message}",
                 durationMs = System.currentTimeMillis() - t0)

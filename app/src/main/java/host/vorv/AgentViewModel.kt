@@ -2180,7 +2180,7 @@ class AgentViewModel(
             // 1. Cancel every registered reminder's WorkManager unique work.
             runCatching {
                 val wm = androidx.work.WorkManager.getInstance(appContext)
-                reminderRegistry.takeForCancel(null).forEach { wm.cancelUniqueWork(it.name) }
+                reminderRegistry.peek(null).forEach { wm.cancelUniqueWork(it.name) }
             }
             // 2. Clear the reminder registry preference itself.
             runCatching { prefs.setScheduledReminders("[]") }
