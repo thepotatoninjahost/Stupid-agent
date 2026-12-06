@@ -147,6 +147,34 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
         if (lastBlockReason == null) lastBlockReason = "request blocked: $url"
     }
 
+    /** The task whose browsing session this WebView currently holds. */
+    private var sessionTaskId: String? = null
+
+    /**
+     * A new task starts with a clean browser (finding 157): cookies, localStorage
+     * and session storage are process-wide, not per page, so the old shared
+     * WebView let one task's site answer with another task's session. Within a
+     * task the session is deliberately kept — a login flow spans several calls.
+     */
+    private fun beginSession(taskId: String) {
+        if (sessionTaskId == taskId) return
+        sessionTaskId = taskId
+        try {
+            val cookies = android.webkit.CookieManager.getInstance()
+            cookies.removeAllCookies(null)
+            cookies.flush()
+            android.webkit.WebStorage.getInstance().deleteAllData()
+            webViewRef.get()?.apply {
+                clearHistory()
+                clearFormData()
+                clearCache(true)
+                clearSslPreferences()
+            }
+        } catch (t: Throwable) {
+            android.util.Log.w("Vorv/Browser", "could not clear the previous task's browsing state: ${t.message}")
+        }
+    }
+
     /** Lazily create the WebView on the MAIN thread — WebViews must never be touched off-main. */
     @SuppressLint("SetJavaScriptEnabled")
     private fun obtainWebView(): WebView {
@@ -169,6 +197,7 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
     }
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.Main) {
+        beginSession(ctx.taskId)
         val t0 = System.currentTimeMillis()
         val action = input.get("action")?.asString
             ?: return@withContext ToolResult(ok = false, output = "", error = "missing action",

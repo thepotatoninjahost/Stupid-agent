@@ -6,7 +6,9 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.util.Collections
 
 /**
@@ -64,13 +66,34 @@ open class GuardedWebViewClient(
         // WebView serves them itself and they never touch the network. Only
         // http(s) is proxied, so only http(s) can fail as a proxy error.
         if (scheme != "http" && scheme != "https") return null
+        // WebResourceRequest carries the method and the headers, but never the
+        // body: Android's own issue tracker records that there is no way to read
+        // a POST body in shouldInterceptRequest (finding 160). Rebuilding a
+        // form POST or an XHR as a bare GET dropped the body and made it
+        // unauthenticated, so methods that carry a body are handed back to the
+        // WebView (`null`: "the WebView will continue to load the resource as
+        // usual"). The URL was checked by allow() above.
+        val method = (request.method ?: "GET").uppercase()
+        if (method !in PROXIED_METHODS) return null
+
         // Proxy through the caller's DNS-pinned client so the connection uses
         // EXACTLY the addresses that were checked.
         return try {
-            var req = okhttp3.Request.Builder().url(url.toString()).build()
+            var req = Request.Builder()
+                .url(url.toString())
+                .method(method, null)
+            // The headers the WebView was going to send (cookies, authorization,
+            // referer, user agent) belong to the request; a bare GET lost them.
+            // Host, framing and encoding headers are OkHttp's to set: forwarding
+            // the WebView's would duplicate or contradict its own.
+            for ((name, value) in request.requestHeaders) {
+                if (name.lowercase() in DROPPED_REQUEST_HEADERS) continue
+                req = req.header(name, value)
+            }
+            var current = req.build()
             var hops = 0
             while (hops <= MAX_REDIRECTS) {
-                val resp = client.newCall(req).execute()
+                val resp = client.newCall(current).execute()
                 if (!resp.isRedirect) return webResponse(resp)
                 val location = resp.header("Location")
                 resp.close()
@@ -80,7 +103,7 @@ open class GuardedWebViewClient(
                 if (hops == MAX_REDIRECTS) {
                     return refusal(502, "Proxy failed", "too many redirects")
                 }
-                val next = req.url.resolve(location)
+                val next = current.url.resolve(location)
                 if (next == null || (next.scheme != "http" && next.scheme != "https")) {
                     onBlocked(next?.toString() ?: location)
                     return refusal(403, "Blocked", "redirect to a non-http(s) URL was blocked")
@@ -89,7 +112,7 @@ open class GuardedWebViewClient(
                     onBlocked(next.toString())
                     return refusal(403, "Blocked", "redirect blocked by Vorv network guard")
                 }
-                req = req.newBuilder().url(next).build()
+                current = current.newBuilder().url(next).build()
                 hops++
             }
             refusal(502, "Proxy failed", "too many redirects")
@@ -101,15 +124,41 @@ open class GuardedWebViewClient(
         }
     }
 
-    /** The WebView-facing form of a proxied response. */
+    /**
+     * The WebView-facing form of a proxied response.
+     *
+     * The body is read here and the Response closed before the WebView gets it:
+     * WebResourceResponse offers no completion callback, so a stream left for the
+     * WebView could hold its connection until a finalizer ran (finding 159). A
+     * body over [MAX_PROXY_BYTES] is refused, never truncated.
+     */
     private fun webResponse(resp: okhttp3.Response): WebResourceResponse {
         val contentType = resp.header("Content-Type") ?: "application/octet-stream"
         val (mime, charset) = contentType.split(";", limit = 2)
             .let { it[0].trim() to it.getOrNull(1)?.trim()?.removePrefix("charset=") }
         val headers = mutableMapOf<String, String>()
         for ((k, v) in resp.headers) headers[k] = v
-        val body = resp.body?.byteStream() ?: ByteArrayInputStream(ByteArray(0))
-        return WebResourceResponse(mime, charset, resp.code, resp.message, headers, body)
+        val bytes = resp.use { readBounded(it.body, MAX_PROXY_BYTES) }
+        if (bytes == null) {
+            return refusal(502, "Proxy failed", "response larger than $MAX_PROXY_BYTES bytes")
+        }
+        return WebResourceResponse(mime, charset, resp.code, resp.message, headers, ByteArrayInputStream(bytes))
+    }
+
+    /** null means the body is larger than [cap]; the response is closed by the caller. */
+    private fun readBounded(body: okhttp3.ResponseBody?, cap: Int): ByteArray? {
+        if (body == null) return ByteArray(0)
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        body.byteStream().use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                if (out.size() + n > cap) return null
+                out.write(buf, 0, n)
+            }
+        }
+        return out.toByteArray()
     }
 
     private fun refusal(status: Int, reason: String, message: String): WebResourceResponse =
@@ -122,5 +171,17 @@ open class GuardedWebViewClient(
     private companion object {
         /** A-9: a proxy chain longer than this is refused, not walked. */
         const val MAX_REDIRECTS = 5
+
+        /** Bodies at or above this are refused rather than buffered or streamed. */
+        const val MAX_PROXY_BYTES = 16 * 1024 * 1024
+
+        /** Methods whose request has no body to lose, so the proxy can rebuild it. */
+        val PROXIED_METHODS = setOf("GET", "HEAD", "OPTIONS")
+
+        /** OkHttp sets these itself; forwarding the WebView's can duplicate or contradict them. */
+        val DROPPED_REQUEST_HEADERS = setOf(
+            "host", "connection", "content-length", "transfer-encoding",
+            "accept-encoding", "upgrade", "keep-alive", "proxy-connection",
+        )
     }
 }
