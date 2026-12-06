@@ -105,7 +105,7 @@ fun BrainScreen(
                 when {
                     state.brainImporting -> "A GPU bundle is being copied and graded. It keeps going if you leave this tab."
                     state.ledgerRows == 0 -> "The ledger is empty. Talk to Vorv first; each turn becomes a row."
-                    state.brainBusy -> "A run is going. It keeps going while the phone charges."
+                    state.brainBusy -> "A run is going. You can leave this screen; it keeps going."
                     else -> "${state.ledgerRows} ledger rows (${state.ledgerExamples} answerable)."
                 },
                 color = OnSurfaceVariant, fontSize = 12.sp,

@@ -612,7 +612,7 @@ class AgentViewModel(
         }
     }
 
-    /** The owner's own run, allowed on battery; the nightly one waits for the charger. */
+    /** The owner's own run: allowed on battery, it starts now; nothing waits for a charger. */
     fun trainNow(steps: Int = host.vorv.learn.TrainingWorker.DEFAULT_STEPS) {
         viewModelScope.launch {
             val rows = try {
@@ -634,7 +634,8 @@ class AgentViewModel(
             _state.update {
                 it.copy(
                     brainBusy = true,
-                    brainNote = "Training queued on $rows ledger rows. It runs when the phone is charging and cool.",
+                    brainNote = "Training started on $rows ledger rows. It starts now and is allowed on battery; " +
+                        "it keeps going if you leave the app.",
                 )
             }
             host.vorv.learn.TrainingWorker.enqueue(appContext, steps = steps)

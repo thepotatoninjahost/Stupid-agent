@@ -21,7 +21,14 @@ import host.vorv.MainActivity
 import host.vorv.data.VorvDatabase
 
 /**
- * Step 9: training on the phone, where the phone is charging and cool.
+ * Step 9: training on the phone, started by the owner's tap and allowed on
+ * battery.
+ *
+ * There are deliberately no charging or thermal constraints: a tap is an
+ * instruction to start now, and the run promotes itself to a foreground
+ * service so the system does not cut it short for being in the background.
+ * Every sentence the owner reads has to say that, not promise a charger the
+ * request never asked for (code review finding 153).
  *
  * The worker is deliberately boring about success: every run writes a
  * `training_runs` row that starts as "running" and ends as promoted, refused,
@@ -108,6 +115,8 @@ class TrainingWorker(
             return Result.success(data)
         } catch (c: kotlinx.coroutines.CancellationException) {
             // Cancellation is the system reclaiming the process, not a failure.
+            // The paused row is the promise made to the owner, so it must be
+            // written even though this coroutine is already cancelled.
             recordPaused(runs, runId, rows)
             throw c
         } catch (t: Throwable) {
@@ -134,14 +143,23 @@ class TrainingWorker(
         rows: Int,
     ) {
         if (runId < 0) return
-        val why = "Android stopped the run because its conditions lapsed. Nothing was saved; " +
-            "it will start again when the phone is charging."
-        try {
-            runs.finish(runId, "paused", System.currentTimeMillis(), 0, 0, null, null, null, why, "", rows)
-        } catch (t: Throwable) {
-            android.util.Log.w(TAG, "could not record the paused run: ${t.message}")
+        val why = "Android stopped the run before it finished. Nothing was saved; " +
+            "the next run starts over from the ledger."
+        // This is reached from a cancelled coroutine. Room's suspend calls check
+        // the caller's job on entry and throw instead of writing, so the row
+        // would silently stay "running". NonCancellable is the documented way to
+        // run suspending cleanup after cancellation (kotlinx.coroutines
+        // NonCancellable: "allows the block to run even if the parent coroutine
+        // is cancelled ... for performing cleanup operations if the cleanup
+        // procedure is itself a suspend function").
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            try {
+                runs.finish(runId, "paused", System.currentTimeMillis(), 0, 0, null, null, null, why, "", rows)
+            } catch (t: Throwable) {
+                android.util.Log.w(TAG, "could not record the paused run: ${t.message}")
+            }
+            notify("Training paused", why)
         }
-        notify("Training paused", why)
     }
 
     /** The notification says what the row says; it never upgrades a stop into a promotion. */
@@ -170,21 +188,27 @@ class TrainingWorker(
     }
 
     private fun foregroundInfo(text: String): ForegroundInfo =
-        ForegroundInfo(CHANNEL_ID.hashCode(), buildNotification(text), FOREGROUND_TYPE)
+        ForegroundInfo(CHANNEL_ID.hashCode(), buildNotification(text, ongoing = true), FOREGROUND_TYPE)
 
     private fun notify(title: String, text: String) {
         if (!canNotify()) return
         val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         ensureChannel(nm)
-        nm.notify(NOTIFICATION_ID, buildNotification("$title\n$text"))
+        nm.notify(NOTIFICATION_ID, buildNotification("$title\n$text", ongoing = false))
     }
 
-    private fun buildNotification(text: String) = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+    /**
+     * Ongoing while the work runs, dismissable once it has an answer: a result
+     * the owner cannot swipe away is a result they cannot clear (code review
+     * finding 152).
+     */
+    private fun buildNotification(text: String, ongoing: Boolean) =
+        NotificationCompat.Builder(applicationContext, CHANNEL_ID)
         .setContentTitle("Vorv is training")
         .setContentText(text)
         .setStyle(NotificationCompat.BigTextStyle().bigText(text))
         .setSmallIcon(android.R.drawable.stat_sys_download)
-        .setOngoing(true)
+        .setOngoing(ongoing)
         .setPriority(NotificationCompat.PRIORITY_LOW)
         .setContentIntent(
             PendingIntent.getActivity(
@@ -221,11 +245,12 @@ class TrainingWorker(
         private const val WORK_NAME = "vorv-training"
 
         /**
-         * Queues the run the owner just asked for. No constraints: a tap is
-         * an explicit instruction to start now, and the worker promotes
-         * itself to a foreground service so the system does not cut it short
-         * for being in the background. REPLACE because a newer tap supersedes
-         * an older one.
+         * Queues the run the owner just asked for. No constraints (WorkManager:
+         * "By default, WorkRequests do not have any requirements and can run
+         * immediately"): a tap is an explicit instruction to start now, however
+         * full the battery, and the worker promotes itself to a foreground
+         * service so the system does not cut it short for being in the
+         * background. REPLACE because a newer tap supersedes an older one.
          */
         fun enqueue(context: Context, steps: Int = DEFAULT_STEPS) {
             val request = OneTimeWorkRequestBuilder<TrainingWorker>()
