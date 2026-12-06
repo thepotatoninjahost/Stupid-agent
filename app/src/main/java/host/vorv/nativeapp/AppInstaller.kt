@@ -199,21 +199,78 @@ class AppInstaller(private val context: Context) {
      * turns a real failure into "it did not work" for the model.
      */
     suspend fun uninstall(pkg: String): Result = withContext(Dispatchers.IO) {
-        try {
-            // The platform API wants a non-null result sender; this one is
-            // fire-and-forget, so the intent goes nowhere and is not exported.
+        // #162: the result intent used to name an action nobody listened for, so
+        // uninstall() always reported "asked the system" and a declined removal
+        // was recorded as a passed check. A per-request action with a registered
+        // receiver now carries the system's real verdict, exactly as install does.
+        val action = "$UNINSTALL_ACTION.${System.nanoTime()}"
+        val events = Channel<InstallEvent>(Channel.UNLIMITED)
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, intent: Intent?) {
+                val status = intent?.getIntExtra(PackageInstaller.EXTRA_STATUS, -1) ?: -1
+                val message = intent?.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
+                when (installVerdict(status)) {
+                    InstallVerdict.Success -> events.trySend(InstallEvent.Finished(true, ""))
+                    InstallVerdict.Failure -> events.trySend(
+                        InstallEvent.Finished(false, "the uninstaller said: $message (status $status)"),
+                    )
+                    InstallVerdict.PendingUserAction -> {
+                        val ask = intent?.parcelableIntent(Intent.EXTRA_INTENT)
+                        if (ask == null) {
+                            events.trySend(
+                                InstallEvent.Finished(
+                                    false,
+                                    "the uninstaller asked for user action but supplied no dialog",
+                                ),
+                            )
+                        } else {
+                            ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            try {
+                                context.startActivity(ask)
+                                events.trySend(InstallEvent.NeedsUser)
+                            } catch (e: Exception) {
+                                events.trySend(
+                                    InstallEvent.Finished(
+                                        false,
+                                        "could not show the uninstaller's dialog: ${e.message}",
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val waits = InstallWait()
+        val outcome = try {
+            val filter = IntentFilter(action)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                context.registerReceiver(receiver, filter)
+            }
             val done = PendingIntent.getBroadcast(
                 context,
                 pkg.hashCode(),
-                Intent(UNINSTALL_ACTION).setPackage(context.packageName),
+                Intent(action).setPackage(context.packageName),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
             ).intentSender
             context.packageManager.packageInstaller.uninstall(pkg, done)
-            // uninstall() only accepts the request; Android removes the package
-            // asynchronously, so this says "asked", not "gone".
-            Result(true, pkg, "asked the system to uninstall $pkg")
+            awaitInstallOutcome(waits, ::uninstallWaitTimeoutDetail) { events.receive() }
         } catch (e: Exception) {
-            Result(false, pkg, "uninstall of $pkg failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}")
+            false to "uninstall of $pkg failed: ${e.javaClass.simpleName}: ${e.message ?: "no message"}"
+        } finally {
+            try {
+                context.unregisterReceiver(receiver)
+            } catch (t: Throwable) {
+                android.util.Log.w("Vorv/Installer", "could not unregister the uninstall result receiver: ${t.message}")
+            }
+        }
+        if (outcome.first) {
+            Result(true, pkg, "uninstalled $pkg")
+        } else {
+            Result(false, pkg, outcome.second.ifBlank { "the uninstaller rejected the request for $pkg" })
         }
     }
 
@@ -315,11 +372,12 @@ internal sealed interface InstallEvent {
  */
 internal suspend fun awaitInstallOutcome(
     waits: InstallWait,
+    timeoutDetail: (InstallPhase) -> String = ::installWaitTimeoutDetail,
     receive: suspend () -> InstallEvent,
 ): Pair<Boolean, String> {
     while (true) {
         val event = withTimeoutOrNull(waits.budgetMs) { receive() }
-            ?: return false to installWaitTimeoutDetail(waits.phase)
+            ?: return false to timeoutDetail(waits.phase)
         when (event) {
             InstallEvent.NeedsUser -> waits.userActionShown()
             is InstallEvent.Finished -> {
@@ -344,6 +402,20 @@ internal fun installWaitTimeoutDetail(phase: InstallPhase): String = when (phase
             "${AppInstaller.INSTALL_USER_ACTION_TIMEOUT_MS / 1000}s and no verdict arrived. " +
             "The install was not abandoned: approving or cancelling the dialog still finishes it, " +
             "but Vorv will not see the result."
+}
+
+/**
+ * The same wait, told in uninstall's words: there is no session to abandon, and
+ * the removal may already have happened even though no verdict arrived.
+ */
+internal fun uninstallWaitTimeoutDetail(phase: InstallPhase): String = when (phase) {
+    InstallPhase.SystemVerdict ->
+        "the uninstaller did not answer within ${AppInstaller.INSTALL_VERDICT_TIMEOUT_MS / 1000}s; " +
+            "the removal may or may not have happened — check the device"
+    InstallPhase.UserAction ->
+        "Android's uninstall dialog is still open after " +
+            "${AppInstaller.INSTALL_USER_ACTION_TIMEOUT_MS / 1000}s and no verdict arrived. " +
+            "Approving or cancelling it still finishes the removal, but Vorv will not see the result."
 }
 
 /** What a PackageInstaller status means for the waiting install. */
