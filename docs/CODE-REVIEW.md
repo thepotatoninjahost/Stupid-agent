@@ -263,10 +263,20 @@ Struck in this pass (original numbers): 5 (the Artifact table has no writer, so 
 
 ## VorvApplication + BootTracer
 182. BootTracer.traceFile / crashCountFile (BootTracer.kt ~70): traces, the install id and the crash counter live in the EXTERNAL files directory and are not touched by "Delete ALL data" (clearAllData only clears crash_logs/watchdog/healer), so boot history survives the wipe the dialog calls total.
+
+   **Already fixed (2026-12-07):** a3b11fd. `BootTracer.wipe` removes every `boot_trace*` file, the crash counter and the install id, and `DataWipe.wipeDiagnostics` calls it. `DataWipeTest` asserts the main trace, the watchdog trace, the counter and the install id are gone and an unrelated file survives.
 183. BootTracer.traceFile (BootTracer.kt ~70): it uses `getExternalFilesDir(null)` without a fallback; when external storage is unavailable that becomes a File with a null parent (a CWD-relative path), every write fails silently inside runCatching, and `previousBootCompleted` then returns true forever — crash detection, safe mode and the probation gate all quietly stop working.
+
+   **Already fixed (2026-12-07):** 2e6edae. `traceDir` is `ctx.getExternalFilesDir(null) ?: ctx.filesDir`. `BootTracerStorageTest` wraps the context so `getExternalFilesDir` returns null, then asserts the trace and the crash counter land under `filesDir` and are actually readable.
 184. VorvApplication.writeCrashReportNow (VorvApplication.kt ~360): the comment promises a report "written and flushed" before the process dies, but `writeText` is never fsynced, so an abrupt kill or power loss can leave an empty or truncated report — the one artifact this path exists to guarantee.
+
+   **Already fixed (2026-12-07):** b270f6f. `writeCrashReportFile` writes and calls `sync(out.fd)` before returning. `CrashReportFileTest` asserts the sync runs before the writer returns; durability through a real power loss is not observable in a JVM test.
 185. VorvApplication.installCrashHandler (VorvApplication.kt ~330): it is installed BEFORE the watchdog-process early return, so the `:watchdog` process also writes crash reports and enqueues CrashReportWorker work, although that process is deliberately kept free of app initialization.
+
+   **Proof (2026-12-07):** the handler is now installed only when `!watchdogProcess`, so the watchdog process neither writes a Java crash report nor enqueues `CrashReportWorker`; its own boot trace still records a death there. Documented exception for the test: `VorvApplication.onCreate` opens the Android Keystore through `SecretsStore`, which no JVM unit test can run, so the process guard cannot be exercised from a unit test.
 186. VorvApplication.incrementCrashCount (BootTracer.kt ~150): the counter is written with non-atomic `writeText`; a kill mid-write leaves a truncated value that reads as 0, so repeated crashes never reach the count that enables safe mode.
+
+   **Already fixed (2026-12-07):** 539b7ac. `incrementCrashCount` uses `writeAtomically` (temp file, `fd.sync()`, atomic rename), and `BootTracerCounterTest` asserts an open reader keeps the old value while the new value is whole.
 
 ## selfupdate/ + SelfFixTool
 187. SelfUpdateTool.push/install (SelfUpdateTool.kt ~304/~516): the consent text and the commit message use `\\n` in ordinary string literals, so the owner is shown a dialog full of literal "\n" sequences and every self-change commit message contains them too.

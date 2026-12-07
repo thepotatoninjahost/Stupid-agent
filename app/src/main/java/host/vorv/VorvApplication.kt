@@ -30,8 +30,9 @@ import java.io.StringWriter
  * all the HEARTBEAT WRITER, which poisoned the very heartbeat the watchdog
  * uses to detect main-process death. Now:
  *   - the MAIN process runs the full initialization;
- *   - ":watchdog" (and any other non-main process) runs only the crash
- *     handler and returns — the service lives on its own.
+ *   - ":watchdog" (and any other non-main process) runs no app code and
+ *     returns — the service lives on its own (#185: not even the crash
+ *     handler, which would enqueue WorkManager work there).
  *   - heartbeats are written exclusively from the main process.
  *
  * AUDIT L-7 FIX — BOOT MARKER FIRST: BootTracer.start() (the separator +
@@ -116,7 +117,12 @@ class VorvApplication : Application() {
         // above must already exist so a crash in here is attributable to
         // THIS boot. The old comment claimed "first" and had drifted from
         // the code's actual (correct) order.
-        installCrashHandler()
+        // #185 — the watchdog process is deliberately free of app
+        // initialization, and that includes the crash handler: the handler
+        // enqueues CrashReportWorker work, which would initialize WorkManager
+        // in a process that exists only to watch. The watchdog still writes
+        // its own boot trace, so a death there is still attributable.
+        if (!watchdogProcess) installCrashHandler()
         super.onCreate()
 
         if (watchdogProcess) {
