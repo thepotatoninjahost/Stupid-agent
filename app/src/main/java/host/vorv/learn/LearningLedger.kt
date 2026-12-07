@@ -104,15 +104,20 @@ object LearningLedger {
      * message is a transcript entry rather than a turn.
      *
      * The ViewModel calls this for every message it persists. A busy echo, a
-     * canned hint or a boot kick-off note must never overwrite `lastUserText`
-     * or `lastAssistantText`: before this rule, typing "stop" while a task ran
-     * made "stop" the prompt of the running task's answer.
+     * canned hint or a boot kick-off note must never overwrite the pairing
+     * state: before this rule, typing "stop" while a task ran made "stop" the
+     * prompt of the running task's answer.
+     *
+     * #176 — [promptText] is the prompt the assistant turn itself answered,
+     * carried on the message; it is not "the last user text seen". The caller
+     * also passes the assistant turn that preceded a user message, so a
+     * correction no longer waits for an earlier write coroutine to publish it.
      */
     fun pairFor(
         role: String,
         content: String,
         learnable: Boolean,
-        lastUserText: String?,
+        promptText: String?,
         lastAssistantText: String?,
     ): TurnPair? {
         if (!learnable) return null
@@ -123,7 +128,7 @@ object LearningLedger {
                 TurnPair(Kind.CHAT_USER, content, "")
             }
         } else {
-            TurnPair(Kind.CHAT_ASSISTANT, lastUserText.orEmpty(), content)
+            TurnPair(Kind.CHAT_ASSISTANT, promptText.orEmpty(), content)
         }
     }
 

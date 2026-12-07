@@ -31,6 +31,12 @@ data class ChatMessage(
      * feeds the learning ledger's pairing state.
      */
     val learnable: Boolean = true,
+    /**
+     * #176 — the prompt this assistant turn answered. Carried by the message
+     * itself, so the learning ledger pairs the two turns that actually belong
+     * together instead of whichever user message was last in process memory.
+     */
+    val replyTo: String? = null,
 )
 
 /** A pending user-consent dialog raised by a tool (audit H-1/L-2/L-3). */

@@ -28,7 +28,7 @@ class LearningLedgerPairingTest {
                 role = "user",
                 content = "stop",
                 learnable = false,
-                lastUserText = "build the app",
+                promptText = "build the app",
                 lastAssistantText = null,
             )
         )
@@ -41,7 +41,7 @@ class LearningLedgerPairingTest {
                 role = "assistant",
                 content = "I'm still working on the previous task.",
                 learnable = false,
-                lastUserText = "stop",
+                promptText = "stop",
                 lastAssistantText = null,
             )
         )
@@ -55,7 +55,7 @@ class LearningLedgerPairingTest {
             role = "assistant",
             content = "the app is built",
             learnable = true,
-            lastUserText = "build the app",
+            promptText = "build the app",
             lastAssistantText = null,
         )!!
         assertEquals(LearningLedger.Kind.CHAT_ASSISTANT, answer.kind)
@@ -69,7 +69,7 @@ class LearningLedgerPairingTest {
             role = "user",
             content = "build the app",
             learnable = true,
-            lastUserText = null,
+            promptText = null,
             lastAssistantText = null,
         )!!
         assertEquals(LearningLedger.Kind.CHAT_USER, user.kind)
@@ -79,7 +79,7 @@ class LearningLedgerPairingTest {
             role = "user",
             content = "no, use the release build",
             learnable = true,
-            lastUserText = "build the app",
+            promptText = "build the app",
             lastAssistantText = "I ran assembleDebug",
         )!!
         assertEquals(LearningLedger.Kind.CORRECTION, correction.kind)
@@ -94,7 +94,7 @@ class LearningLedgerPairingTest {
                 role = "assistant",
                 content = "I crashed last session. I'm reading my own crash reports now.",
                 learnable = false,
-                lastUserText = null,
+                promptText = null,
                 lastAssistantText = null,
             )
         )

@@ -177,13 +177,19 @@ class AgentViewModel(
      * message. Failure to persist NEVER breaks the chat — the message still
      * appears; the honest trade-off is logged, not thrown.
      */
-    /** Last turn of each side, used only to recognise a correction. */
-    @Volatile private var lastUserText: String? = null
-    @Volatile private var lastAssistantText: String? = null
-
     private val learningStore by lazy { host.vorv.learn.LearningStore(db.learningDao()) }
 
     private fun persistChat(msg: ChatMessage) {
+        // #176 — read the previous learnable assistant turn HERE, on the
+        // caller's thread, from the ordered transcript. Two messages are
+        // persisted by two IO coroutines, so a correction must not depend on
+        // the earlier one having run first; and no pairing state survives in
+        // process memory for a restart to lose.
+        val previousAssistant = if (msg.role == "user") {
+            _state.value.messages.lastOrNull { it.role == "assistant" && it.learnable }?.content
+        } else {
+            null
+        }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 db.chatMessageDao().insert(
@@ -199,7 +205,7 @@ class AgentViewModel(
             // Step 6: every turn becomes a ledger row in the same minute. A
             // failure here is logged, never swallowed silently.
             try {
-                recordLearning(msg)
+                recordLearning(msg, previousAssistant)
                 refreshLedgerCounts()
             } catch (t: Throwable) {
                 android.util.Log.w("Vorv/Learn", "ledger write failed: ${t.message}", t)
@@ -257,17 +263,18 @@ class AgentViewModel(
         }
     }
 
-    private suspend fun recordLearning(msg: ChatMessage) {
+    private suspend fun recordLearning(msg: ChatMessage, previousAssistant: String?) {
         // A-268: a transcript entry (busy echo, canned hint, boot note) is shown
         // and persisted, but it is not a turn — it must not pair with anything.
+        // #176: an assistant turn carries the prompt it answered, so it is
+        // paired with that prompt, not with whatever was written last.
         val pair = host.vorv.learn.LearningLedger.pairFor(
             role = msg.role,
             content = msg.content,
             learnable = msg.learnable,
-            lastUserText = lastUserText,
-            lastAssistantText = lastAssistantText,
+            promptText = msg.replyTo,
+            lastAssistantText = previousAssistant,
         ) ?: return
-        if (msg.role == "user") lastUserText = msg.content else lastAssistantText = msg.content
         learningStore.record(
             host.vorv.learn.LearningLedger.Row(
                 ts = msg.ts,
@@ -1625,6 +1632,7 @@ class AgentViewModel(
                     role = "assistant",
                     content = result.answer,
                     citations = result.citations,
+                    replyTo = trimmed,   // #176: the prompt this answer answered
                 )
                 // The answer always joins the conversation; busy/liveTrace are
                 // this task's to clear only if it is still the running one.
@@ -2237,10 +2245,8 @@ class AgentViewModel(
             runCatching { taskStateStore.clear() }
             // A-269: the ledger counts are not Room flows, so the wipe must
             // re-read them; otherwise "Train now" stays enabled on an empty
-            // table. The pairing fields must go too, or the next assistant
-            // row pairs with a message the wipe removed.
-            lastUserText = null
-            lastAssistantText = null
+            // table. (#176: no pairing fields remain in memory — the prompt
+            // travels on the message itself.)
             refreshLedgerCounts()
             // #169: the Brain screen must not keep showing the champion that
             // was just deleted. refreshBrain re-reads the now-missing folder
