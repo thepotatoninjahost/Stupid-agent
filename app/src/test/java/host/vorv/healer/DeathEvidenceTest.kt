@@ -21,6 +21,26 @@ class DeathEvidenceTest {
 
     private val bootStart = 1_000_000L
 
+    // A-118: `of` is the only entry the app uses; every other case drove the
+    // pure rule. These create real files and show which names count.
+    @Test
+    fun `of ignores handled and synthesized crash reports`() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val dir = java.io.File(ctx.getExternalFilesDir(null), "crash_logs").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
+        val start = System.currentTimeMillis() - 60_000
+        java.io.File(dir, "handled_old.txt").writeText("x")
+        java.io.File(dir, "crash_synthesized_old.txt").writeText("x")
+
+        val ignored = DeathEvidence.of(ctx, start)
+        assertFalse("a handled report is not evidence", ignored.crashed)
+
+        java.io.File(dir, "real.txt").writeText("x")
+        val real = DeathEvidence.of(ctx, start)
+        assertTrue("a report written during the session is evidence", real.crashed)
+        assertTrue(real.detail.contains("Java crash report"))
+    }
+
     @Test
     fun `an unfinished boot with no record anywhere is not a crash`() {
         val v = DeathEvidence.decide(bootStart, null, null, null, null)

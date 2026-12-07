@@ -24,6 +24,12 @@ class DocTreeFileSource(
 
     private val root: DocumentFile? = DocumentFile.fromTreeUri(context, treeUri)
 
+    /** A-68: set when a cap ended the walk before the tree was exhausted. */
+    @Volatile
+    private var truncated: String? = null
+
+    override val walkProblem: String? get() = truncated
+
     /** Why the walk could not even start, for the screen and the prompt. */
     override val problem: String? =
         if (root == null) "The project folder could not be opened — pick it again in Settings."
@@ -51,6 +57,15 @@ class DocTreeFileSource(
                 }
                 if (out.size >= maxFiles) break
             }
+        }
+        // A-68: the caps are reported, not swallowed. The indexer carries this
+        // into the snapshot and the prompt says the outline is incomplete.
+        truncated = when {
+            out.size >= maxFiles ->
+                "The folder holds more than $maxFiles files; only the first $maxFiles were read."
+            dirs >= maxDirs || queue.isNotEmpty() ->
+                "The folder holds more than $maxDirs subfolders; the walk stopped before reading them all."
+            else -> null
         }
         return out.sortedBy { it.path }
     }

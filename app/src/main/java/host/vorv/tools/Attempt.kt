@@ -22,11 +22,20 @@ object Attempt {
         }
     }
 
-    /** Runs [block]; on any failure logs one line and returns null. */
+    /**
+     * Runs [block]; on an ordinary failure logs one line and returns null.
+     *
+     * A-72: this used to catch Throwable, so a CancellationException from a
+     * suspending block was logged and turned into null — a stopped task kept
+     * working with an empty result — and OutOfMemoryError was swallowed too.
+     * Cancellation propagates; only Exception is survivable.
+     */
     inline fun <T> of(what: String, block: () -> T): T? = try {
         block()
-    } catch (t: Throwable) {
-        note(what, t)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        note(what, e)
         null
     }
 

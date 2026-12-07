@@ -118,6 +118,22 @@ class SymbolExtractorTest {
 
 class ProjectIndexTest {
 
+    // A-68: the source's cap must reach the snapshot and the prompt.
+    @Test
+    fun `a walk cut short by a cap is reported in the index and the prompt`() {
+        val source = object : FileSource {
+            override val walkProblem = "The folder holds more than 20,000 files; only the first 20,000 were read."
+            override fun list() = listOf(FileMeta("a/A.kt", 10, 1))
+            override fun read(meta: FileMeta) = "class A\n"
+        }
+        val snapshot = ProjectIndexer(source).build()
+        assertEquals(source.walkProblem, snapshot.walkProblem)
+        val prompt = ProjectContext.build(snapshot, "change A")
+        assertTrue(prompt, prompt.contains("walk was cut short"))
+        assertTrue(prompt, prompt.contains("more than 20,000 files"))
+    }
+
+
     private val kotlinUrl = """
         package host.vorv.net
 

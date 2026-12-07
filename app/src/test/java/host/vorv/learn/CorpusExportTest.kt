@@ -38,6 +38,18 @@ class CorpusExportTest {
     }
 
     @Test
+    fun `two exports in the same second get different names`() {
+        // A-134: the old name had one-second resolution, so this is the case
+        // that silently replaced the first file.
+        val now = 1_700_000_123_456
+        val first = CorpusExport.write(context, "{\"a\":1}", 1, now = now)
+        val second = CorpusExport.write(context, "{\"a\":2}", 1, now = now)
+        assertNotEqualsFile(first.file, second.file)
+        assertEquals("{\"a\":1}", first.file!!.readText())
+        assertEquals("{\"a\":2}", second.file!!.readText())
+    }
+
+    @Test
     fun `an empty export is not written at all`() {
         val result = CorpusExport.write(context, "", rows = 0)
         assertFalse(result.ok)
@@ -60,6 +72,18 @@ class CorpusExportTest {
         val send = intent!!.getParcelableExtra<android.content.Intent>(android.content.Intent.EXTRA_INTENT)
             ?: intent
         assertEquals("application/json", send.type)
+        // A-135: the authority lives in EXTRA_STREAM, which the old case never
+        // read; a chooser carrying another provider's URI passed.
+        val stream: android.net.Uri? = send.getParcelableExtra(android.content.Intent.EXTRA_STREAM)
+        assertNotNull("the share must carry the file URI", stream)
+        assertEquals(
+            "${context.packageName}.fileprovider",
+            stream!!.authority,
+        )
+        assertTrue(
+            "the URI must name the exported file",
+            stream.path!!.endsWith(result.file!!.name),
+        )
     }
 
     @Test

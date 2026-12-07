@@ -48,6 +48,23 @@ class CitationStripperTest {
 
     // ---- night session 2026-11-08: the citation gate (stripValidated) ----
 
+    // A-123: the kernel calls stripValidated, not strip. The tag-syntax cases
+    // above must also hold on the path production actually runs.
+    @Test fun `stripValidated numbers multiple backed tags and captures urls`() {
+        val r = CitationStripper.stripValidated(
+            "A [cite:web:https://x/a?b=c] then B [cite:file:content://y].",
+        ) { type, _ -> type == "web" || type == "file" }
+        assertEquals("A [1] then B [2].", r.text)
+        assertEquals(listOf("https://x/a?b=c", "content://y"), r.citations.map { it.ref })
+        assertTrue(r.forged.isEmpty())
+    }
+
+    @Test fun `stripValidated leaves a malformed type in the text`() {
+        val r = CitationStripper.stripValidated("Bad [cite:bad type:ref] stays.") { _, _ -> true }
+        assertEquals("Bad [cite:bad type:ref] stays.", r.text)
+        assertTrue(r.citations.isEmpty())
+    }
+
     @Test fun `stripValidated keeps backed tags and numbers them`() {
         val r = CitationStripper.stripValidated("A [cite:web:u1] B.") { type, ref -> type == "web" && ref == "u1" }
         assertEquals("A [1] B.", r.text)

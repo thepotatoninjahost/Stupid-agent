@@ -26,6 +26,9 @@ class CrashTextTest {
         assertTrue(text.contains("Boom"))
         assertTrue(text.contains("the guest command failed"))
         assertTrue("the stack must contain a real frame", text.contains("CrashTextTest"))
+        // A-117: the class name alone appears on the Exception line, so it
+        // cannot prove the stack trace was emitted. A file:line frame can.
+        assertTrue("a frame with its source line is the stack itself", text.contains("CrashTextTest.kt:"))
         assertTrue(text.contains("run_linux"))
         assertTrue("say who wrote it", text.contains("crash handler"))
         assertTrue("a Java crash has no tombstone", text.contains("no OS tombstone"))

@@ -34,6 +34,29 @@ class MemoryRecallQueryTest {
     private lateinit var tool: MemoryRecallTool
     private val ctx = ToolContext(taskId = "t", iteration = 1, workspaceUri = null, confirm = null)
 
+    // A-79: a truncated preview promises the full text "by id"; memory_recall
+    // did not accept an id, so that promise had no route.
+    @Test
+    fun `an id returns the full memory without searching`() = runBlocking {
+        val long = "the complete text ".repeat(30)
+        db.knowledgeDao().upsert(
+            KnowledgeEntry(
+                id = "id-long", topic = "long", content = long,
+                source = "user-taught", citationType = "memory",
+            ),
+        )
+        val r = tool.run(JsonObject().apply { addProperty("id", "id-long") }, ctx)
+        assertTrue(r.error, r.ok)
+        assertTrue("the whole content must be present, not a preview", r.output.contains(long))
+    }
+
+    @Test
+    fun `an unknown id is an honest miss`() = runBlocking {
+        val r = tool.run(JsonObject().apply { addProperty("id", "id-missing") }, ctx)
+        assertFalse(r.ok)
+        assertTrue(r.error!!.contains("No memory with id"))
+    }
+
     @Before
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()

@@ -45,12 +45,20 @@ import java.util.concurrent.TimeUnit
 class GitHubRepo(
     private val token: String?,
     private val client: OkHttpClient = defaultClient(),
+    /** Test seam: the real API unless a local server is named. */
+    private val apiBase: String = API,
 ) {
 
     /** A failure with a sentence the owner can act on, never a bare status code. */
     class GitHubError(message: String) : Exception(message)
 
-    data class Asset(val name: String, val url: String, val size: Long)
+    data class Asset(
+        val name: String,
+        val url: String,
+        val size: Long,
+        /** A-70: GitHub reports `uploaded` only when the asset is complete. */
+        val state: String = "uploaded",
+    )
 
     data class Release(
         val tag: String,
@@ -109,7 +117,9 @@ class GitHubRepo(
         val o = JSONObject(body)
         val encoding = o.optString("encoding")
         val content = o.optString("content")
-        if (encoding != "base64" || content.isBlank()) {
+        // A-69: a real empty file IS base64 with an empty content string.
+        // Only absent/null content means the endpoint has no text to give.
+        if (encoding != "base64" || !o.has("content") || o.isNull("content")) {
             throw GitHubError(
                 "'$path' has no text this can read on GitHub (encoding '${encoding.ifBlank { "none" }}') " +
                     "— it may be a folder, a symlink to one, or larger than 1 MB.",
@@ -211,6 +221,7 @@ class GitHubRepo(
                 name = a.optString("name"),
                 url = url,
                 size = a.optLong("size", 0L),
+                state = a.optString("state"),
             )
         }
         return Release(
@@ -305,7 +316,7 @@ class GitHubRepo(
         // query, so a path that passed isSelfSourcePath could PUT a different
         // file than the one the owner approved. addPathSegment percent-encodes
         // each segment and keeps `/` as hierarchy.
-        val builder = "$API/repos/$OWNER/$REPO/contents/".toHttpUrl().newBuilder()
+        val builder = "$apiBase/repos/$OWNER/$REPO/contents/".toHttpUrl().newBuilder()
         path.trim('/').split('/').forEach { builder.addPathSegment(it) }
         return builder.addQueryParameter("ref", BRANCH).build().toString()
     }

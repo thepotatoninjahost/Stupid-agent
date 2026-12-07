@@ -129,7 +129,7 @@ class MemoryRecallTool(private val db: VorvDatabase) : Tool {
     internal val maxResults: Int get() = MAX_RECALL_RESULTS
 
     override val name = "memory_recall"
-    override val description = "Search long-term memory by keyword. Returns top matches with their memory IDs. Use when the user asks about something you may have learned before."
+    override val description = "Search long-term memory by keyword, or fetch one memory in full by id. Returns top matches with their memory IDs. Use when the user asks about something you may have learned before, or when a truncated preview names an id."
 
     override fun schema() = JsonObject().apply {
         addProperty("type", "object")
@@ -142,13 +142,40 @@ class MemoryRecallTool(private val db: VorvDatabase) : Tool {
                 addProperty("type", "integer")
                 addProperty("description", "Max results. Default 5.")
             })
+            // A-79: the full text behind a truncated preview is reachable only
+            // if this tool accepts the id it printed. It did not.
+            add("id", JsonObject().apply {
+                addProperty("type", "string")
+                addProperty("description", "The full memory id from a previous result; returns that memory in full instead of searching.")
+            })
         })
-        add("required", com.google.gson.JsonArray().apply { add("query") })
+        // Either query or id is required; enforced in run() with a clear sentence.
+        add("required", com.google.gson.JsonArray())
     }
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult {
         val t0 = System.currentTimeMillis()
-        val query = input.get("query")?.asString ?: return ToolResult(ok = false, output = "", error = "missing query", durationMs = System.currentTimeMillis() - t0)
+        val id = input.get("id")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+        if (id.isNotEmpty()) {
+            // A-79: fetch the exact row a preview named.
+            val row = db.knowledgeDao().get(id)
+                ?: return ToolResult(
+                    ok = false, output = "",
+                    error = "No memory with id '$id' — it may have been forgotten or replaced.",
+                    durationMs = System.currentTimeMillis() - t0,
+                )
+            db.knowledgeDao().markRecalled(row.id)
+            return ToolResult(
+                ok = true,
+                output = "[id=${row.id}] ${row.topic}:\n${row.content}",
+                durationMs = System.currentTimeMillis() - t0,
+                citation = Citation("memory", row.id, "memory #${row.id.take(8)}"),
+            )
+        }
+        val query = input.get("query")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
+        if (query.isEmpty()) {
+            return ToolResult(ok = false, output = "", error = "missing query (or pass id to fetch one memory)", durationMs = System.currentTimeMillis() - t0)
+        }
         // #85: `limit` comes from the model and used to be passed straight to
         // the ranker, so limit=100000 asked for the whole memory table. The
         // tool's own ceiling is the cap.
@@ -259,7 +286,9 @@ class MemoryRecallTool(private val db: VorvDatabase) : Tool {
             // announces itself — the model knows the full memory text
             // is longer and can ask for it by id.
             if (m.content.length > 200) {
-                m.content.take(200) + "…(memory preview truncated at 200 chars — full text retrievable by id)"
+                m.content.take(200) +
+                    "…(memory preview truncated at 200 chars — fetch the full text with " +
+                    "memory_recall id='${m.id}')"
             } else m.content
 
         results.forEach { db.knowledgeDao().markRecalled(it.id) }

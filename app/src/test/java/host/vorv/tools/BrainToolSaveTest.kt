@@ -2,6 +2,7 @@ package host.vorv.tools
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import host.vorv.brain.CharBrain
 import kotlinx.coroutines.runBlocking
@@ -26,6 +27,21 @@ class BrainToolSaveTest {
 
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val brainFile get() = File(context.filesDir, "brain/brain.txt")
+
+    // A-73: the validator skips a null optional property, so the tool must too;
+    // JsonNull.asString() used to throw a parser error out of run().
+    @Test
+    fun `a JSON null text is missing, not a value`() = runBlocking {
+        val result = BrainTool(context).run(
+            JsonObject().apply {
+                addProperty("action", "train")
+                add("text", JsonNull.INSTANCE)
+            },
+            host.vorv.tools.ToolContext(taskId = "null-text", iteration = 0, workspaceUri = null),
+        )
+        assertFalse(result.ok)
+        assertTrue(result.error!!.contains("text is required"))
+    }
 
     @Before
     fun clearBrain() {

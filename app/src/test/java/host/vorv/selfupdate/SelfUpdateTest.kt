@@ -112,6 +112,23 @@ class SelfUpdateTest {
         assertEquals(200L, chosen.size)
     }
 
+    // A-70: GitHub reports an in-progress upload as state "open"; the download
+    // must wait rather than select an incomplete asset.
+    @Test
+    fun `an asset still uploading is never selected`() {
+        val assets = listOf(
+            GitHubRepo.Asset(SelfUpdate.APK_ASSET, "https://example/open", 200, state = "open"),
+        )
+        assertNull(
+            "an open upload is not a complete APK",
+            SelfUpdate.apkAsset(release("b", "commit abc1234", assets)),
+        )
+        val done = listOf(
+            GitHubRepo.Asset(SelfUpdate.APK_ASSET, "https://example/done", 200, state = "uploaded"),
+        )
+        assertNotNull(SelfUpdate.apkAsset(release("b", "commit abc1234", done)))
+    }
+
     @Test
     fun `a release with only the unsigned file yields nothing to install`() {
         val assets = listOf(GitHubRepo.Asset("app-release-unsigned.apk", "https://example/a", 100))

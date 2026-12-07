@@ -119,15 +119,23 @@ class NativeTestTool(private val appContext: Context) : Tool {
             // Finding 22: without this the service would report and tap
             // whatever app the user happened to have in front.
             UiAutomationService.beginSession(pkg)
-            try {
-                runScoped(installer, pkg, steps, input, started)
+            // A-82: uninstall_after is a promise for EVERY exit path, including
+            // cancellation. The old blocks inside runScoped were skipped when
+            // the tool timed out and unwound through delay/waitForText.
+            var uninstallNote = ""
+            val outcome = try {
+                runScoped(pkg, steps, input, started)
             } finally {
                 UiAutomationService.endSession()
+                if (input.get("uninstall_after")?.takeIf { !it.isJsonNull }?.asBoolean == true) {
+                    val u = withContext(kotlinx.coroutines.NonCancellable) { installer.uninstall(pkg) }
+                    uninstallNote = "\nuninstall: " + if (u.ok) "removed $pkg" else "FAILED to remove $pkg — ${u.detail}"
+                }
             }
+            outcome.copy(output = outcome.output + uninstallNote)
         }
 
     private suspend fun runScoped(
-        installer: AppInstaller,
         pkg: String,
         steps: JsonArray,
         input: JsonObject,
@@ -147,10 +155,6 @@ class NativeTestTool(private val appContext: Context) : Tool {
         val open = openAndWait(pkg, 20_000)
         record("app opens", open.ok, open.detail)
         if (!open.ok) {
-            if (input.get("uninstall_after")?.asBoolean == true) {
-                val u = installer.uninstall(pkg)
-                record("uninstall", u.ok, u.detail)
-            }
             return result(checks, failures, started, pkg)
         }
 
@@ -211,10 +215,6 @@ class NativeTestTool(private val appContext: Context) : Tool {
             }
         }
 
-        if (input.get("uninstall_after")?.asBoolean == true) {
-            val u = installer.uninstall(pkg)
-            record("uninstall", u.ok, u.detail)
-        }
         return result(checks, failures, started, pkg)
     }
 

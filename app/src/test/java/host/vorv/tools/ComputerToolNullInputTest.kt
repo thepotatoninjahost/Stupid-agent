@@ -24,7 +24,8 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], application = android.app.Application::class)
 class ComputerToolNullInputTest {
 
-    private val tool = ComputerTool(ApplicationProvider.getApplicationContext<Context>())
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val tool = ComputerTool(context, PythonExecTool(context))
     private val ctx = ToolContext(taskId = "null-input", iteration = 1, workspaceUri = null)
 
     @Test

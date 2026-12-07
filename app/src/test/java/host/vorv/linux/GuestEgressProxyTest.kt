@@ -41,6 +41,30 @@ class GuestEgressProxyTest {
     private fun listener(): ServerSocket =
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).also { upstream = it }
 
+    // A-57: a guest that connects and sends nothing used to park the handler
+    // thread (and its socket) for the life of the app. stop() now closes it.
+    @Test
+    fun `stop closes a connection that sent nothing`() {
+        val guard = allowAll().also { proxy = it }
+        val port = guard.ensureStarted()
+        val client = Socket("127.0.0.1", port)
+        try {
+            client.soTimeout = 5_000
+            Thread.sleep(150)   // let acceptLoop hand it to a handler
+            guard.stop()
+            val began = System.currentTimeMillis()
+            val ended = try {
+                client.getInputStream().read() == -1
+            } catch (e: java.io.IOException) {
+                true
+            }
+            val waited = System.currentTimeMillis() - began
+            assertTrue("stop must close an idle connection (waited ${waited}ms)", ended && waited < 2_000)
+        } finally {
+            runCatching { client.close() }
+        }
+    }
+
     // ------------------------------------------------------------------- allow
 
     @Test

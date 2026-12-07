@@ -75,6 +75,11 @@ class WebTestTool(private val appContext: Context) : Tool {
 
             val result = try {
                 WebAppHarness(appContext).verify(dir, entry, script, budget)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // A-84: a user STOP is not a failed test. The kernel rethrows
+                // cancellation explicitly; swallowing it here recorded the stop
+                // as an ordinary "could not open the app" failure.
+                throw e
             } catch (e: Exception) {
                 return@withContext fail("could not open the app: ${e.message ?: e.javaClass.simpleName}")
             }

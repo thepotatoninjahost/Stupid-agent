@@ -70,7 +70,10 @@ object ToolCallValidator {
             if (v.isJsonNull) continue
             val expected = expectedTypes(def) - "null"
             if (expected.isEmpty()) continue
-            val actual = jsonTypeOf(v) ?: continue   // arrays/objects aren't type-checked deeply
+            // A-52: containers are types too. Skipping them let a schema that
+            // declares an array accept an object (and vice versa), so the tool
+            // failed later on getAsJsonArray instead of here with a sentence.
+            val actual = jsonTypeOf(v) ?: continue
             if (expected.none { typesCompatible(it, actual) }) {
                 return "argument '$name' for tool '${tool.name}' must be " +
                     "${expected.joinToString(" or ")}, got $actual"
@@ -109,6 +112,8 @@ object ToolCallValidator {
                 else -> null
             }
         }
+        v.isJsonArray -> "array"
+        v.isJsonObject -> "object"
         else -> null
     }
 

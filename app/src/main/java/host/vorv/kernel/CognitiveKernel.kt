@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
@@ -55,6 +56,8 @@ class CognitiveKernel(
         const val MAX_ITERATIONS = 20
         const val OUTPUT_PREVIEW_CHARS = 2000
         const val LLM_VISIBLE_TOOL_OUTPUT_CHARS = 2000
+        /** A-54: stderr shown to the model, with an explicit marker when cut. */
+        const val STDERR_VISIBLE_CHARS = 500
 
         /** Max corrective nudges per task (v0.6.13): a local coder model
          *  sometimes PROPOSES commands in a code block instead of CALLING the
@@ -609,11 +612,33 @@ class CognitiveKernel(
                             _trace.emit(TraceStep.ToolEnd(iterations, tc.name, result))
 
                             // Feed real result back to LLM — never invented
+                            // A-54: the model must be able to tell a cut result
+                            // from a complete one. The full text is already on
+                            // disk; name it, its length and the cut explicitly.
+                            val outputCut = result.output.length > LLM_VISIBLE_TOOL_OUTPUT_CHARS
+                            val stderrCut = result.stderr.length > STDERR_VISIBLE_CHARS
                             val toolResultJson = JsonObject().apply {
                                 addProperty("ok", result.ok)
-                                addProperty("output", result.output.take(LLM_VISIBLE_TOOL_OUTPUT_CHARS))
+                                addProperty("output", preview)
+                                if (outputCut) {
+                                    addProperty("output_truncated", true)
+                                    addProperty("output_chars", result.output.length)
+                                    outputFilePath?.let { addProperty("output_path", it) }
+                                }
                                 if (result.error != null) addProperty("error", result.error)
-                                if (result.stderr.isNotBlank()) addProperty("stderr", result.stderr.take(500))
+                                if (result.stderr.isNotBlank()) {
+                                    addProperty(
+                                        "stderr",
+                                        if (stderrCut) {
+                                            result.stderr.take(STDERR_VISIBLE_CHARS) +
+                                                "…(truncated at $STDERR_VISIBLE_CHARS chars; " +
+                                                "full stderr was ${result.stderr.length} chars)"
+                                        } else {
+                                            result.stderr
+                                        },
+                                    )
+                                    if (stderrCut) addProperty("stderr_truncated", true)
+                                }
                                 if (result.citation != null) add("citation", JsonObject().apply {
                                     addProperty("type", result.citation.type)
                                     addProperty("ref", result.citation.ref)
@@ -693,8 +718,15 @@ class CognitiveKernel(
             // pressed STOP. Cancellation must PROPAGATE — swallowing it into
             // a TaskResult would complete the coroutine "normally" and
             // defeat the ViewModel's stopped-by-user handling.
-            eventSink.logEpisode("task_stopped", "cancelled by user",
-                "{\"iterations\":$iterations,\"taskId\":\"$taskId\"}")
+            // A-53: this coroutine is already cancelled, and the production
+            // sink's logEpisode suspends on a Room insert. A suspend call in a
+            // cancelled coroutine resumes by throwing, so the promised episode
+            // was never written. NonCancellable lets the audit row land; the
+            // cancellation is still rethrown below.
+            withContext(kotlinx.coroutines.NonCancellable) {
+                eventSink.logEpisode("task_stopped", "cancelled by user",
+                    "{\"iterations\":$iterations,\"taskId\":\"$taskId\"}")
+            }
             throw e
         } catch (e: Exception) {
             _trace.emit(TraceStep.Error("Kernel exception: ${e.message}"))

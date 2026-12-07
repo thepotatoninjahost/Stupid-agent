@@ -21,6 +21,8 @@ class ToolCallValidatorTest {
                 add("count", JsonObject().apply { addProperty("type", "integer") })
                 add("ratio", JsonObject().apply { addProperty("type", "number") })
                 add("flag", JsonObject().apply { addProperty("type", "boolean") })
+                add("items", JsonObject().apply { addProperty("type", "array") })
+                add("meta", JsonObject().apply { addProperty("type", "object") })
             })
             add("required", com.google.gson.JsonArray().apply { add("path") })
         }
@@ -50,6 +52,23 @@ class ToolCallValidatorTest {
         val err = ToolCallValidator.validate(tool, json("""{"path":"a","count":"three"}"""))
         assertNotNull(err)
         assertTrue(err!!.contains("count"))
+    }
+
+    // A-52: containers used to escape validation entirely.
+    @Test fun `an object rejected where an array is declared`() {
+        val err = ToolCallValidator.validate(tool, json("""{"path":"a","items":{"x":1}}"""))
+        assertNotNull(err)
+        assertTrue(err!!.contains("items"))
+    }
+
+    @Test fun `an array rejected where an object is declared`() {
+        val err = ToolCallValidator.validate(tool, json("""{"path":"a","meta":[]}"""))
+        assertNotNull(err)
+        assertTrue(err!!.contains("meta"))
+    }
+
+    @Test fun `matching containers pass`() {
+        assertNull(ToolCallValidator.validate(tool, json("""{"path":"a","items":[],"meta":{}}""")))
     }
 
     @Test fun `integer accepted where number expected`() {

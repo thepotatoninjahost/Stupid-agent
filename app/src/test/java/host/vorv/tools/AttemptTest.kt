@@ -3,6 +3,7 @@ package host.vorv.tools
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -37,6 +38,23 @@ class AttemptTest {
         assertTrue(lines.single(), lines.single().contains("read a file"))
         assertTrue(lines.single(), lines.single().contains("IllegalStateException"))
         assertTrue(lines.single(), lines.single().contains("no such file"))
+    }
+
+    // A-72: a stopped task must unwind, not carry on with null, and an
+    // OutOfMemoryError must not be mistaken for a survivable failure.
+    @Test
+    fun `cancellation propagates and is not logged as a failure`() {
+        assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+            Attempt.of("optional context") { throw kotlinx.coroutines.CancellationException("stopped") }
+        }
+        assertTrue("a cancellation is not an audit failure", lines.isEmpty())
+    }
+
+    @Test
+    fun `fatal errors are not swallowed`() {
+        assertThrows(OutOfMemoryError::class.java) {
+            Attempt.of("load a model") { throw OutOfMemoryError("no memory") }
+        }
     }
 
     @Test

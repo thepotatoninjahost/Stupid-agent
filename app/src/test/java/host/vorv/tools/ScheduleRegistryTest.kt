@@ -84,6 +84,20 @@ class ScheduleRegistryTest {
         withWorkManager()
     }
 
+    // A-80: a fired reminder is removed by nobody, so 20 reminders over the
+    // install's life refused the 21st even though none were pending.
+    @Test
+    fun `fired reminders do not count against the pending cap`() = runBlocking {
+        val past = (1..20).map {
+            ReminderRegistry.Entry("old$it", "old", System.currentTimeMillis() - 60_000)
+        }
+        prefs().setScheduledReminders(json(*past.toTypedArray()))
+
+        registry().register(entry("live", "live"))
+
+        assertEquals(listOf("live"), listedNames())
+    }
+
     @Test
     fun `a corrupt registry is refused, not overwritten, when a reminder is scheduled`() = runBlocking {
         prefs().setScheduledReminders(corrupt)

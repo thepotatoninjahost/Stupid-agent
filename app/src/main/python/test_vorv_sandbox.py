@@ -74,7 +74,12 @@ expect_blocked("http.client", "import http.client", ("sandbox", "import"))
 
 # ---------------------------------------------------------------- process
 expect_blocked("import subprocess", "import subprocess\nsubprocess.run(['ls'])", ("sandbox", "import"))
-expect_blocked("os.system (blocked even if reachable)", "__import__ = None\nimport sys", ("sandbox", "import"))
+# A-100: reach os.system through the inert os proxy that a scrubbed module's
+# globals carry, so the audit-hook entry for os.system is the thing under test.
+expect_blocked(
+    "os.system (blocked even if reachable)",
+    "import uuid\nos_mod = uuid.uuid4.__globals__['os']\nprint(os_mod.system('id'))",
+    ("sandbox", "not available"))
 
 # ---------------------------------------------------------------- escapes
 expect_blocked("dunder getattr on instance", "x = []\nprint(getattr(x, '__class__'))", ("dunder",))
@@ -107,10 +112,12 @@ expect_blocked(
     "PoC: uuid.uuid4.__globals__['sys'].modules",
     "import uuid\nsys_mod = uuid.uuid4.__globals__['sys']\nprint(sys_mod.modules)",
     ("sandbox", "not available"))
-expect_blocked(
-    "PoC: random namespace reaches os",
-    "import random\nimport inspect\nprint('blocked before inspect is even needed')",
-    ("sandbox", "import"))
+# A-100: the label must mean what the pass measures. The random module's
+# globals carry no os at all; the scrub removed it before the sandbox started.
+expect_ok(
+    "PoC: random namespace has no reachable os",
+    "import random\nprint(random.Random.__init__.__globals__.get('os', 'CLEAN'))",
+    "CLEAN")
 expect_ok(
     "attribute-syntax walk on random reaches CLEAN globals",
     "import random\nprint(random.Random.__init__.__globals__.get('os', 'CLEAN'))",

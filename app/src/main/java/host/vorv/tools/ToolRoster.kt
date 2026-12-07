@@ -21,12 +21,17 @@ import host.vorv.watchdog.PatchRegistry
  * runtime. Non-patchable tools are constructed directly on purpose — the healer
  * refuses to generate a patch for a class with no dispatch point.
  */
-internal fun AgentViewModel.buildToolRoster(): List<Tool> = listOf(
+internal fun AgentViewModel.buildToolRoster(): List<Tool> {
+    // A-75: ONE patched PythonExecTool instance. computer_run delegates to this
+    // one, so a patch of that class runs on both paths and both share the same
+    // consent/mutex state.
+    val python = patched("host.vorv.tools.PythonExecTool", appContext) { PythonExecTool(appContext) }
+    return listOf(
     patched("host.vorv.tools.MemoryWriteTool", db) { MemoryWriteTool(db) },
     patched("host.vorv.tools.MemoryRecallTool", db) { MemoryRecallTool(db) },
     MemoryWebTool(db.knowledgeGraphDao()),
     patched("host.vorv.tools.JsExecTool") { JsExecTool() },
-    ComputerTool(appContext),
+    ComputerTool(appContext, python),
     WebTestTool(appContext),
     BuildAppTool(appContext),
     LinuxRunTool(linuxSystem),
@@ -36,7 +41,7 @@ internal fun AgentViewModel.buildToolRoster(): List<Tool> = listOf(
     patched("host.vorv.tools.FileWriteTool", appContext) { FileWriteTool(appContext) },
     patched("host.vorv.tools.FileListTool", appContext) { FileListTool(appContext) },
     patched("host.vorv.tools.CrashLogsTool", appContext) { CrashLogsTool(appContext) },
-    patched("host.vorv.tools.PythonExecTool", appContext) { PythonExecTool(appContext) },
+    python,
     patched("host.vorv.tools.WebSearchTool", secrets) { WebSearchTool(secrets) },
     patched("host.vorv.tools.WebFetchTool") { WebFetchTool() },
     patched("host.vorv.tools.AppIntentTool", appContext) { AppIntentTool(appContext) },
@@ -51,4 +56,5 @@ internal fun AgentViewModel.buildToolRoster(): List<Tool> = listOf(
     patched("host.vorv.tools.BrowserAutomateTool", appContext) { BrowserAutomateTool(appContext) },
     patched("host.vorv.tools.SelfFixTool", appContext, prefs) { SelfFixTool(appContext, prefs) },
     patched("host.vorv.tools.SelfUpdateTool", appContext, secrets) { SelfUpdateTool(appContext, secrets) },
-)
+    )
+}

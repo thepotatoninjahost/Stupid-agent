@@ -22,11 +22,12 @@ class BrainChoiceResolveTest {
         probe: BrainFacts.Exchange? = null,
         exchange: BrainFacts.Exchange? = null,
         keyError: String? = null,
+        baseUrl: String = "https://api.z.ai/api/paas/v4",
     ) = BrainFacts(
         llmMode = mode,
         providerId = "z.ai",
         providerLabel = "Z.ai",
-        baseUrl = "https://api.z.ai/api/paas/v4",
+        baseUrl = baseUrl,
         modelId = model,
         keyPresent = key,
         keyReadError = keyError,
@@ -45,6 +46,17 @@ class BrainChoiceResolveTest {
         body = """{"choices":[{"message":{"content":"$text"}}]}""",
         at = at,
     )
+
+    // A-56: a custom address with no model is refused by BrainTarget.refusal,
+    // so the header must not call it usable and let the send fail later.
+    @Test
+    fun `a custom address with no model is not a usable brain`() {
+        val r = BrainChoice.resolve(
+            facts(key = true, model = "", baseUrl = "https://example.com/v1"),
+        )
+        assertFalse(r.usable)
+        assertTrue(r.reason!!.contains("model"))
+    }
 
     @Test
     fun `an empty 200 is not a working brain`() {

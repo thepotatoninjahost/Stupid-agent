@@ -171,6 +171,10 @@ class AppInstaller(private val context: Context) {
                     context.packageManager.packageInstaller
                         .openSession(sessionId).use { session -> session.commit(pending.intentSender!!) }
                 } catch (e: Exception) {
+                    // A-63: the pending-verdict path marks the wait finished, so
+                    // finally would skip the abandon. Nothing was committed, so
+                    // release the staged session here, before the event.
+                    host.vorv.tools.Attempt.of("abandon the uncommitted install session") { installer.abandonSession(sessionId) }
                     events.trySend(InstallEvent.Finished(false, "commit failed: ${e.message}"))
                 }
                 awaitInstallOutcome(waits) { events.receive() }

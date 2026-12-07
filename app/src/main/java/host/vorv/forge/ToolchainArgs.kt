@@ -8,8 +8,9 @@ import java.io.File
  * Nothing here is ever joined into a string that a shell parses: there is no
  * shell (docs/OWN-COMPUTER.md §4). Paths may contain spaces, quotes, `$(` or
  * backticks and cannot express them as syntax because no parser ever sees
- * them — which is a stronger guarantee than even a correct [host.vorv.tools.ShellQuote]
- * quoting pass, since there is no quoting step to get wrong.
+ * them — which is a stronger guarantee than even a correct shell-quoting
+ * pass, since there is no quoting step to get wrong. (The old ShellQuote
+ * helper had no production caller and was deleted; A-86.)
  *
  * Pure functions, no Android types: the exact argv that runs on the phone is
  * pinned by unit tests here.

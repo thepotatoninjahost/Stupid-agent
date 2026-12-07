@@ -1,9 +1,13 @@
 package host.vorv.selfupdate
 
+import android.app.Application
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 
@@ -16,6 +20,8 @@ import java.io.ByteArrayOutputStream
  *
  * #193: the download limit must hold without a Content-Length header.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
 class GitHubRepoFixesTest {
 
     private val repo = GitHubRepo(null, OkHttpClient())
@@ -56,6 +62,47 @@ class GitHubRepoFixesTest {
         }.exceptionOrNull()
         assertTrue("the copy must fail: ${error?.message}", error is GitHubRepo.GitHubError)
         assertEquals("nothing past the limit may be written", 0, out.size())
+    }
+
+    // A-69: an empty file is base64 with an empty content string, not a
+    // folder or an oversized file.
+    @Test
+    fun `an empty file reads as an empty string`() {
+        val server = okhttp3.mockwebserver.MockWebServer()
+        try {
+            server.enqueue(
+                okhttp3.mockwebserver.MockResponse()
+                    .setBody("""{"encoding":"base64","content":""}"""),
+            )
+            val local = GitHubRepo(
+                token = null,
+                client = OkHttpClient(),
+                apiBase = server.url("/").toString().trimEnd('/'),
+            )
+            assertEquals("", local.getFile("docs/empty.txt"))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `content that is not base64 is still refused`() {
+        val server = okhttp3.mockwebserver.MockWebServer()
+        try {
+            server.enqueue(
+                okhttp3.mockwebserver.MockResponse()
+                    .setBody("""{"encoding":"none"}"""),
+            )
+            val local = GitHubRepo(
+                token = null,
+                client = OkHttpClient(),
+                apiBase = server.url("/").toString().trimEnd('/'),
+            )
+            val error = runCatching { local.getFile("docs/folder") }.exceptionOrNull()
+            assertTrue("must be a GitHub sentence: $error", error is GitHubRepo.GitHubError)
+        } finally {
+            server.shutdown()
+        }
     }
 
     @Test

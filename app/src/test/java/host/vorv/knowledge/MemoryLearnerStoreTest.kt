@@ -73,11 +73,19 @@ class MemoryLearnerStoreTest {
     fun `related nodes get wired with edges`() = runBlocking {
         learner.ingestUserMessage("Remember that the porch light timer is set to 7:15pm")
         learner.ingestUserMessage("Remember that the porch light stays off during movies")
-        // Both facts share porch/light tokens — an edge must exist.
-        assertTrue(
-            "overlapping facts must be associated",
-            db.knowledgeGraphDao().edgeCount() >= 1,
-        )
+        // A-132: >= 1 edge proves only that something was wired. The edge the
+        // finding names must connect THESE two facts, as a related pair with a
+        // real weight.
+        val first = db.knowledgeGraphDao().search("porch", 10)
+            .first { it.content.contains("7:15") }
+        val second = db.knowledgeGraphDao().search("porch", 10)
+            .first { it.content.contains("movies") }
+        val edge = db.knowledgeGraphDao().recentEdges(50).single { e ->
+            (e.fromId == first.id && e.toId == second.id) ||
+                (e.fromId == second.id && e.toId == first.id)
+        }
+        assertEquals("related", edge.relation)
+        assertTrue("a weak edge is not an association: ${edge.weight}", edge.weight >= 0.15f)
     }
 
     @Test

@@ -116,6 +116,12 @@ class CharBrainTest {
         val out = brain.generate("vorv ", 40)
         assertTrue("nothing generated", out.length > 5)
         assertTrue("produced a character it never learned: '$out'", out.all { it in brain.vocab })
+        // A-108: `generate` appends vocab[best] by construction, so "all in
+        // vocab" alone proves nothing about the continuation. Pin its length
+        // and that no padding (the NUL slot) was appended.
+        val continuation = out.removePrefix("vorv ")
+        assertEquals("one character per requested step", 40, continuation.length)
+        assertFalse("padding leaked into '$out'", continuation.contains('\u0000'))
     }
 
     @Test
@@ -166,6 +172,9 @@ class CharBrainTest {
     fun `an unknown character is mapped to padding, never a crash`() {
         val brain = CharBrain(CharBrain.vocabularyOf("abcabcabc"))
         brain.train("abcabcabcabcabcabcabcabc", steps = 10)
-        assertTrue(brain.generate("zzz", 5).isNotEmpty())
+        val out = brain.generate("zzz", 5)
+        // A-108: isNotEmpty() also passes when every step appends padding.
+        assertEquals("seed plus five steps", 8, out.length)
+        assertFalse("an unknown seed must not make the model emit NUL", out.contains('\u0000'))
     }
 }

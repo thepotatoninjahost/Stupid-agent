@@ -141,6 +141,24 @@ class RootfsTarTest {
         dest.deleteRecursively()
     }
 
+    // A-160: the hard-link target check, not just the entry-name check.
+    @Test
+    fun `a hard link whose target escapes the tree is refused`() {
+        val dest = Files.createTempDirectory("rootfs").toFile()
+        val tar = tarGz { hardLink("./pwn", "../../../../etc/passwd") }
+        try {
+            tar.inputStream().use { RootfsTar.extract(it, dest) }
+            fail("a hard link escaping the rootfs was accepted")
+        } catch (expected: SecurityException) {
+            assertTrue(
+                expected.message!!,
+                expected.message!!.contains("hard link escapes the tree"),
+            )
+        }
+        assertTrue("the escaping link was still created", !File(dest, "pwn").exists())
+        dest.deleteRecursively()
+    }
+
     @Test
     fun `repair puts back the Debian hard links an older build dropped`() {
         // An install provisioned before R-2 keeps its stamp and is never unpacked

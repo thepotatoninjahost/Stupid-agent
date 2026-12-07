@@ -96,7 +96,12 @@ class ReminderRegistry(private val prefs: VorvPrefs) {
                     "listed or cancelled until it is readable again.",
             )
             is Loaded.Entries -> {
-                val list = loaded.list.toMutableList()
+                // A-80: only LIVE reminders are pending. A fired reminder is
+                // removed by nobody (the worker cannot reach this registry),
+                // so counting every entry ever registered refused the 21st
+                // reminder for the rest of the install's life.
+                val now = System.currentTimeMillis()
+                val list = loaded.list.filterTo(mutableListOf()) { it.etaMs > now }
                 // Cap pending reminders to prevent WorkManager flooding (audit M-5).
                 if (list.size >= MAX_PENDING) {
                     throw IllegalStateException(

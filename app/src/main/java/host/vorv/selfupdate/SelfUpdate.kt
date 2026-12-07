@@ -100,10 +100,17 @@ object SelfUpdate {
     /** Line endings are not a code difference; a file written on Windows must not look changed. */
     private fun String.normaliseForCompare() = replace("\r\n", "\n")
 
-    /** The APK to install from a release: the debug build, never the unsigned one. */
-    fun apkAsset(release: GitHubRepo.Release): GitHubRepo.Asset? =
-        release.assets.firstOrNull { it.name == APK_ASSET }
-            ?: release.assets.firstOrNull { it.name.endsWith(".apk") && it.name.contains("debug") }
+    /**
+     * The APK to install from a release: the debug build, never the unsigned
+     * one, and never an asset GitHub still reports as `open` (an upload in
+     * progress). A-70: the old selector looked at the name alone, so a release
+     * read mid-upload handed an incomplete file to the downloader.
+     */
+    fun apkAsset(release: GitHubRepo.Release): GitHubRepo.Asset? {
+        val complete = release.assets.filter { it.state == "uploaded" }
+        return complete.firstOrNull { it.name == APK_ASSET }
+            ?: complete.firstOrNull { it.name.endsWith(".apk") && it.name.contains("debug") }
+    }
 
     /**
      * Whether [release] was built from [commit]. A prefix in either direction is

@@ -60,9 +60,13 @@ class BrainTool(private val appContext: Context) : Tool {
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult =
         withContext(Dispatchers.Default) {
             val started = System.currentTimeMillis()
-            when (input.get("action")?.asString) {
-                "train" -> train(input.get("text")?.asString, input.get("steps")?.asInt ?: 600, started)
-                "generate" -> generate(input.get("text")?.asString ?: "", started)
+            // A-73: a present JSON null is not a value. The validator skips it,
+            // so Gson's asString()/asInt() used to throw out of run().
+            fun textArg() = input.get("text")?.takeIf { !it.isJsonNull }?.asString
+            fun stepsArg() = input.get("steps")?.takeIf { !it.isJsonNull }?.asInt ?: 600
+            when (input.get("action")?.takeIf { !it.isJsonNull }?.asString) {
+                "train" -> train(textArg(), stepsArg(), started)
+                "generate" -> generate(textArg() ?: "", started)
                 "status" -> status(started)
                 else -> fail("action must be one of train, generate, status")
             }

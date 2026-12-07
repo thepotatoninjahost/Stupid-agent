@@ -35,6 +35,17 @@ class JsEngineTest {
         assertTrue(r.output.toString(), r.output.first().startsWith("blocked"))
     }
 
+    // A-106: the old case caught every Throwable, so a ReferenceError (no
+    // `java` at all) looked identical to a class-name refusal by Shutter.
+    // The safe scope is what actually makes both globals absent; Shutter is
+    // the second line of defence and cannot be reached from a script that has
+    // no Java package objects to resolve. Pin the first line explicitly.
+    @Test
+    fun `the Java globals do not exist at all`() {
+        val r = runJs("console.log(typeof java + ':' + typeof javax + ':' + typeof JavaImporter);")
+        assertEquals(listOf("undefined:undefined:undefined"), r.output)
+    }
+
     @Test
     fun `package namespaces are unreachable`() {
         val r = runJs("console.log(typeof Packages);")

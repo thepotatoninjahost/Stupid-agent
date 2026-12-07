@@ -1,6 +1,7 @@
 package host.vorv.linux
 
 import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,8 +19,18 @@ class LinuxPayloadTest {
     fun `inspect always answers, even with no payload installed`() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val state = LinuxPayload(ctx).inspect()
-        assertNotNull(state.listing)
-        assertNotNull(state.extracted)
+        // A-155: assertNotNull on a List<Boolean> cannot fail. The two facts
+        // must agree with each other and with the filesystem they describe.
+        assertEquals(
+            "extracted must mean the proot file is in the listing",
+            state.extracted,
+            state.listing.contains("libforge-proot.so"),
+        )
+        assertTrue(
+            "the listing is a sorted inventory, not an arbitrary order",
+            state.listing == state.listing.sorted(),
+        )
+        assertTrue("a diagnosis without a problem would be noise", state.diagnosis == null)
     }
 
     @Test

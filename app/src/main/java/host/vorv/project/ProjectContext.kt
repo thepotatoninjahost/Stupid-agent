@@ -49,6 +49,11 @@ object ProjectContext {
         sb.append("## Project the owner has open\n")
         sb.append(record.summary()).append("\n\n")
         sb.append("### Outline\n").append(map).append("\n")
+        // A-68: caps in the source walk must reach the model. An outline that
+        // silently stops at 20,000 files reads as a complete project.
+        snapshot.walkProblem?.let { problem ->
+            sb.append("\n### The walk was cut short\n").append(problem).append('\n')
+        }
         if (snapshot.skipped.isNotEmpty()) {
             sb.append("\n### Not indexed (").append(snapshot.skipped.size).append(" files)\n")
             snapshot.skipped.entries.take(8).forEach { (path, reason) ->

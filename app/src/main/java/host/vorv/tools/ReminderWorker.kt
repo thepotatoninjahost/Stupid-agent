@@ -79,6 +79,11 @@ class ReminderWorker(
             nm.notify(NotificationIds.nextId(), notif)
             Result.success()
         } catch (e: Exception) {
+            // A-81: this used to be a silent Result.failure(). A reminder that
+            // cannot be shown is a failed reminder; say so in logcat and in
+            // the episode log, exactly as the permission branch above does.
+            Log.w(TAG, "reminder '$title' could not be posted", e)
+            recordUnshownReminder(title, "$text\n\n(not shown: ${e.javaClass.simpleName}: ${e.message ?: "no message"})")
             Result.failure()
         }
     }

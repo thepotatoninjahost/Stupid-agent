@@ -178,7 +178,7 @@ class PhoneBuilder(
      * be regenerated under a name already in use — an update signed with a new
      * key is rejected, which is the correct, visible failure.
      */
-    private fun ensureKeystore(): SigningKey? = ensureSigningKey(File(context.filesDir, "forge")) { dest, password ->
+    private suspend fun ensureKeystore(): SigningKey? = ensureSigningKey(File(context.filesDir, "forge")) { dest, password ->
         runtime.exec(
             runtime.tool(
                 "keytool",
@@ -412,9 +412,9 @@ internal data class SigningKey(val file: File, val password: String)
  * create one because the file already existed. No order can make a lost
  * password recoverable, but this one never creates that state.
  */
-internal fun ensureSigningKey(
+internal suspend fun ensureSigningKey(
     dir: File,
-    keytool: (keystore: File, password: String) -> ForgeRuntime.Exec,
+    keytool: suspend (keystore: File, password: String) -> ForgeRuntime.Exec,
 ): SigningKey? {
     dir.mkdirs()
     val file = File(dir, "phone.jks")

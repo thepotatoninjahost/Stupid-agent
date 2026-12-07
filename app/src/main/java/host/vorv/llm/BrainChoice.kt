@@ -93,6 +93,20 @@ object BrainChoice {
             )
         }
 
+        // A-56: a nonblank custom address with no model has no usable target at
+        // all — BrainTarget.refusal refuses it, so the header must not call the
+        // brain usable and let the send fail later.
+        if (f.baseUrl.isNotBlank() && model.isBlank()) {
+            return Resolved(
+                "cloud",
+                "$provider · no model chosen",
+                "this provider needs a model name",
+                usable = false,
+                reason = "this provider's address is set but no model is chosen — " +
+                    "Setup → Refresh list, then pick one",
+            )
+        }
+
         // A hard failure in the most recent request or test is a fact, not a
         // guess: 401/403 (key refused), 404 (model not served), or a 200 with no
         // text (retired model). Anything else (429, 5xx, timeouts) is worth a try.

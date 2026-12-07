@@ -23,6 +23,13 @@ internal fun xpProgress(xp: Int): Float {
     return if (remainder == 0) 1f else remainder / 100f
 }
 
+/**
+ * A-43: the stored `Skill.level` has no writer, so every row keeps its default
+ * 1 forever. The screen derives the level from the XP it already shows, using
+ * the same 100-XP step the bar uses, instead of printing a decoration.
+ */
+internal fun skillLevel(xp: Int): Int = 1 + (xp.coerceAtLeast(0) / 100)
+
 @Composable
 fun MemoryScreen(
     state: AgentState,
@@ -126,7 +133,7 @@ fun MemoryScreen(
                         color = Primary,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Text("${skill.xp} XP · Lv ${skill.level}", color = OnSurfaceVariant, fontSize = 9.sp)
+                    Text("${skill.xp} XP · Lv ${skillLevel(skill.xp)}", color = OnSurfaceVariant, fontSize = 9.sp)
                 }
             }
         }

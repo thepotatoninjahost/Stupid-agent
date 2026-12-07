@@ -55,6 +55,16 @@ class CrashLogsTool(private val appContext: Context) : Tool {
                 addProperty("type", "string")
                 addProperty("description", "A path from action=list, e.g. 'crash_logs/crash_2026-11-08_01-23-45-123pid1234.txt' or 'boot_trace_previous'")
             })
+            // A-77: a long report is read in parts. The old truncation message
+            // pointed at shell/python, which cannot reach this folder.
+            add("offset", JsonObject().apply {
+                addProperty("type", "integer")
+                addProperty("description", "Character offset to start at. Default 0; the truncation message gives the next offset.")
+            })
+            add("limit", JsonObject().apply {
+                addProperty("type", "integer")
+                addProperty("description", "Max characters to return. Default $MAX_READ_CHARS, at most $MAX_READ_LIMIT.")
+            })
         })
         add("required", com.google.gson.JsonArray().apply { add("action") })
     }
@@ -68,10 +78,16 @@ class CrashLogsTool(private val appContext: Context) : Tool {
             "list" -> list(t0)
             "read" -> {
                 val path = input.get("path")?.asString?.trim()
+                // A-77: offsets and a caller-chosen limit, so the rest of a
+                // long tombstone is reachable through this same tool.
+                val offset = (input.get("offset")?.takeIf { !it.isJsonNull }?.asInt ?: 0)
+                    .coerceAtLeast(0)
+                val limit = (input.get("limit")?.takeIf { !it.isJsonNull }?.asInt ?: MAX_READ_CHARS)
+                    .coerceIn(1, MAX_READ_LIMIT)
                 if (path.isNullOrBlank()) {
                     ToolResult(ok = false, output = "", error = "read needs a path from action=list", durationMs = System.currentTimeMillis() - t0)
                 } else {
-                    read(path, t0)
+                    read(path, t0, offset, limit)
                 }
             }
             else -> ToolResult(ok = false, output = "", error = "unknown action '$action' — use 'list' or 'read'", durationMs = System.currentTimeMillis() - t0)
@@ -139,7 +155,7 @@ class CrashLogsTool(private val appContext: Context) : Tool {
         )
     }
 
-    private fun read(path: String, t0: Long): ToolResult {
+    private fun read(path: String, t0: Long, offset: Int, limit: Int): ToolResult {
         val extDir = appContext.getExternalFilesDir(null)
             ?: return ToolResult(ok = false, output = "", error = "external files dir unavailable", durationMs = System.currentTimeMillis() - t0)
 
@@ -200,20 +216,31 @@ class CrashLogsTool(private val appContext: Context) : Tool {
             // F-12: read with the cap, do not read a whole tombstone into
             // memory and then throw most of it away.
             val (content, clipped) = file.bufferedReader().use { r ->
-                val buf = CharArray(MAX_READ_CHARS)
+                var left = offset.toLong()
+                while (left > 0) {
+                    val skipped = r.skip(left)
+                    if (skipped <= 0) break
+                    left -= skipped
+                }
+                if (left > 0) {
+                    return@use "" to false
+                }
+                val buf = CharArray(limit)
                 var filled = 0
-                while (filled < MAX_READ_CHARS) {
-                    val n = r.read(buf, filled, MAX_READ_CHARS - filled)
+                while (filled < limit) {
+                    val n = r.read(buf, filled, limit - filled)
                     if (n < 0) break
                     filled += n
                 }
                 // One more character tells us whether anything was left.
                 String(buf, 0, filled) to (r.read() >= 0)
             }
+            val total = file.length()
             ToolResult(
                 ok = true,
                 output = if (clipped) {
-                    content + "\n…(truncated at $MAX_READ_CHARS chars — read the file in chunks via shell/python if you need more)"
+                    content + "\n…(truncated: $limit chars from offset $offset of a ${total}-byte file — " +
+                        "call crash_logs action=read path=$rel offset=${offset + content.length} for the next part)"
                 } else content,
                 durationMs = System.currentTimeMillis() - t0,
                 citation = Citation("file", rel, "crash report"),
@@ -226,5 +253,6 @@ class CrashLogsTool(private val appContext: Context) : Tool {
     private companion object {
         const val MAX_LIST = 20
         const val MAX_READ_CHARS = 50_000
+        const val MAX_READ_LIMIT = 200_000
     }
 }

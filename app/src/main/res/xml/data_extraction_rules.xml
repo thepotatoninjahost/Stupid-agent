@@ -15,8 +15,8 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- Brain facts hold the last provider URL and its raw answer text. -->
-        <exclude domain="file" path="datastore/vorv_prefs.preferences_pb" />
+        <!-- A-103: settings DO go to cloud backup. Brain facts are moved to a
+             no-backup file and erased from prefs by migrateLegacy. -->
         <exclude domain="database" path="vorv.db" />
         <exclude domain="database" path="vorv.db-wal" />
         <exclude domain="database" path="vorv.db-shm" />

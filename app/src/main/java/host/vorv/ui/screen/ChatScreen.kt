@@ -58,6 +58,10 @@ fun ChatScreen(state: AgentState, onSend: (String) -> Unit) {
                 onValueChange = { input = it },
                 placeholder = { Text("Message Vorv…", color = OnSurfaceVariant) },
                 modifier = Modifier.weight(1f),
+                // A-89: an uncapped composer grows one line per pasted line
+                // (Material3 defaults to Int.MAX_VALUE when not single-line),
+                // until the weighted transcript has no height left.
+                maxLines = 6,
                 shape = RoundedCornerShape(24.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = Primary,

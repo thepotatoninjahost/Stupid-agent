@@ -12,6 +12,7 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -89,6 +90,10 @@ class CognitiveKernelTest {
         val skillResults = mutableListOf<Pair<String, Boolean>>()
         val iterationUpdates = mutableListOf<Pair<String, Int>>()
         override suspend fun logEpisode(kind: String, summary: String, detailsJson: String) {
+            // A-53: the production sink suspends on a Room insert. Yielding
+            // here gives a cancelled coroutine a real suspension point, so the
+            // stop test can tell NonCancellable from a write that never lands.
+            yield()
             episodes.add(Triple(kind, summary, detailsJson))
         }
         override suspend fun insertToolCall(call: ToolCall) { toolCalls.add(call) }
@@ -940,6 +945,30 @@ class CognitiveKernelTest {
         assertEquals("all 5 calls + final answer", 6, llm.steps.size)
         assertTrue("no corrective — no 3-in-a-row streak", sink.episodes.none { it.first == "retry_corrective" })
         assertTrue(result.ok)
+    }
+
+    // ========================= A-54: a cut result is labelled as cut
+
+    @Test
+    fun `a truncated tool result names its full length and path`() = runTest {
+        val sink = FakeSink()
+        val full = "x".repeat(5_000)
+        val llm = FakeLlm(listOf(toolUse("big", """{"x":"1"}"""), Llm.LlmResponse.Text("done", done = true)))
+        val kernel = CognitiveKernel(
+            sink, listOf(FakeTool("big", ToolResult(true, full, 1))), tmp.newFolder("cut"),
+        )
+
+        val result = kernel.run("t-cut", "q", llm, null)
+        assertTrue(result.ok)
+        val toolMessage = llm.steps.last().last { it.role == "tool" }
+        val json = com.google.gson.JsonParser.parseString(toolMessage.content).asJsonObject
+
+        assertTrue(json.get("output_truncated").asBoolean)
+        assertEquals(full.length, json.get("output_chars").asInt)
+        assertTrue(json.get("output").asString.length <= 2_000)
+        val path = File(json.get("output_path").asString)
+        assertTrue("the full output is on disk", path.isFile)
+        assertEquals(full, path.readText())
     }
 
     // ========================= v0.6.16 stop-button cancellation propagation

@@ -75,6 +75,7 @@ class ProjectIndexer(
             revision = (previous?.revision ?: 0) + 1,
             files = files,
             skipped = skipped,
+            walkProblem = source.walkProblem,
         )
     }
 

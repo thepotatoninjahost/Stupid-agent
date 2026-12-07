@@ -29,6 +29,7 @@ object ProjectIndexCache {
     private var snapshot: IndexSnapshot? = null
     private var builtAt = 0L
     private var failure: String? = null
+    private var failedAt = 0L
 
     /** The current index for [treeUri], building or refreshing it if needed. */
     suspend fun get(context: Context, treeUri: String, force: Boolean = false): Result =
@@ -39,12 +40,24 @@ object ProjectIndexCache {
      * when a fresh index is already held, so the public entry point does not
      * touch SAF on a cache hit.
      */
-    internal suspend fun cached(treeUri: String, force: Boolean = false, open: () -> FileSource): Result {
+    internal suspend fun cached(
+        treeUri: String,
+        force: Boolean = false,
+        retryAfterMs: Long = MAX_AGE_MS,
+        open: () -> FileSource,
+    ): Result {
         if (treeUri.isBlank()) return Result(null, "No project folder is open.")
         mutex.withLock {
+            val now = System.currentTimeMillis()
             if (!force && uri == treeUri) {
-                failure?.let { return Result(snapshot, it) }
-                val fresh = snapshot != null && System.currentTimeMillis() - builtAt < MAX_AGE_MS
+                // A-66: a failure used to be returned forever. It is cached for
+                // a bounded retry window only; afterwards the folder is tried
+                // again, so one transient provider error does not disable
+                // project context for the rest of the process.
+                if (failure != null && now - failedAt < retryAfterMs) {
+                    return Result(snapshot, failure)
+                }
+                val fresh = snapshot != null && now - builtAt < MAX_AGE_MS
                 if (fresh) return Result(snapshot, null)
             }
             return withContext(Dispatchers.IO) {
@@ -62,6 +75,7 @@ object ProjectIndexCache {
                     snapshot = previous
                     builtAt = 0L
                     failure = problem
+                    failedAt = now
                     return Result(previous, problem)
                 }
                 val source = open()
@@ -75,6 +89,7 @@ object ProjectIndexCache {
                 snapshot = next
                 builtAt = System.currentTimeMillis()
                 failure = null
+                failedAt = 0L
                 Result(next, null)
             }
         }

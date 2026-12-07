@@ -133,9 +133,10 @@ class LinuxToolchain(
         val check = runInGuest(VERIFY_COMMAND)
         if (!check.ok) {
             error(
-                "all packages unpacked, but the guest cannot run them: its own check of " +
+                                    "all packages unpacked, but the guest cannot run them: its own check of " +
                     "/lib/ld-linux-aarch64.so.1, javac and aapt failed (exit ${check.exitCode})" +
-                    check.output.trim().take(300).let { if (it.isEmpty()) "" else ": $it" },
+                    // A-61: javac and the shell write diagnostics to stderr.
+                    combined(check).trim().take(300).let { if (it.isEmpty()) "" else ": $it" },
             )
         }
         stampFile.parentFile?.mkdirs()
@@ -318,10 +319,13 @@ class LinuxToolchain(
                     val one = runInGuest(batchScript(listOf(path)))
                     ok = one.ok
                     if (!ok && lastWhy.isEmpty()) {
-                        lastWhy = one.output.lineSequence()
+                        // A-61: dpkg-deb, tar and proot report on stderr, and the
+                        // script's own @@FAILED marker names the package.
+                        lastWhy = combined(one).lineSequence()
                             .filter {
                                 it.contains("proot error") || it.startsWith("tar:") ||
-                                    it.startsWith("dpkg-deb:") || it.startsWith("@@GONE") || it.startsWith("@@BROKEN")
+                                    it.startsWith("dpkg-deb:") || it.startsWith("@@GONE") ||
+                                    it.startsWith("@@BROKEN") || it.startsWith("@@FAILED")
                             }
                             .take(2).joinToString(" | ")
                     }
@@ -332,10 +336,12 @@ class LinuxToolchain(
         if (stillFailing.isEmpty()) return emptyList()
 
         if (lastWhy.isEmpty()) {
-            lastWhy = lines
+            // A-61: the batch's stderr is part of the reason.
+            lastWhy = (lines + (shell.error ?: "").lineSequence().toList())
                 .filter {
                     it.contains("proot error") || it.startsWith("dpkg-deb:") ||
-                        it.startsWith("tar:") || it.startsWith("sh:") || it.startsWith("@@GONE") || it.startsWith("@@BROKEN")
+                        it.startsWith("tar:") || it.startsWith("sh:") ||
+                        it.startsWith("@@GONE") || it.startsWith("@@BROKEN") || it.startsWith("@@FAILED")
                 }
                 .take(4)
                 .joinToString(" | ")
@@ -343,6 +349,10 @@ class LinuxToolchain(
         if (shell.timedOut) lastWhy = (lastWhy + " the guest timed out").trim()
         return stillFailing
     }
+
+    /** A-61: output and error together, still distinguishable by line. */
+    private fun combined(shell: host.vorv.linux.LinuxSystem.Shell): String =
+        listOfNotNull(shell.output, shell.error).filter { it.isNotEmpty() }.joinToString("\n")
 
     /** One sentence the owner can read: what is still missing, and what the guest said. */
     private fun unpackFailure(names: List<String>): String {

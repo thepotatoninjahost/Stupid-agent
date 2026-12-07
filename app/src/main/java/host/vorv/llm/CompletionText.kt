@@ -1,5 +1,6 @@
 package host.vorv.llm
 
+import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -86,9 +87,14 @@ internal object CompletionText {
         } catch (e: Exception) {
             null
         }
-        val error = obj?.getAsJsonObject("error")
+        // A-55: getAsJsonObject/getAsJsonArray are casts, not lookups. A
+        // provider that sends {"error":"invalid api key"} used to make this
+        // diagnostic throw ClassCastException, hiding the provider's words.
+        val error = (obj?.get("error") as? JsonObject)
             ?.get("message")?.takeIf { it.isJsonPrimitive }?.asString
-        val finish = obj?.getAsJsonArray("choices")?.firstOrNull()?.asJsonObject
+        val choices = obj?.get("choices")
+        val finish = (choices as? JsonArray)?.firstOrNull()
+            ?.takeIf { it.isJsonObject }?.asJsonObject
             ?.get("finish_reason")?.takeIf { it.isJsonPrimitive }?.asString
         val parts = buildList {
             if (!error.isNullOrBlank()) add("provider said: $error")

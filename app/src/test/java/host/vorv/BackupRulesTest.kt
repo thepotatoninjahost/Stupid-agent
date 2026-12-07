@@ -1,5 +1,6 @@
 package host.vorv
 
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -31,6 +32,26 @@ class BackupRulesTest {
         assertTrue(
             "device-transfer must exclude files/exports",
             section(modern, "<device-transfer>", "</device-transfer>").contains(exclude),
+        )
+    }
+
+    // A-103: the settings DataStore is what a cloud restore needs. The legacy
+    // brain-facts key is erased from it by migrateLegacy, so excluding the
+    // whole file only loses settings.
+    @Test
+    fun `the settings datastore is backed up and transferred`() {
+        assertFalse(
+            "Android 11 and lower must keep the settings DataStore",
+            xml("backup_rules.xml").contains("datastore/vorv_prefs"),
+        )
+        val modern = xml("data_extraction_rules.xml")
+        assertFalse(
+            "cloud-backup must keep the settings DataStore",
+            section(modern, "<cloud-backup>", "</cloud-backup>").contains("datastore/vorv_prefs"),
+        )
+        assertFalse(
+            "device-transfer must keep the settings DataStore",
+            section(modern, "<device-transfer>", "</device-transfer>").contains("datastore/vorv_prefs"),
         )
     }
 

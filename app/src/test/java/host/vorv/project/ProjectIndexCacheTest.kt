@@ -31,6 +31,26 @@ class ProjectIndexCacheTest {
         assertEquals("the folder could not be opened", second.problem)
     }
 
+    // A-66: a failure used to be cached forever. With a zero retry window the
+    // next call must try the folder again and recover.
+    @Test
+    fun `a failed index is retried instead of disabling the folder for the process`() = runBlocking {
+        var attempts = 0
+        val first = ProjectIndexCache.cached("content://vorv-test/retry", retryAfterMs = 0L) {
+            attempts++
+            if (attempts == 1) Unreadable("provider died once") else MapFileSource(alpha)
+        }
+        assertEquals("provider died once", first.problem)
+
+        val second = ProjectIndexCache.cached("content://vorv-test/retry", retryAfterMs = 0L) {
+            attempts++
+            MapFileSource(alpha)
+        }
+        assertNull("the second call must not return the cached failure: ${second.problem}", second.problem)
+        assertNotNull("the retry must build the index", second.snapshot)
+        assertEquals(2, attempts)
+    }
+
     @Test
     fun `a failed rebuild is reported against the folder that failed, not the cached one`() = runBlocking {
         val first = ProjectIndexCache.cached("content://vorv-test/gamma") { MapFileSource(beta) }

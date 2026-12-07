@@ -55,15 +55,20 @@ class ToolchainManifestTest {
         File(root, "good.jar").writeText("abc")
 
         File(root, "good.jar.bad").writeText("x")
+        // A-115: a file of the DECLARED size with the wrong digest, so the
+        // sha256 branch is reached instead of the size branch short-circuiting.
+        File(root, "wronghash.jar").writeText("abc")
         val entries = listOf(
             ToolchainManifest.Entry("good.jar", sha256Of(File(root, "good.jar")), 3),
             ToolchainManifest.Entry("missing.jar", sha, 1),
             ToolchainManifest.Entry("good.jar.bad", sha, 99),
+            ToolchainManifest.Entry("wronghash.jar", "0".repeat(64), 3),
         )
         val problems = ToolchainManifest.verify(entries, root) { sha256Of(it) }
-        assertEquals(problems.toString(), 2, problems.size)
+        assertEquals(problems.toString(), 3, problems.size)
         assertTrue(problems.any { it.startsWith("missing: missing.jar") })
         assertTrue(problems.any { it.startsWith("size mismatch: good.jar.bad") })
+        assertTrue("the digest branch must be exercised", problems.any { it.startsWith("sha256 mismatch: wronghash.jar") })
         assertFalse(problems.any { it.contains("good.jar (") })
     }
 

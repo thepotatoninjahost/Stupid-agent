@@ -2,8 +2,9 @@
 <!--
   Audit M-7: vorv.db (episodes, tool calls, memory, tasks) must NEVER be
   uploaded to Google cloud backup — SECURITY.md promises conversation data
-  stays local. The database is excluded; only non-secret DataStore settings
-  participate in backup.
+  stays local. The database is excluded; the non-secret DataStore settings
+  (workspace, mode, provider, reminder registry) DO participate in backup so
+  a restore does not return the owner to a blank setup.
 
   M-9 (code review, 2026-11): the ENCRYPTED secrets file
   (shared_prefs/vorv_secrets.xml — the Z.ai API key at rest) is excluded
@@ -53,8 +54,8 @@
     <exclude domain="external" path="crash_logs" />
     <exclude domain="external" path="watchdog" />
     <exclude domain="external" path="healer" />
-    <!-- Brain facts carry the last provider URL and up to 600 chars of its
-         raw answer, which can quote the prompt or a masked key prefix. That
-         is diagnostics, not settings, so it does not go to cloud backup. -->
-    <exclude domain="file" path="datastore/vorv_prefs.preferences_pb" />
+    <!-- A-103: the DataStore is NO LONGER excluded whole. Its settings are
+         what a restore needs, and the diagnostic brain-facts key that once
+         justified the exclusion is moved to a no-backup file and erased from
+         prefs by BrainFactsStore.migrateLegacy on the first launch. -->
 </full-backup-content>

@@ -2,7 +2,10 @@ package host.vorv.forge
 
 import android.content.Context
 import host.vorv.util.CappedOutput
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -151,7 +154,16 @@ class ForgeRuntime(private val context: Context) {
      * process's stdout, so a tool that hung before printing anything also hung
      * this call and the timeout below never got a chance to fire.
      */
-    fun exec(argv: List<String>, timeoutMs: Long = 300_000): Exec {
+    /**
+     * Runs one tool to completion, a tool-budget timeout, or cancellation.
+     *
+     * A-74: this used to block in `waitFor(timeoutMs)`, which ignores
+     * coroutine cancellation, so STOP (and the kernel's 600 s cap) was
+     * observed only after the step returned — or after all five steps, whose
+     * budgets summed to 1,320 s. It now waits in short slices and checks the
+     * caller's job between them; a cancelled build kills the child process.
+     */
+    suspend fun exec(argv: List<String>, timeoutMs: Long = 300_000): Exec = withContext(Dispatchers.IO) {
         val started = System.currentTimeMillis()
         val process = ProcessBuilder(argv).redirectErrorStream(true).start()
         // L-12: the cap holds per CHARACTER, not per line — see CappedOutput.
@@ -164,14 +176,26 @@ class ForgeRuntime(private val context: Context) {
             }
         }.apply { isDaemon = true; start() }
 
-        if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+        try {
+            val deadline = started + timeoutMs
+            while (!process.waitFor(POLL_MS, TimeUnit.MILLISECONDS)) {
+                currentCoroutineContext().ensureActive()
+                if (System.currentTimeMillis() >= deadline) {
+                    process.destroyForcibly()
+                    process.waitFor(5, TimeUnit.SECONDS)
+                    drain.join(1_000)
+                    return@withContext Exec(-1, output.text(), System.currentTimeMillis() - started, timedOut = true)
+                }
+            }
+        } catch (e: CancellationException) {
             process.destroyForcibly()
-            process.waitFor(5, TimeUnit.SECONDS)
-            drain.join(1_000)
-            return Exec(-1, output.text(), System.currentTimeMillis() - started, timedOut = true)
+            throw e
+        } catch (e: InterruptedException) {
+            process.destroyForcibly()
+            throw CancellationException("the build was interrupted").also { it.initCause(e) }
         }
         drain.join(2_000)
-        return Exec(process.exitValue(), output.text(), System.currentTimeMillis() - started, timedOut = false)
+        Exec(process.exitValue(), output.text(), System.currentTimeMillis() - started, timedOut = false)
     }
 
     data class Exec(val exitCode: Int, val output: String, val ms: Long, val timedOut: Boolean) {
@@ -195,6 +219,8 @@ class ForgeRuntime(private val context: Context) {
 
     private companion object {
         const val MAX_OUTPUT = 4000
+        /** A-74: how often a running tool checks for cancellation. */
+        const val POLL_MS = 250L
     }
 }
 

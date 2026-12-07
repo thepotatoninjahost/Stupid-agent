@@ -83,6 +83,10 @@ class ProvisioningTest {
         val result = RootfsProvisioner(stampValue)
             .provision(rootfs(), stamp(), extract = { File(rootfs(), "bin").mkdirs() })
 
+        // A-159: the other half of the contract — a failed provision leaves no
+        // half-built tree behind, not merely no stamp.
+        assertFalse("a failed provision must remove the half-built tree", rootfs().exists())
+
         assertTrue(result.isFailure)
         assertEquals(RootfsProvisioner.INCOMPLETE, result.exceptionOrNull()?.message)
         assertFalse("a half-built tree must not be marked provisioned", stamp().exists())

@@ -49,6 +49,31 @@ class CrashLogsToolTest {
         )
     }
 
+    // A-77: a long report is read in parts by this same tool; the old message
+    // sent the model to shell/python, neither of which can reach this folder.
+    @Test
+    fun `a long report can be read from an offset`() {
+        val f = File(extDir, "crash_logs/long.txt")
+        f.writeText("a".repeat(60_000) + "TAIL")
+
+        val first = read("crash_logs/long.txt")
+        assertTrue("the first part says how to continue: ${first.output.takeLast(200)}",
+            first.output.contains("offset=50000"))
+
+        val second = runBlocking {
+            tool.run(
+                JsonObject().apply {
+                    addProperty("action", "read")
+                    addProperty("path", "crash_logs/long.txt")
+                    addProperty("offset", 50_000)
+                },
+                ToolContext(taskId = "test", iteration = 1, workspaceUri = null),
+            )
+        }
+        assertTrue(second.ok)
+        assertTrue("the tail is reachable: ${second.output.takeLast(80)}", second.output.endsWith("TAIL"))
+    }
+
     @Test
     fun `a valid crash report is still readable`() {
         File(extDir, "crash_logs/report.txt").writeText("java.lang.IllegalStateException\n")

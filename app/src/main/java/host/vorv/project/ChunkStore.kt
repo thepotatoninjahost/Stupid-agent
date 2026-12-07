@@ -18,6 +18,9 @@ interface FileSource {
      */
     val problem: String? get() = null
 
+    /** A-68: why the walk was cut short (file/folder caps), or null. */
+    val walkProblem: String? get() = null
+
     fun list(): List<FileMeta>
 
     /** File text, or null when the file is binary or over the size cap. */
@@ -93,6 +96,8 @@ data class IndexSnapshot(
     val builtAt: Long = System.currentTimeMillis(),
     /** Where the walk started, so the prompt can name the project it describes. */
     val root: String? = null,
+    /** A-68: the source's walk hit a cap, so the outline is not complete. */
+    val walkProblem: String? = null,
 ) {
     val chunks: List<Chunk> get() = files.flatMap { it.chunks }
     val symbols: List<Symbol> get() = files.flatMap { it.symbols }

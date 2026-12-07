@@ -49,6 +49,10 @@ internal class GuestEgressProxy(
     // closed instead of spawning anything.
     private var handlers: ThreadPoolExecutor? = null
 
+    // A-57: in-flight sockets, so stop() can end them. The old stop() closed
+    // only the listener and left every blocked read to finish on its own.
+    private val active = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
+
     /** Starts the proxy once and returns the loopback port; later calls reuse it. */
     @Synchronized
     fun ensureStarted(): Int {
@@ -78,8 +82,11 @@ internal class GuestEgressProxy(
         closeQuietly(server)
         server = null
         boundPort = 0
-        // No new connections after this; the ones already being served finish.
-        handlers?.shutdown()
+        // A-57: no connection may outlive the proxy. Close the sockets that
+        // are parked in a read, then stop accepting new work.
+        active.forEach { closeQuietly(it) }
+        active.clear()
+        handlers?.shutdownNow()
         handlers = null
     }
 
@@ -114,16 +121,22 @@ internal class GuestEgressProxy(
      * normal traffic (curl probes the proxy exactly this way), not a crash.
      */
     private fun handle(client: Socket) {
+        active += client
         try {
             serve(client)
         } catch (e: Exception) {
             note("connection ended early (${e.javaClass.simpleName}: ${e.message})")
         } finally {
+            active -= client
             closeQuietly(client)
         }
     }
 
     private fun serve(client: Socket) {
+        // A-57: a guest that connects and sends nothing must not park this
+        // thread for the life of the app, and neither may an upstream that
+        // accepts and then stalls.
+        client.soTimeout = HEAD_TIMEOUT_MS
         val input = BufferedInputStream(client.getInputStream())
         val head = readHead(input)
         if (head == null) {
@@ -137,6 +150,7 @@ internal class GuestEgressProxy(
             return
         }
         val (method, target, _) = parts
+        client.soTimeout = IDLE_TIMEOUT_MS
         when {
             method.equals("CONNECT", ignoreCase = true) -> tunnel(client, input, target)
             target.startsWith("http://", ignoreCase = true) -> relay(client, input, head, method, target)
@@ -229,7 +243,9 @@ internal class GuestEgressProxy(
             try {
                 return Socket().apply {
                     connect(InetSocketAddress(address, port), CONNECT_TIMEOUT_MS)
-                    soTimeout = 0
+                    // A-57: a read timeout, not an infinite wait. A stalled
+                    // upstream ends the connection instead of holding it.
+                    soTimeout = IDLE_TIMEOUT_MS
                 }
             } catch (error: java.io.IOException) {
                 lastError = error
@@ -346,6 +362,10 @@ internal class GuestEgressProxy(
         /** #113: the most guest connections served at once. */
         const val MAX_CONNECTIONS = 32
         const val MAX_HEAD = 8 * 1024
+        /** A-57: time allowed to send request headers. */
+        const val HEAD_TIMEOUT_MS = 15_000
+        /** A-57: an idle tunnel/upstream read ends after this long. */
+        const val IDLE_TIMEOUT_MS = 120_000
         const val CONNECT_TIMEOUT_MS = 10_000
         const val CR = '\r'.code
         const val LF = '\n'.code

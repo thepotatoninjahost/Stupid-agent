@@ -133,8 +133,21 @@ object SessionGrants {
     suspend fun auditAutoRun(command: String) {
         autoRunCountValue++
         auditSink?.let { sink ->
-            val safe = command.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
-            runCatching { sink("shell_session_auto", command.take(200), "{\"command\":\"$safe\",\"n\":$autoRunCountValue}") }
+            // A-85: hand-escaping only \\, " and LF left tabs and carriage
+            // returns raw in the JSON, which JSON forbids in U+0000..U+001F.
+            // Gson writes a valid object for every command string.
+            val details = com.google.gson.JsonObject().apply {
+                addProperty("command", command)
+                addProperty("n", autoRunCountValue)
+            }.toString()
+            try {
+                sink("shell_session_auto", command.take(200), details)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // A STOP is not an audit failure: let the task unwind.
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("Vorv/SessionGrants", "session audit row failed: ${e.message}", e)
+            }
         }
     }
 

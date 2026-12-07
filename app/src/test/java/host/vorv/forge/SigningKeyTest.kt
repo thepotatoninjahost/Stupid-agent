@@ -7,6 +7,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.nio.file.Files
 
@@ -30,13 +31,13 @@ class SigningKeyTest {
         var passwordSeen = false
         var wroteStagingPath = false
 
-        val key = ensureSigningKey(dir) { dest, password ->
+        val key = runBlocking { ensureSigningKey(dir) { dest, password ->
             val secret = File(dir, "phone.pass")
             passwordSeen = secret.isFile && secret.readText() == password
             wroteStagingPath = dest.name == "phone.jks.new" && !File(dir, "phone.jks").exists()
             dest.writeBytes(byteArrayOf(1, 2, 3))
             ok()
-        }
+        } }
 
         assertNotNull("a successful keytool must yield a key", key)
         assertTrue("phone.pass must exist before keytool starts", passwordSeen)
@@ -49,20 +50,20 @@ class SigningKeyTest {
     fun `a failed keytool leaves no keystore and the next attempt succeeds`() {
         val dir = tempDir()
 
-        val first = ensureSigningKey(dir) { dest, _ ->
+        val first = runBlocking { ensureSigningKey(dir) { dest, _ ->
             dest.writeBytes(byteArrayOf(9))
             ForgeRuntime.Exec(1, "keytool failed", 0, timedOut = false)
-        }
+        } }
         assertNull(first)
         assertFalse("a failed attempt must not create the signing identity", File(dir, "phone.jks").exists())
         assertFalse("a failed attempt must not leave the staging file", File(dir, "phone.jks.new").exists())
 
         var ran = false
-        val second = ensureSigningKey(dir) { dest, _ ->
+        val second = runBlocking { ensureSigningKey(dir) { dest, _ ->
             ran = true
             dest.writeBytes(byteArrayOf(4))
             ok()
-        }
+        } }
         assertTrue(ran)
         assertNotNull(second)
         assertTrue(File(dir, "phone.jks").isFile)
@@ -74,7 +75,7 @@ class SigningKeyTest {
         File(dir, "phone.jks").writeBytes(byteArrayOf(1))
         File(dir, "phone.pass").writeText("secret")
 
-        val key = ensureSigningKey(dir) { _, _ -> throw AssertionError("keytool must not run") }
+        val key = runBlocking { ensureSigningKey(dir) { _, _ -> throw AssertionError("keytool must not run") } }
 
         assertEquals("secret", key!!.password)
         assertEquals(File(dir, "phone.jks"), key.file)
@@ -85,10 +86,10 @@ class SigningKeyTest {
         val dir = tempDir()
         File(dir, "phone.jks").writeBytes(byteArrayOf(9, 9))
 
-        val key = ensureSigningKey(dir) { dest, _ ->
+        val key = runBlocking { ensureSigningKey(dir) { dest, _ ->
             dest.writeBytes(byteArrayOf(7))
             ok()
-        }
+        } }
 
         assertArrayEquals(byteArrayOf(7), File(dir, "phone.jks").readBytes())
         assertEquals("a fresh 24-byte password is 48 hex characters", 48, key!!.password.length)

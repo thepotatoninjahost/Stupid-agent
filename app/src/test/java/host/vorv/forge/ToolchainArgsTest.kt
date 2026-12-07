@@ -65,6 +65,11 @@ class ToolchainArgsTest {
         assertTrue(cmd.contains(ToolchainArgs.KOTLIN_MAIN))
         assertTrue(cmd.indexOf(ToolchainArgs.KOTLIN_MAIN) < cmd.indexOf("-d"))
         assertTrue(cmd.count { it == "-cp" } == 1)
+        // A-114: the launcher's -cp must hold the compiler jars, not the
+        // compile target. The old case only counted the flag.
+        val cp = cmd[cmd.indexOf("-cp") + 1]
+        assertEquals("/tc/kotlin-compiler-embeddable-2.4.21.jar", cp)
+        assertFalse("the target classpath is not the launcher classpath", cp.contains("a.jar"))
     }
 
     @Test

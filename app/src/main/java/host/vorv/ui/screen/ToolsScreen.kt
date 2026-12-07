@@ -13,6 +13,19 @@ import androidx.compose.ui.unit.sp
 import host.vorv.AgentState
 import host.vorv.ui.theme.*
 
+/**
+ * A-90: a registered tool is not necessarily a runnable one. Shell and
+ * linux_run fail on a build without the Linux payload, so their badge must say
+ * so instead of a hardcoded READY. Every other tool in this inventory has no
+ * build-time system behind it.
+ */
+internal fun toolBadge(name: String, linuxAvailable: Boolean): Pair<String, Boolean> =
+    when {
+        name != "shell" && name != "linux_run" -> "READY" to true
+        linuxAvailable -> "READY" to true
+        else -> "NO SYSTEM" to false
+    }
+
 @Composable
 fun ToolsScreen(state: AgentState) {
     // This inventory must name every tool AgentViewModel registers. It has
@@ -71,14 +84,15 @@ fun ToolsScreen(state: AgentState) {
             )
         }
 
-        item { Text("Ready", color = Success, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
+        item { Text("Registered", color = Success, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
         items(ready) { (name, desc) ->
+            val (badge, readyNow) = toolBadge(name, state.linuxAvailable)
             Surface(shape = RoundedCornerShape(10.dp), color = SurfaceVariant, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(10.dp)) {
                     Row {
                         Text(name, color = Primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.weight(1f))
-                        Text("READY", color = Success, fontSize = 9.sp)
+                        Text(badge, color = if (readyNow) Success else Warning, fontSize = 9.sp)
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(desc, color = OnSurfaceVariant, fontSize = 11.sp)

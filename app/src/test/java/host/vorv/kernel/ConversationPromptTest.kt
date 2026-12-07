@@ -104,10 +104,26 @@ class ConversationPromptTest {
         val prompt = ConversationPrompt.build("now", history, localEngine = false)
 
         assertTrue(prompt.contains("older turns omitted"))
+        // A-126: that phrase is in every non-empty header. The line the test
+        // is named for is the OMISSION COUNT.
+        assertTrue(prompt, prompt.contains("…(3 older turn(s) omitted)"))
         assertFalse(prompt.contains("marker-01 done"))
         assertFalse(prompt.contains("marker-02 done"))
         assertTrue(prompt.contains("marker-10 done"))
         assertTrue(prompt.contains("marker-04 done"))
+    }
+
+    @Test
+    fun `a history that fits carries no omission count`() {
+        val prompt = ConversationPrompt.build(
+            "now",
+            listOf(Turn("user", "short question"), Turn("assistant", "short answer")),
+            localEngine = false,
+        )
+        assertFalse(
+            "nothing was omitted, so no count may claim otherwise: $prompt",
+            prompt.contains("older turn(s) omitted)"),
+        )
     }
 
     @Test

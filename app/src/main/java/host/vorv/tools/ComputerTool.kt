@@ -24,7 +24,16 @@ import kotlinx.coroutines.withContext
  * interpreter, one sandbox and one consent gate. A `PythonEngine` class used to
  * sit in `computer/` for this and was never constructed by anything (F-7).
  */
-class ComputerTool(private val appContext: Context) : Tool {
+class ComputerTool(
+    private val appContext: Context,
+    /**
+     * A-75: the [python_exec] instance from the roster, so a hot patch of
+     * PythonExecTool applies here too. Constructing a second one made the
+     * roster's patchable instance and this one disagree about consent state
+     * and about which class actually ran.
+     */
+    private val python: Tool,
+) : Tool {
 
     override val name = "computer_run"
     override val description =
@@ -112,7 +121,7 @@ class ComputerTool(private val appContext: Context) : Tool {
             addProperty("code", code)
             addProperty("timeout_ms", budget)
         }
-        val result = PythonExecTool(appContext).run(delegated, ctx)
+        val result = python.run(delegated, ctx)
         return result.copy(durationMs = System.currentTimeMillis() - started)
     }
 

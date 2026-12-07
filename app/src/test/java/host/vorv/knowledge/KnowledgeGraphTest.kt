@@ -106,6 +106,14 @@ class KnowledgeGraphTest {
             "no edge may dangle outside the kept subgraph",
             act.edges.all { it.from in kept && it.to in kept },
         )
+        // A-130: `all {}` is vacuously true for an empty list. In this fixture
+        // the kept ids are n1, n10, n11, n12, n13, so exactly the chain among
+        // the last four must survive.
+        assertEquals("the three edges between kept nodes", 3, act.edges.size)
+        assertEquals(
+            setOf("n10" to "n11", "n11" to "n12", "n12" to "n13"),
+            act.edges.map { it.from to it.to }.toSet(),
+        )
     }
 
     @Test

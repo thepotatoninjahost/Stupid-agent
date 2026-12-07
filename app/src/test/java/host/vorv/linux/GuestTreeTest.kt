@@ -98,6 +98,53 @@ class GuestTreeTest {
         )
     }
 
+    // A-154: the 16-link budget was never reached by the fixtures.
+    @Test
+    fun `a seventeen-link chain is reported as a link that never ends`() {
+        wholeTree()
+        val tar = File(rootfs, "usr/bin/tar")
+        tar.delete()
+        Files.createSymbolicLink(tar.toPath(), java.nio.file.Paths.get("chain0"))
+        for (i in 0 until 16) {
+            Files.createSymbolicLink(
+                File(rootfs, "usr/bin/chain$i").toPath(),
+                java.nio.file.Paths.get(if (i == 15) "dash" else "chain${i + 1}"),
+            )
+        }
+        val broken = GuestTree.broken(rootfs)
+        assertTrue(
+            broken.toString(),
+            broken.any { it == "usr/bin/tar — is a symlink that never ends" },
+        )
+    }
+
+    @Test
+    fun `a two-link cycle is reported instead of looping`() {
+        wholeTree()
+        val tar = File(rootfs, "usr/bin/tar")
+        tar.delete()
+        Files.createSymbolicLink(tar.toPath(), java.nio.file.Paths.get("cycle"))
+        Files.createSymbolicLink(File(rootfs, "usr/bin/cycle").toPath(), java.nio.file.Paths.get("tar"))
+        val broken = GuestTree.broken(rootfs)
+        assertTrue(
+            broken.toString(),
+            broken.any { it.startsWith("usr/bin/tar — ") },
+        )
+    }
+
+    @Test
+    fun `a required path that is a folder is named as one`() {
+        wholeTree()
+        File(rootfs, "usr/bin/sh").delete()
+        File(rootfs, "usr/bin/sh").mkdirs()
+        val broken = GuestTree.broken(rootfs)
+        assertTrue(
+            broken.toString(),
+            broken.any { it == "bin/sh — is a folder, not a file" ||
+                it == "usr/bin/sh — is a folder, not a file" },
+        )
+    }
+
     @Test
     fun `the message tells the owner the system was refused, not half-started`() {
         val words = GuestTree.describe(listOf("bin/sh — missing"))

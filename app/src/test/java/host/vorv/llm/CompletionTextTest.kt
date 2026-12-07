@@ -42,6 +42,21 @@ class CompletionTextTest {
         assertTrue(reason, reason.contains("not a valid model ID"))
     }
 
+    // A-55: Gson's getAsJsonObject/getAsJsonArray are casts. A provider that
+    // sends a string error, or a non-array choices member, must not crash the
+    // diagnostic that is trying to report it.
+    @Test
+    fun `a string error is quoted instead of throwing`() {
+        val reason = CompletionText.emptyReplyReason("""{"error":"invalid api key"}""")
+        assertTrue(reason, reason.contains("body:") || reason.contains("invalid api key"))
+    }
+
+    @Test
+    fun `a non-array choices member does not throw`() {
+        val reason = CompletionText.emptyReplyReason("""{"choices":{"message":"x"}}""")
+        assertTrue(reason, reason.startsWith("body: "))
+    }
+
     @Test
     fun `an empty 200 names the finish reason, or the body when it has neither`() {
         val length = CompletionText.emptyReplyReason(

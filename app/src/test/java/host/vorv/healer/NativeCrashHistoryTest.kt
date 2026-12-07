@@ -54,6 +54,23 @@ class NativeCrashHistoryTest {
         assertFalse(kept.startsWith("x"))
     }
 
+    // A-120: latestCrash filters on `crashed`; deleting INITIALIZATION_FAILURE
+    // from that property used to skip the one record that explained a death.
+    @Test
+    fun `the exit reasons that count as a crash are named`() {
+        fun crashed(reason: Int) = NativeCrashHistory.Exit(
+            timestampMs = 1L, reason = reason, reasonName = "x", description = "",
+            processName = "host.vorv", trace = null, traceUnavailableReason = null,
+        ).crashed
+
+        assertTrue(crashed(ApplicationExitInfo.REASON_CRASH))
+        assertTrue(crashed(ApplicationExitInfo.REASON_CRASH_NATIVE))
+        assertTrue(crashed(ApplicationExitInfo.REASON_ANR))
+        assertTrue("an initialization failure is a crash", crashed(ApplicationExitInfo.REASON_INITIALIZATION_FAILURE))
+        assertFalse(crashed(ApplicationExitInfo.REASON_LOW_MEMORY))
+        assertFalse(crashed(ApplicationExitInfo.REASON_USER_REQUESTED))
+    }
+
     @Test
     fun `an unknown exit reason keeps the number`() {
         assertTrue(NativeCrashHistory.reasonName(4242).contains("4242"))
