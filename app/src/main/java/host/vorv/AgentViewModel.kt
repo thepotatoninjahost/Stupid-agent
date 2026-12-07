@@ -1862,7 +1862,10 @@ class AgentViewModel(
         if (bootDiagnosisStarted) return true
         val s = _state.value
         if (s.busy) return false
-        if (!BrainChoice.usable(s.llmMode, s.hasApiKey, s.localModelReady)) return false
+        // #171: the same gate send() uses. A cloud key that is hard-failing
+        // (401/403/404, or a retired model) cannot answer, so starting a boot
+        // diagnosis on it only produces a failure report.
+        if (!BrainChoice.resolve(brainFacts(s)).usable) return false
         bootDiagnosisStarted = true
 
         val situation = when {
@@ -2009,6 +2012,14 @@ class AgentViewModel(
                 val bootFinished = activeTaskState
                 if (result.ok) {
                     runCatching { taskStateStore.clearCurrent() }
+                    // #170: only a diagnosis that actually ran and answered may
+                    // mark the evidence handled. A failed run left the raw-report
+                    // dialog suppressed for a crash nobody investigated.
+                    // markCrashHandled renames the newest report with a handled_
+                    // prefix, and getLatestCrashLog skips those files.
+                    (appContext as? VorvApplication)?.let { app ->
+                        app.getLatestCrashLog()?.let(app::markCrashHandled)
+                    }
                 } else if (bootFinished != null) {
                     runCatching { taskStateStore.fail(bootFinished, lastAnswer = result.answer) }
                 }
@@ -2020,12 +2031,7 @@ class AgentViewModel(
                         task.prompt, result.ok, toolNames, result.iterations,
                     )
                 }
-                // The agent has reported on this crash — mark the evidence
-                // handled so the raw-report dialog never resurfaces it on a
-                // later boot (files stay on disk for crash_logs).
-                (appContext as? VorvApplication)?.let { app ->
-                    app.getLatestCrashLog()?.let(app::markCrashHandled)
-                }
+                // (the handled mark lives in the result.ok branch above: #170)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 // STOP during boot diagnosis: the old code caught this as an
                 // ordinary Exception, so the task was recorded as a failure no
