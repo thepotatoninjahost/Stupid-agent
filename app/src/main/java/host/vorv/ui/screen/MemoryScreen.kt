@@ -13,6 +13,16 @@ import androidx.compose.ui.unit.sp
 import host.vorv.AgentState
 import host.vorv.ui.theme.*
 
+/**
+ * #202: a bar that empties at exactly 100/200/... XP makes a level-up look
+ * like a reset. A whole level is drawn full; the remainder drives the rest.
+ */
+internal fun xpProgress(xp: Int): Float {
+    if (xp <= 0) return 0f
+    val remainder = xp % 100
+    return if (remainder == 0) 1f else remainder / 100f
+}
+
 @Composable
 fun MemoryScreen(
     state: AgentState,
@@ -21,6 +31,17 @@ fun MemoryScreen(
 ) {
     var topic by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
+    // #203: the fields used to clear the instant Store was tapped, while
+    // teach() ran asynchronously and could fail with no message — the typed
+    // text was gone either way. Keep it until the stored count actually moves.
+    var awaitingTeach by remember { mutableStateOf(false) }
+    LaunchedEffect(state.memoryCount) {
+        if (awaitingTeach) {
+            topic = ""
+            content = ""
+            awaitingTeach = false
+        }
+    }
     LazyColumn(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Memory", color = OnBackground, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
         item {
@@ -48,7 +69,12 @@ fun MemoryScreen(
         }
         item {
             Button(
-                onClick = { if (topic.isNotBlank() && content.isNotBlank()) { onTeach(topic, content); topic = ""; content = "" } },
+                onClick = {
+                    if (topic.isNotBlank() && content.isNotBlank()) {
+                        onTeach(topic, content)
+                        awaitingTeach = true
+                    }
+                },
                 enabled = topic.isNotBlank() && content.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(50),
@@ -96,7 +122,7 @@ fun MemoryScreen(
                     }
                     Spacer(Modifier.height(4.dp))
                     LinearProgressIndicator(
-                        progress = { (skill.xp % 100) / 100f },
+                        progress = { xpProgress(skill.xp) },
                         color = Primary,
                         modifier = Modifier.fillMaxWidth(),
                     )

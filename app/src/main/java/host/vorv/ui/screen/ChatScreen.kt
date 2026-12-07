@@ -3,6 +3,7 @@ package host.vorv.ui.screen
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -22,8 +23,17 @@ import host.vorv.ui.theme.*
 @Composable
 fun ChatScreen(state: AgentState, onSend: (String) -> Unit) {
     var input by remember { mutableStateOf("") }
+    // #195: a new message (or a long answer) used to appear below the
+    // viewport, so the chat looked stuck until the owner scrolled by hand.
+    val listState = rememberLazyListState()
+    LaunchedEffect(state.messages.size, state.busy) {
+        val last = state.messages.lastIndex +
+            if (state.busy && state.liveTrace.isNotEmpty()) 1 else 0
+        if (last >= 0) listState.animateScrollToItem(last)
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {

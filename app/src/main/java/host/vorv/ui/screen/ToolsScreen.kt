@@ -17,9 +17,8 @@ import host.vorv.ui.theme.*
 fun ToolsScreen(state: AgentState) {
     // This inventory must name every tool AgentViewModel registers. It has
     // drifted before — 16 listed while 17 were registered, then 18 listed
-    // while 24 were registered (computer_run, web_test, build_app, linux_run,
-    // brain and native_test were missing). Register a tool and add it here in
-    // the same change.
+    // while 24 were registered, and self_update was missing while 25 were
+    // registered (#204). Register a tool and add it here in the same change.
     val ready = listOf(
         "memory_write" to "Persist a fact for future sessions (Room + FTS4)",
         "memory_recall" to "FTS4 keyword search + LIKE fallback",
@@ -44,6 +43,7 @@ fun ToolsScreen(state: AgentState) {
         "build_app" to "Compile a project on the phone into a signed APK (Main.java entry point); the APK native_test then installs",
         "native_test" to "Install the APK you built, open it, and tap through your steps with a pass/fail for each — needs Vorv app testing enabled in Settings > Accessibility",
         "brain" to "Train and query Vorv's own small on-device model (train/generate/status), reporting the loss before and after; the weights persist across restarts",
+        "self_update" to "Change Vorv's own code through GitHub: push files, watch the build machine test and rebuild it, then install the new APK after it is hash-checked and you approve",
         "self_fix" to "Fix or modify Vorv's own code: Vorv writes a plan naming each class it will change, you approve that plan ONCE, then the on-device coder writes each class, Vorv's own compiler builds it, the public API is checked, it is signed, and a crash rolls it back. Nothing outside the plan is touched; a step that fails stops the plan",
     )
     val engines = listOf(

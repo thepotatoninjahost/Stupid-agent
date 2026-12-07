@@ -42,6 +42,7 @@ internal object CrashText {
         bootTrace: String,
         at: Date = Date(),
         writtenBy: String = "the app's crash handler, before the process was killed",
+        crashNumber: Int? = null,
     ): String = buildString {
         appendLine("========================================")
         appendLine("Vorv crash report (written by $writtenBy)")
@@ -49,6 +50,9 @@ internal object CrashText {
         appendLine("Timestamp: ${stamp(at)}")
         appendLine("Thread: $threadName")
         appendLine("Exception: $exceptionClass")
+        // #206: the crash number Vorv reads is recorded in the report instead
+        // of being sent to the worker and dropped there.
+        if (crashNumber != null && crashNumber > 0) appendLine("Crash number: $crashNumber")
         appendLine("Message: $message")
         appendLine("========================================")
         appendLine("Stack trace (a Java crash has no OS tombstone — this is the only stack that exists):")

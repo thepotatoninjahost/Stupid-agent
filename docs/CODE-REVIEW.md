@@ -306,20 +306,47 @@ Struck in this pass (original numbers): 5 (the Artifact table has no writer, so 
 
 ## UI (part 1)
 195. ChatScreen (ChatScreen.kt ~35): the message LazyColumn keeps no LazyListState and never scrolls to the bottom, so a new message (or a long answer) appears below the viewport and the chat looks like it stopped responding until the user scrolls by hand.
+
+   **Fixed (2026-12-07):** the list keeps a `LazyListState`, and a `LaunchedEffect` on the message count and busy flag scrolls to the newest message or the live trace. Documented exception: the project has no Compose UI test setup, so this is verified by compilation, not by a UI test.
 196. VorvApp.BottomNav (VorvApp.kt ~250): seven TextButton labels are laid out with SpaceEvenly in one Row on a phone width; with no wrapping or scrolling the labels shrink/clip on narrow screens.
+
+   **Already fixed (2026-12-07):** cfd2218. Each label is a `Modifier.weight(1f)` button with `maxLines = 1`, `softWrap = false` and `TextAlign.Center`, so seven tabs divide the width instead of being squeezed by `SpaceEvenly`.
 197. VorvApp permission LaunchedEffect (VorvApp.kt ~150): the system permission dialog is re-launched whenever a pending request exists in state and the composition is recreated, so an activity recreation can show the same Android permission prompt twice.
 
 ## UI (part 2) + small files
+
+   **Already fixed (2026-12-07):** cc70711 moved the permission request to `MainActivity.onCreate`, and it launches only when `notifPermissionAsked` is false, so an activity recreation cannot show the prompt again.
 198. SettingsScreen (SettingsScreen.kt ~45): `providerUrl` and `providerModel` are `remember { mutableStateOf(state.cloudBaseUrl/…) }` with no sync back from state, so after switching provider the fields still show the previous provider's address and model; saving writes the old address under the new provider. The API-key field (line 249) is the same defect with a worse consequence: `key` is `remember`ed and is reset only by typing, so after a provider switch it still holds the previous provider's secret and `Save Key & Test` (line 261) stores that secret under the newly selected provider.
+
+   **Fixed (2026-12-07):** two `LaunchedEffect`s sync `providerUrl`/`providerModel` from state when the provider or saved address changes, and clear the key field on a provider switch, so the previous provider's secret cannot be saved under the new one. Documented exception: Compose UI behaviour, no UI test setup.
 199. SettingsScreen save buttons (SettingsScreen.kt ~300/~640): both set their local `saved` flag on tap, before any result exists, and the label immediately says "Saved ✓" — even when the key save or test fails. The GitHub key save (line 700) repeats it: `ghJustSaved = true` is set immediately, so "Saved — Vorv will use it on the next change" appears even when `setGitHubToken` rejects the token and writes the reason into the setup banner.
+
+   **Fixed (2026-12-07):** each button now says "Saved ✓" only when the corresponding test result starts with ✓; a failed key or provider test keeps the ordinary label while the red result explains what failed. The GitHub "Saved" line also requires `state.hasGitHubToken`. Documented exception: Compose UI behaviour, no UI test setup.
 200. SettingsScreen About (SettingsScreen.kt ~760): the text hardcodes "it has not yet been seen starting on this phone" about the Linux system, which is false as soon as the owner's own TEST succeeds.
+
+   **Fixed (2026-12-07):** the About text reads `state.linuxTestResult`; a successful TEST replaces "has not yet been seen" with the fact that it succeeded on this phone. Documented exception: display text, no JVM test.
 201. SettingsScreen About (SettingsScreen.kt ~750): it claims "every powerful action asks first", but native_test installs an APK with no consent dialog of its own (141) and the web/browser tools run without asking.
+
+   **Fixed (2026-12-07):** the claim is now exact: shell commands, Linux installs and self-changes ask first, while web search, web fetch and the browser tools run without a prompt. Documented exception: display text, no JVM test.
 202. MemoryScreen (MemoryScreen.kt ~100): `progress = { (skill.xp % 100) / 100f }` shows an empty bar at exactly 100/200/… XP, the moment a level is reached.
+
+   **Fixed (2026-12-07):** `xpProgress` returns 1f on a whole level and the remainder otherwise. `MemoryXpProgressTest` covers 0, 1, 100, 150 and 200 XP. Documented exception: the helper did not exist at 4d37e2f, so the test cannot compile on the old tree.
 203. MemoryScreen (MemoryScreen.kt ~60): the Teach fields are cleared the instant Store is tapped, while teach() runs asynchronously and never reports failure (173) — a failed write loses the typed text with no message.
+
+   **Fixed (2026-12-07):** the typed fields stay until `state.memoryCount` changes after a teach, so a failed write keeps the text instead of silently discarding it. Documented exception: Compose UI behaviour, no UI test setup.
 204. ToolsScreen.ready (ToolsScreen.kt ~25): the hand-maintained list has 24 entries and omits `self_update`, which ToolRoster registers — the exact drift the file's own comment warns about; the screen then says "24 tools" while the app has 25.
+
+   **Fixed (2026-12-07):** `self_update` is now in the inventory, and the comment records this drift. Documented exception: the list is a private local inside the composable, so a unit test cannot read it without a Compose UI test setup the project does not have.
 205. CrashReportWorker.doWork (CrashReportWorker.kt ~85): a write failure returns Result.retry() with no attempt limit, so a persistent storage fault retries this worker indefinitely.
+
+   **Already fixed (2026-12-07):** df28d2c. `MAX_ATTEMPTS = 5` and `shouldRetry(runAttemptCount)` make the fifth failure `Result.failure()` instead of an endless `Result.retry()`.
 206. CrashReportWorker (CrashReportWorker.kt:86-91): KEY_CRASH_NUMBER is written into the work input by VorvApplication (line 408) but never read by the worker, and UNIQUE_WORK_NAME is declared and never used, so the crash number the app goes to the trouble of reading is never recorded in the report.
+
+   **Fixed (2026-12-07):** the worker now reads `KEY_CRASH_NUMBER` and passes it to `CrashText.format`, which writes a `Crash number:` line only when the number is positive; the unused `UNIQUE_WORK_NAME` was removed. `CrashTextNumberTest` covers both cases. Documented exception: `format` gained its optional parameter in this change, so the test does not compile at 4d37e2f.
 207. ui/theme/Type.kt (Type.kt ~10): every text style carries an explicit `color` (OnBackground/OnSurfaceVariant); Compose Text resolves the style's color before LocalContentColor, so Material buttons and chips ignore their contentColor (e.g. dark onPrimary on the cyan Primary container) and render light OnBackground instead — low contrast on every default-coloured button.
+
+
+   **Proof (2026-12-07):** every style is now built without a color, so Material's `contentColor` is used. `TypographyPolicyTest` asserts `Color.Unspecified` for all ten styles; on 4d37e2f the same test failed on `headlineLarge` (a baked-in `OnBackground`).
 
 ## app/src/test/ (test sources, read line by line)
 208. CharBrainTest (lines 22-32): the suite's central claim — "it learns" — is checked only as "loss falls". The wrong cross-entropy gradient in finding 19 still makes loss fall, so this test passes on the broken trainer; it cannot certify correct learning.

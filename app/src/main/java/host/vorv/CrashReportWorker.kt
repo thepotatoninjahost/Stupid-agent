@@ -69,6 +69,10 @@ class CrashReportWorker(
                     stackTrace = stackTrace,
                     bootTrace = BootTracer.readTrace(applicationContext),
                     writtenBy = "CrashReportWorker, in a fresh process after the crash",
+                    // #206: KEY_CRASH_NUMBER was put in the input by
+                    // VorvApplication and never read here, so the number the
+                    // app goes to the trouble of reading was lost.
+                    crashNumber = inputData.getInt(KEY_CRASH_NUMBER, 0).takeIf { it > 0 },
                 ),
             )
 
@@ -100,8 +104,6 @@ class CrashReportWorker(
 
         /** Set when the crashing process already wrote this report itself. */
         const val KEY_REPORT_PATH = "report_path"
-
-        const val UNIQUE_WORK_NAME = "vorv_crash_report"
 
         /**
          * One crash report is attempted this many times at most. A permanent

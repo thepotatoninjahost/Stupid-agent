@@ -10,18 +10,22 @@ import androidx.compose.ui.unit.sp
 // system font, and every screen is drawn in whatever the owner picked there.
 private val AppFont = FontFamily.SansSerif
 
-private fun style(weight: FontWeight, size: Int, line: Int, color: androidx.compose.ui.graphics.Color) =
-    TextStyle(fontFamily = AppFont, fontWeight = weight, fontSize = size.sp, lineHeight = line.sp, color = color)
+// #207: no color here. Compose Text resolves a style's color before
+// LocalContentColor, so a color baked into every style made Material buttons
+// and chips ignore their contentColor (dark onPrimary was replaced by light
+// OnBackground). Screens that need muted text set the color where they use it.
+private fun style(weight: FontWeight, size: Int, line: Int) =
+    TextStyle(fontFamily = AppFont, fontWeight = weight, fontSize = size.sp, lineHeight = line.sp)
 
 val Typography = Typography(
-    headlineLarge = style(FontWeight.Bold, 32, 40, OnBackground),
-    headlineMedium = style(FontWeight.Bold, 24, 32, OnBackground),
-    titleLarge = style(FontWeight.SemiBold, 18, 24, OnBackground),
-    titleMedium = style(FontWeight.SemiBold, 16, 22, OnBackground),
-    bodyLarge = style(FontWeight.Normal, 16, 24, OnBackground),
-    bodyMedium = style(FontWeight.Normal, 14, 20, OnBackground),
-    bodySmall = style(FontWeight.Normal, 12, 16, OnSurfaceVariant),
-    labelLarge = style(FontWeight.SemiBold, 14, 20, OnBackground),
-    labelMedium = style(FontWeight.Medium, 12, 16, OnSurfaceVariant),
-    labelSmall = style(FontWeight.Medium, 10, 14, OnSurfaceVariant),
+    headlineLarge = style(FontWeight.Bold, 32, 40),
+    headlineMedium = style(FontWeight.Bold, 24, 32),
+    titleLarge = style(FontWeight.SemiBold, 18, 24),
+    titleMedium = style(FontWeight.SemiBold, 16, 22),
+    bodyLarge = style(FontWeight.Normal, 16, 24),
+    bodyMedium = style(FontWeight.Normal, 14, 20),
+    bodySmall = style(FontWeight.Normal, 12, 16),
+    labelLarge = style(FontWeight.SemiBold, 14, 20),
+    labelMedium = style(FontWeight.Medium, 12, 16),
+    labelSmall = style(FontWeight.Medium, 10, 14),
 )

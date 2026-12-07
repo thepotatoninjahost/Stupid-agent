@@ -48,6 +48,22 @@ fun SettingsScreen(
     var providerModel by remember { mutableStateOf(state.cloudCustomModel) }
     var providerSaved by remember { mutableStateOf(false) }
 
+    // #198: these fields are remembered, but nothing pulled them back when the
+    // provider changed — the previous provider's address and model stayed on
+    // screen and were saved under the new provider. Keying on the provider and
+    // the saved values refreshes them exactly when state changes, without
+    // overwriting what the owner is typing.
+    LaunchedEffect(state.providerId, state.cloudBaseUrl, state.cloudCustomModel) {
+        providerUrl = state.cloudBaseUrl
+        providerModel = state.cloudCustomModel
+    }
+    // The key field is the same defect with a worse consequence: it must never
+    // carry the previous provider's secret into the new provider's save.
+    LaunchedEffect(state.providerId) {
+        key = ""
+        saved = false
+    }
+
     Column(
         modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -266,7 +282,8 @@ fun SettingsScreen(
             Text(
                 when {
                     state.keyTesting -> "Testing against ${state.cloudCustomModel.ifBlank { host.vorv.llm.provider.BrainTarget.DEFAULT_MODEL }}…"
-                    saved -> "Saved ✓ — see test result below"
+                    // #199: only a passing test may say "Saved".
+                    saved && state.keyTestResult?.startsWith("✓") == true -> "Saved ✓ — see test result below"
                     else -> "Save Key & Test"
                 }
             )
@@ -381,7 +398,9 @@ fun SettingsScreen(
             Text(
                 when {
                     state.keyTesting -> "Testing that coder…"
-                    providerSaved -> "Saved ✓ — see test result above"
+                    // #199: the tap is not the result; only a passing test is.
+                    providerSaved && state.keyTestResult?.startsWith("✓") == true ->
+                        "Saved ✓ — see test result above"
                     providerUrl.isBlank() && providerModel.isBlank() ->
                         "Clear — use the default (${defaultProviderLabel(state)})"
                     else -> "Save coder & Test"
@@ -702,7 +721,9 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(50),
                 ) { Text("Save key") }
-                if (ghJustSaved) {
+                // #199: a rejected token is still rejected. The banner above
+                // already reports the truth; never add "Saved" on top of it.
+                if (ghJustSaved && state.hasGitHubToken) {
                     Text("Saved — Vorv will use it on the next change.", color = Success, fontSize = 11.sp)
                 }
                 Text(
@@ -738,10 +759,15 @@ fun SettingsScreen(
                 "selectable in Setup (free tier first, paid models optional, automatic fallback). " +
                 "No model is required for js_exec, python_exec, file work or the Linux system.\n\n" +
                 "Honest limits: real measured tok/s appears in the trace after each generation. " +
-                "js_exec and python_exec run in hardened in-process sandboxes; every powerful action " +
-                "asks first. The Linux system is Debian 12 under proot inside Vorv — no root, no Termux — and " +
-                "it has not yet been seen starting on this phone: Setup → Linux System → TEST is what " +
-                "proves it, and it names the stage that fails.\n\n" +
+                "js_exec and python_exec run in hardened in-process sandboxes. Shell commands, " +
+                "Linux installs and self-changes ask first; web search, web fetch and the browser " +
+                "tools run without a prompt. The Linux system is Debian 12 under proot inside Vorv — " +
+                "no root, no Termux — and " +
+                (if (state.linuxTestResult?.startsWith("✓") == true)
+                    "its TEST has succeeded on this phone.\n\n"
+                else
+                    "it has not yet been seen starting on this phone: Setup → Linux System → TEST " +
+                        "is what proves it, and it names the stage that fails.\n\n") +
                 "See SECURITY.md in the repository for the full threat model.",
             color = OnSurfaceVariant,
             fontSize = 11.sp,
