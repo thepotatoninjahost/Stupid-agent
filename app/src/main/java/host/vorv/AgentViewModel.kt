@@ -1109,8 +1109,13 @@ class AgentViewModel(
                     Episode(
                         kind = "fallback",
                         summary = "Your provider did not answer — $answeredBy answered instead",
-                        detailsJson = "{\"answered_by\":\"${answeredBy.replace("\"", "'")}\"," +
-                            "\"reason\":\"${reason.replace("\"", "'").take(300)}\"}",
+                        // #174: hand-built JSON with only quotes replaced is
+                        // not JSON — a backslash, newline or control character
+                        // in a provider's reason makes the episode unreadable.
+                        detailsJson = com.google.gson.JsonObject().apply {
+                            addProperty("answered_by", answeredBy)
+                            addProperty("reason", reason.take(300))
+                        }.toString(),
                     )
                 )
             }
@@ -2159,7 +2164,19 @@ class AgentViewModel(
                 durationMs = System.currentTimeMillis() - t0,
                 errorMessage = result.error,
             ))
-            db.episodeDao().insert(Episode(kind = "lesson", summary = "User taught: $topic"))
+            // #173: a lesson is only recorded when the write actually landed;
+            // a failed one is recorded as an error, not as a taught lesson.
+            if (result.ok) {
+                db.episodeDao().insert(Episode(kind = "lesson", summary = "User taught: $topic"))
+            } else {
+                db.episodeDao().insert(
+                    Episode(
+                        kind = "error",
+                        summary = "Could not save what the owner taught about $topic — " +
+                            (result.error ?: "memory_write failed"),
+                    ),
+                )
+            }
         }
     }
 

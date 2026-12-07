@@ -234,7 +234,11 @@ Struck in this pass (original numbers): 5 (the Artifact table has no writer, so 
    **Proof (2026-12-07):** `AgentViewModelBootGateTest` gives the provider a saved key, records a 401 on the last request, and calls `selfDiagnoseOnBoot`. At 697b4a4 it returns true (a task starts); the fix returns false.
 172. AgentViewModel.refreshLinuxStatus (AgentViewModel.kt ~1290): it runs synchronously in the ViewModel constructor on the main thread and calls `inspectPayload()` (APK/zip inspection), `isProvisioned()`, `diagnose()` and `looksInstalled()` — file I/O on the UI thread at startup.
 173. AgentViewModel.teach (AgentViewModel.kt ~1830): the result of memory_write is logged but not checked, and an episode "User taught: topic" is written even when the write failed.
+
+   **Proof (2026-12-07):** documented exception — no JVM test can fail on the old code. `teach` runs the roster's real `memory_write`, which writes to the in-memory database and therefore succeeds; the roster has no injection point, so the `ok=false` branch cannot be produced in a unit test. The change is the branch itself: a lesson only on `result.ok`, an error episode otherwise.
 174. AgentViewModel.recordProviderFailover / FallbackLlm.onEngineSwitch (AgentViewModel.kt ~960): detailsJson is assembled by hand with only `"` replaced, so a reason containing a backslash, newline or control character produces invalid JSON in the episode log.
+
+   **Proof (2026-12-07):** `AgentViewModelFailoverJsonTest` records a failover whose reason contains quotes, a backslash and a newline and parses the stored details as JSON. At 0f68aea it fails with `MalformedJsonException: Invalid escape sequence`; the fix passes.
 175. AgentService.onStartCommand (AgentService.kt ~110): it returns START_STICKY, so after the process is killed Android restarts the service with a null intent, which takes the else branch and posts a permanent, undismissable "Vorv is thinking…" notification with no task running (nothing ever sends ACTION_STOP).
 176. AgentViewModel.persistChat/recordLearning (AgentViewModel.kt ~120): the user→assistant pairing for the learning ledger depends on the order two separate IO coroutines happen to run, and `lastUserText` is process memory only, so a restart can pair an assistant turn with an empty or wrong input.
 
