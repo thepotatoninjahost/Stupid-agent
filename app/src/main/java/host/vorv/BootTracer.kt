@@ -158,6 +158,27 @@ object BootTracer {
     }
 
     /**
+     * #181 — complete the boot on the first frame that is actually drawn.
+     *
+     * `setContent` returns after the composition is SCHEDULED, not after it
+     * ran. Marking the boot complete there let a crash in the first frames
+     * count as a successful launch and delete the crash counter that safe
+     * mode depends on. A pre-draw listener runs after measure and layout of
+     * the first frame, so it cannot fire before that composition work — and
+     * it removes itself, so later frames write nothing.
+     */
+    fun completeOnFirstFrame(view: android.view.View) {
+        val observer = view.viewTreeObserver
+        observer.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (observer.isAlive) observer.removeOnPreDrawListener(this)
+                complete(view.context)
+                return true
+            }
+        })
+    }
+
+    /**
      * Read the crash counter. Returns 0 if no counter file exists.
      */
     fun getCrashCount(ctx: Context): Int {

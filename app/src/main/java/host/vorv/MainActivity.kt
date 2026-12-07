@@ -351,9 +351,11 @@ class MainActivity : ComponentActivity() {
         }
         BootTracer.step(this, "setcontent_end")
 
-        // Mark boot as complete — the UI is up. If the app crashes after this
-        // point, the crash counter resets on next boot.
-        BootTracer.complete(this)
+        // #181 — a boot is complete when the first frame is actually drawn.
+        // setContent only schedules the first composition; completing here
+        // counted a crash in that first frame as a successful boot and reset
+        // the crash counter that enables safe mode.
+        BootTracer.completeOnFirstFrame(window.decorView)
     }
 
     override fun onDestroy() {
@@ -379,27 +381,12 @@ class MainActivity : ComponentActivity() {
      *
      * The body SCROLLS and the text is SELECTABLE (audit N-I4) at any length.
      */
-    private suspend fun requestPlanConsent(plan: FixPlan): Boolean {
-        val deferred = CompletableDeferred<Boolean>()
-        runOnUiThread {
-            val pad = (16 * resources.displayMetrics.density).toInt()
-            val body = android.widget.TextView(this).apply {
-                text = plan.consentText()
-                textSize = 13f
-                setTextIsSelectable(true)
-                setPadding(pad, pad, pad, pad)
-            }
-            val scroll = android.widget.ScrollView(this).apply { addView(body) }
-            android.app.AlertDialog.Builder(this)
-                .setTitle("Approve this repair plan?")
-                .setView(scroll)
-                .setPositiveButton("Approve plan") { _, _ -> deferred.complete(true) }
-                .setNegativeButton("Deny") { _, _ -> deferred.complete(false) }
-                .setOnCancelListener { deferred.complete(false) }
-                .show()
-        }
-        return runCatching { deferred.await() }.getOrDefault(false)
-    }
+    private suspend fun requestPlanConsent(plan: FixPlan): Boolean =
+        showConsentDialog(
+            title = "Approve this repair plan?",
+            message = plan.consentText(),
+            positiveLabel = "Approve plan",
+        )
 
     /**
      * The per-patch consent: the plan was approved, but the device must still
@@ -419,27 +406,59 @@ class MainActivity : ComponentActivity() {
     }
 
     /** The explanatory dialog. Yes here only opens the device prompt. */
-    private suspend fun explainPatchAndAsk(proposal: PatchProposal): Boolean {
+    private suspend fun explainPatchAndAsk(proposal: PatchProposal): Boolean =
+        showConsentDialog(
+            title = "Apply self-repair patch?",
+            message = buildPatchConsentMessage(proposal),
+            positiveLabel = "Approve",
+        )
+
+    /**
+     * #180 — one dialog path for both consents.
+     *
+     * If the caller is cancelled while the dialog is up, the dialog is
+     * dismissed and its waiter completed before the cancellation is rethrown.
+     * Before this, the dialog stayed on screen answering a coroutine that no
+     * longer existed, and `runCatching` swallowed the cancellation itself.
+     * The abandoned flag closes the other half of the race: if the posted
+     * dialog has not run yet when cancellation lands, it is never shown.
+     */
+    private suspend fun showConsentDialog(
+        title: String,
+        message: String,
+        positiveLabel: String,
+    ): Boolean {
         val deferred = CompletableDeferred<Boolean>()
+        val dialog = java.util.concurrent.atomic.AtomicReference<android.app.AlertDialog?>()
+        val abandoned = java.util.concurrent.atomic.AtomicBoolean(false)
         runOnUiThread {
             val pad = (16 * resources.displayMetrics.density).toInt()
             val body = android.widget.TextView(this).apply {
-                text = buildPatchConsentMessage(proposal)
+                text = message
                 textSize = 13f
                 setTextIsSelectable(true)
                 setPadding(pad, pad, pad, pad)
             }
             val scroll = android.widget.ScrollView(this).apply { addView(body) }
-            android.app.AlertDialog.Builder(this)
-                .setTitle("Apply self-repair patch?")
+            val built = android.app.AlertDialog.Builder(this)
+                .setTitle(title)
                 .setView(scroll)
-                .setPositiveButton("Approve") { _, _ -> deferred.complete(true) }
+                .setPositiveButton(positiveLabel) { _, _ -> deferred.complete(true) }
                 .setNegativeButton("Deny") { _, _ -> deferred.complete(false) }
                 .setOnCancelListener { deferred.complete(false) }
-                .show()
+                .create()
+            dialog.set(built)
+            if (abandoned.get()) built.dismiss() else built.show()
         }
-        return host.vorv.tools.Attempt.orDefault("waiting for the patch consent dialog", false) {
-            deferred.await()
+        try {
+            return deferred.await()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            abandoned.set(true)
+            withContext(kotlinx.coroutines.NonCancellable) {
+                runOnUiThread { dialog.get()?.dismiss() }
+                deferred.complete(false)
+            }
+            throw e
         }
     }
 
