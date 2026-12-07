@@ -11,7 +11,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -76,44 +75,56 @@ class BrainFactsStoreTest {
 
     @Test
     fun `migrateLegacy moves the prefs value into the file and erases the key`() {
-        seedLegacyPrefs("""{"lastError":"from-prefs"}""")
-        val prefs = VorvPrefs(context)
-        val store = BrainFactsStore(context)
+        // This test is about a device with no brain-facts file yet.
+        File(context.noBackupFilesDir, "llm/brain_facts.json").delete()
+        val (prefs, scope) = seedLegacyPrefs("""{"lastError":"from-prefs"}""")
+        try {
+            val store = BrainFactsStore(context)
 
-        runBlocking { store.migrateLegacy(prefs) }
+            runBlocking { store.migrateLegacy(prefs) }
 
-        assertEquals("""{"lastError":"from-prefs"}""", store.load())
-        assertEquals("the backed-up key must be gone", "", runBlocking { prefs.readBrainFactsJson() })
+            assertEquals("""{"lastError":"from-prefs"}""", store.load())
+            assertEquals("the backed-up key must be gone", "", runBlocking { prefs.readBrainFactsJson() })
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test
     fun `migrateLegacy keeps an existing file and still erases the key`() {
-        seedLegacyPrefs("""{"stale":true}""")
-        val store = BrainFactsStore(context)
-        store.save("""{"fresh":true}""")
-        val prefs = VorvPrefs(context)
+        val (prefs, scope) = seedLegacyPrefs("""{"stale":true}""")
+        try {
+            val store = BrainFactsStore(context)
+            store.save("""{"fresh":true}""")
 
-        runBlocking { store.migrateLegacy(prefs) }
+            runBlocking { store.migrateLegacy(prefs) }
 
-        assertEquals("""{"fresh":true}""", store.load())
-        assertEquals("", runBlocking { prefs.readBrainFactsJson() })
+            assertEquals("""{"fresh":true}""", store.load())
+            assertEquals("", runBlocking { prefs.readBrainFactsJson() })
+        } finally {
+            scope.cancel()
+        }
     }
 
     /**
-     * Seeds the preference the deleted setter used to write. A dedicated
-     * DataStore scope is cancelled before the test touches VorvPrefs, because
-     * two active instances over one file is an error.
+     * Seeds the preference the deleted setter used to write, and hands that
+     * SAME instance to VorvPrefs.
+     *
+     * DataStore allows exactly one active instance per file: "Never create more
+     * than one instance of DataStore for a given file in the same process ...
+     * DataStore will throw IllegalStateException when reading or updating data"
+     * (developer.android.com/topic/libraries/architecture/datastore). The app's
+     * own delegate keeps its instance for the whole class loader, so a second
+     * one here would either collide or read the wrong folder.
      */
-    private fun seedLegacyPrefs(json: String) {
+    private fun seedLegacyPrefs(json: String): Pair<VorvPrefs, CoroutineScope> {
         val file = context.preferencesDataStoreFile("vorv_prefs")
         file.parentFile?.mkdirs()
         val scope = CoroutineScope(Job() + Dispatchers.IO)
-        val ds = PreferenceDataStoreFactory.create(scope = scope) { file }
+        val store = PreferenceDataStoreFactory.create(scope = scope) { file }
         runBlocking {
-            ds.edit { it[stringPreferencesKey("brain_facts_json")] = json }
-            scope.coroutineContext.job.cancel()
-            scope.coroutineContext.job.join()
+            store.edit { it[stringPreferencesKey("brain_facts_json")] = json }
         }
-        scope.cancel()
+        return VorvPrefs(context, store) to scope
     }
 }
