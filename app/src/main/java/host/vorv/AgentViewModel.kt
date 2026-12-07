@@ -190,6 +190,15 @@ class AgentViewModel(
         } else {
             null
         }
+        // A-22: a correction is the same request in new words, so the prior
+        // USER turn is what it must be compared with — not the answer it is
+        // correcting. Exclude this message, which may already be in state.
+        val previousUser = if (msg.role == "user") {
+            _state.value.messages
+                .lastOrNull { it.role == "user" && it.learnable && it.id != msg.id }?.content
+        } else {
+            null
+        }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 db.chatMessageDao().insert(
@@ -205,7 +214,7 @@ class AgentViewModel(
             // Step 6: every turn becomes a ledger row in the same minute. A
             // failure here is logged, never swallowed silently.
             try {
-                recordLearning(msg, previousAssistant)
+                recordLearning(msg, previousAssistant, previousUser)
                 refreshLedgerCounts()
             } catch (t: Throwable) {
                 android.util.Log.w("Vorv/Learn", "ledger write failed: ${t.message}", t)
@@ -263,7 +272,11 @@ class AgentViewModel(
         }
     }
 
-    private suspend fun recordLearning(msg: ChatMessage, previousAssistant: String?) {
+    private suspend fun recordLearning(
+        msg: ChatMessage,
+        previousAssistant: String?,
+        previousUser: String? = null,
+    ) {
         // A-268: a transcript entry (busy echo, canned hint, boot note) is shown
         // and persisted, but it is not a turn — it must not pair with anything.
         // #176: an assistant turn carries the prompt it answered, so it is
@@ -274,6 +287,7 @@ class AgentViewModel(
             learnable = msg.learnable,
             promptText = msg.replyTo,
             lastAssistantText = previousAssistant,
+            lastUserText = previousUser,
         ) ?: return
         learningStore.record(
             host.vorv.learn.LearningLedger.Row(

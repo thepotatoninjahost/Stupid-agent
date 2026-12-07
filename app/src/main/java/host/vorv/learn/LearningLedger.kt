@@ -80,7 +80,11 @@ object LearningLedger {
      * starts with a negation or repeats the same work with different wording.
      * Deterministic on purpose: a guess here becomes a wrong weight forever.
      */
-    fun isCorrection(userText: String, previousAssistant: String?): Boolean {
+    fun isCorrection(
+        userText: String,
+        previousAssistant: String?,
+        previousUser: String? = null,
+    ): Boolean {
         if (previousAssistant.isNullOrBlank()) return false
         val t = userText.trim().lowercase()
         if (t.isEmpty()) return false
@@ -89,9 +93,13 @@ object LearningLedger {
                 t == o || t.startsWith("$o,") || t.startsWith("$o ")
             }
         ) return true
-        // Same intent, different parameters: share at least 60% of the meaningful words.
+        // A-22: same intent means the same request in new words. Comparing
+        // with the ASSISTANT text counted a user turn that echoed the answer
+        // as a correction (the strongest signal) while a real re-ask scored
+        // low. Compare with the previous USER turn; fall back to the old
+        // behaviour only when the caller has no previous user text.
         val a = words(t)
-        val b = words(previousAssistant.lowercase())
+        val b = words((previousUser ?: previousAssistant).lowercase())
         if (a.isEmpty() || b.isEmpty()) return false
         return a.intersect(b).size.toDouble() / a.size >= 0.6
     }
@@ -119,10 +127,11 @@ object LearningLedger {
         learnable: Boolean,
         promptText: String?,
         lastAssistantText: String?,
+        lastUserText: String? = null,
     ): TurnPair? {
         if (!learnable) return null
         return if (role == "user") {
-            if (isCorrection(content, lastAssistantText)) {
+            if (isCorrection(content, lastAssistantText, lastUserText)) {
                 TurnPair(Kind.CORRECTION, lastAssistantText.orEmpty(), content)
             } else {
                 TurnPair(Kind.CHAT_USER, content, "")

@@ -38,6 +38,25 @@ class LearningLedgerTest {
         assertTrue(LearningLedger.isCorrection("wrong", "here is the plan"))
         assertTrue(LearningLedger.isCorrection("use ktlint instead", "run detekt"))
         assertFalse(LearningLedger.isCorrection("no", null))
+
+        // A-22: the comparison is with the previous USER request. A real re-ask
+        // in new words is a correction even when the answer shares few words.
+        assertTrue(
+            LearningLedger.isCorrection(
+                "change the button color to green",
+                "I changed the button colour to red.",
+                "change the button color to red",
+            )
+        )
+        // A user turn that merely echoes the assistant's wording is not a
+        // re-ask of the previous request.
+        assertFalse(
+            LearningLedger.isCorrection(
+                "quantum entanglement links two particles",
+                "Quantum entanglement links two particles.",
+                "explain quantum entanglement",
+            )
+        )
         assertTrue(
             LearningLedger.weightFor(LearningLedger.Kind.CORRECTION) >
                 LearningLedger.weightFor(LearningLedger.Kind.CHAT_ASSISTANT)

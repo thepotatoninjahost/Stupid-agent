@@ -309,7 +309,13 @@ interface TrainingRunDao {
     @Query("SELECT COUNT(*) FROM training_runs WHERE state = 'running'")
     suspend fun runningCount(): Int
 
-    @Query("UPDATE training_runs SET state = 'failed', finishedAt = :now, message = :why WHERE state = 'running'")
+    // A-40: the age predicate is the point. Without it this UPDATE also
+    // marked the row the worker had just inserted at :now, so every run
+    // recorded itself as "killed before it finished" the moment it started.
+    @Query(
+        "UPDATE training_runs SET state = 'failed', finishedAt = :now, message = :why " +
+            "WHERE state = 'running' AND startedAt < :now",
+    )
     suspend fun failStale(now: Long, why: String)
 
     @Query("DELETE FROM training_runs")

@@ -73,6 +73,42 @@ class CharBrainTest {
         assertEquals(brain.generate("line", 10), loaded.generate("line", 10))
     }
 
+    // A-20: the old draw bound `size - context - 1` excluded the window that
+    // predicts the final character, so that character was never a target.
+    @Test
+    fun `training can learn the last character of the corpus`() {
+        val brain = CharBrain(
+            CharBrain.vocabularyOf("abc"), context = 1, dim = 2, hidden = 3, random = Random(1),
+        )
+        // Start from zero so the only non-zero output is what training put
+        // there; a random head could hide the missing target.
+        brain.params.forEach { it.data = 0.0 }
+        brain.train("abc", steps = 3_000, learningRate = 0.1, seed = 2)
+
+        assertEquals(
+            "with the last window trainable, 'b' must lead to 'c'",
+            "bc",
+            brain.generate("b", 1),
+        )
+    }
+
+    // A-19: a long seed must condition on the characters just before the
+    // continuation, not on its opening characters.
+    @Test
+    fun `generation from a long seed uses the end of the seed`() {
+        val brain = CharBrain(
+            CharBrain.vocabularyOf("abc"), context = 2, dim = 2, hidden = 3, random = Random(1),
+        )
+        brain.params.forEach { it.data = 0.0 }
+        brain.train("abcabcabcabc", steps = 4_000, learningRate = 0.1, seed = 3)
+
+        assertEquals(
+            "the last two seed characters are 'ab', so the next one is 'c'",
+            "zzabc",
+            brain.generate("zzab", 1),
+        )
+    }
+
     @Test
     fun `generation stays inside the vocabulary it learned`() {
         val brain = CharBrain(CharBrain.vocabularyOf(text))

@@ -525,11 +525,30 @@ A-18. **FileTools.kt:33,92,180,181** — `input.get("path")?.asString` / `conten
 
 A-19. **CharBrain.kt:157-166** — `generate` pads a short seed with NULs but never trims a long one: the window at 163 is `IntArray(context) { i -> ids.elementAt(i) }`, i.e. the FIRST `context` characters of `ids`. A seed longer than 8 characters is answered from its opening characters, not from the text just before the continuation, so `generate("the quick brown fox jumps", n)` conditions on "the quic" and ignores "fox jumps". The `while (ids.size < context) addFirst` at 161 only covers the short side.
 
+**Fixed (2026-12-07).** `generate` trims the deque to the last `context` ids
+(`while (ids.size > context) removeFirst()`), so the window is the text just
+before the continuation. `CharBrainTest.generation from a long seed uses the
+end of the seed` fails on the parent commit (verified in a detached worktree at
+`e2b7764`: 12 tests, 3 failed).
+
 A-20. **CharBrain.kt:146** — `rng.nextInt(ids.size - context - 1)` yields starts `0 .. N-context-2`, so the window that predicts the last character (start `N-context-1`) is never drawn and `ids[N-1]` can never be a target. The final character of every corpus is silently excluded from training; the bound should be `ids.size - context`.
+
+**Fixed (2026-12-07).** The draw is `rng.nextInt(ids.size - context)`, so the
+last window is reachable. `CharBrainTest.training can learn the last character
+of the corpus` fails on `e2b7764`; the same detached-worktree run showed both
+new CharBrain tests red.
 
 A-21. **LearningLedger.kt:180-190; Daos.kt:181; LearningStore.kt:46-49** — `prune` never drops `Kind.CORRECTION` rows, but `dropCount = rows.size - keep` counts all rows and only non-corrections are candidates. With more than `MAX_ROWS` corrections, or corrections plus fewer than `dropCount` other rows, `dropIndexes.size < dropCount` and the function returns more than `keep` rows, so its own cap is not enforced. Neither `prune` nor `ingest` has a production caller: `LearningStore.record` trims with `deleteLowestWeight`, which orders purely by weight and does not protect corrections, so the "corrections are the last to be dropped" rule exists only in the uncalled pure path.
 
 A-22. **LearningLedger.kt:83-97** — the "same work, different wording" test compares the new user text with the previous ASSISTANT text (`b = words(previousAssistant.lowercase())`), not with the previous user request. A genuine re-ask in new words ("make it green" after "I made it red") shares almost no words and is not a correction, while a follow-up that echoes the assistant's wording scores 100% and is. `CORRECTION_WEIGHT` is the highest weight in the ledger, so those mislabels become the strongest training signal.
+
+**Fixed (2026-12-07).** `isCorrection` compares the new user text with the
+previous USER turn (the ViewModel now finds it by message id and passes it
+through `recordLearning` → `pairFor(lastUserText=…)`); the assistant text is
+only the fallback when no prior user turn is available. Two cases were added to
+`LearningLedgerTest`: a genuine re-ask in new words is a correction, and a user
+turn echoing the answer is not. The test calls the new three-argument API, so on
+`e2b7764` it fails at compile time rather than by assertion.
 
 A-23. **PromotionGate.kt:77-88** — the gate compares only pass RATES (`Report.rate`), never the number of probes behind them. A candidate reporting one probe per kind (1/1 = 100%) is "not worse" than a champion measured 28/30 (93%) and can be promoted, so a bundle that measured almost nothing beats one that measured everything. `GpuImport` only requires `total[kind] > 0`, so a GPU manifest can reach this.
 
@@ -566,6 +585,11 @@ A-38. **VorvCore.kt:62-66** — `trainingBytes` counts parameters at 16 bytes ea
 A-39. **Trainer.kt:272** — `averageLoss` evaluates `windows.take(8)`, so the held-out loss that chooses the champion and is printed on the Brain screen is computed from at most the first eight held-out windows, however many exist. A corpus that supplies hundreds of held-out windows still measures its quality on eight of them; the sample is not documented.
 
 A-40. **Daos.kt:217-218 + TrainingWorker.kt:52-63** — `failStale`'s UPDATE has no age predicate: `WHERE state = 'running'` marks every running row failed, including the row `insert` created eleven lines earlier, whose `startedAt` is the same value passed as `:now`. Every training run therefore records itself as "failed — the process was killed before this run finished" at the moment it starts, so the Brain screen can show a failed run while it is training; if the process dies, the row happens to be right, and if it survives, `finish` overwrites the state. The query needs `AND startedAt < :now`.
+
+**Fixed (2026-12-07).** `failStale` now updates only rows with
+`startedAt < :now`. `TrainingRunStaleTest` inserts a dead run and a run started
+at `:now`, calls `failStale`, and asserts the first is failed and the second
+still running; it fails on `e2b7764` (verified in the detached worktree).
 
 A-41. **ConsentGate.kt:44-49 + ShellTool.kt:95-96; SystemTools.kt:186,258** — `request` returns a bare Boolean, so a 60-second timeout and an explicit "no" are the same value. All eight `ctx.confirm` call sites (ShellTool, LinuxRunTool, SystemTools ×2, SelfFixTool, SelfUpdateTool ×2, PythonExecTool) turn `false` into "User DENIED", so a phone left untouched for a minute, or an app in the background where the dialog cannot be seen, makes the model tell the owner they denied an action they never answered. The separate direct call from `clearAllData` (`AgentViewModel.kt:2048`) silently returns on `false`, so a timeout there cancels the wipe with no message at all. The gate needs a three-state result (allowed / denied / timed out), or the tools must say "no answer" when that is what happened.
 

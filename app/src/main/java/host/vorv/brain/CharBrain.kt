@@ -226,7 +226,10 @@ class CharBrain(
         var last = Double.NaN
         var window = IntArray(context)
         repeat(steps) { step ->
-            val start = rng.nextInt(ids.size - context - 1)
+            // A-20: the window that predicts the last character starts at
+            // size - context - 1; the old bound excluded it, so the final
+            // character of every corpus could never be a target.
+            val start = rng.nextInt(ids.size - context)
             for (i in 0 until context) window[i] = ids[start + i]
             val target = ids[start + context]
             val loss = trainStep(window, target, learningRate)
@@ -242,6 +245,10 @@ class CharBrain(
         val out = StringBuilder(seed)
         val ids = ArrayDeque<Int>(seed.map { indexOf(it) })
         while (ids.size < context) ids.addFirst(UNKNOWN)
+        // A-19: a seed longer than the context must condition on its END, not
+        // its opening characters. The old window took the first `context`
+        // characters and ignored the text immediately before the continuation.
+        while (ids.size > context) ids.removeFirst()
         repeat(count) {
             val window = IntArray(context) { i -> ids.elementAt(i) }
             val logits = forward(window)
