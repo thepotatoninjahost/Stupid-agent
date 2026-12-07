@@ -300,16 +300,12 @@ class SelfUpdateTool(
         }
 
         val listed = files.joinToString("\n") { "  • ${it.first}" }
-        val approved = confirm(
-            "Change Vorv's own code on GitHub?\\n\\n$message\\n\\nFiles:\\n$listed\\n\\n" +
-                "This becomes a commit on main, the build machine rebuilds Vorv, and the new " +
-                "build replaces this app only after you approve installing it.",
-        )
+        val approved = confirm(selfChangeConsent(message, listed))
         if (!approved) {
             return failure("The user DENIED the push — nothing was sent to GitHub.")
         }
 
-        val commitMessage = "Self-change: $message\\n\\nRequested by the owner in Vorv and written by Vorv.\\n"
+        val commitMessage = selfChangeCommitMessage(message)
         val written = mutableListOf<String>()
         var lastSha = ""
         for ((path, content) in files) {
@@ -326,8 +322,8 @@ class SelfUpdateTool(
         }
         return ToolResult(
             ok = true,
-            output = "Pushed ${written.size} file(s).\\n" +
-                "Commit: $lastSha\\n" +
+            output = "Pushed ${written.size} file(s).\n" +
+                "Commit: $lastSha\n" +
                 "GitHub is building Vorv now (tests, then the APK). That takes several minutes. " +
                 "Then run self_update with action 'check' and commit '$lastSha', and when that " +
                 "says the build exists, run action 'install' with the same commit.",
@@ -408,7 +404,6 @@ class SelfUpdateTool(
         }
 
         return ToolResult(
-            ok = true,
             output = buildString {
                 appendLine(
                     when {
@@ -446,6 +441,12 @@ class SelfUpdateTool(
                     !matches -> appendLine("Wait for the build of ${commit.take(12)}, then check again.")
                 }
             }.trimEnd(),
+            // #188: "NOT YET" is not success. The named commit has not been
+            // built, so the call reports failure and says why; a blank commit
+            // ("what is the newest build?") is still a successful read.
+            ok = commit.isEmpty() || matches,
+            error = if (commit.isEmpty() || matches) null else
+                "the newest build is not the commit asked for — it has not been built yet",
             durationMs = 0,
         )
     }
@@ -513,8 +514,8 @@ class SelfUpdateTool(
 
         val installed = AppInstaller(appContext).installedVersion(appContext.packageName)
         val approved = confirm(
-            "Install the new Vorv over this one?\\n\\nBuild: ${release.title}\\n" +
-                "Version code: ${installed ?: 0} → ${readVersionCode(apk) ?: "?"}\\n\\n" +
+            "Install the new Vorv over this one?\n\nBuild: ${release.title}\n" +
+                "Version code: ${installed ?: 0} → ${readVersionCode(apk) ?: "?"}\n\n" +
                 "Android will show its own install prompt. Vorv closes and reopens on the new build.",
         )
         if (!approved) {
@@ -546,4 +547,36 @@ class SelfUpdateTool(
     private fun failure(message: String) = ToolResult(
         ok = false, output = "", durationMs = 0, error = message,
     )
+}
+
+/**
+ * #187 — the owner is shown real line breaks, not the two characters `\` and
+ * `n`. These were ordinary strings with `\\n`, which Kotlin does not turn into
+ * a newline, so both the consent dialog and the commit message carried the
+ * escape sequence literally.
+ */
+internal fun selfChangeConsent(message: String, listed: String): String =
+    "Change Vorv's own code on GitHub?\n\n$message\n\nFiles:\n$listed\n\n" +
+        "This becomes a commit on main, the build machine rebuilds Vorv, and the new " +
+        "build replaces this app only after you approve installing it."
+
+internal fun selfChangeCommitMessage(message: String): String =
+    "Self-change: $message\n\nRequested by the owner in Vorv and written by Vorv.\n"
+
+/**
+ * #189 — a successful install hands the APK to the system installer and leaves
+ * the file in `cache/selfupdate`; the next install deleted it, but if no next
+ * install came it lived on. Only files older than [maxAgeMs] are removed, so a
+ * system installer that is still reading the file is never raced.
+ */
+internal fun purgeStaleApks(
+    context: Context,
+    nowMs: Long = System.currentTimeMillis(),
+    maxAgeMs: Long = 24L * 60 * 60 * 1000,
+): Int {
+    val dir = File(context.cacheDir, "selfupdate")
+    val stale = dir.listFiles()?.filter {
+        it.isFile && it.name.endsWith(".apk") && nowMs - it.lastModified() > maxAgeMs
+    }.orEmpty()
+    return stale.count { it.delete() }
 }

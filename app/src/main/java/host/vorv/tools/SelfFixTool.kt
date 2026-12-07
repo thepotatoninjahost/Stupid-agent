@@ -77,9 +77,14 @@ class SelfFixTool(
             "model downloaded (OmniCoder-9B writes the repairs) and the app's own " +
             "compiler (tools/forge/fetch-runtime.sh)."
 
-    /** Model load + 3 attempts (LLM + on-device compile) + verification — 15 min,
-     * matching the healer's TOTAL_HEAL_BUDGET_MS and the local task timeout. */
-    override val timeoutMs: Long get() = 15 * 60_000L
+    /**
+     * Model load + 3 attempts (LLM + on-device compile) + verification — 10 min.
+     *
+     * #194: this used to equal the local task's 15-minute timeout, so the kernel
+     * killed the task first and the tool's own limit could never report a
+     * failure. Staying below the task budget lets the tool answer.
+     */
+    override val timeoutMs: Long get() = 10 * 60_000L
 
     /** A confused model must not spam heal attempts. */
     override val maxCallsPerTask: Int get() = 2

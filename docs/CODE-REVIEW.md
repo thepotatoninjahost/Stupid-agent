@@ -280,13 +280,29 @@ Struck in this pass (original numbers): 5 (the Artifact table has no writer, so 
 
 ## selfupdate/ + SelfFixTool
 187. SelfUpdateTool.push/install (SelfUpdateTool.kt ~304/~516): the consent text and the commit message use `\\n` in ordinary string literals, so the owner is shown a dialog full of literal "\n" sequences and every self-change commit message contains them too.
+
+   **Fixed (2026-12-07):** the text now comes from `selfChangeConsent` and `selfChangeCommitMessage`, which use real `\n` line breaks; the push result and the install dialog got the same correction. `SelfUpdateTextTest` asserts the dialog keeps its blank lines and contains no backslash-n. Documented exception for the old tree: these builders did not exist at 51dbe77, so the test cannot compile there; it pins the contract from now on.
 188. SelfUpdateTool.check (SelfUpdateTool.kt ~400): when a release exists but is not the requested commit it returns ok=true with "NOT YET", while the no-release case returns ok=false — the success flag contradicts the message in the one case where the build is not ready.
+
+   **Fixed (2026-12-07):** the result is now `ok = commit.isEmpty() || matches`, with the error "the newest build is not the commit asked for — it has not been built yet" when a named commit has no build. A blank commit ("what is the newest build?") is still a successful read. Documented exception: `check` needs a `GitHubRepo`, a release and a workflow run, so no JVM unit test can drive this branch; the flag now agrees with the sentence it is returned with.
 189. SelfUpdateTool.install (SelfUpdateTool.kt ~520): a successful install leaves the downloaded APK in cache/selfupdate; only the deny and installer-refusal paths delete it.
+
+   **Fixed (2026-12-07):** `purgeStaleApks` runs on every app start and deletes `.apk` files in `cache/selfupdate` older than 24 hours. The age limit matters: the system installer may still be reading a fresh file when the process is recreated, so only clearly abandoned downloads are removed. `SelfUpdateCacheTest` asserts the old APK is gone while a fresh one and an unrelated file survive. Documented exception: the helper did not exist at 51dbe77.
 190. SelfUpdate.verifyApk (SelfUpdate.kt ~150): the installed app is hashed from `signingCertificateHistory` (all past signers) and the incoming APK from `apkContentsSigners` (current only), so after a legitimate signing-key rotation the sets differ and self-update refuses the correct build as "signed with a different key".
+
+   **Fixed (2026-12-07):** `signerDigests` now reads `apkContentsSigners` for both sides, so the comparison is current signer against current signer and a rotated build passes while a different key still fails. Documented exception: the check needs two real signed APKs and `PackageManager` signing info; Robolectric does not produce that, so no JVM unit test exercises it.
 191. GitHubRepo.latestRun (GitHubRepo.kt ~150): the query filters only by branch, not by workflow, so any other workflow that runs on main is reported as "the build" and its failure/success is attributed to the APK pipeline.
+
+   **Fixed (2026-12-07):** `latestRunUrl` now queries `/actions/workflows/build.yml/runs?branch=main`, so only the APK workflow can answer. `GitHubRepoFixesTest` asserts the URL names `build.yml` and still filters on `main`. Documented exception: the helper did not exist at 51dbe77.
 192. GitHubRepo.explain (GitHubRepo.kt ~330): every 403 is explained as "the token needs Contents: read and write", including a rate-limited or SSO-blocked request, so the owner is sent to the wrong fix.
+
+   **Fixed (2026-12-07):** the 403 branch reads GitHub's body first: a rate-limit message says to wait and says the key is not the problem, an SSO message says to authorize the token, and only a plain 403 keeps the Contents sentence. `GitHubRepoFixesTest` covers all three bodies. Documented exception: `explain` was private at 51dbe77, so the test could not compile there; it was made internal for this test.
 193. GitHubRepo.download (GitHubRepo.kt ~270): the size cap only uses the Content-Length header; when it is absent the body is streamed with no running limit, so the 400 MB bound is not actually enforced on that path.
+
+   **Fixed (2026-12-07):** the body is copied through `copyBounded`, which counts the bytes actually read and refuses before writing the byte that would cross 400 MB, whether or not Content-Length exists. `GitHubRepoFixesTest` runs it with a 10-byte limit over an 11-byte stream (refused, nothing written) and an exactly-10-byte stream (kept). Documented exception: `copyBounded` did not exist at 51dbe77; a 400 MB fixture is not practical in a unit test.
 194. SelfFixTool (SelfFixTool.kt ~100): its timeout is 15 minutes, exactly the local-mode task timeout — a single plan consumes the whole task budget, so the tool's own limit can never fire and the kernel kills the task mid-heal instead.
+
+   **Proof (2026-12-07):** the timeout is now 10 minutes, below the task budget, so the tool can report its own failure. `SelfFixTimeoutTest` asserts it is under 15 minutes and at least 10; on 51dbe77 the same test failed with `AssertionError` at line 25 because the old value was exactly 15 minutes.
 
 ## UI (part 1)
 195. ChatScreen (ChatScreen.kt ~35): the message LazyColumn keeps no LazyListState and never scrolls to the bottom, so a new message (or a long answer) appears below the viewport and the chat looks like it stopped responding until the user scrolls by hand.

@@ -156,11 +156,11 @@ object SelfUpdate {
     /** SHA-256 of every signer certificate, so two APKs can be compared without keeping the certs. */
     private fun signerDigests(info: SigningInfo?): Set<String> {
         if (info == null) return emptySet()
-        val signers = if (info.hasMultipleSigners()) {
-            info.apkContentsSigners
-        } else {
-            info.signingCertificateHistory
-        }
+        // #190: compare the CURRENT signers of both APKs. signingCertificateHistory
+        // includes past keys after a legitimate rotation, so comparing the
+        // installed history with the incoming APK's current signers refused the
+        // correct updated build as "signed with a different key".
+        val signers = info.apkContentsSigners
         return signers?.map { cert ->
             MessageDigest.getInstance("SHA-256")
                 .digest(cert.toByteArray())

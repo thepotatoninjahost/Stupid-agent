@@ -143,7 +143,10 @@ class GitHubRepo(
      * read; <https://docs.github.com/en/rest/actions/workflow-runs>).
      */
     fun latestRun(): WorkflowRun? {
-        val (code, body) = call("GET", "$API/repos/$OWNER/$REPO/actions/runs?branch=$BRANCH&per_page=1", null)
+        // #191: the run must belong to the APK workflow. Querying all runs for
+        // the branch made any other workflow on main look like "the build" and
+        // its result was attributed to this pipeline.
+        val (code, body) = call("GET", latestRunUrl(), null)
         if (code == 404) return null
         if (code !in 200..299) throw GitHubError(explainActions(code, body))
         val run = JSONObject(body).optJSONArray("workflow_runs")?.optJSONObject(0) ?: return null
@@ -266,7 +269,13 @@ class GitHubRepo(
                 if (length > MAX_APK_BYTES) {
                     throw GitHubError("that asset is ${length / 1_000_000} MB — far larger than an APK should be; refusing it.")
                 }
-                part.outputStream().use { out -> body.byteStream().copyTo(out) }
+                part.outputStream().use { out ->
+                    body.byteStream().use { input ->
+                        // #193: Content-Length is optional (chunked responses).
+                        // The running limit enforces the bound on every path.
+                        copyBounded(input, out, MAX_APK_BYTES)
+                    }
+                }
             }
             if (!part.renameTo(dest)) {
                 dest.delete()
@@ -285,6 +294,9 @@ class GitHubRepo(
     }
 
     // ------------------------------------------------------------ internals
+
+    internal fun latestRunUrl(): String =
+        "$API/repos/$OWNER/$REPO/actions/workflows/$WORKFLOW_FILE/runs?branch=$BRANCH&per_page=1"
 
     internal fun contentsUrl(path: String): String {
         // A-71: the source path is one path parameter, not URL syntax. Building
@@ -332,8 +344,15 @@ class GitHubRepo(
         else -> explain(code, body)
     }
 
-    private fun explain(code: Int, body: String): String = when {
+    internal fun explain(code: Int, body: String): String = when {
         code == 401 -> "GitHub rejected the saved key (401) — it is wrong, expired, or not allowed to do this."
+        // #192: a 403 is not always a missing permission. GitHub says which
+        // kind it is in the body, and sending the owner to fix the token when
+        // the request was rate-limited or SSO-blocked wastes the one clue.
+        code == 403 && (body.contains("rate limit", true) || body.contains("secondary rate", true)) ->
+            "GitHub is rate-limiting this device (403) — wait a minute and try again. The saved key is not the problem."
+        code == 403 && (body.contains("saml", true) || body.contains("sso", true)) ->
+            "GitHub refused this action for the saved key (403) — the token is not authorized for this organization's SSO. Authorize the token on GitHub, then try again."
         code == 403 -> "GitHub refused this action for the saved key (403) — the token needs Contents: read and write on this repository."
         code == 404 -> "GitHub could not find that (404) — the file path or the build tag does not exist."
         code == 409 -> "the file changed on GitHub since it was read (409) — run the change again."
@@ -348,6 +367,9 @@ class GitHubRepo(
         const val BRANCH = "main"
         const val CI_TAG = "ci-latest"
 
+        /** The one workflow that builds and publishes the APK. */
+        const val WORKFLOW_FILE = "build.yml"
+
         /** The workflow's name, used only when GitHub does not name the run. */
         const val RUN_NAME = "Build Vorv APK"
 
@@ -359,7 +381,7 @@ class GitHubRepo(
         // (contents PUT, release by tag, asset download) are unchanged by it.
         private const val API_VERSION = "2026-03-10"
         private const val USER_AGENT = "Vorv-self-update"
-        private const val MAX_APK_BYTES = 400L * 1024 * 1024
+        internal const val MAX_APK_BYTES = 400L * 1024 * 1024
 
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
@@ -372,5 +394,27 @@ class GitHubRepo(
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
+    }
+}
+
+/**
+ * #193 — copy [input] to [out] while enforcing [limit] on the bytes actually
+ * read, not on an optional Content-Length header. Throws before writing the
+ * byte that would cross the limit, so a chunked or lying response cannot fill
+ * the disk.
+ */
+internal fun copyBounded(input: java.io.InputStream, out: java.io.OutputStream, limit: Long): Long {
+    val buffer = ByteArray(64 * 1024)
+    var total = 0L
+    while (true) {
+        val read = input.read(buffer)
+        if (read < 0) return total
+        total += read
+        if (total > limit) {
+            throw GitHubRepo.GitHubError(
+                "the download passed the ${limit / (1024 * 1024)} MB limit — refusing to keep it.",
+            )
+        }
+        out.write(buffer, 0, read)
     }
 }

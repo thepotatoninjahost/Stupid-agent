@@ -134,6 +134,11 @@ class VorvApplication : Application() {
             return
         }
 
+        // #189: a successful install hands the APK to the system installer and
+        // leaves it in cache/selfupdate. Purge only files old enough that no
+        // installer can still be reading them.
+        appScope.launch { host.vorv.tools.purgeStaleApks(this@VorvApplication) }
+
         // Load verified, user-approved hot-patches BEFORE app code runs.
         // (Honest limitation: already-loaded classes can't be unloaded, so
         // a newly-registered patch only takes effect after a restart. The
