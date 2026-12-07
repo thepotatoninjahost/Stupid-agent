@@ -603,6 +603,8 @@ class AgentViewModel(
                 db.skillDao().upsert(Skill(name = t.name, domain = "tools"))
             }
         }
+        // A-43: rows from builds without a level writer still say Lv 1.
+        db.skillDao().repairLevels()
     }
 
     /**

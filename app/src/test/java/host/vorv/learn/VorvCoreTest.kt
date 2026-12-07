@@ -70,6 +70,28 @@ class VorvCoreTest {
         )
     }
 
+    /**
+     * A-150: the estimate is exactly weights + Adam moments + gradients +
+     * activations + the retained logits + the per-layer attention scores.
+     * A budget that would fit XLARGE must still choose LARGE: it is opt-in.
+     */
+    @Test
+    fun trainingMemoryIsExactlyItsParts() {
+        val c = VorvCore.LARGE
+        val expected = VorvCore.paramCount(c) * 16L +
+            (c.ctx.toLong() * c.d * c.layers * 3 * 8) +
+            (c.ctx.toLong() * c.vocab * 4) +
+            (c.layers.toLong() * c.heads * c.ctx * c.ctx * 4)
+        assertEquals(expected, VorvCore.trainingBytes(c))
+
+        val enoughForXLarge = VorvCore.trainingBytes(VorvCore.XLARGE) + 1
+        assertEquals(
+            "XLARGE is explicit opt-in and must not be chosen by a budget that fits it",
+            VorvCore.LARGE,
+            VorvCore.chooseTrainingRung(enoughForXLarge).config,
+        )
+    }
+
     @Test
     fun gradientsMatchFiniteDifferencesThroughTheWholeBlock() {
         val core = VorvCore(tiny, seed = 42)

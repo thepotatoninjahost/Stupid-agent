@@ -144,8 +144,24 @@ interface SkillDao {
     @Query("SELECT * FROM skills ORDER BY level DESC, xp DESC")
     fun observeAll(): Flow<List<Skill>>
 
-    @Query("UPDATE skills SET successCount = successCount + 1, xp = xp + 5, lastUsedAt = :ts WHERE name = :name")
+    /**
+     * A-43: the level is stored with the XP that buys it, not left at the
+     * default 1. SQLite divides two integers as integers, so this is
+     * `1 + floor((xp + 5) / 100)` and matches the Memory screen's 100-XP step.
+     */
+    @Query(
+        "UPDATE skills SET successCount = successCount + 1, xp = xp + 5, " +
+            "level = 1 + ((xp + 5) / 100), lastUsedAt = :ts WHERE name = :name",
+    )
     suspend fun recordSuccess(name: String, ts: Long = System.currentTimeMillis())
+
+    /**
+     * A-43: rows written before the level had a writer hold `level = 1` even
+     * with hundreds of XP. Recompute every such row once at boot; the WHERE
+     * clause keeps the write to rows that are actually stale.
+     */
+    @Query("UPDATE skills SET level = 1 + (xp / 100) WHERE level != 1 + (xp / 100)")
+    suspend fun repairLevels(): Int
 
     @Query("UPDATE skills SET failCount = failCount + 1, lastUsedAt = :ts WHERE name = :name")
     suspend fun recordFailure(name: String, ts: Long = System.currentTimeMillis())

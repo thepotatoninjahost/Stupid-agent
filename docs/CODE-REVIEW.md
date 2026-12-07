@@ -470,12 +470,13 @@ Struck in this pass (original numbers): 5 (the Artifact table has no writer, so 
 
 **Status (2026-12-07).** Part I findings 1–240 are closed. Part II:
 
-- **A-1..A-42** fixed or verified, with the tests named in the batch notes.
-- **A-43 is partial:** the Memory screen derives the level from XP, but the
-  stored `Skill.level` writer/DAO ordering is still open.
+- **A-1..A-43** fixed or verified, with the tests named in the batch notes.
+  A-43 now writes `Skill.level` in the same UPDATE as xp and repairs stale
+  rows at boot.
 - **A-44..A-160** fixed or verified; the named tests were strengthened in
-  `094a1b7`, `34dca10` and `5eadf1c`. A-149/A-150 retain the two claims their
-  note could not reach (re-deriving stored numbers and the XLARGE fixture).
+  `094a1b7`, `34dca10` and `5eadf1c`. A-149 now measures the loaded artifact
+  on the held-out windows and reads a trainer-written eval, and A-150 asserts
+  the exact memory total and that XLARGE stays opt-in.
 - **A-161..A-195** audited: every named test now pins its claim or the finding
   is fixed in the closure batch — A-166 (unparseable tool markup is a named
   failure), A-168 (no orphan tool result in the fallback window), A-175 (100
@@ -487,7 +488,7 @@ Struck in this pass (original numbers): 5 (the Artifact table has no writer, so 
   failure).
 - **A-196..A-264** build/docs/tests batch; **A-265..A-272** were already fixed.
 
-Final full suite: **1603 tests, 0 failures, 2 skipped**. The Python sandbox
+Final full suite: **1608 tests, 0 failures, 2 skipped**. The Python sandbox
 self-test and the bench/train tool tests pass. No on-device run was possible.
 
 
@@ -611,6 +612,8 @@ and the tool-bridge case; the focused consent/tool tests pass.
 A-42. **Computer.kt:47-54,73-80,82-99** — every refusal before `home.provision()` at line 54 (unknown engine, unavailable engine, blank program, full quota) calls `refuse`, which calls `audit`, which appends to `home.logDir/audit.log`. On a fresh install that directory does not exist yet — the only `provision()` call is line 54, after those refusals — so `appendText` throws `FileNotFoundException`, the `IOException` is swallowed, and the refusal leaves no line. The class's "every run leaves a line in `log/audit.log`" is false exactly for the first refusals; provision before the first audit or let `audit` create the log directory.
 
 A-43. **Daos.kt:75-81 + Entities.kt:54 + MemoryScreen.kt:103** — `Skill.level` has no writer anywhere in the app: `recordSuccess` raises `xp` and `successCount`, `ensureExists`/`upsert` never set `level`, and no code derives it from xp. The only construction is `Skill(name = t.name, domain = "tools")` (`AgentViewModel.kt:540`), so every stored row keeps the default level of 1. The Skills screen prints "Lv ${skill.level}", so every skill shows Lv 1 forever and the field is decorative. Derive the level from xp at read time or update it with the xp.
+
+**Fixed (2026-12-07):** `recordSuccess` writes `level = 1 + ((xp + 5) / 100)` in the same UPDATE as the XP (SQLite integer division truncates, per https://www.sqlite.org/lang_expr.html), and `repairLevels()` fixes rows written before the writer existed. `SkillLevelTest` fails on the old query at `ae6af17`; `SkillLevelRepairTest` covers the boot repair.
 
 A-44. **Computer.kt:47,51-53 + ComputerTool.kt:78** — the quota check is `home.hasRoomFor(estimatedBytes, quotaBytes)` with `estimatedBytes` defaulting to 0, and the only caller (`computer.run("js", code, budget)`) never passes it. The check therefore only refuses a run when the tree is *already* over 512 MB; a run that writes a large tree is never refused for what it is about to add, contrary to the class promise that it "refuses work that would push the workspace past quota". Latent today only because the one wired engine (JS) cannot write files.
 
@@ -860,7 +863,11 @@ A-148. **TokenizerTest.kt:41-50 + Tokenizer.kt:111-139** — `savingAndLoadingKe
 
 A-149. **TrainerTest.kt:52-72,88-108 + Trainer.kt:171-197,362-425** — the numbers the run reports are never re-derived from what it stored. `aRealRunWritesAGenerationAndTheGateAcceptsTheFirstOne` loads `gen-1/weights.bin` and compares only `config.vocab` (:69-70); it never measures the loaded model, so #49's saved-after-the-loop weights — which are not the best-step weights that `valLoss` describes — pass. `aSecondRunThatIsNotBetterIsKeptButNotPromoted` hand-writes the champion's eval JSON with `"valLoss": 0.0001` (:93) instead of using `writeEval`; the writer emits `Double.toString`, which is scientific below 1e-3 (`1.0E-4`), and `evalRecord`'s `[0-9.]+` reads that as 1.0, so A-32 is never exercised. Evaluate the loaded artifact on the held-out windows and compare it with `out.valLoss`, and read back an eval file the trainer wrote (or force a small loss and assert the parsed value).
 
+**Fixed (2026-12-07):** `TrainerTest` reloads generation 1 and re-measures the held-out windows: the reported and stored loss must equal the loaded artifact's. The champion fixture now goes through `writeEval` with a `4.5E-4` loss and asserts `evalRecord` reads it back. The artifact test fails at `6ab0edb^` (that tree also measured only eight windows, so the failure is the reported/stored loss, not solely the saved checkpoint). The writer test is new API and cannot compile there; the exponent parser already has a fail-old test in `EvalRecordWriteTest`.
+
 A-150. **VorvCoreTest.kt:27-46 + VorvCore.kt:62-95** — `trainingMemoryOfEveryRungFitsThePhone` certifies the formula A-38 records as incomplete: `trainingBytes` counts weights, moments, gradients and a 3× activation term, but not the `ctx × vocab` logits or the `ctx² × heads` attention scores per layer, and the test asserts LARGE's undercount is below 1.5 GB. The largest budget it passes is 2 GiB (:36), which selects LARGE; it never reaches XLARGE, so #63 (the chooser iterates XLARGE first and will auto-select it whenever the budget allows, contrary to "explicit opt-in") is invisible. Add the logits and score terms and assert the corrected total, and pass a budget large enough for XLARGE while asserting it is not chosen without an explicit opt-in.
+
+**Fixed (2026-12-07):** `trainingMemoryIsExactlyItsParts` asserts the total as weights/moments/gradients + activations + logits + attention, and that a budget that fits XLARGE still chooses LARGE. It fails at `4f593a5^`, where `trainingBytes` counted neither retained tensor.
 
 A-151. **WeightsStoreTest.kt:41-51,98-101 + WeightsStore.kt:54-56,153-158** — `activePointerOnlyPointsAtARealGeneration` covers a missing weights file but not a malformed pointer. `active` accepts any integer from the file and then calls `dirFor`, whose `require(generation >= 1)` throws; a pointer containing `0` (or a negative number) therefore throws `IllegalArgumentException` out of `active()` instead of returning null — A-37. `generationZeroIsNotAThing` calls `dirFor` directly, not `active`, so the crash path is untested. Write `0`, `-3` and a truncated pointer to the active file, assert null for each, and keep the deleted-weights case.
 

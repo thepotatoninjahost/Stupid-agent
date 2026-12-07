@@ -80,6 +80,48 @@ class TrainerTest {
         assertTrue(out.seconds >= 0.0)
     }
 
+    /**
+     * A-149: the number reported and stored must describe the weights that
+     * were saved, not an earlier checkpoint. Reload those weights, rebuild the
+     * held-out windows from the ledger's split and measure them here.
+     */
+    @Test
+    fun `the reported loss is the loaded artifact's loss on the held-out windows`() {
+        val dir = tmp.newFolder("brain")
+        val data = rows(20)
+        val out = Trainer(dir).run(data, settings(steps = 40))
+        assertTrue(out.message, out.ran)
+        val config = out.config!!
+        val core = WeightsStore.load(dir, 1)
+        val tokenizer = Tokenizer.load(File(dir, "tokenizer.txt"))
+        val held = LearningLedger.assignSplits(data)
+            .filter { it.split == LearningLedger.Split.VAL }
+        val windows = ArrayList<IntArray>()
+        for (row in held) {
+            val text = buildString {
+                if (row.inputText.isNotBlank()) append(row.inputText.trim()).append('\n')
+                if (row.outputText.isNotBlank()) append(row.outputText.trim())
+            }
+            val ids = tokenizer.encode(text)
+            var start = 0
+            while (start < ids.size - 1) {
+                val end = minOf(ids.size, start + config.ctx)
+                if (end - start >= 3) windows += ids.copyOfRange(start, end)
+                if (end == ids.size) break
+                start += maxOf(1, (end - start) / 2)
+            }
+        }
+        assertTrue("the run must have held-out windows", windows.isNotEmpty())
+        val measured = windows.sumOf { core.lossValue(it).toDouble() } / windows.size
+        assertEquals(
+            "the reported loss must be the saved artifact's loss on the held-out windows",
+            out.valLoss,
+            measured,
+            1e-6,
+        )
+        assertEquals(measured, GenerationStore(dir).generations().single().valLoss!!, 1e-6)
+    }
+
     @Test
     fun trainingMakesTheModelBetterThanItsFirstStep() {
         val dir = tmp.newFolder("brain")
@@ -155,12 +197,28 @@ class TrainerTest {
         )
         assertTrue(added.toString(), added is GenerationStore.Result.Ok)
         WeightsStore.setActive(dir, id)
-        val perfect = buildString {
-            append("{\"suiteVersion\": ${EvalSuite.VERSION}, \"valLoss\": 0.0001, ")
-            append("\"passed\": {\"INSTRUCTION\": 99, \"TOOL_CHOICE\": 99, \"PROJECT\": 99, \"REFUSAL\": 99, \"STILL_KNOWS\": 99}, ")
-            append("\"total\": {\"INSTRUCTION\": 99, \"TOOL_CHOICE\": 99, \"PROJECT\": 99, \"REFUSAL\": 99, \"STILL_KNOWS\": 99}}\n")
-        }
-        File(File(dir, "gen-$id"), "eval.json").writeText(perfect)
+        // A-149: the record the gate reads must be one the trainer wrote,
+        // not a hand-built string. 4.5E-4 is the scientific-notation shape
+        // Double.toString produces below 1e-3, so this also exercises A-32
+        // through writeEval and evalRecord end to end.
+        val perfect = EvalSuite.Vector(
+            suiteVersion = EvalSuite.VERSION,
+            languageScore = 1.0,
+            projectScore = 1.0,
+            stillKnowsScore = 1.0,
+            refusalScore = 1.0,
+            valLoss = 4.5e-4,
+            outputHash = "test",
+            results = EvalSuite.ALL.map { EvalSuite.Result(it.id, it.kind, true, "") },
+        )
+        val trainer = Trainer(dir)
+        trainer.writeEval(dir, id, perfect)
+        assertEquals(
+            "the trainer-written loss must survive writeEval and evalRecord",
+            4.5e-4,
+            trainer.evalRecord(id)!!.valLoss!!,
+            0.0,
+        )
     }
 
     /**

@@ -454,7 +454,7 @@ class Trainer(private val brainDir: File) {
         }
     }
 
-    private fun writeEval(dir: File, generation: Int, vector: EvalSuite.Vector) {
+    internal fun writeEval(dir: File, generation: Int, vector: EvalSuite.Vector) {
         val kindTotals = EvalSuite.ALL.groupBy { it.kind }.mapValues { it.value.size }
         val kindPassed = vector.results.groupBy { it.kind }.mapValues { entry -> entry.value.count { it.passed } }
         val body = buildString {
