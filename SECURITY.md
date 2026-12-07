@@ -8,8 +8,10 @@ reaches further than the user can see.
 
 ## Reporting a vulnerability
 
-Use GitHub's private reporting on this repository: **Security → Advisories →
-Report a vulnerability**. That opens a draft advisory visible only to the owner.
+If this repository shows **Security → Advisories → Report a vulnerability**, use
+it: that opens a draft advisory visible only to the owner. If the button is not
+present, private reporting is not enabled for the repository; use the fallback
+below rather than posting details publicly.
 
 Do not open a public issue for a vulnerability, and do not include a working
 exploit in a pull request. If GitHub's advisory form is unavailable to you, open
@@ -49,8 +51,10 @@ These are deliberate and are documented so reports can skip them:
   interposer: it gives a root-looking filesystem, not kernel isolation. Code
   running in the guest can do anything the app's own process can, which is why
   the app's process is the measurement point.
-- **`ci-latest` builds are debug builds.** They are for testing the agent, not
-  for trust: see `DEVELOPMENT.md` on signing.
+- **`ci-latest` is an untrusted prerelease.** It carries a debuggable
+  `app-debug.apk` and, unless a release keystore is configured, an unsigned
+  `app-release-unsigned.apk`; neither is production-signed. See
+  `DEVELOPMENT.md` on signing.
 
 ## What happens after a report
 

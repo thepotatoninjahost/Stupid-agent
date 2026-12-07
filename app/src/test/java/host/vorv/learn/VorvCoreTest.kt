@@ -30,7 +30,9 @@ class VorvCoreTest {
         // parameter. The S25 has 12 GB of RAM, so this is the ceiling the
         // trainer is allowed to ask for on the default rung.
         val large = VorvCore.trainingBytes(VorvCore.LARGE)
-        assertTrue("LARGE training needs $large bytes", large < 1_500L * 1024 * 1024)
+        // A-38 added the two largest retained activations to the estimate, so
+        // the old 1.5 GB ceiling was measuring the incomplete formula.
+        assertTrue("LARGE training needs $large bytes", large < 2_200L * 1024 * 1024)
         assertTrue(VorvCore.trainingBytes(VorvCore.MEDIUM) < large)
         assertTrue(VorvCore.trainingBytes(VorvCore.SMALL) < VorvCore.trainingBytes(VorvCore.MEDIUM))
 
@@ -47,6 +49,25 @@ class VorvCoreTest {
         assertEquals(VorvCore.SMALL, tinyBudget.config)
         assertTrue(tinyBudget.reason.contains("cannot train here"))
         assertFalse("the refusal must be a fact, not a phrase the caller greps", tinyBudget.fits)
+    }
+
+    /**
+     * A-38: the logits tensor and the per-layer attention scores are retained
+     * by the backward graph. The old estimate omitted both, so a rung could be
+     * called fitting while its largest activations were uncounted.
+     */
+    @Test
+    fun trainingMemoryCountsLogitsAndAttention() {
+        val c = VorvCore.LARGE
+        val known = VorvCore.paramCount(c) * 16L +
+            (c.ctx.toLong() * c.d * c.layers * 3 * 8)
+        val extra = VorvCore.trainingBytes(c) - known
+        val logits = c.ctx.toLong() * c.vocab * 4
+        val attention = c.layers.toLong() * c.heads * c.ctx * c.ctx * 4
+        assertTrue(
+            "the estimate omits ${(logits + attention) / (1024 * 1024)} MB of retained activations",
+            extra >= logits + attention,
+        )
     }
 
     @Test

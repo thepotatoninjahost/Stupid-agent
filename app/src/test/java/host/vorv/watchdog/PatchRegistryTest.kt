@@ -340,6 +340,38 @@ class PatchRegistryTest {
         PatchRegistry.resetForTest()
     }
 
+    /**
+     * A-214: the loader's failure branch was never exercised. A declared FQCN
+     * the dex does not carry must throw (the C-1 "patch never ran" outcome is
+     * not a silent fallback), while a nested class absent from the dex must
+     * still come from the parent (Foo$WhenMappings).
+     */
+    @Test
+    fun `a declared class missing from the dex throws instead of falling back`() {
+        val loader = UrlShadowLoader(
+            emptyArray(), javaClass.classLoader, setOf("probe.Missing"),
+        )
+        var thrown: ClassNotFoundException? = null
+        try {
+            loader.loadClass("probe.Missing")
+        } catch (e: ClassNotFoundException) {
+            thrown = e
+        }
+        assertNotNull("a shadowed class the dex lacks must be a miss, not the app's class", thrown)
+    }
+
+    @Test
+    fun `a nested class absent from the dex falls back to the parent`() {
+        val loader = UrlShadowLoader(
+            emptyArray(), javaClass.classLoader, setOf("probe.Missing"),
+        )
+        assertEquals(
+            "a non-shadowed nested name must come from the parent loader",
+            java.util.Map.Entry::class.java,
+            loader.loadClass("java.util.Map\$Entry"),
+        )
+    }
+
     @Test
     fun `a loader is not consulted for a class it was not registered for`() {
         PatchRegistry.resetForTest()

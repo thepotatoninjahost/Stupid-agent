@@ -19,11 +19,31 @@ REQUIRED = [
     ("lib/arm64-v8a/libtalloc.so", "proot's libtalloc dependency"),
     ("lib/arm64-v8a/libandroid-shmem.so", "proot's shared-memory dependency"),
     ("lib/arm64-v8a/libjvm.so", "the guest JVM"),
+    # A-261: these are the JVM's own load-time dependencies and the four
+    # launchers ForgeRuntime.tool() requires; a build missing one of them
+    # started the JVM and failed on the phone.
+    ("lib/arm64-v8a/libjava.so", "the JVM's Java class library"),
+    ("lib/arm64-v8a/libjli.so", "the JVM's launcher library"),
+    ("lib/arm64-v8a/libnet.so", "java.net"),
+    ("lib/arm64-v8a/libnio.so", "java.nio"),
+    ("lib/arm64-v8a/libzip.so", "java.util.zip"),
+    ("lib/arm64-v8a/libmanagement.so", "java.lang.management"),
+    ("lib/arm64-v8a/libverify.so", "bytecode verification"),
+    ("lib/arm64-v8a/libextnet.so", "extended networking"),
+    ("lib/arm64-v8a/libandroid-spawn.so", "process spawning for the JVM"),
+    ("lib/arm64-v8a/libforge-java.so", "the java launcher"),
+    ("lib/arm64-v8a/libforge-javac.so", "the javac launcher"),
+    ("lib/arm64-v8a/libforge-jar.so", "the jar launcher"),
+    ("lib/arm64-v8a/libforge-keytool.so", "the keytool launcher"),
     ("assets/forge/linux/rootfs.tar", "the Debian root filesystem"),
+    ("assets/forge/linux/toolchain.json", "the Linux package plan"),
     ("assets/forge/jvm/modules", "the guest Java runtime image"),
     ("assets/forge/tools/d8.jar", "on-phone dexer"),
     ("assets/forge/tools/android.jar", "android.jar for on-phone compiles"),
     ("assets/forge/tools/apksigner.jar", "on-phone signing"),
+    ("assets/forge/tools/kotlin-stdlib-2.4.21.jar", "the compiler's stdlib"),
+    ("assets/forge/tools/kotlinx-coroutines-core-jvm-1.11.0.jar", "the compiler's coroutines"),
+    ("assets/forge/tools/annotations-26.0.2.jar", "the compiler's annotations"),
 ]
 
 

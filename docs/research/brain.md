@@ -116,7 +116,7 @@ thing and look at the output.
 | Reasoning core: memory + inference + control, evidence-weighted | NARS / OpenNARS | published, Java, phone-capable |
 | Skill growth: success becomes a reusable abstraction | DreamCoder, Voyager, Stitch, HOUDINI | published, applied |
 | Weights that move from owner-supplied data | PocketLLM, MobiZO, PockEngine, llm.c, llama.cpp | published, measured on phones |
-| Execution, compiling, testing | Vorv's own Debian guest | working, verified on the owner's S25 in 0.9.3 |
+| Execution, compiling, testing | Vorv's own Debian guest | implemented; the field log records Debian 12.15 booting in 0.9.4, but proot and an apt/gcc build inside the guest are not yet verified on the phone |
 | Forgetting control | continual-learning literature | known problem, known mitigations |
 
 ## What is proven, what is not

@@ -75,11 +75,12 @@ class DialGuardTest {
         assertNull(DialGuard.validate("+819012345678"))
     }
 
-    @Test fun `ambiguous 090 shape - JP mobile interpretation wins`() {
-        // 09001234567: a valid UK premium shape AND a valid JP mobile
-        // (090-0123-4567). M12 resolves the collision in favour of the JP
-        // mobile; the user-confirmation dialog is the backstop for dials.
-        assertNull(DialGuard.validate("09001234567"))
+    @Test fun `0900 is refused as premium even though it is also a JP shape`() {
+        // A-27: 09001234567 is both a German 0900 premium number and a
+        // Japanese 090-0123-4567 shape. The tool promises premium numbers are
+        // refused outright, so the 0900 prefix is refused before the JP
+        // mobile rule; +81 90… stays allowed and the dialog is the backstop.
+        assertNotNull(DialGuard.validate("09001234567"))
     }
 
     @Test fun `german 0900 premium-rate still refused`() {
@@ -104,5 +105,15 @@ class DialGuardTest {
         // HK numbers are 8 digits: 166xxxxx stays blocked after the anchor.
         assertNotNull(DialGuard.validate("16681234"))
         assertNotNull(DialGuard.validate("166 812 34"))
+    }
+
+    /**
+     * A-27: an 11-digit German 0900 number has the same shape as a Japanese
+     * mobile and used to be accepted. The 0900 prefix is now refused first.
+     */
+    @Test fun `eleven-digit german 0900 is refused as premium`() {
+        assertNotNull(DialGuard.validate("09001234567"))
+        assertNotNull(DialGuard.validate("0900 123 4567"))
+        assertNull("a Japanese 090 number is not 0900", DialGuard.validate("090-1234-5678"))
     }
 }

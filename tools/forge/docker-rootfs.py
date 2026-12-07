@@ -118,6 +118,24 @@ def main():
     base = "https://registry-1.docker.io/v2/%s" % REPO
 
     image = json.loads(fetch(base + "/manifests/" + image_digest, headers))
+    # A-248: the tag's digest is an OCI image index today; pinning it would
+    # otherwise fail as a bare KeyError. Require a single-platform manifest.
+    media_type = image.get("mediaType", "")
+    if "index" in media_type or "manifests" in image or "layers" not in image:
+        raise SystemExit(
+            "the pinned imageManifest is an image index, not a platform manifest "
+            "(%s); pin the arm64 manifest digest instead" % (media_type or "unknown media type")
+        )
+    config_digest = (image.get("config") or {}).get("digest")
+    if not config_digest:
+        raise SystemExit("the image manifest has no config blob, so its platform cannot be checked")
+    config = json.loads(fetch(base + "/blobs/" + config_digest, headers))
+    arch, os_name = config.get("architecture"), config.get("os")
+    if arch not in ("arm64", "aarch64") or os_name != "linux":
+        raise SystemExit(
+            "the pinned image is %s/%s, not linux/arm64; the guest would fail with Exec format error"
+            % (os_name, arch)
+        )
     layers = [l for l in image["layers"] if l["digest"] == layer_digest]
     if not layers:
         raise SystemExit("the pinned layer %s is not in image %s" % (layer_digest, image_digest))

@@ -137,6 +137,47 @@ class LocalAppServerTest {
         }
     }
 
+    /**
+     * A-218: the resolver strips a query but no test sent one, and HEAD and
+     * the 405 branch were never exercised.
+     */
+    @Test
+    fun `a query string does not become part of the file name`() {
+        LocalAppServer(project()).start().use { server ->
+            assertEquals("<h1>hi</h1>", fetch(server.baseUrl + "index.html?v=1").second)
+            assertEquals(200, fetch(server.baseUrl + "app.js?v=2").first)
+        }
+    }
+
+    @Test
+    fun `HEAD has the headers and no body`() {
+        LocalAppServer(project()).start().use { server ->
+            val c = URI(server.baseUrl + "index.html").toURL().openConnection() as HttpURLConnection
+            c.requestMethod = "HEAD"
+            c.connectTimeout = 3000
+            c.readTimeout = 3000
+            assertEquals(200, c.responseCode)
+            assertTrue("Content-Length still describes the body", (c.getHeaderField("Content-Length") ?: "0").toInt() > 0)
+            val body = c.inputStream?.use { it.readBytes() } ?: ByteArray(0)
+            assertEquals("HEAD must not send content", 0, body.size)
+            c.disconnect()
+        }
+    }
+
+    @Test
+    fun `a POST is 405, not a served file`() {
+        LocalAppServer(project()).start().use { server ->
+            val c = URI(server.baseUrl + "index.html").toURL().openConnection() as HttpURLConnection
+            c.requestMethod = "POST"
+            c.doOutput = true
+            c.connectTimeout = 3000
+            c.readTimeout = 3000
+            c.outputStream.use { it.write("x".toByteArray()) }
+            assertEquals(405, c.responseCode)
+            c.disconnect()
+        }
+    }
+
     @Test
     fun `a file above the cap is refused instead of loaded into the heap`() {
         val dir = project()

@@ -22,20 +22,22 @@ this file describes.
 
 ### GPL and LGPL obligations
 
-proot is GPL-2.0 and libtalloc is LGPL-3.0-or-later, and both are redistributed
-inside the APK as unmodified binaries taken from Termux packages. Distributing
-them means the corresponding source must be available to whoever receives the
-APK. It is, and it stays that way as long as:
+proot is GPL-2.0 and libtalloc is LGPL-3.0-or-later. They are redistributed
+inside the APK after being **modified** by this repository's build:
 
-- the manifest records the exact package URL and sha256 each binary came from
-  (it does), and
-- those URLs stay resolvable, or a copy of the source is kept alongside the
-  release.
+- `tools/forge/rename-needed.py` rewrites proot's `DT_NEEDED` from
+  `libtalloc.so.2` to `libtalloc.so`;
+- `tools/forge/fix-proot-deps.py` rewrites proot's and libtalloc's `DT_RUNPATH`
+  to `$ORIGIN`, changes libtalloc's SONAME, and patches `libandroid-shmem`'s
+  runpath.
 
-Do not patch proot or libtalloc inside this repository without also publishing
-the patch: a modified GPL binary shipped to users needs its modified source, and
-a modified LGPL library needs both its source and a way to relink. Nothing in
-`app/src/main` modifies them today; they are copied byte for byte.
+The corresponding source is available upstream — proot
+(<https://github.com/termux/proot>), talloc (<https://www.samba.org/ftp/talloc/>)
+and libandroid-shmem (<https://github.com/termux/libandroid-shmem>) — and the
+two scripts above are the complete set of changes, so the modified source can be
+reproduced by applying them to that source. The manifest records the exact
+package URL and sha256 each binary came from. A modified LGPL library also needs
+a way to relink; the scripts and the recorded package URLs provide that.
 
 OpenJDK is GPL-2.0 with the Classpath exception, which is what makes it usable
 from an app at all: code that merely links against it is not covered.

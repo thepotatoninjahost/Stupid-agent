@@ -143,4 +143,83 @@ class SelfFixToolTest {
         assertTrue(steps[0].change == "Guard the title against empty strings.")
         assertTrue(steps[1].targetClass == "host.vorv.tools.ScheduleTool")
     }
+
+    // ------------------------------------------------ A-206: unexercised branches
+
+    private fun plan(vararg pairs: Pair<String, String>): JsonObject = JsonObject().apply {
+        addProperty("problem", "A problem that needs a change in more than one place")
+        add("steps", com.google.gson.JsonArray().apply {
+            pairs.forEach { (cls, change) ->
+                add(JsonObject().apply {
+                    addProperty("target_class", cls)
+                    addProperty("change", change)
+                })
+            }
+        })
+    }
+
+    @Test
+    fun `a step that is not an object is refused, not thrown at`() {
+        val input = JsonObject().apply {
+            addProperty("problem", "A problem that needs a change")
+            add("steps", com.google.gson.JsonArray().apply { add("not an object") })
+        }
+        val (steps, error) = tool.parseSteps(input, "A problem that needs a change")
+        assertTrue(steps == null)
+        assertTrue(error!!.contains("not an object"))
+    }
+
+    @Test
+    fun `more than three steps is refused`() {
+        val (steps, error) = tool.parseSteps(
+            plan(
+                "host.vorv.tools.NotifyTool" to "Change the first class here.",
+                "host.vorv.tools.ShellTool" to "Change the second class here.",
+                "host.vorv.tools.ScheduleTool" to "Change the third class here.",
+                "host.vorv.tools.CrashLogsTool" to "Change the fourth class here.",
+            ),
+            "A problem that needs a change",
+        )
+        assertTrue(steps == null)
+        assertTrue(error!!.contains("at most 3"))
+    }
+
+    @Test
+    fun `the same class twice is refused`() {
+        val (steps, error) = tool.parseSteps(
+            plan(
+                "host.vorv.tools.NotifyTool" to "Change the title handling.",
+                "host.vorv.tools.NotifyTool" to "Change the body handling.",
+            ),
+            "A problem that needs a change",
+        )
+        assertTrue(steps == null)
+        assertTrue(error!!.contains("more than one step"))
+    }
+
+    @Test
+    fun `the single-class shortcut caps the change at 400 chars`() {
+        val longProblem = "x".repeat(500)
+        val input = JsonObject().apply {
+            addProperty("problem", longProblem)
+            addProperty("target_class", "host.vorv.tools.NotifyTool")
+        }
+        val (steps, error) = tool.parseSteps(input, longProblem)
+        assertTrue(error == null)
+        assertTrue(steps!!.size == 1)
+        assertTrue("the cap must hold", steps[0].change.length == 400)
+    }
+
+    @Test
+    fun `seven characters is too short and eight is accepted`() {
+        val seven = plan("host.vorv.tools.NotifyTool" to "1234567")
+        val (short, shortError) = tool.parseSteps(seven, "A problem that needs a change")
+        assertTrue(short == null)
+        assertTrue(shortError!!.contains("does not say what changes"))
+
+        val eight = plan("host.vorv.tools.NotifyTool" to "12345678")
+        val (ok, okError) = tool.parseSteps(eight, "A problem that needs a change")
+        assertTrue(okError == null)
+        assertTrue(ok!!.size == 1)
+    }
 }

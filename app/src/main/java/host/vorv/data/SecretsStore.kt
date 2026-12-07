@@ -10,6 +10,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -166,15 +167,28 @@ class SecretsStore(context: Context, prefsOverride: SharedPreferences? = null) {
     suspend fun setProviderKey(providerId: String, key: String): Boolean {
         val trimmed = key.trim()
         noteWrite()
-        val written = withContext(Dispatchers.IO) {
-            prefs.edit().putString(prefName(providerId), trimmed).commit()
+        // A-28: `prefs` builds EncryptedSharedPreferences lazily and can throw
+        // on a Keystore reset or a corrupted file — the exact condition
+        // `_readError` exists to report. The exception used to escape to the
+        // caller; it is now the same honest failure as a refused commit.
+        val written = try {
+            withContext(Dispatchers.IO) {
+                prefs.edit().putString(prefName(providerId), trimmed).commit()
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return storeFailure(e)
         }
         if (!written) {
             _readError.value = "the encrypted key store could not be written; the key was not saved"
             return false
         }
         noteWrite()
-        _keys.value = _keys.value + (providerId to trimmed)
+        // A-29: two writers on Dispatchers.IO read-modify-wrote the same map,
+        // so the later one could drop the other's key from memory. update()
+        // is the atomic compare-and-set.
+        _keys.update { it + (providerId to trimmed) }
         if (providerId == "z.ai") _zaiApiKey.value = trimmed
         _readError.value = null
         return true
@@ -183,17 +197,30 @@ class SecretsStore(context: Context, prefsOverride: SharedPreferences? = null) {
     /** Removes one provider key; returns false when the disk write failed. */
     suspend fun removeProviderKey(providerId: String): Boolean {
         noteWrite()
-        val removed = withContext(Dispatchers.IO) {
-            prefs.edit().remove(prefName(providerId)).commit()
+        val removed = try {
+            withContext(Dispatchers.IO) {
+                prefs.edit().remove(prefName(providerId)).commit()
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return storeFailure(e)
         }
         if (!removed) {
             _readError.value = "the encrypted key store could not be written; the key was not removed"
             return false
         }
         noteWrite()
-        _keys.value = _keys.value - providerId
+        _keys.update { it - providerId }
         if (providerId == "z.ai") _zaiApiKey.value = ""
         return true
+    }
+
+    /** A-28: one sentence for every writer failure, from commit or from the lazy store. */
+    private fun storeFailure(e: Exception): Boolean {
+        _readError.value = "the encrypted key store could not be opened: " +
+            (e.message ?: e.javaClass.simpleName)
+        return false
     }
 
     private fun readAllKeys(p: SharedPreferences): Map<String, String> =
@@ -228,11 +255,25 @@ class SecretsStore(context: Context, prefsOverride: SharedPreferences? = null) {
     suspend fun migrateFromLegacy(legacy: VorvPrefs) {
         val legacyKey = legacy.readLegacyApiKeyOnce()
         if (legacyKey.isBlank()) return
-        val current = withContext(Dispatchers.IO) { prefs.getString(KEY_ZAI, "") ?: "" }
+        val current = try {
+            withContext(Dispatchers.IO) { prefs.getString(KEY_ZAI, "") ?: "" }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            storeFailure(e)
+            return
+        }
         if (current.isBlank()) {
             noteWrite()
-            val written = withContext(Dispatchers.IO) {
-                prefs.edit().putString(KEY_ZAI, legacyKey).commit()
+            val written = try {
+                withContext(Dispatchers.IO) {
+                    prefs.edit().putString(KEY_ZAI, legacyKey).commit()
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                storeFailure(e)
+                return
             }
             // The plaintext key is only erased once the encrypted copy has
             // landed; otherwise a failed migration would delete the only copy.
@@ -245,7 +286,7 @@ class SecretsStore(context: Context, prefsOverride: SharedPreferences? = null) {
             // B-1: a migrated key must reach collectors too, not only the
             // next process launch.
             _zaiApiKey.value = legacyKey
-            _keys.value = _keys.value + ("z.ai" to legacyKey)
+            _keys.update { it + ("z.ai" to legacyKey) }
         }
         // Either way the plaintext copy must go.
         legacy.eraseLegacyApiKey()

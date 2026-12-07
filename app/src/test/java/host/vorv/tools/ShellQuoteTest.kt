@@ -71,6 +71,9 @@ class ShellQuoteTest {
         val words = mutableListOf<String>()
         val cur = StringBuilder()
         var inQuote = false
+        // A-207: `''` is a real, empty word. Tracking "a word is open" (not
+        // "the buffer is non-empty") lets the helper represent it.
+        var inWord = false
         var i = 0
         while (i < s.length) {
             val c = s[i]
@@ -78,23 +81,23 @@ class ShellQuoteTest {
                 inQuote -> {
                     if (c == '\'') inQuote = false else cur.append(c)
                 }
-                c == '\'' -> inQuote = true
-                c == '\\' && i + 1 < s.length -> { cur.append(s[i + 1]); i++ } // \<char> escape
+                c == '\'' -> { inQuote = true; inWord = true }
+                c == '\\' && i + 1 < s.length -> { cur.append(s[i + 1]); inWord = true; i++ } // \<char> escape
                 c == ' ' || c == '\t' || c == '\n' -> {
-                    if (cur.isNotEmpty()) { words.add(cur.toString()); cur.clear() }
+                    if (inWord) { words.add(cur.toString()); cur.clear(); inWord = false }
                 }
                 // Outside quotes these WOULD be syntax — a properly quoted
                 // token never exposes them bare, so treating them as word
                 // separators models the worst case: if any payload char
                 // leaks outside quotes, the round-trip below diverges.
                 c == ';' || c == '|' || c == '>' || c == '<' || c == '&' || c == '(' || c == ')' -> {
-                    if (cur.isNotEmpty()) { words.add(cur.toString()); cur.clear() }
+                    if (inWord) { words.add(cur.toString()); cur.clear(); inWord = false }
                 }
-                else -> cur.append(c)
+                else -> { cur.append(c); inWord = true }
             }
             i++
         }
-        if (cur.isNotEmpty()) words.add(cur.toString())
+        if (inWord) words.add(cur.toString())
         return words
     }
 
@@ -111,5 +114,16 @@ class ShellQuoteTest {
         assertRoundTrips("/storage/emulated/0/a;b|c>d&e")
         assertRoundTrips("/storage/emulated/0/it's a \"quoted\" \$HOME")
         assertRoundTrips("/storage/emulated/0/ünïcödé ぷれいす")
+    }
+
+    /** A-207: the cases the old payload list never carried. */
+    @Test
+    fun `quoting round-trips empty and shell-special words`() {
+        assertRoundTrips("")
+        assertRoundTrips("a\nb\tc")
+        assertRoundTrips("/x/back\\slash")
+        assertRoundTrips("/x/#hash *glob ?one [set]")
+        assertRoundTrips("~/leading-tilde")
+        assertRoundTrips("'") // a lone single quote
     }
 }

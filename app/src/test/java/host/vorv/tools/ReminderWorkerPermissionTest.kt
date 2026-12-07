@@ -1,5 +1,6 @@
 package host.vorv.tools
 
+import android.app.NotificationManager
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
@@ -94,13 +95,24 @@ class ReminderWorkerPermissionTest {
         val nm = context.getSystemService(android.content.Context.NOTIFICATION_SERVICE)
             as android.app.NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            assertNotNull(nm.getNotificationChannel("vorv_reminder"))
+            val channel = nm.getNotificationChannel("vorv_reminder")
+            assertNotNull(channel)
+            // A-203: the channel is created HIGH so a reminder is visible;
+            // a demotion to LOW/MIN would otherwise pass this test.
+            assertEquals(NotificationManager.IMPORTANCE_HIGH, channel!!.importance)
         }
         val shown = shadowOf(nm).activeNotifications
         assertTrue(
             "the reminder notification must actually be posted",
             shown.any {
                 it.notification.extras.getCharSequence(android.app.Notification.EXTRA_TITLE) == "check the build"
+            },
+        )
+        // A-203: the body was never pinned, only the title.
+        assertTrue(
+            "the reminder body must be the text the owner scheduled",
+            shown.any {
+                it.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT) == "CI finished"
             },
         )
     }

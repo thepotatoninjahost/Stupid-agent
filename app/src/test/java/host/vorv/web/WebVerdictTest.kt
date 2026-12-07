@@ -84,6 +84,30 @@ class WebVerdictTest {
         assertTrue(v.reason!!.contains("not JSON"))
     }
 
+    /**
+     * A-219: the opposite direction — the page says it is not ok while every
+     * check passed — had no case, so deleting that arm left the suite green.
+     */
+    @Test
+    fun `a page that reports itself not ok fails even when checks pass`() {
+        val v = WebVerdict.fromEvaluation(
+            """{"ok":false,"checks":[{"name":"x","pass":true}]}""", emptyList(),
+        )
+        assertFalse(v.ok)
+        assertTrue(v.reason!!.contains("not ok"))
+    }
+
+    @Test
+    fun `the report carries the console errors`() {
+        val v = WebVerdict.fromEvaluation(
+            """{"ok":true,"checks":[{"name":"x","pass":true}]}""",
+            listOf("Uncaught TypeError: boom (app.js:9)"),
+        )
+        val report = v.report()
+        assertTrue(report.contains("page errors:"))
+        assertTrue(report.contains("Uncaught TypeError: boom"))
+    }
+
     @Test
     fun `the report lists every failing check by name`() {
         val v = WebVerdict.fromEvaluation(

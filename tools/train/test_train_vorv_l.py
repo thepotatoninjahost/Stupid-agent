@@ -66,6 +66,15 @@ class WeightsAndPrompts(unittest.TestCase):
         self.assertTrue(text.startswith("### Request\nq\n### Answer\na"))
 
 
+class PositiveFlags(unittest.TestCase):
+    def test_non_positive_flags_are_refused(self):
+        self.assertIn("--steps", t.positive_flags_problem(0, 1, 8, 2e-4))
+        self.assertIn("--batch", t.positive_flags_problem(300, -1, 8, 2e-4))
+        self.assertIn("--grad-accum", t.positive_flags_problem(300, 1, 0, 2e-4))
+        self.assertIn("--lr", t.positive_flags_problem(300, 1, 8, 0.0))
+        self.assertIsNone(t.positive_flags_problem(300, 1, 8, 2e-4))
+
+
 class Precision(unittest.TestCase):
     def test_a_cpu_host_gets_no_half_precision(self):
         # #230: fp16=True on CPU is rejected by Transformers.

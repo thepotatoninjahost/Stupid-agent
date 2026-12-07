@@ -55,6 +55,30 @@ class SpeedRecordTest {
         assertTrue(verdict.sentence.contains("inside the 20% allowed"))
     }
 
+    /**
+     * A-24: the verdict must quote the tolerance it was given, not 20%. A
+     * caller with a looser policy was told the drop was "inside the 20%".
+     */
+    @Test
+    fun `the sentence quotes the caller's tolerance`() {
+        val previous = SpeedRecord.Row(1, "vorv-s", 10.0, 1_000)
+        val loose = SpeedRecord.verdict(
+            previous,
+            SpeedRecord.Row(2, "vorv-s", 7.0, 2_000),
+            allowedDrop = 0.5,
+        )
+        assertTrue(loose.accepted)
+        assertTrue(loose.sentence, loose.sentence.contains("inside the 50% allowed"))
+
+        val strict = SpeedRecord.verdict(
+            previous,
+            SpeedRecord.Row(2, "vorv-s", 9.0, 2_000),
+            allowedDrop = 0.05,
+        )
+        assertFalse(strict.accepted)
+        assertTrue(strict.sentence, strict.sentence.contains("A drop above 5% is a regression"))
+    }
+
     @Test
     fun `exactly twenty percent down is still allowed`() {
         val previous = SpeedRecord.Row(1, "vorv-s", 10.0, 1_000)

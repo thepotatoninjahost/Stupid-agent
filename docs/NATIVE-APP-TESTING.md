@@ -43,7 +43,8 @@ Same rule as `web_test`: a run that verified nothing is reported as
 ## Verified here
 
 - `:app:compileDebugKotlin` and `:app:assembleDebug` succeed; the produced
-  `app-debug.apk` (host.vorv 0.8.0) was inspected with `aapt2 dump`: it really
+  `app-debug.apk` (host.vorv 0.8.0) was inspected with `aapt2 dump`; the current
+  0.9.37 build has not been re-inspected. At 0.8.0 it really
   contains the accessibility service with
   `BIND_ACCESSIBILITY_SERVICE`, its intent filter and its config meta-data, and
   `REQUEST_INSTALL_PACKAGES`.

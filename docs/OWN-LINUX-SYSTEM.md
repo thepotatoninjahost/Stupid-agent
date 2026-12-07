@@ -75,7 +75,7 @@ can reach.
 * The shipped tar is a Debian tree, checked from the file itself:
   `/etc/debian_version` reads `12.15`, `apt-get` and `dpkg` are present, and it
   holds 4,217 entries (28 MB gzipped).
-* Unpacking is covered by `RootfsTarTest` (3 tests): files and exec bits
+* Unpacking is covered by `RootfsTarTest` (9 tests): files and exec bits
   survive, symlinks are recreated, and a tar entry that would escape the
   destination throws instead of writing.
 * `:app:compileDebugKotlin` and `:app:testDebugUnitTest` pass with the system
@@ -116,5 +116,5 @@ card asks `LinuxSystem.isProvisioned()` instead of asking the user to install
 another app.
 
 What is still unproven is proot itself on a phone: argv and contract are
-pinned by `LinuxSystemArgvTest` (5) and `ShellToolTest` (12), but the guest
+pinned by `LinuxSystemArgvTest` (11) and `ShellToolTest` (16), but the guest
 must be started on the S25 before this page can claim a working OS.

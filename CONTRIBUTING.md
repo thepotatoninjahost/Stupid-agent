@@ -31,9 +31,10 @@ of this file — read it before your first change.
 - Anything the app reads at run time to *decide* what to download is committed.
   Only payload binaries are git-ignored (`tools/forge/runtime-manifest.json`
   stays in git; `assets/forge/` and `jniLibs/arm64-v8a/` do not).
-- Security-relevant code stays boring: `NetworkGuard` before every outbound
-  request, `ShellQuote` before every guest command, `SafPaths` before every
-  file write, and a consent gate before anything that changes the user's device.
+- Security-relevant code stays boring: argv construction (`ToolchainArgs`) for
+  guest commands, SAF decoding at the workspace boundary (`SafPaths` in
+  `ShellTool`), `NetworkGuard` for URLs a model controls, and a consent gate
+  before anything that changes the user's device.
 
 ## Checks before you ask for a review
 

@@ -16,7 +16,7 @@ against a real 10,000-file folder on the phone — the tests use synthetic trees
 | Piece | File | What it does |
 |---|---|---|
 | Tensor engine | `app/src/main/java/host/vorv/learn/Tensor.kt` | Forward and backward for every operation the model uses; AdamW. Pure Kotlin, no native code. |
-| Model | `learn/VorvCore.kt` | Small decoder transformer with grouped-query attention. Rungs from ~8M to ~78M parameters, each with its measured training-memory requirement. |
+| Model | `learn/VorvCore.kt` | Small decoder transformer with grouped-query attention. Four rungs — labelled 4M, 33M, 80M and 150M — with measured parameter counts 4,984,064 / 26,219,008 / 62,929,152 / 118,520,832, each with its measured training-memory requirement. |
 | Tokenizer | `learn/Tokenizer.kt` | Byte-level BPE trained from this owner's own ledger text. |
 | Weights store | `learn/WeightsStore.kt` | One folder per generation, big-endian CRC32 in the file, SHA-256 in the manifest, atomic writes. |
 | Inference | `learn/Inference.kt` | Perplexity, generation, tokens/second, bits-per-byte. |
@@ -41,7 +41,7 @@ not silently substituted.
 
 ## What has been measured
 
-- 60 local JVM tests: gradients match finite differences (tolerance 0.02),
+- 203 local JVM tests in `learn/`: gradients match finite differences (tolerance 0.02),
   AdamW converges on a toy problem, weights reload byte-for-byte, a truncated
   file is refused by CRC and by SHA-256, a tokenizer wider than the model is
   refused instead of crashing, the gate refuses flat and regressing candidates,

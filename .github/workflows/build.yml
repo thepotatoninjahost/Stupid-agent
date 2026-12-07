@@ -25,9 +25,11 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Whether a release keystore is configured as a repo secret. Computed once;
-  # jobs compare env.HAS_KEYSTORE so steps can degrade gracefully on forks.
-  HAS_KEYSTORE: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' }}
+  # Whether a complete release keystore is configured as repo secrets, on a
+  # main push only. A-235: same-repository PRs DO receive repository secrets,
+  # so a fork-only rationale left the keystore and its passwords exposed to PR
+  # build scripts. A-240: all four values are required, not just the base64.
+  HAS_KEYSTORE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.RELEASE_KEYSTORE_BASE64 != '' && secrets.RELEASE_KEYSTORE_PASSWORD != '' && secrets.RELEASE_KEY_ALIAS != '' && secrets.RELEASE_KEY_PASSWORD != '' }}
 
 # Runner note: pinned to ubuntu-26.04 instead of ubuntu-latest. The -latest
 # label is mid-migration to 26.04 (runs land on either 24.04 or 26.04, each
@@ -85,6 +87,10 @@ jobs:
 
       - name: Python sandbox self-test
         run: python3 app/src/main/python/test_vorv_sandbox.py
+
+      # A-247: the speed gate's own 11 cases used to run only by hand.
+      - name: Speed-record tool self-test
+        run: python3 tools/bench/test_check_speed.py
 
       - name: Unit tests (JUnit + Robolectric)
         run: ./gradlew test --no-daemon --stacktrace
@@ -339,16 +345,27 @@ jobs:
       # rolling prerelease of the CI output so the APKs remain installable /
       # signable locally even when the artifact quota is exhausted. Both
       # files carry their true names and the notes say exactly what each is
-      # (debug = debuggable, test sideload only; release = unsigned, needs
+      # (debug = debuggable, test sideload only; release = signed when the
+      # complete keystore is configured, otherwise unsigned and needs
       # apksigner before install). Replaced on every main push.
       - name: Publish rolling CI release (main only)
         if: github.ref == 'refs/heads/main'
         run: |
           SHORT_SHA=$(git rev-parse --short HEAD)
           DEBUG_APK=app/build/outputs/apk/debug/app-debug.apk
-          RELEASE_APK=app/build/outputs/apk/release/app-release-unsigned.apk
+          # A-234: AGP names the output app-release.apk when a signing config
+          # is assigned, and app-release-unsigned.apk only when it is not.
+          if [ "$HAS_KEYSTORE" = "true" ]; then
+            RELEASE_APK=app/build/outputs/apk/release/app-release.apk
+            RELEASE_KIND="release-signed"
+            RELEASE_LINE='`app-release.apk`: SIGNED with the release keystore.'
+          else
+            RELEASE_APK=app/build/outputs/apk/release/app-release-unsigned.apk
+            RELEASE_KIND="unsigned release"
+            RELEASE_LINE='`app-release-unsigned.apk`: UNSIGNED. It will not install until signed: apksigner sign --ks <keystore> --out vorv-release.apk app-release-unsigned.apk.'
+          fi
           test -f "$DEBUG_APK" || { echo "debug APK missing"; exit 1; }
-          test -f "$RELEASE_APK" || { echo "release APK missing"; exit 1; }
+          test -f "$RELEASE_APK" || { echo "release APK missing: $RELEASE_APK"; exit 1; }
           # Replace the rolling release wholesale so stale assets can never
           # linger next to newer ones.
           gh release delete ci-latest --yes --cleanup-tag || true
@@ -358,15 +375,16 @@ jobs:
           Automated CI output of commit __SHA__ — NOT a signed release.
 
           - `app-debug.apk`: debug-signed, debuggable. Sideloadable for testing (Settings → Apps → Special access → Install unknown apps → allow the browser, then tap the APK).
-          - `app-release-unsigned.apk`: UNSIGNED. It will not install until signed: apksigner sign --ks <keystore> --out vorv-release.apk app-release-unsigned.apk.
+          - __RELEASE_LINE__
 
           A proper signed release is published by the publish job when the RELEASE_KEYSTORE_* secrets are configured.
           EOF
           )
           NOTES=${NOTES/__SHA__/$SHORT_SHA}
+          NOTES=${NOTES/__RELEASE_LINE__/$RELEASE_LINE}
           gh release create ci-latest "$DEBUG_APK" "$RELEASE_APK" \
             --prerelease \
-            --title "Vorv CI build $SHORT_SHA (debug + unsigned release)" \
+            --title "Vorv CI build $SHORT_SHA (debug + $RELEASE_KIND)" \
             --notes "$NOTES"
           # The real gate: both APKs must be on the release. If not, red run.
           for f in "$(basename "$DEBUG_APK")" "$(basename "$RELEASE_APK")"; do
@@ -451,7 +469,7 @@ jobs:
 
       - name: Publish Release
         if: env.HAS_KEYSTORE == 'true'
-        # softprops/action-gh-release v3.0.3
+        # softprops/action-gh-release v3.0.4
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3
         with:
           tag_name: v${{ env.APP_VERSION }}-${{ env.SHORT_SHA }}

@@ -1,9 +1,11 @@
 package host.vorv.learn
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.io.IOException
 
 /**
@@ -30,6 +32,23 @@ class EvalRecordWriteTest {
         assertTrue("a mismatched record must throw, got $thrown", thrown is IOException)
         assertTrue(thrown!!.message!!.contains("eval record"))
         assertTrue(thrown.message!!.contains("did not survive the write"))
+    }
+
+    /**
+     * A-32: Double.toString writes 4.5E-4 for small losses. The old regex read
+     * that back as 4.5, three orders of magnitude too large, which made every
+     * later gate easier to pass.
+     */
+    @Test
+    fun `an exponent in a stored loss is read as the number it is`() {
+        val brain = tmp.newFolder("brain-exp")
+        val dir = WeightsStore.dirFor(brain, 1).apply { mkdirs() }
+        File(dir, "eval.json").writeText(
+            """{"suiteVersion":${EvalSuite.VERSION},"valLoss": 4.5E-4, "passed": {"INSTRUCTION": 1}, "total": {"INSTRUCTION": 1}}""",
+        )
+
+        val report = Trainer(brain).evalRecord(1)
+        assertEquals(4.5e-4, report!!.valLoss!!, 1e-12)
     }
 
     @Test

@@ -209,6 +209,29 @@ class WebFetchToolTest {
         assertEquals(text, trimPartialUtf8Tail(text.toByteArray(Charsets.UTF_8)).toString(Charsets.UTF_8))
     }
 
+    /**
+     * A-210: only 3-byte characters were cut. The 2-byte and 4-byte arms of
+     * trimPartialUtf8Tail are separate branches and had no case.
+     */
+    @Test fun `trimPartialUtf8Tail drops a split two-byte character`() {
+        val whole = "caf\u00e9".toByteArray(Charsets.UTF_8)
+        val cut = trimPartialUtf8Tail(whole.copyOf(whole.size - 1))
+        assertEquals("caf", cut.toString(Charsets.UTF_8))
+    }
+
+    @Test fun `trimPartialUtf8Tail drops a split four-byte character at every cut`() {
+        val whole = "a\uD83D\uDE42".toByteArray(Charsets.UTF_8)
+        for (drop in 1..3) {
+            val cut = trimPartialUtf8Tail(whole.copyOf(whole.size - drop))
+            assertEquals(
+                "a $drop-byte cut must leave only the complete character",
+                "a",
+                cut.toString(Charsets.UTF_8),
+            )
+            assertFalse(cut.toString(Charsets.UTF_8).contains("\uFFFD"))
+        }
+    }
+
     @Test fun `trimPartialUtf8Tail handles ascii-only and empty`() {
         assertEquals("abc", trimPartialUtf8Tail("abc".toByteArray(Charsets.UTF_8)).toString(Charsets.UTF_8))
         assertTrue(trimPartialUtf8Tail(ByteArray(0)).isEmpty())

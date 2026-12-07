@@ -116,7 +116,10 @@ def main(argv: list[str]) -> int:
         sys.exit(f"FAILED: libtalloc.so soname is {dt_strings(talloc).get('soname')!r}")
     for lib in (proot, talloc, shmem):
         print(f"checked  {lib}: runpath=$ORIGIN")
-    print("proot dependency resolution: Termux runpaths gone, $ORIGIN present")
+    # A-254: this check covers exactly the three files above. The JVM libraries
+    # (libjvm.so and its dependencies) are not patched here; bionic's
+    # nativeLibraryDir lookup is what they rely on, and that is a device check.
+    print("proot dependency resolution: proot, libtalloc and libandroid-shmem use $ORIGIN")
     return 0
 
 

@@ -80,6 +80,27 @@ class ConsentGateTest {
         assertTrue(answer.await())
     }
 
+    /**
+     * A-41: silence and a refusal must not be the same answer. The Boolean
+     * `request` stays for old callers; the decision tells the truth.
+     */
+    @Test
+    fun `decision separates a refusal from nobody answering`() = runTest {
+        val (denyGate, denyState) = gate()
+        val denied = async { denyGate.requestDecision("Vorv wants to run a command. Allow?") }
+        runCurrent()
+        denyGate.respond(denyState.value.pendingConfirmation!!.id, false)
+        runCurrent()
+        assertEquals(ConsentDecision.DENIED, denied.await())
+
+        val (silentGate, _) = gate(timeoutMs = 1_000L)
+        val silent = async { silentGate.requestDecision("Vorv wants to run a command. Allow?") }
+        runCurrent()
+        advanceTimeBy(1_001L)
+        runCurrent()
+        assertEquals(ConsentDecision.NO_ANSWER, silent.await())
+    }
+
     @Test
     fun `only the shell question offers the session grant`() = runTest {
         SessionGrants.resetForTest()

@@ -103,6 +103,27 @@ class FileToolsBoundsTest {
     }
 
     /**
+     * A-17: an empty folder at the depth limit is not a truncation; the old
+     * guard set the flag before looking at its contents.
+     */
+    @Test
+    fun `an empty folder at the depth cap is not called truncated`() {
+        val dir = tempDir()
+        var d = dir
+        repeat(MAX_LIST_DEPTH) { i ->
+            d = File(d, "d$i").apply { mkdirs() }
+        }
+        // d is now empty and exactly at the depth limit.
+
+        val out = StringBuilder()
+        val budget = ListBudget()
+        listBounded(DocumentFile.fromFile(dir), "", out, budget)
+
+        assertFalse("an empty folder proves nothing was cut off", budget.truncatedByDepth)
+        assertFalse(budget.truncatedByEntries)
+    }
+
+    /**
      * #88: when both caps fire the model must be told about BOTH. The old
      * `when` had no combined branch, so the depth note was silently dropped.
      */

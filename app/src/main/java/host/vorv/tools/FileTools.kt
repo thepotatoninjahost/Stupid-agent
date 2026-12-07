@@ -80,7 +80,8 @@ class FileListTool(private val appContext: Context) : Tool {
             if (ctx.workspaceUri.isNullOrBlank()) {
                 return@withContext ToolResult(ok = false, output = "", error = "No workspace granted. Ask user to open Files tab and pick a folder.", durationMs = System.currentTimeMillis() - t0)
             }
-            val sub = input.get("path")?.asString ?: ""
+            // A-18: an explicit JSON null is not "the root"; JsonNull throws.
+            val sub = input.get("path")?.takeIf { !it.isJsonNull }?.asString ?: ""
             val root = DocumentFile.fromTreeUri(appContext, Uri.parse(ctx.workspaceUri))
                 ?: return@withContext ToolResult(ok = false, output = "", error = "Invalid workspace URI", durationMs = System.currentTimeMillis() - t0)
 
@@ -140,7 +141,9 @@ class FileReadTool(private val appContext: Context) : Tool {
             if (ctx.workspaceUri.isNullOrBlank()) {
                 return@withContext ToolResult(ok = false, output = "", error = "No workspace granted.", durationMs = System.currentTimeMillis() - t0)
             }
-            val path = input.get("path")?.asString ?: return@withContext ToolResult(ok = false, output = "", error = "missing path", durationMs = System.currentTimeMillis() - t0)
+            // A-18: JsonNull must read as missing, not throw out of run().
+            val path = input.get("path")?.takeIf { !it.isJsonNull }?.asString
+                ?: return@withContext ToolResult(ok = false, output = "", error = "missing path", durationMs = System.currentTimeMillis() - t0)
             val root = DocumentFile.fromTreeUri(appContext, Uri.parse(ctx.workspaceUri))
                 ?: return@withContext ToolResult(ok = false, output = "", error = "Invalid workspace URI", durationMs = System.currentTimeMillis() - t0)
 
@@ -155,22 +158,11 @@ class FileReadTool(private val appContext: Context) : Tool {
 
             try {
                 appContext.contentResolver.openInputStream(file.uri)?.use { stream ->
-                    // Audit M-5: stream-read at most MAX_READ_BYTES (cap × 4 for
-                    // UTF-8 safety) instead of buffering the whole file, then
-                    // truncate to the character cap. A 500 MB log can no longer
-                    // OOM the process before the cap applies.
-                    val sb = StringBuilder()
-                    val reader = stream.bufferedReader(Charsets.UTF_8)
-                    var total = 0L
-                    while (total < MAX_READ_BYTES) {
-                        val cbuf = CharArray(8192)
-                        val n = reader.read(cbuf)
-                        if (n <= 0) break
-                        total += n
-                        sb.append(cbuf, 0, n)
-                    }
-                    if (total >= MAX_READ_BYTES) sb.append("\n…(truncated at $MAX_READ_BYTES chars)")
-                    val content = sb.toString()
+                    // A-16: the old loop counted decoded CHARS against a
+                    // byte-named cap, so a UTF-8 file could read ~4x the limit.
+                    // readCappedUtf8 counts real bytes and trims a split tail.
+                    // A 500 MB log still cannot OOM the process.
+                    val content = readCappedUtf8(stream, MAX_READ_BYTES)
                     // M-1 (code review, 2026-11): the output cap must announce
                     // itself — the old silent take() handed the model 50 000
                     // chars of a longer file with no sign anything was missing,
@@ -255,8 +247,12 @@ class FileWriteTool(private val appContext: Context) : Tool {
             if (ctx.workspaceUri.isNullOrBlank()) {
                 return@withContext ToolResult(ok = false, output = "", error = "No workspace granted.", durationMs = System.currentTimeMillis() - t0)
             }
-            val path = input.get("path")?.asString ?: return@withContext ToolResult(ok = false, output = "", error = "missing path", durationMs = System.currentTimeMillis() - t0)
-            val content = input.get("content")?.asString ?: return@withContext ToolResult(ok = false, output = "", error = "missing content", durationMs = System.currentTimeMillis() - t0)
+            // A-18: an explicit JSON null must not become a thrown
+            // UnsupportedOperationException out of run().
+            val path = input.get("path")?.takeIf { !it.isJsonNull }?.asString
+                ?: return@withContext ToolResult(ok = false, output = "", error = "missing path", durationMs = System.currentTimeMillis() - t0)
+            val content = input.get("content")?.takeIf { !it.isJsonNull }?.asString
+                ?: return@withContext ToolResult(ok = false, output = "", error = "missing content", durationMs = System.currentTimeMillis() - t0)
             // Models occasionally send booleans as strings ("true"); schema
             // validation upstream enforces the type, so this is a safe fallback.
             val append = input.get("append")?.takeIf { it.isJsonPrimitive }?.let { p ->
@@ -385,7 +381,10 @@ internal fun listTruncationNote(budget: ListBudget): String? = when {
 /** M10: bounded recursive listing. Pure over DocumentFile, unit-testable. */
 internal fun listBounded(df: DocumentFile, prefix: String, out: StringBuilder, budget: ListBudget) {
     if (budget.depth >= MAX_LIST_DEPTH) {
-        budget.truncatedByDepth = true
+        // A-17: an EMPTY folder at the depth limit is not a truncation. The
+        // old guard set the flag before even looking, so a complete listing
+        // of a shallow tree with one empty deep folder was reported as cut.
+        if (df.listFiles().isNotEmpty()) budget.truncatedByDepth = true
         return
     }
     val children = df.listFiles()

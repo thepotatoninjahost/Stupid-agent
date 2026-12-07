@@ -55,12 +55,21 @@ android {
         // from GitHub Actions secrets. Local builds without the env vars simply
         // produce an unsigned release APK (assembleRelease still works).
         create("release") {
+            // A-240: signing needs all four values. A path alone used to enter
+            // AGP's signing path with null credentials and fail with
+            // "missing required property storePassword"; a partial set now
+            // takes the unsigned branch the docs promise.
             val ksPath = System.getenv("RELEASE_KEYSTORE_PATH")
-            if (ksPath != null) {
+            val ksPassword = System.getenv("RELEASE_KEYSTORE_PASSWORD")
+            val alias = System.getenv("RELEASE_KEY_ALIAS")
+            val keyPasswordValue = System.getenv("RELEASE_KEY_PASSWORD")
+            if (!ksPath.isNullOrBlank() && !ksPassword.isNullOrBlank() &&
+                !alias.isNullOrBlank() && !keyPasswordValue.isNullOrBlank()
+            ) {
                 storeFile = file(ksPath)
-                storePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("RELEASE_KEY_ALIAS")
-                keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+                storePassword = ksPassword
+                keyAlias = alias
+                keyPassword = keyPasswordValue
             }
         }
         // v0.7.0 field finding #9 — the debug key is now COMMITTED on purpose.
@@ -99,8 +108,14 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Only sign when the keystore env vars are present (CI release job).
-            if (System.getenv("RELEASE_KEYSTORE_PATH") != null) {
+            // Only sign when ALL keystore env vars are present (CI release job).
+            val signingReady = listOf(
+                "RELEASE_KEYSTORE_PATH",
+                "RELEASE_KEYSTORE_PASSWORD",
+                "RELEASE_KEY_ALIAS",
+                "RELEASE_KEY_PASSWORD",
+            ).all { !System.getenv(it).isNullOrBlank() }
+            if (signingReady) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
@@ -400,15 +415,24 @@ androidComponents {
             // classes) and every on-device patch compile failed with
             // unresolved references. Verified: 531 classes at the path below.
             from(layout.buildDirectory.dir("intermediates/built_in_kotlinc/$v/compile${capitalized}Kotlin/classes"))
-            from(layout.buildDirectory.dir("intermediates/javac/$v/compile${capitalized}Java/classes"))
-            from(layout.buildDirectory.dir("generated/source/buildConfig/$v"))
+            from(layout.buildDirectory.dir("intermediates/javac/$v/compile${capitalized}JavaWithJavac/classes"))
+            // A-220: do NOT package generated/source/buildConfig/$v — that is
+            // the generator's .java source, not a class. BuildConfig.class can
+            // only arrive through the javac output, which also has to be built
+            // before this jar is read.
             dependsOn("compile${capitalized}Kotlin")
+            dependsOn("compile${capitalized}JavaWithJavac")
             // A self-healing classpath that is empty is worse than no classpath
             // at all: it fails on the phone, silently, at compile time.
             doLast {
                 val jar = archiveFile.get().asFile
                 val entries = ZipFile(jar).use { z -> z.entries().toList().map { it.name } }
-                val required = listOf("host/vorv/tools/Tool.class", "host/vorv/kernel/", "host/vorv/llm/")
+                val required = listOf(
+                    "host/vorv/tools/Tool.class",
+                    "host/vorv/BuildConfig.class",
+                    "host/vorv/kernel/",
+                    "host/vorv/llm/",
+                )
                 val missing = required.filter { needle -> entries.none { it.startsWith(needle) } }
                 if (missing.isNotEmpty()) {
                     throw GradleException(

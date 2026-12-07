@@ -29,16 +29,24 @@ verify() { # file expected
 fetch() { # url dest sha
   local url="$1" dest="$2" sha="$3"
   if [ ! -f "$dest" ] || [ "$(sha256sum "$dest" | cut -d' ' -f1)" != "$sha" ]; then
-    if ! curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 -o "$dest.part" "$url"; then
-      # The pinned hash, not the host, is the authority; a rotated mirror file
-      # is retried once on the alternate mirror before the build stops.
-      alt="${url/packages.termux.dev/packages-cf.termux.dev}"
-      if [ "$alt" != "$url" ]; then
-        echo "  $url did not answer; trying $alt" >&2
-        curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 -o "$dest.part" "$alt"
+    alt="${url/packages.termux.dev/packages-cf.termux.dev}"
+    ok=0
+    if curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 -o "$dest.part" "$url" \
+        && [ "$(sha256sum "$dest.part" | cut -d' ' -f1)" = "$sha" ]; then
+      ok=1
+    elif [ "$alt" != "$url" ]; then
+      # A-250: a rotated file that still answers 200 is the case here, not a
+      # failed connection; try the alternate and verify it too.
+      echo "  $url did not match the pin; trying $alt" >&2
+      if curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 -o "$dest.part" "$alt" \
+          && [ "$(sha256sum "$dest.part" | cut -d' ' -f1)" = "$sha" ]; then
+        ok=1
       fi
     fi
-    verify "$dest.part" "$sha"
+    if [ "$ok" != 1 ]; then
+      verify "$dest.part" "$sha"   # names the file and both hashes, then exits
+      exit 1
+    fi
     mv "$dest.part" "$dest"
   fi
   echo "$(basename "$dest") verified"
@@ -70,6 +78,12 @@ while IFS=$'\t' read -r kind a b c d; do
       chmod 755 "$jni/$c"
       ;;
     rootfs)
+      # A-251: the restored asset is the cache. Reuse it when it still matches
+      # the pin instead of re-downloading 28 MB and recompressing every run.
+      if [ -f "$root/$d" ] && [ "$(sha256sum "$root/$d" | cut -d' ' -f1)" = "$c" ]; then
+        echo "rootfs.tar verified (cached)"
+        continue
+      fi
       tar="$cache/debian-rootfs.tar"
       python3 "$here/docker-rootfs.py" "$manifest" "$tar"
       # Kept gzipped, but named rootfs.tar: AGP strips a .gz suffix from asset

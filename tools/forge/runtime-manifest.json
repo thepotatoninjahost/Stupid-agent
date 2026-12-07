@@ -56,19 +56,22 @@
       "what": "android.jar",
       "why": "the Android API javac compiles against, and d8 links against",
       "from": "platforms/android-37*/android.jar",
-      "as": "android.jar"
+      "as": "android.jar",
+      "sha256": "bf1b4387cc7ca94fc6ef684f040d9d16fbf16248e181819f020736ea2053f177"
     },
     {
       "what": "d8.jar",
       "why": "turns .class files into classes.dex",
       "from": "build-tools/37*/lib/d8.jar",
-      "as": "d8.jar"
+      "as": "d8.jar",
+      "sha256": "a26ee56252adcff6752c379ae255a0ad538ebec60189e078ec6855487107637d"
     },
     {
       "what": "apksigner.jar",
       "why": "signs the finished apk so Android will install it",
       "from": "build-tools/37*/lib/apksigner.jar",
-      "as": "apksigner.jar"
+      "as": "apksigner.jar",
+      "sha256": "2defad215d7ff52968a409cde528cdaef7918b115e276b8e3378ca7a178e4180"
     }
   ],
   "note": "Nothing here is committed: 200 MB of binaries would make the repository unclonable. Rebuild them with tools/forge/fetch-runtime.sh. No Termux app, no Termux runtime and no Termux path is installed or needed; these are the same open-source builds, carried by Vorv and started from its own native library directory.",

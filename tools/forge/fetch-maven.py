@@ -27,7 +27,12 @@ def main(argv):
     if len(argv) != 4:
         sys.exit("usage: fetch-maven.py <manifest> <cache-dir> <output-dir>")
     manifest, cache, out = argv[1], argv[2], argv[3]
-    files = json.load(open(manifest)).get("mavenFiles", [])
+    data = json.load(open(manifest))
+    files = data.get("mavenFiles")
+    # A-252: a renamed or dropped key used to mean "copy nothing, exit 0", and
+    # the APK then failed on the phone. Refuse here instead.
+    if not isinstance(files, list) or not files:
+        sys.exit("REFUSED: %s has no mavenFiles — the compiler jars would be missing" % manifest)
     os.makedirs(cache, exist_ok=True)
     os.makedirs(out, exist_ok=True)
     for f in files:

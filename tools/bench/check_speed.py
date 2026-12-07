@@ -55,22 +55,34 @@ def check(rows: list[dict], allowed_drop: float = ALLOWED_DROP) -> tuple[list[st
                 lines.append(f"{config} gen {row['generation']}: {speed:.1f} tok/s (first record)")
             else:
                 was = previous["tokens_per_second"]
-                change = (speed - was) / was if was > 0 else 0.0
+                if was <= 0:
+                    # A-246: a zero record is not "no change" — there is no
+                    # percentage to compute. This matches SpeedRecord.verdict.
+                    lines.append(
+                        f"{config} gen {row['generation']}: {speed:.3f} tok/s; "
+                        f"the previous record is {was:.3f}, so there is nothing to compare yet"
+                    )
+                    previous = row
+                    continue
+                change = (speed - was) / was
                 percent = abs(change) * 100
+                # A-246: keep one decimal so 20.5% is not printed as "20%",
+                # while 21.0 still reads as 21 (the existing sentences).
+                pct = f"{percent:.1f}".rstrip("0").rstrip(".")
                 if change >= 0:
                     lines.append(
-                        f"{config} gen {row['generation']}: {speed:.1f} tok/s, up {percent:.0f}% "
+                        f"{config} gen {row['generation']}: {speed:.1f} tok/s, up {pct}% "
                         f"on gen {previous['generation']} ({was:.1f})"
                     )
                 elif -change <= allowed_drop:
                     lines.append(
-                        f"{config} gen {row['generation']}: {speed:.1f} tok/s, {percent:.0f}% below "
-                        f"gen {previous['generation']} ({was:.1f}), inside the 20% allowed"
+                        f"{config} gen {row['generation']}: {speed:.1f} tok/s, {pct}% below "
+                        f"gen {previous['generation']} ({was:.1f}), inside the {allowed_drop:.0%} allowed"
                     )
                 else:
                     regressions.append(
-                        f"{config} gen {row['generation']}: {speed:.1f} tok/s is {percent:.0f}% below "
-                        f"gen {previous['generation']} ({was:.1f}) — a drop above 20% is a regression"
+                        f"{config} gen {row['generation']}: {speed:.1f} tok/s is {pct}% below "
+                        f"gen {previous['generation']} ({was:.1f}) — a drop above {allowed_drop:.0%} is a regression"
                     )
             previous = row
     return lines, regressions

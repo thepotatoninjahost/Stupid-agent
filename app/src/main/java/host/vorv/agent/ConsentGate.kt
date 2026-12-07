@@ -14,12 +14,28 @@ import kotlinx.coroutines.withTimeout
 import java.util.UUID
 
 /**
+ * What actually happened to a consent question.
+ *
+ * A-41: a Boolean could not tell a refusal from nobody answering. The tools
+ * turned both into "User DENIED", so a phone left untouched for a minute made
+ * the model tell the owner they refused something they never saw. The gate now
+ * reports the difference; [request] keeps the old Boolean shape for callers
+ * that only need "may I act?", and [requestDecision] is the honest one.
+ */
+enum class ConsentDecision {
+    ALLOWED,
+    DENIED,
+    NO_ANSWER,
+}
+
+/**
  * The one consent dialog. A tool asks; the screen shows the question; the
  * answer comes back to the same call. Two rules it enforces for every tool:
  *
  * - one dialog at a time, so an answer can never land on the wrong question;
- * - silence is "no" — after [timeoutMs] the call returns false and the dialog
- *   is taken down (fail closed: a consent nobody answered must not act).
+ * - silence is "no" — after [timeoutMs] the call returns false (or
+ *   [ConsentDecision.NO_ANSWER]) and the dialog is taken down (fail closed: a
+ *   consent nobody answered must not act).
  */
 class ConsentGate(
     private val state: MutableStateFlow<AgentState>,
@@ -27,7 +43,11 @@ class ConsentGate(
 ) {
     private val mutex = Mutex()
 
-    suspend fun request(message: String): Boolean = mutex.withLock {
+    /** Backwards-compatible shape: only ALLOWED is true. */
+    suspend fun request(message: String): Boolean =
+        requestDecision(message) == ConsentDecision.ALLOWED
+
+    suspend fun requestDecision(message: String): ConsentDecision = mutex.withLock {
         val deferred = CompletableDeferred<Boolean>()
         val pending = PendingConfirmation(
             id = UUID.randomUUID().toString(),
@@ -42,9 +62,12 @@ class ConsentGate(
         )
         state.update { it.copy(pendingConfirmation = pending) }
         try {
-            withTimeout(timeoutMs) { deferred.await() }
+            when (withTimeout(timeoutMs) { deferred.await() }) {
+                true -> ConsentDecision.ALLOWED
+                false -> ConsentDecision.DENIED
+            }
         } catch (_: TimeoutCancellationException) {
-            false
+            ConsentDecision.NO_ANSWER
         } finally {
             state.update {
                 if (it.pendingConfirmation?.id == pending.id) it.copy(pendingConfirmation = null) else it

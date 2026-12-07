@@ -93,8 +93,15 @@ class ShellTool(
             )
         }
 
-        val timeoutMs = (input.get("timeout_ms")?.takeIf { !it.isJsonNull }?.asInt ?: 60_000)
-            .coerceIn(1_000, 120_000)
+        // A-26: a non-numeric timeout_ms used to throw NumberFormatException
+        // out of run(). A bad value now means "use the default".
+        val requestedMs = input.get("timeout_ms")?.takeIf { !it.isJsonNull }
+        val parsedMs = try {
+            requestedMs?.asInt
+        } catch (e: RuntimeException) {
+            null
+        }
+        val timeoutMs = (parsedMs ?: 60_000).coerceIn(1_000, 120_000)
 
         if (SessionGrants.shellAllCommands) {
             SessionGrants.auditAutoRun(command)

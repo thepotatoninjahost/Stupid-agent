@@ -52,6 +52,19 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(len(regressions), 1)
         self.assertIn("21% below", regressions[0])
 
+    def test_a_zero_previous_record_is_not_reported_as_no_change(self) -> None:
+        # A-246: `change = 0` for was == 0 printed "up 0%" for an infinite jump.
+        lines, regressions = check_speed.check(self.rows((1, 0.0), (2, 0.1)))
+        self.assertEqual(regressions, [])
+        self.assertIn("nothing to compare", lines[1])
+
+    def test_a_20_5_percent_drop_is_named_as_20_5(self) -> None:
+        # A-246: rounding the percentage to 20 made the sentence contradict the
+        # refusal it accompanied.
+        _, regressions = check_speed.check(self.rows((1, 10.0), (2, 7.95)))
+        self.assertEqual(len(regressions), 1)
+        self.assertIn("20.5% below", regressions[0])
+
     def test_architectures_are_compared_with_themselves(self) -> None:
         rows = [
             {"generation": 1, "config": "vorv-s", "tokens_per_second": 10.0, "at": 1000},

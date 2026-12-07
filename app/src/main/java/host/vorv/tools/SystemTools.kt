@@ -66,8 +66,15 @@ object DialGuard {
         if (digits.length < 7) return "phone number too short (${digits.length} digits)"
         if (digits.length > 15) return "phone number too long (${digits.length} digits, max 15)"
         val normalized = trimmed.replace(Regex("[\\s().-]"), "")
-        // M12: Japanese mobile shapes are checked BEFORE the premium list —
-        // see [jpMobile].
+        // A-27: 0900 + seven digits is ALSO a German premium number, and the
+        // Japanese-mobile regex below matches that same 11-digit shape. The
+        // description promises premium is refused outright, so the 0900
+        // prefix is refused before the Japanese check; +81 90… is unaffected.
+        if (normalized.startsWith("0900")) {
+            return "refusing to dial premium-rate number '$trimmed'"
+        }
+        // M12: Japanese mobile shapes are checked BEFORE the rest of the
+        // premium list — see [jpMobile].
         if (jpMobile.containsMatchIn(normalized)) return null
         val hit = premiumPatterns.firstOrNull { it.containsMatchIn(normalized) }
         if (hit != null) return "refusing to dial premium-rate number '$trimmed'"
@@ -80,11 +87,18 @@ object DialGuard {
  * random start + AtomicInteger, never from a truncated timestamp.
  */
 object NotificationIds {
+    // A-25: the seed was `currentTimeMillis() % 1_000_000 + 1000` — exactly
+    // the truncated timestamp the KDoc says it is not. A random start gives
+    // two processes launched in the same second different id ranges.
     private val next = java.util.concurrent.atomic.AtomicInteger(
-        (System.currentTimeMillis() % 1_000_000L).toInt() + 1000)
+        java.security.SecureRandom().nextInt(1_000_000) + 1000)
 
     fun nextId(): Int = next.incrementAndGet()
 }
+
+/** A-26: an explicit JSON null is not an absent member, and `asString` throws on it. */
+private fun JsonObject.textOrNull(name: String): String? =
+    get(name)?.takeIf { !it.isJsonNull }?.asString
 
 /**
  * #89: the share consent dialog must stay readable. A megabyte-long paste used
@@ -140,10 +154,10 @@ class AppIntentTool(private val appContext: Context) : Tool {
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
-        val action = input.get("action")?.asString
+        val action = input.textOrNull("action")
             ?: return@withContext ToolResult(ok = false, output = "", error = "missing action",
                 durationMs = System.currentTimeMillis() - t0)
-        val data = input.get("data")?.asString
+        val data = input.textOrNull("data")
             ?: return@withContext ToolResult(ok = false, output = "", error = "missing data",
                 durationMs = System.currentTimeMillis() - t0)
 
@@ -245,8 +259,8 @@ class NotifyTool(private val appContext: Context) : Tool {
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
-        val title = input.get("title")?.asString ?: "Vorv"
-        val text = input.get("text")?.asString
+        val title = input.textOrNull("title") ?: "Vorv"
+        val text = input.textOrNull("text")
             ?: return@withContext ToolResult(ok = false, output = "", error = "missing text",
                 durationMs = System.currentTimeMillis() - t0)
 

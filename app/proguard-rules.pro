@@ -48,8 +48,12 @@
 # jsoup ships its own consumer rules; nothing extra required.
 
 # ---------------------------------------------------------------- Vorv itself
-# Tools are constructed directly (no reflection), but keep the Tool interface
-# hierarchy so the sealed result types survive optimization.
+# A-221: patchable tools ARE loaded by name. ToolRoster builds them through
+# PatchRegistry.create(fqcn), which calls loader.loadClass(fqcn), reads its
+# constructors and calls newInstance. The fqcn is a string literal, and R8
+# cannot detect classes loaded that way, so the concrete classes must keep
+# their names or every release-only patch silently falls back to make().
+# Keeping the package also protects the Tool interface and sealed results.
 -keep class host.vorv.tools.** { *; }
 -keep class host.vorv.kernel.** { *; }
 -keep class host.vorv.llm.** { *; }

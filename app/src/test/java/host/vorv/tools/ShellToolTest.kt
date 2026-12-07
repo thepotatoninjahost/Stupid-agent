@@ -32,6 +32,7 @@ class ShellToolTest {
         private val explode: Exception? = null,
     ) : GuestShell {
         val calls = mutableListOf<Triple<String, List<Pair<String, String>>, String>>()
+        var lastTimeoutMs: Long = -1
         override fun isAvailable() = available
         override suspend fun run(
             command: String,
@@ -39,6 +40,7 @@ class ShellToolTest {
             binds: List<Pair<String, String>>,
             workDir: String,
         ): LinuxSystem.Shell {
+            lastTimeoutMs = timeoutMs
             calls += Triple(command, binds, workDir)
             explode?.let { throw it }
             return result
@@ -154,6 +156,25 @@ class ShellToolTest {
         assertFalse(r.ok)
         assertEquals("the owner must not approve a command that cannot run", 0, asked)
         assertTrue(guest.calls.isEmpty())
+    }
+
+    /** A-26: a bad timeout value is the default, not a thrown NumberFormatException. */
+    @Test
+    fun `a non-numeric timeout uses the default instead of crashing`() = runBlocking {
+        val guest = FakeGuest()
+        val bad = input().apply { addProperty("timeout_ms", "soon") }
+        val r = ShellTool(guest, context).run(bad, ctx(confirm = { true }))
+        assertTrue(r.ok)
+        assertEquals(60_000L, guest.lastTimeoutMs)
+    }
+
+    @Test
+    fun `an explicit null timeout uses the default`() = runBlocking {
+        val guest = FakeGuest()
+        val bad = input().apply { add("timeout_ms", com.google.gson.JsonNull.INSTANCE) }
+        val r = ShellTool(guest, context).run(bad, ctx(confirm = { true }))
+        assertTrue(r.ok)
+        assertEquals(60_000L, guest.lastTimeoutMs)
     }
 
     @Test

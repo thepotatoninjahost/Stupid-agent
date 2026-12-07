@@ -60,8 +60,15 @@ class UserCloseCrashTest {
     fun `onTaskRemoved writes the marker and stops the watchdog`() {
         UserCloseMarker.clear(context)
         val controller = Robolectric.buildService(WatchdogService::class.java).create()
-        controller.get().onTaskRemoved(Intent(Intent.ACTION_MAIN))
+        val service = controller.get()
+        service.onTaskRemoved(Intent(Intent.ACTION_MAIN))
         assertTrue("a swipe must be recorded as a user close", UserCloseMarker.isSet(context))
+        // A-215: the name says "and stops the watchdog"; deleting stopSelf()
+        // used to leave this test green.
+        assertTrue(
+            "the watchdog must stop itself after a swipe",
+            org.robolectric.Shadows.shadowOf(service).isStoppedBySelf,
+        )
         controller.destroy()
     }
 
@@ -77,6 +84,12 @@ class UserCloseCrashTest {
         // #121: the death path now runs on its own thread; give it time to finish.
         Thread.sleep(1_500)
         assertEquals("no crash file for a user close", before, crashFiles().size)
+        // A-215: "does not relaunch" was never asserted.
+        assertEquals(
+            "a user close must not start an activity",
+            null,
+            org.robolectric.Shadows.shadowOf(service).nextStartedActivity,
+        )
         controller.destroy()
     }
 

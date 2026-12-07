@@ -122,6 +122,20 @@ class LearningLedgerTest {
         assertEquals(9, LearningLedger.dataset(split).size)
     }
 
+    /**
+     * A-21: `dropCount` counted corrections but the candidate list excluded
+     * them, so a ledger made mostly of corrections came back over its cap.
+     */
+    @Test
+    fun `pruning enforces the cap even when every row is a correction`() {
+        val rows = (1..6).map {
+            row(it.toLong(), LearningLedger.Kind.CORRECTION, "no $it", "answer $it")
+        }
+        val kept = LearningLedger.prune(rows, keep = 3)
+        assertEquals("the cap is a cap: ${kept.size} rows survived", 3, kept.size)
+        assertTrue("corrections are dropped last, not never", kept.all { it.kind == LearningLedger.Kind.CORRECTION })
+    }
+
     @Test
     fun `pruning drops low weight oldest rows first and protects corrections`() {
         val rows = (1..10).map { row(it.toLong(), LearningLedger.Kind.CHAT_ASSISTANT, "q$it", "a$it") } +

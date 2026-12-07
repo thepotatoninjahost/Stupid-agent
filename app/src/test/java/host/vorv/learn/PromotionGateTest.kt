@@ -47,6 +47,23 @@ class PromotionGateTest {
         assertTrue(text.contains("instruction probes"))
     }
 
+    /**
+     * A-23: 1/1 is 100%, but it is one probe, not evidence against a champion
+     * measured 28/30. The gate must compare the sample as well as the rate.
+     */
+    @Test
+    fun `a smaller probe sample is refused, not called better`() {
+        val decision = PromotionGate.decide(
+            report(2, loss = 0.8, instruction = 1 to 1),
+            report(1, instruction = 28 to 30),
+        )
+        assertFalse(PromotionGate.explain(decision), decision.isPromote)
+        assertTrue(
+            "the refusal must name the sample: ${PromotionGate.explain(decision)}",
+            PromotionGate.explain(decision).contains("probes"),
+        )
+    }
+
     @Test
     fun `a flat run keeps the champion because nothing won`() {
         val decision = PromotionGate.decide(report(2), report(1))

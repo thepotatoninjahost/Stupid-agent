@@ -85,7 +85,17 @@ class Trainer(private val brainDir: File) {
         if (rows.isEmpty()) {
             return stopped("The ledger is empty, so there is nothing to learn from yet. Talk to Vorv first, then train.")
         }
-        val corpus = rows.joinToString("\n\n") { row ->
+        // A-30: the ledger stores tool output, raw user turns and research
+        // notes as evidence, not as things to imitate. Only an answerable
+        // exchange with both sides may become next-token training text.
+        val learningRows = trainableRows(rows)
+        if (learningRows.isEmpty()) {
+            return stopped(
+                "The ledger holds ${rows.size} rows, but none is an answerable exchange with a " +
+                    "request and an answer, so there is nothing safe to train on. Nothing was saved.",
+            )
+        }
+        val corpus = learningRows.joinToString("\n\n") { row ->
             buildString {
                 if (row.inputText.isNotBlank()) append(row.inputText.trim()).append('\n')
                 if (row.outputText.isNotBlank()) append(row.outputText.trim())
@@ -103,11 +113,11 @@ class Trainer(private val brainDir: File) {
         // corpus too small to yield a held-out window cannot be trained on
         // whatever the tokenizer does. Byte counts bound the token counts from
         // above, so failing this check means the real split fails too.
-        val (estTrain, estHeld) = byteWindows(rows, rung.config.ctx)
+        val (estTrain, estHeld) = byteWindows(learningRows, rung.config.ctx)
         if (estTrain < 2 || estHeld < 1) {
             return stopped(
                 "Only $estTrain training windows and $estHeld held-out windows fit at " +
-                    "${rung.config.ctx} tokens each, from ${rows.size} ledger rows. That is too little " +
+                    "${rung.config.ctx} tokens each, from ${learningRows.size} answerable rows. That is too little " +
                     "to measure a change honestly, so nothing was trained.",
             )
         }
@@ -116,7 +126,7 @@ class Trainer(private val brainDir: File) {
         val config = rung.config.copy(vocab = tokenizer.vocabSize)
         onProgress("tokenizer ${tokenizer.vocabSize} tokens; ${config.name} ${VorvCore.paramCount(config)} parameters")
 
-        val examples = examplesFrom(rows, tokenizer, config.ctx)
+        val examples = examplesFrom(learningRows, tokenizer, config.ctx)
         if (examples.train.size < 2 || examples.heldOut.isEmpty()) {
             return stopped(
                 "Only ${examples.train.size} training windows and ${examples.heldOut.size} held-out windows fit; " +
@@ -126,7 +136,9 @@ class Trainer(private val brainDir: File) {
 
         val core = VorvCore(config, settings.seed)
         val optimiser = AdamW(core.params, lr = settings.lr)
-        var bestVal = Double.MAX_VALUE
+        // A-33: MAX_VALUE is finite, so a run whose eval produced NaN/Infinity
+        // left it in place and looked measured. NaN means "no finite value yet".
+        var bestVal = Double.NaN
         var bestStep = 0
         var staleEvals = 0
         var lastTrain = Double.NaN
@@ -138,7 +150,11 @@ class Trainer(private val brainDir: File) {
             if (shouldStop()) {
                 return paused("The phone stopped the run at step $steps. No generation was saved, so nothing changed.")
             }
-            val batch = List(settings.batchSequences) { examples.train[rng.nextInt(examples.train.size)] }
+            // A-30: a correction (weight 2.0) must be sampled more often than a
+            // chat turn (0.6); before this the weight never reached the loop.
+            val batch = List(settings.batchSequences) {
+                examples.train[weightedIndex(examples.trainWeights, rng)]
+            }
             // One forward pass per sequence. The old loop computed every loss
             // once just to read its value, threw the graph away, then computed
             // the same batch a second time for backward(): every step did twice
@@ -163,7 +179,7 @@ class Trainer(private val brainDir: File) {
             if (step % settings.evalEvery == settings.evalEvery - 1 || step == settings.maxSteps - 1) {
                 val valLoss = averageLoss(core, examples.heldOut)
                 onProgress("step $steps: train ${"%.4f".format(lastTrain)} val ${"%.4f".format(valLoss)}")
-                if (valLoss < bestVal) {
+                if (valLoss.isFinite() && (bestVal.isNaN() || valLoss < bestVal)) {
                     bestVal = valLoss
                     bestStep = steps
                     staleEvals = 0
@@ -186,6 +202,16 @@ class Trainer(private val brainDir: File) {
         val store = GenerationStore(brainDir)
         val previous = store.champion()
         val previousReport = previous?.let { evalRecord(it.id) }
+        // A-31: a champion whose eval record is missing or from another suite
+        // cannot be compared. That is "no comparable evidence", not a first
+        // generation, so the run stops instead of auto-promoting the candidate.
+        if (previous != null && previousReport == null) {
+            return stopped(
+                "Generation ${previous.id} is the champion, but its eval record is missing or from " +
+                    "another suite version. A new run cannot be compared with it, so nothing was " +
+                    "saved and the champion is unchanged.",
+            )
+        }
 
         val candidateReport = EvalSuite.evaluate(
             complete = { prompt -> Inference.answer(core, tokenizer, prompt, maxTokens = 32) },
@@ -199,7 +225,7 @@ class Trainer(private val brainDir: File) {
             created = System.currentTimeMillis(),
             trainLoss = lastTrain,
             valLoss = artifactVal,
-            corpusRows = rows.size,
+            corpusRows = learningRows.size,
             steps = steps,
             seed = settings.seed,
             note = "${config.name} rung; ${rung.reason}",
@@ -223,6 +249,10 @@ class Trainer(private val brainDir: File) {
             accept = decision.isPromote,
         )
         if (recorded is GenerationStore.Result.Refused) {
+            // A-34: the bytes and eval.json were already written. Leaving them
+            // made WeightsStore.generations() list a generation the index does
+            // not know about and never reclaim the space.
+            saved.dir.deleteRecursively()
             return stopped("Generation $id was trained but refused by the store: ${recorded.message}")
         }
         if (decision.isPromote) WeightsStore.setActive(brainDir, id)
@@ -230,7 +260,7 @@ class Trainer(private val brainDir: File) {
         val speed = measureAndRecordSpeed(brainDir, core, examples, config, id)
 
         val message = buildString {
-            append("Generation $id trained on ${rows.size} ledger rows for $steps steps in ${"%.1f".format(seconds)} s. ")
+            append("Generation $id trained on ${learningRows.size} answerable rows for $steps steps in ${"%.1f".format(seconds)} s. ")
             append("Validation loss ${"%.4f".format(artifactVal)} for the saved weights ")
             append("(best seen ${"%.4f".format(bestVal)} at step $bestStep). ")
             append(describe(decision))
@@ -282,7 +312,9 @@ class Trainer(private val brainDir: File) {
     private fun averageLoss(core: VorvCore, windows: List<IntArray>): Double {
         var total = 0.0
         var n = 0
-        for (seq in windows.take(8)) {
+                    // A-39: the held-out loss that picks the champion was measured on
+            // the first eight windows only. Every held-out window counts here.
+            for (seq in windows) {
             total += core.lossValue(seq)
             n++
         }
@@ -291,6 +323,8 @@ class Trainer(private val brainDir: File) {
 
     private data class Examples(
         val train: List<IntArray>,
+        /** The ledger weight of the row each training window came from. */
+        val trainWeights: List<Double>,
         val heldOut: List<IntArray>,
         /** Held-out ROWS that produced a window, the number the ledger reports. */
         val heldOutRows: Int,
@@ -340,6 +374,7 @@ class Trainer(private val brainDir: File) {
 
     private fun examplesFrom(rows: List<LearningLedger.Row>, tokenizer: Tokenizer, ctx: Int): Examples {
         val train = ArrayList<IntArray>()
+        val trainWeights = ArrayList<Double>()
         val held = ArrayList<IntArray>()
         val assigned = LearningLedger.assignSplits(rows)
         val valIndices = rows.indices.filter {
@@ -358,13 +393,18 @@ class Trainer(private val brainDir: File) {
                 val end = minOf(ids.size, start + ctx)
                 if (end - start >= 3) {
                     val window = ids.copyOfRange(start, end)
-                    if (holdRow) held.add(window) else train.add(window)
+                    if (holdRow) {
+                        held.add(window)
+                    } else {
+                        train.add(window)
+                        trainWeights.add(row.weight.coerceIn(0.05, 4.0))
+                    }
                 }
                 if (end == ids.size) break
                 start += maxOf(1, (end - start) / 2)
             }
         }
-        return Examples(train, held, heldRows)
+        return Examples(train, trainWeights, held, heldRows)
     }
 
     private fun loadOrTrainTokenizer(
@@ -445,7 +485,10 @@ class Trainer(private val brainDir: File) {
         return try {
             val text = file.readText()
             val suite = Regex("\"suiteVersion\"\\s*:\\s*(\\d+)").find(text)?.groupValues?.get(1)?.toInt()
-            val loss = Regex("\"valLoss\"\\s*:\\s*([0-9.]+)").find(text)?.groupValues?.get(1)?.toDouble()
+            // A-32: Double.toString writes 4.5E-4 below 1e-3. The old pattern
+            // read that back as 4.5, three orders of magnitude too large.
+            val loss = Regex("\"valLoss\"\\s*:\\s*([-+]?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eE][-+]?[0-9]+)?)")
+                .find(text)?.groupValues?.get(1)?.toDouble()
             val passed = parseCounts(text, "passed")
             val total = parseCounts(text, "total")
             if (suite != EvalSuite.VERSION) {
@@ -503,4 +546,30 @@ class Trainer(private val brainDir: File) {
          * row was inserted above it. Roughly one row in seven.
          */
     }
+}
+
+/**
+ * A-30: rows the phone may train on. Tool output, raw user turns, build
+ * results and research notes are evidence around the exchange, never a target.
+ */
+internal fun trainableRows(rows: List<LearningLedger.Row>): List<LearningLedger.Row> =
+    rows.filter {
+        it.kind.isTrainingTarget && it.inputText.isNotBlank() && it.outputText.isNotBlank()
+    }
+
+/**
+ * A-30: pick a training window by the ledger weight of the row it came from.
+ * The old loop used `rng.nextInt`, so a correction (weight 2.0) and a chat
+ * turn (0.6) were equally likely and the weight existed only in the export.
+ */
+internal fun weightedIndex(weights: List<Double>, rng: Random): Int {
+    require(weights.isNotEmpty()) { "there is no window to sample" }
+    val total = weights.sumOf { it.coerceAtLeast(0.0) }
+    if (total <= 0.0) return rng.nextInt(weights.size)
+    var pick = rng.nextDouble() * total
+    for (i in weights.indices) {
+        pick -= weights[i].coerceAtLeast(0.0)
+        if (pick < 0.0) return i
+    }
+    return weights.lastIndex
 }

@@ -42,6 +42,21 @@ class SecretsStoreCommitTest {
         assertEquals("sk-committed", store.zaiApiKey.value)
     }
 
+    /**
+     * A-28: `prefs` builds EncryptedSharedPreferences lazily and can throw on a
+     * Keystore reset. That used to escape the writer; it must be the same
+     * honest, non-crashing failure as a refused commit.
+     */
+    @Test
+    fun `a key store that cannot be opened is reported, not thrown`() = runTest {
+        val store = SecretsStore(context, prefsOverride = BrokenEditorPrefs())
+
+        assertFalse(store.setZaiApiKey("sk-unwritable"))
+        assertEquals("", store.zaiApiKey.value)
+        assertNotNull(store.readError.value)
+        assertTrue(store.readError.value!!.contains("could not be opened"))
+    }
+
     @Test
     fun `a failed disk write is not reported as a saved key`() = runTest {
         val prefs = RecordingPrefs(failCommit = true)
@@ -52,6 +67,21 @@ class SecretsStoreCommitTest {
         assertEquals("", store.zaiApiKey.value)
         assertNotNull(store.readError.value)
     }
+}
+
+private class BrokenEditorPrefs : SharedPreferences {
+    override fun getAll(): MutableMap<String, *> = HashMap<String, String>()
+    override fun getString(key: String?, defValue: String?): String? = defValue
+    override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
+    override fun getInt(key: String?, defValue: Int): Int = defValue
+    override fun getLong(key: String?, defValue: Long): Long = defValue
+    override fun getFloat(key: String?, defValue: Float): Float = defValue
+    override fun getBoolean(key: String?, defValue: Boolean): Boolean = defValue
+    override fun contains(key: String?): Boolean = false
+    override fun edit(): SharedPreferences.Editor =
+        throw IllegalStateException("the Keystore was reset")
+    override fun registerOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+    override fun unregisterOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener?) {}
 }
 
 private class RecordingPrefs(private val failCommit: Boolean = false) : SharedPreferences {

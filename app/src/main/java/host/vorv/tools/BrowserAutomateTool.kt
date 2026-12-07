@@ -15,6 +15,7 @@ import host.vorv.web.GuardedWebViewClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -49,6 +50,13 @@ import kotlin.coroutines.resume
  *    different address than the one that was checked.
  *  - A blocked navigation fails the tool call with an honest error.
  */
+/**
+ * A-12: an explicit JSON null is a missing argument, not a crash. `get()`
+ * returns JsonNull for `"action": null`, and JsonNull.asString throws.
+ */
+internal fun browserArg(input: JsonObject, name: String): String? =
+    input.get(name)?.takeIf { !it.isJsonNull }?.asString
+
 class BrowserAutomateTool(private val appContext: Context) : Tool {
 
     override val name = "browser_automate"
@@ -95,6 +103,9 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val webViewRef = AtomicReference<WebView?>(null)
     private val gson = Gson()
+
+    /** A-14: serializes every call that drives the shared WebView. */
+    private val browserMutex = kotlinx.coroutines.sync.Mutex()
 
     /**
      * OkHttp client used to proxy WebView requests (M-1): DNS resolution
@@ -197,16 +208,23 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
     }
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.Main) {
+        // A-14: one WebView and one loadPage hook are shared by every call.
+        // Two concurrent calls used to replace each other's hook, so the first
+        // waited out its 30 s timeout (or extracted the second page). Calls are
+        // serialized here.
+        browserMutex.withLock {
         beginSession(ctx.taskId)
         val t0 = System.currentTimeMillis()
-        val action = input.get("action")?.asString
+        // A-12: this read is before the try, and JsonNull.asString throws — an
+        // explicit `"action": null` escaped run() instead of failing honestly.
+        val action = browserArg(input, "action")
             ?: return@withContext ToolResult(ok = false, output = "", error = "missing action",
                 durationMs = System.currentTimeMillis() - t0)
 
         try {
             val output: String = when (action.lowercase()) {
                 "load" -> {
-                    val url = input.get("url")?.asString
+                    val url = browserArg(input, "url")
                         ?: return@withContext ToolResult(ok = false, output = "",
                             error = "missing url for load", durationMs = System.currentTimeMillis() - t0)
                     val uri = android.net.Uri.parse(url)
@@ -236,7 +254,7 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
                     "Loaded $url. Page title: ${wv.title ?: "(none)"}"
                 }
                 "click" -> {
-                    val selector = input.get("selector")?.asString
+                    val selector = browserArg(input, "selector")
                         ?: return@withContext ToolResult(ok = false, output = "",
                             error = "missing selector for click", durationMs = System.currentTimeMillis() - t0)
                     val wv = obtainWebView()
@@ -244,10 +262,10 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
                     evalJs(wv, "(function(){var el=document.querySelector($sel);if(!el){return 'NOT_FOUND'};el.click();return 'CLICKED';})()")
                 }
                 "type" -> {
-                    val selector = input.get("selector")?.asString
+                    val selector = browserArg(input, "selector")
                         ?: return@withContext ToolResult(ok = false, output = "",
                             error = "missing selector for type", durationMs = System.currentTimeMillis() - t0)
-                    val text = input.get("text")?.asString
+                    val text = browserArg(input, "text")
                         ?: return@withContext ToolResult(ok = false, output = "",
                             error = "missing text for type", durationMs = System.currentTimeMillis() - t0)
                     val wv = obtainWebView()
@@ -269,7 +287,7 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
                     capWithMarker(evalJs(wv, js), MAX_OUTPUT_CHARS)
                 }
                 "run" -> {
-                    val js = input.get("js")?.asString
+                    val js = browserArg(input, "js")
                         ?: return@withContext ToolResult(ok = false, output = "",
                             error = "missing js for run", durationMs = System.currentTimeMillis() - t0)
                     val wv = obtainWebView()
@@ -289,6 +307,7 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
             ToolResult(ok = false, output = "", error = "browser_automate failed: ${e.message}",
                 durationMs = System.currentTimeMillis() - t0)
         }
+        }
     }
 
     /**
@@ -298,7 +317,12 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
      * intercepting navigations during and after the load).
      */
     private suspend fun loadPage(wv: WebView, url: String) = withTimeout(30_000) {
+        try {
         suspendCancellableCoroutine { cont ->
+            // A-13: the guard is installed once and never replaced. The
+            // temporary completion hook delegates the two guard callbacks,
+            // and is restored to guardClient in the finally below so a future
+            // guard callback (SSL error, safe browsing, ...) is not lost.
             val original = guardClient
             wv.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(
@@ -315,6 +339,9 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
             }
             wv.loadUrl(url)
             cont.invokeOnCancellation { wv.stopLoading() }
+        }
+        } finally {
+            wv.webViewClient = guardClient
         }
     }
 

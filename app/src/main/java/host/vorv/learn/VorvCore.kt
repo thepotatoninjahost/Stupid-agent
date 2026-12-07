@@ -71,7 +71,14 @@ class VorvCore(val config: CoreConfig, seed: Long = 1234) {
             val p = paramCount(c).toDouble()
             val base = p * (4.0 + 4.0 + 4.0 + 4.0)
             val activations = c.ctx.toDouble() * c.d * c.layers * activationFactor * 8.0
-            return (base + activations).toLong()
+            // A-38: the backward graph also retains the logits tensor that
+            // forward() returns (ctx × vocab floats, tied projection) and the
+            // per-layer attention score matrices (ctx² × heads). The old
+            // formula omitted both, so a rung could be reported as fitting
+            // while its two largest activations were uncounted.
+            val logits = c.ctx.toDouble() * c.vocab * 4.0
+            val attention = c.layers.toDouble() * c.heads * c.ctx * c.ctx * 4.0
+            return (base + activations + logits + attention).toLong()
         }
 
         fun randomVec(n: Int, rng: Random, scale: Float): Tensor =

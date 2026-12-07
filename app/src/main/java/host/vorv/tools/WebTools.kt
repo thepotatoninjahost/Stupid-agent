@@ -59,7 +59,9 @@ class WebSearchTool(
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
-        val query = input.get("query")?.asString
+        // A-7: an explicit JSON null is not an absent member; JsonNull.asString
+        // throws and escaped as a tool crash instead of this honest failure.
+        val query = input.get("query")?.takeIf { !it.isJsonNull }?.asString
             ?: return@withContext ToolResult(ok = false, output = "", error = "missing query",
                 durationMs = System.currentTimeMillis() - t0)
         val num = (input.get("num")?.takeIf { !it.isJsonNull }?.asInt ?: 5).coerceIn(1, 20)
@@ -90,7 +92,16 @@ class WebSearchTool(
                 .build()
 
             client.newCall(req).execute().use { res ->
-                val responseBody = res.body?.string().orEmpty()
+                // A-5: the search response used to be buffered whole with no
+                // bound, unlike web_fetch and CloudLlm. A chunked or endless
+                // body could exhaust memory before parsing.
+                val responseBody = readBodyCapped(res.body, MAX_SEARCH_BYTES)
+                    ?: return@withContext ToolResult(
+                        ok = false,
+                        output = "",
+                        error = "web_search response was larger than $MAX_SEARCH_BYTES bytes — refusing it.",
+                        durationMs = System.currentTimeMillis() - t0,
+                    )
                 if (!res.isSuccessful) {
                     return@withContext ToolResult(
                         ok = false,
@@ -141,6 +152,32 @@ class WebSearchTool(
     }
 
     private fun defaultClient(): OkHttpClient = webSearchClient()
+
+    private companion object {
+        /** A-5: a search answer is JSON snippets; anything past this is hostile. */
+        const val MAX_SEARCH_BYTES = 2_000_000L
+    }
+}
+
+/**
+ * A-5: read a response body with a hard byte budget. Returns null when the body
+ * is larger than [cap] (declared or actually streamed), so the caller can fail
+ * honestly instead of buffering it.
+ */
+internal fun readBodyCapped(body: okhttp3.ResponseBody?, cap: Long): String? {
+    if (body == null) return ""
+    if (body.contentLength() > cap) return null
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(16 * 1024)
+    body.byteStream().use { input ->
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            if (out.size().toLong() + n > cap) return null
+            out.write(buf, 0, n)
+        }
+    }
+    return out.toString("UTF-8")
 }
 
 /**
@@ -220,7 +257,8 @@ class WebFetchTool(
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
-        val url = input.get("url")?.asString
+        // A-7: an explicit JSON null must read as a missing url, not crash.
+        val url = input.get("url")?.takeIf { !it.isJsonNull }?.asString
             ?: return@withContext ToolResult(ok = false, output = "", error = "missing url",
                 durationMs = System.currentTimeMillis() - t0)
 

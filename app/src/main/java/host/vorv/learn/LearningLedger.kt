@@ -212,14 +212,28 @@ object LearningLedger {
         return updated
     }
 
-    /** Oldest, lowest-weight rows go first; corrections are the last to be dropped. */
+    /**
+     * Oldest, lowest-weight rows go first; corrections are the last to be
+     * dropped.
+     *
+     * A-21: the old version counted corrections in `dropCount` but excluded
+     * them from the candidates, so it returned more than [keep] rows whenever
+     * corrections outnumbered the allowed drops. The cap is a cap: when there
+     * is nothing else left to drop, the oldest, lowest-weight corrections go
+     * too — last, not never.
+     */
     fun prune(rows: List<Row>, keep: Int = MAX_ROWS): List<Row> {
-        if (rows.size <= keep) return rows
-        val protected = rows.filter { it.kind == Kind.CORRECTION }
-        val dropCount = (rows.size - keep).coerceAtLeast(0)
+        val limit = keep.coerceAtLeast(0)
+        if (rows.size <= limit) return rows
+        val dropCount = rows.size - limit
         val dropIndexes = rows.indices
-            .filter { rows[it].kind != Kind.CORRECTION }
-            .sortedWith(compareBy({ rows[it].weight }, { rows[it].ts }))
+            .sortedWith(
+                compareBy(
+                    { rows[it].kind == Kind.CORRECTION },
+                    { rows[it].weight },
+                    { rows[it].ts },
+                ),
+            )
             .take(dropCount)
             .toSet()
         return rows.filterIndexed { index, _ -> index !in dropIndexes }

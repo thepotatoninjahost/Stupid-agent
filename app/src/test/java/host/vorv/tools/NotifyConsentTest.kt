@@ -37,7 +37,12 @@ class NotifyConsentTest {
 
     @Test
     fun `missing bridge refuses without posting or creating a channel`() = runBlocking {
-        assertFalse(run(null).ok)
+        val result = run(null)
+        assertFalse(result.ok)
+        assertEquals(
+            "User confirmation bridge unavailable — refusing to post notification (fail closed).",
+            result.error,
+        )
         assertTrue(shadowOf(manager).allNotifications.isEmpty())
         assertNull(manager.getNotificationChannel("vorv_notify"))
     }
@@ -53,8 +58,36 @@ class NotifyConsentTest {
         }
         assertEquals(1, calls)
         assertFalse(result.ok)
+        assertEquals("User DENIED the notification. It was not posted.", result.error)
         assertTrue(shadowOf(manager).allNotifications.isEmpty())
         assertNull(manager.getNotificationChannel("vorv_notify"))
+    }
+
+    /** A-201: an explicit JSON null must read as missing, not throw. */
+    @Test
+    fun `explicit null text is the missing-text failure`() = runBlocking {
+        val input = JsonObject().apply {
+            addProperty("title", "T")
+            add("text", com.google.gson.JsonNull.INSTANCE)
+        }
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val result = NotifyTool(context).run(input, ToolContext("test", 1, null, { true }))
+        assertFalse(result.ok)
+        assertEquals("missing text", result.error)
+    }
+
+    /** A-201: the blank-title default was never exercised. */
+    @Test
+    fun `a missing title falls back to Vorv`() = runBlocking {
+        val input = JsonObject().apply {
+            add("title", com.google.gson.JsonNull.INSTANCE)
+            addProperty("text", "body")
+        }
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val result = NotifyTool(context).run(input, ToolContext("test", 1, null, { true }))
+        assertTrue(result.ok)
+        val notification = shadowOf(manager).allNotifications.single()
+        assertEquals("Vorv", notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
     }
 
     @Test

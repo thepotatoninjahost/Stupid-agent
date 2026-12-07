@@ -56,6 +56,10 @@ class TrainingWorker(
         try {
             val ledgerRows = ledger.rows()
             rows = ledgerRows.size
+            // A-40: failStale has no age predicate, so it must run BEFORE this
+            // run inserts its own "running" row. After the insert it marked
+            // the new row failed at the moment it started.
+            runs.failStale(startedAt, "The process was killed before this run finished, so it is recorded as failed.")
             runId = runs.insert(
                 host.vorv.data.entity.TrainingRunEntity(
                     startedAt = startedAt,
@@ -65,9 +69,6 @@ class TrainingWorker(
                     message = "Training started.",
                 ),
             )
-            // A row left "running" by a killed process is a lie about the present;
-            // this run clears older ones before it starts.
-            runs.failStale(startedAt, "The process was killed before this run finished, so it is recorded as failed.")
 
             val settings = Trainer.Settings(
                 budgetBytes = BrainPaths.budgetBytes(applicationContext),

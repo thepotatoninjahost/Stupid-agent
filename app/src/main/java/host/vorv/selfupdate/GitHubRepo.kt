@@ -1,6 +1,7 @@
 package host.vorv.selfupdate
 
 import android.util.Base64
+import host.vorv.tools.readBodyCapped
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -324,8 +325,16 @@ class GitHubRepo(
         val request = builder.method(method, body).build()
         return try {
             client.newCall(request).execute().use { resp ->
-                resp.code to (resp.body?.string() ?: "")
+                // A-8: a GitHub response was buffered whole. The host is fixed,
+                // but a large error/JSON body still has no reason to allocate
+                // without bound; read it with the same 2 MB ceiling as search.
+                resp.code to (readBodyCapped(resp.body, MAX_RESPONSE_BYTES)
+                    ?: throw GitHubError(
+                        "GitHub sent a response larger than $MAX_RESPONSE_BYTES bytes — refusing it.",
+                    ))
             }
+        } catch (e: GitHubError) {
+            throw e
         } catch (e: Exception) {
             throw GitHubError(
                 "GitHub could not be reached from the phone — check the network. " +
@@ -382,6 +391,9 @@ class GitHubRepo(
         private const val API_VERSION = "2026-03-10"
         private const val USER_AGENT = "Vorv-self-update"
         internal const val MAX_APK_BYTES = 400L * 1024 * 1024
+
+        /** A-8: no GitHub API answer needs more than this. */
+        internal const val MAX_RESPONSE_BYTES = 2_000_000L
 
         private val JSON = "application/json; charset=utf-8".toMediaType()
 

@@ -115,7 +115,7 @@ Two consequences:
 | Compile output read back through SAF polling files | `Process` streams, read directly |
 | `d8`/`dx` lookup in Termux PATH | pinned `d8.jar`, executed by the private runtime |
 | 600 s budget for cold Termux start | per-phase budgets, measured, no cold start |
-| Shell tool requires Termux | runs inside Forge (same argv discipline) |
+| Shell tool requires Termux | runs in the Debian guest (`LinuxSystem`), with its own argv discipline |
 
 `TermuxProbe` is deleted, not deprecated. Keeping it as a fallback keeps the
 permission, the second app and the injection surface alive.
@@ -145,7 +145,7 @@ permission, the second app and the injection surface alive.
    assert the manifest at build time, fail the build if it drifts.
 3. `HealingAgent`: replace the bash/Termux compile step with
    `ForgeCompiler`, keep the 72 h probation and the signature gate unchanged.
-4. `ShellTool`: execute through Forge instead of Termux (same argv rules).
+4. `ShellTool`: execute in the Debian guest instead of Termux (same argv rules).
 5. Delete `TermuxProbe`, the `RUN_COMMAND` permission, the Termux onboarding
    copy in Settings, and every "install Termux" string in the UI.
 6. On-device check on the S25: compile a trivial patch, load it, roll it back.

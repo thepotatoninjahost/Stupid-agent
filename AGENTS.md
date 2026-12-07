@@ -61,7 +61,8 @@ were reported as fixed and were not.
 - `dpkg-deb -x` lays a Debian package's files down but runs **no** post-install
   script, so update-alternatives links never appear: after unpacking
   openjdk-17-jdk-headless there is no `/usr/bin/javac` at all, only
-  `/usr/lib/jvm/java-1.17.0-openjdk-arm64/bin/javac`. Link the five JDK tools
+  `/usr/lib/jvm/java-17-openjdk-arm64/bin/javac` (the link step globs
+  `java-1*-openjdk-*`, so it does not depend on the literal). Link the five JDK tools
   into `/usr/bin` ourselves and verify with `test -x` *inside* the guest.
 - Never unpack Debian's packages with our own tar code. 0.9.5 did and died on the
   phone with "Too many symbolic links": Debian's link chains only resolve

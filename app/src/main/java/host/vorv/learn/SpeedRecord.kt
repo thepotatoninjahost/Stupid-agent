@@ -93,6 +93,10 @@ object SpeedRecord {
         val change = (current.tokensPerSecond - previous.tokensPerSecond) / previous.tokensPerSecond
         val percent = Math.abs(change) * 100.0
         val was = "%.1f".format(previous.tokensPerSecond)
+        // A-24: the sentence must quote the tolerance it was called with, not
+        // a hard-coded 20%. A caller with a tighter or looser policy was told
+        // the wrong reason for the same verdict.
+        val allowedText = "%.0f".format(allowedDrop * 100.0)
         return when {
             change >= 0.0 -> Verdict(
                 accepted = true,
@@ -107,7 +111,7 @@ object SpeedRecord {
                 previous = previous,
                 current = current,
                 sentence = "Measured $speed tokens per second — ${"%.0f".format(percent)}% below the last record ($was), " +
-                    "inside the 20% allowed.",
+                    "inside the $allowedText% allowed.",
             )
             else -> Verdict(
                 accepted = false,
@@ -115,7 +119,7 @@ object SpeedRecord {
                 previous = previous,
                 current = current,
                 sentence = "REFUSED: $speed tokens per second is ${"%.0f".format(percent)}% below the last record ($was). " +
-                    "A drop above 20% is a regression, so this build is not the one to keep.",
+                    "A drop above $allowedText% is a regression, so this build is not the one to keep.",
             )
         }
     }

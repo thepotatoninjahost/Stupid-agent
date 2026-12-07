@@ -62,16 +62,20 @@ if [ -z "$sm" ]; then
 fi
 
 echo "installing android-37 and build-tools 37.0.0 into $sdk (one-time, ~150 MB)"
-yes | "$sm" --sdk_root="$sdk" --licenses >/dev/null 2>&1 || true
+# A-249: accept the licences explicitly and SHOW sdkmanager's last lines, so a
+# refused licence or an unknown package names its cause instead of surfacing as
+# the generic "still lacks" sentence below.
+echo "accepting the Android SDK licences the repository offers"
+yes | "$sm" --sdk_root="$sdk" --licenses 2>&1 | tail -20 || true
 # sdkmanager exits 0 even when a package is already present; only the files it
 # was asked for are the proof, so they are re-checked below. The platform may
 # be published as "platforms;android-37.0" (the API 37.0 name) or as
 # "platforms;android-37"; try both instead of guessing which SDK repo is live.
 if ! complete "$sdk"; then
-  yes | "$sm" --sdk_root="$sdk" "platforms;android-37.0" "$buildtools" >/dev/null 2>&1 || true
+  yes | "$sm" --sdk_root="$sdk" "platforms;android-37.0" "$buildtools" 2>&1 | tail -30 || true
 fi
 if ! complete "$sdk"; then
-  yes | "$sm" --sdk_root="$sdk" "$platform" "$buildtools" >/dev/null 2>&1 || true
+  yes | "$sm" --sdk_root="$sdk" "$platform" "$buildtools" 2>&1 | tail -30 || true
 fi
 
 if ! complete "$sdk"; then

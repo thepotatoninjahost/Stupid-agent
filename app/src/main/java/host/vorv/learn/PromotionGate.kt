@@ -108,6 +108,16 @@ object PromotionGate {
         }
 
         for ((kind, axis) in kindAxes) {
+            // A-23: a rate is only comparable when at least as many probes
+            // stand behind it. One probe that passed (1/1) is not evidence
+            // against a champion measured 28/30; it is less evidence, so the
+            // candidate is refused instead of promoted on a smaller sample.
+            val cTotal = candidate.total[kind] ?: 0
+            val pTotal = champion.total[kind] ?: 0
+            if (pTotal > 0 && cTotal < pTotal) {
+                reasons += Reason(axis, "$pTotal probes", "$cTotal probes")
+                continue
+            }
             val c = candidate.rate(kind) ?: continue
             val p = champion.rate(kind) ?: continue
             val floor = if (kind == EvalSuite.Kind.STILL_KNOWS) p * (1.0 - STILL_KNOWS_TOLERANCE) else p

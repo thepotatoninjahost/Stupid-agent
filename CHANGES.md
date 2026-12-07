@@ -668,14 +668,21 @@ wins against the generation already serving.
 - **Tests**: 60 new JVM tests for the engine, model, tokenizer, store, inference,
   trainer, gate and screen text. CI's unit job passes with them.
 
+# The guest moved to Debian 12 (2026-11-17)
+
+The shell's guest is Debian 12 (bookworm), not Alpine. `shell` and `linux_run`
+now describe and use `apt-get`, and the prompt no longer tells the model that
+`apk add` installs software. The 2026-11-13 entry below is the Alpine system
+that shipped for four days; it is kept as history, not as the current promise.
+
 # Termux is gone (2026-11-13)
 
 Termux was never part of the product — it was a workaround that asked the
 user to install a second app and clear four gates before `shell` worked at
 all. Vorv now runs commands in the Linux system it carries itself.
 
-- **`shell`** runs inside the guest: proot + Alpine, unprivileged, shipped in
-  the APK. Same consent (approve the command text), same session grant with
+- **`shell`** runs inside the guest: proot + Alpine (superseded by Debian 12 on
+  2026-11-17, above), unprivileged, shipped in the APK. Same consent (approve the command text), same session grant with
   an audit record, same circuit breaker when a command never returns. The
   user's workspace folder appears at `/workspace`.
 - **`self_fix`** compiles with the app's own toolchain (`kotlinc` + `d8` +

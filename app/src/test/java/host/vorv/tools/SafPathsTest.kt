@@ -128,6 +128,22 @@ class SafPathsTest {
         )
     }
 
+    /**
+     * A-204: the old loop compared two functions that cannot disagree. Pin the
+     * decoded docId itself, and a case where the recognizer says yes while the
+     * mapper says no, which is the distinction the loop could not see.
+     */
+    @Test
+    fun `the decoded docId is pinned, and the two functions can disagree`() {
+        val granted = "content://com.android.externalstorage.documents/tree/primary%3ADocuments"
+        assertEquals("primary:Documents", SafPaths.primaryStorageTreeDocId(granted))
+        assertEquals("/storage/emulated/0/Documents", SafPaths.rawWorkspacePath(granted))
+
+        val escaping = "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2F..%2Fsecrets"
+        assertEquals("primary:Documents/../secrets", SafPaths.primaryStorageTreeDocId(escaping))
+        assertNull("the mapper must still refuse the climb", SafPaths.rawWorkspacePath(escaping))
+    }
+
     // ------------------------------------------------------------- rejections
 
     @Test

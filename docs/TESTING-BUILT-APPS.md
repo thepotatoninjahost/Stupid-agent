@@ -24,7 +24,8 @@ app actually opened and used, or did it just run unit tests?
 - the script threw,
 - **zero** checks ran,
 - any check failed,
-- the page logged a JavaScript error.
+- the page logged a JavaScript error,
+- the page itself reported `{"ok":false}` ("the page reported itself as not ok").
 
 "No result" is never a pass. That rule exists precisely because a broken app
 that reports nothing is how a broken app gets handed over.

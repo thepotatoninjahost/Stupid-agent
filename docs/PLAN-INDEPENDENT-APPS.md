@@ -36,11 +36,14 @@ in a way that does not break the working build.
 ## 3. Why the manifest is edited rather than relinked with aapt2
 
 - aapt2 is a **host** program. Google publishes `linux-x86_64`, `osx` and
-  `windows` classifiers; AGP 9.5 added a `linux_arm64` build, which is aarch64
-  **glibc**. Android has no glibc, so a glibc aarch64 binary cannot run as an
-  app payload, whatever it is named.
+  `windows` classifiers; AGP 9.5 added a `linux_arm64` build. That build is
+  **musl**-linked, not glibc: its only NEEDED library is `libc_musl.so`, and
+  AOSP packages it with `lib64/libc_musl.so`. Whether the Debian guest can run
+  it has not been tested, so it is not yet a usable in-app packer.
 - `aapt2 link --rename-manifest-package` works only in the link phase, on a
-  text manifest plus compiled resources. We have a finished APK and no aapt2.
+  text manifest plus compiled resources. We have a finished APK and no aapt2
+  installed in the guest; the official `linux_arm64` build is musl-linked and
+  untested there.
 - Termux ships an arm64 aapt2, but it is an old aapt-2.19-era build and fails to
   read the resource table of an android-35/36 `android.jar`; carrying a second
   native toolchain is a larger change than the problem.
@@ -179,10 +182,11 @@ requires `Main.java`.
 - Rename semantics: <https://android.googlesource.com/platform/frameworks/base/+/master/tools/aapt2/link/ManifestFixer.cpp>
   — `RenameManifestPackage` "FullyQualif[ies] all class names" with the original
   package before assigning the new one.
-- No Android or glibc-free aapt2: <https://github.com/dotnet/android/issues/11184>
-  — published prebuilts are "only windows-x86_64, darwin-x86_64, darwin-arm64 and
-  linux-x86_64"; <https://issuetracker.google.com/issues/227219818> — linux_arm64
-  added in 2026, still a Linux host build.
+- The official linux_arm64 build is musl-linked and its use from the guest is
+  untested: <https://github.com/dotnet/android/issues/11184> lists the older
+  classifiers, and <https://issuetracker.google.com/issues/227219818> records
+  linux_arm64 added in 2026; AOSP's `build-system/aapt2/BUILD.bazel` packages it
+  with `lib64/libc_musl.so`.
 - Termux aapt2 too old for current resource tables:
   <https://github.com/voidnullvalue/Icsee-android/blob/main/BUILDING_IN_PROOT.md>
   — "Termux's own native aarch64 aapt2 … is too old to parse the resource table

@@ -57,6 +57,21 @@ class NetworkGuardTest {
         assertTrue(NetworkGuard.isBlockedAddress(InetAddress.getByName("fc00::1")))
     }
 
+    /**
+     * A-200: the L-4 carrier-grade NAT rule and the multicast rejection had
+     * no case, so deleting either branch would leave the suite green.
+     */
+    @Test fun `carrier-grade NAT is blocked, its neighbours are not`() {
+        assertTrue(NetworkGuard.isBlockedAddress(InetAddress.getByName("100.64.0.1")))
+        assertTrue(NetworkGuard.isBlockedAddress(InetAddress.getByName("100.127.255.255")))
+        assertFalse(NetworkGuard.isBlockedAddress(InetAddress.getByName("100.63.255.255")))
+        assertFalse(NetworkGuard.isBlockedAddress(InetAddress.getByName("100.128.0.0")))
+    }
+
+    @Test fun `multicast addresses are blocked`() {
+        assertTrue(NetworkGuard.isBlockedAddress(InetAddress.getByName("224.0.0.1")))
+    }
+
     @Test fun `public addresses allowed`() {
         assertFalse(NetworkGuard.isBlockedAddress(InetAddress.getByName("8.8.8.8")))
         assertFalse(NetworkGuard.isBlockedAddress(InetAddress.getByName("1.1.1.1")))

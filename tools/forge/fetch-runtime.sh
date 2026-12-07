@@ -35,15 +35,22 @@ while IFS=$'\t' read -r name url sha prefix take; do
     # replaced openjdk-17 17.0.21-2 with 17.0.21.1 and every build 404ed). The
     # hash, not the host, is the authority: try the canonical mirror, then the
     # Cloudflare mirror, and fail loudly naming the package.
-    if ! curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 -o "$deb.part" "$url"; then
-      alt="${url/packages.termux.dev/packages-cf.termux.dev}"
-      if [ "$alt" != "$url" ]; then
-        echo "  $url did not answer; trying $alt" >&2
-        curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 -o "$deb.part" "$alt"
+    alt="${url/packages.termux.dev/packages-cf.termux.dev}"
+    ok=0
+    if curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 -o "$deb.part" "$url" \
+        && [ "$(sha256sum "$deb.part" | cut -d' ' -f1)" = "$sha" ]; then
+      ok=1
+    elif [ "$alt" != "$url" ]; then
+      # A-250: a rotated file that still answers 200 must reach the alternate
+      # too; the hash, not the host, is the authority.
+      echo "  $url did not match the pin; trying $alt" >&2
+      if curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 -o "$deb.part" "$alt" \
+          && [ "$(sha256sum "$deb.part" | cut -d' ' -f1)" = "$sha" ]; then
+        ok=1
       fi
     fi
-    got="$(sha256sum "$deb.part" | cut -d' ' -f1)"
-    if [ "$got" != "$sha" ]; then
+    if [ "$ok" != 1 ]; then
+      got="$(sha256sum "$deb.part" | cut -d' ' -f1)"
       echo "REFUSED: $name has sha256 $got, manifest says $sha" >&2
       rm -f "$deb.part"; exit 1
     fi
@@ -64,14 +71,16 @@ while IFS=$'\t' read -r name url sha prefix take; do
       lib/modules) cp "$src" "$jvm/modules" ;;
       lib/server/libjvm.so) cp "$src" "$jni/libjvm.so" ;;
       lib/*.so) cp "$src" "$jni/$(basename "$f")" ;;
-      conf) cp -r "$src" "$jvm/conf" ;;
-      *) cp -r "$src" "$jni/$(basename "$f")" ;;
+      # A-253: copy the CONTENTS. `cp -r conf jvm/conf` nests jvm/conf/conf
+      # on a second run; clearing first keeps the tree flat.
+      conf) rm -rf "$jvm/conf"; cp -r "$src" "$jvm/conf" ;;
+      *) dest="$jni/$(basename "$f")"; rm -rf "$dest"; cp -r "$src" "$dest" ;;
     esac
   done
 done < "$cache/plan.tsv"
 
 python3 - "$manifest" "$sdk" "$tools" <<'PY'
-import glob, json, os, shutil, sys
+import glob, hashlib, json, os, shutil, sys
 m = json.load(open(sys.argv[1])); sdk, out = sys.argv[2], sys.argv[3]
 for f in m["sdkFiles"]:
     # The platform directory is named "android-37" on some SDKs and
@@ -81,8 +90,15 @@ for f in m["sdkFiles"]:
     hits = sorted(glob.glob(os.path.join(sdk, f["from"])))
     if not hits:
         sys.exit("missing SDK file %s — run tools/forge/ensure-sdk.sh (needs android-37 and build-tools 37.0.0)" % f["from"])
-    shutil.copyfile(hits[0], os.path.join(out, f["as"]))
-    print("sdk %s -> %s" % (os.path.relpath(hits[0], sdk), f["as"]))
+    dest = os.path.join(out, f["as"])
+    shutil.copyfile(hits[0], dest)
+    # A-242: the SDK files are pinned like every other payload file. A
+    # wrong or tampered SDK file must fail here, not on the phone.
+    got = hashlib.sha256(open(dest, "rb").read()).hexdigest()
+    if got != f["sha256"]:
+        os.remove(dest)
+        sys.exit("REFUSED: %s has sha256 %s, manifest says %s" % (f["as"], got, f["sha256"]))
+    print("sdk %s -> %s (sha256 verified)" % (os.path.relpath(hits[0], sdk), f["as"]))
 PY
 
 # Kotlin compiler jars: self-repair compiles patches on the phone, so the

@@ -55,6 +55,19 @@ def example_weight(row: dict) -> float:
     return float(weight)
 
 
+def positive_flags_problem(steps: int, batch: int, grad_accum: int, lr: float) -> str | None:
+    """The sentence for a non-positive numeric flag, or None.
+
+    #263: TrainingArguments treats max_steps <= 0 as "use num_train_epochs", so
+    a zero silently trains the default schedule instead of the requested steps.
+    """
+    for name, value in (("--steps", steps), ("--batch", batch),
+                        ("--grad-accum", grad_accum), ("--lr", lr)):
+        if value <= 0:
+            return f"{name} must be positive; {value} would silently fall back to a default"
+    return None
+
+
 def precision_flags(cuda_available: bool, bf16_supported: bool) -> tuple[bool, bool]:
     """(bf16, fp16) for TrainingArguments.
 
@@ -111,6 +124,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bundle", type=Path, default=None,
                         help="where to write the zip the phone imports")
     args = parser.parse_args(argv)
+    # A-263: max_steps only overrides epochs when positive; 0 silently runs the
+    # default three epochs. Refuse the flags instead of renting a GPU for it.
+    problem = positive_flags_problem(args.steps, args.batch, args.grad_accum, args.lr)
+    if problem:
+        print(f"train refused: {problem}", file=sys.stderr)
+        return 2
 
     try:
         train = read_jsonl(args.corpus / "train.jsonl")
@@ -134,6 +153,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         import torch
+        # A-263: the 4-bit quantizer's runtime, imported here so a host without
+        # it gets the named refusal instead of a traceback inside from_pretrained.
+        import bitsandbytes  # noqa: F401
         from datasets import Dataset
         from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
         from transformers import (
@@ -145,7 +167,10 @@ def main(argv: list[str] | None = None) -> int:
             TrainingArguments,
         )
     except ImportError as exc:
-        print(f"train refused: this run needs torch/transformers/peft/bitsandbytes ({exc})", file=sys.stderr)
+        print(
+            f"train refused: this run needs torch/datasets/transformers/peft/bitsandbytes ({exc})",
+            file=sys.stderr,
+        )
         return 3
 
     tokenizer = AutoTokenizer.from_pretrained(args.base, trust_remote_code=True)

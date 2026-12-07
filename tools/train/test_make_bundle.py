@@ -64,6 +64,17 @@ class MakeBundleTest(unittest.TestCase):
         self.assertEqual(make_bundle.SUITE_VERSION, manifest["suiteVersion"])
         self.assertEqual(set(make_bundle.KINDS), set(manifest["passed"]))
 
+    def test_a_model_above_the_phone_ceiling_is_refused(self):
+        # A-264: GpuBundleZip refuses over 12 GiB; pack the same rail here.
+        old = make_bundle.MAX_MODEL_BYTES
+        make_bundle.MAX_MODEL_BYTES = 1024
+        try:
+            with self.assertRaises(make_bundle.BundleError) as caught:
+                self.build()
+            self.assertIn("ceiling", str(caught.exception))
+        finally:
+            make_bundle.MAX_MODEL_BYTES = old
+
     def test_tuned_loss_without_a_held_out_loss_is_refused(self):
         # #231: tunedLoss is the training result, not the comparison the phone
         # makes against its champion.

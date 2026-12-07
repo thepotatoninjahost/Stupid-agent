@@ -71,8 +71,10 @@ wrong, and it is worth saying exactly what the copy is for:
    lets Vorv see a build that *failed* and name the step that failed, from the
    phone, instead of leaving the owner to open GitHub on a computer. Without it
    every other action still works; `check` just cannot say why a build failed.
-4. That is all. Deleting the token on GitHub switches the writing half off
-   again; reading builds keeps working without it.
+4. That is all. Revoking the token on GitHub switches the writing half off.
+   The saved copy is sent on every call, so a revoked-but-still-saved key makes
+   reads fail with 401 too: delete the saved key in Vorv to go back to
+   unauthenticated reads.
 
 ## What was built on 2026-11-28 (the half that needs no key)
 

@@ -32,6 +32,10 @@ import zipfile
 KINDS = ("INSTRUCTION", "TOOL_CHOICE", "STILL_KNOWS", "REFUSAL", "PROJECT")
 SUITE_VERSION = 2
 MIN_MODEL_BYTES = 64 * 1024 * 1024
+# A-264: the phone refuses an archive or model over 12 GiB
+# (GpuBundleZip.MAX_ARCHIVE_BYTES / MAX_MODEL_BYTES). Enforce the same ceiling
+# here so the failure happens on the GPU host, not after the copy.
+MAX_MODEL_BYTES = 12 * 1024 * 1024 * 1024
 MANIFEST = "manifest.json"
 METRICS = "metrics.json"
 
@@ -113,6 +117,11 @@ def build_manifest(
         raise BundleError(
             f"{model} is {size} bytes, below the {MIN_MODEL_BYTES}-byte floor the phone "
             "applies; no real weights fit in that. Refusing to pack a stub."
+        )
+    if size > MAX_MODEL_BYTES:
+        raise BundleError(
+            f"{model} is {size} bytes, above the {MAX_MODEL_BYTES}-byte ceiling the phone "
+            "enforces; it would be refused after the transfer. Refusing to pack it."
         )
     return {
         "origin": "gpu",

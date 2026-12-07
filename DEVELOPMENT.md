@@ -70,8 +70,9 @@ re-download. CI caches the two payload directories keyed on the manifest.
   any build signed with it carries the same signature as yours.
 - **release** is minified (R8) and only signed when `RELEASE_KEYSTORE_PATH`,
   `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS` and `RELEASE_KEY_PASSWORD`
-  are set. Without them `assembleRelease` still runs and leaves
-  `app-release-unsigned.apk`.
+  are all set. Without all four, `assembleRelease` still runs and leaves
+  `app-release-unsigned.apk`; a partial set is treated as not configured, not
+  passed to AGP as null credentials.
 
 R8 is where release-only failures live: run `minifyReleaseWithR8` (or
 `assembleRelease`) before shipping, because a debug build cannot catch a missing

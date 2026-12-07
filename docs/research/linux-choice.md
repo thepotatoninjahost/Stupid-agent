@@ -16,10 +16,12 @@ The aarch64 entries in that manifest are only: `ndk`, `ndk-bundle`, `cmdline-too
 `cmake`, `emulator`, `skiaparser`, `extras`, and a preview build daemon
 `build;lightbuild;0.0.30` (`lume-daemon-linux_aarch64`).
 
-So an arm64 phone cannot obtain an official arm64 `aapt2`. And Alpine is **musl**, so
-even a glibc arm64 binary would not run there. Alpine fails on two separate counts for
-this job. It was chosen without asking the owner what the computer was for, and it was
-the wrong choice for the job the owner actually has.
+That manifest does not list aapt2 at all: it is published on Google Maven, and
+`com.android.tools.build:aapt2:9.5.1-16666295:linux_arm64` exists. The official
+build is **musl**-linked (`libc_musl.so` is its only NEEDED library), so the
+"Alpine cannot run a glibc binary" point does not describe it; whether Alpine or
+the Debian guest can execute it is untested. The choice of guest is therefore a
+product decision here, not a proof that no packer exists.
 
 ## 2. Debian arm64 ships the Android toolchain natively
 
@@ -41,10 +43,12 @@ it was built for Android; on Debian the glibc JDK from the distro is the correct
 
 ## 3. What is *not* available, and the consequence
 
-- No arm64 `aapt2` from Google (see §1).
+- Google Maven publishes a `linux_arm64` aapt2, but it is musl-linked and its
+  use from the Debian guest has not been tested (see §1).
 - Debian bookworm has no `aapt2` package (queried; not found).
-- Gradle's Android plugin downloads `aapt2` per host platform from Google Maven, so a
-  **Gradle/AGP build on this phone will fail at resource packing.**
+- Gradle's Android plugin downloads `aapt2` per host platform from Google Maven;
+  whether an in-guest AGP build can use the musl build is **not established**
+  and needs a test before Gradle is ruled out.
 
 Vorv's built-app path does not use Gradle: `javac` → `d8` → inject `classes.dex` into a
 pre-built resource-free template APK → `apksigner`. That pipeline never invokes
