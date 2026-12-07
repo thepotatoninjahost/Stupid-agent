@@ -93,8 +93,11 @@ def answerable(examples: list[Example]) -> list[Example]:
         previous = best.get(key)
         if previous is None or e.weight > previous.weight:
             best[key] = e
-    # Preserve the original order so "newest" still means newest.
-    return [e for e in kept if best[(e.input.strip(), e.output.strip())] == e]
+    # #229: the dict holds exactly one row per key; returning its values is
+    # what makes "at most one copy" true. The old comprehension compared by
+    # value, so two byte-identical rows both matched the winner and BOTH
+    # survived. Insertion order keeps "newest" meaning newest.
+    return list(best.values())
 
 
 def split(examples: list[Example]) -> tuple[list[Example], list[Example]]:

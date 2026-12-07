@@ -66,6 +66,18 @@ class WeightsAndPrompts(unittest.TestCase):
         self.assertTrue(text.startswith("### Request\nq\n### Answer\na"))
 
 
+class Precision(unittest.TestCase):
+    def test_a_cpu_host_gets_no_half_precision(self):
+        # #230: fp16=True on CPU is rejected by Transformers.
+        self.assertEqual((False, False), t.precision_flags(False, False))
+
+    def test_bf16_is_preferred_when_the_gpu_supports_it(self):
+        self.assertEqual((True, False), t.precision_flags(True, True))
+
+    def test_fp16_is_the_fallback_on_a_gpu_without_bf16(self):
+        self.assertEqual((False, True), t.precision_flags(True, False))
+
+
 class TheOneRule(unittest.TestCase):
     def test_only_a_lower_loss_counts(self):
         self.assertTrue(t.is_improvement(1.20, 1.10))

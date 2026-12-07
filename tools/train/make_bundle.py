@@ -92,9 +92,15 @@ def build_manifest(
         raise BundleError(f"{model} does not exist, so there is no model to pack.")
     size = os.path.getsize(model)
     passed, total = check_probes(probes)
-    val_loss = metrics.get("valLoss", metrics.get("tunedLoss"))
+    # #231: tunedLoss is the training result, not the held-out measurement the
+    # phone's promotion gate compares against a champion. Accepting it as a
+    # fallback packed bundles that had no base measurement at all.
+    val_loss = metrics.get("valLoss")
     if val_loss is None:
-        raise BundleError("metrics.json has no valLoss/tunedLoss, so the phone cannot compare it.")
+        raise BundleError(
+            "metrics.json has no valLoss — the phone compares the held-out loss "
+            "against its champion, and tunedLoss is not that measurement."
+        )
     if not base:
         raise BundleError("--base is required; the phone records what the model was trained from.")
     if not corpus_sha256:

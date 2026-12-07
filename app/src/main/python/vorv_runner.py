@@ -364,11 +364,19 @@ class _CappedBuffer(io.TextIOBase):
         self._parts = []
         self._size = 0
         self._truncated = False
+        self._sealed = False
+
+    def seal(self):
+        """#228: a timed-out worker may outlive the run; its later writes must
+        not reach the app's real stdout once the result has been read."""
+        self._sealed = True
 
     def writable(self):
         return True
 
     def write(self, text):
+        if self._sealed:
+            return len(text)
         if not isinstance(text, str):
             raise TypeError(
                 "write() argument must be str, not %s" % type(text).__name__)
@@ -391,6 +399,48 @@ class _CappedBuffer(io.TextIOBase):
         if self._truncated:
             value += _CAPTURE_TRUNCATION_MARKER
         return value
+
+
+class _ThreadRoutedStream(io.TextIOBase):
+    """#228: a stdout replacement that keeps each thread's writes separate.
+
+    The old code assigned the sandbox buffers to ``sys.stdout`` and restored
+    the real stream after ``join``. A worker that outlived a hard timeout kept
+    executing, and once the restore ran its prints went to the app's real
+    stdout (logcat), outside the captured result. Every thread now writes to
+    its own sink; a thread with no sink (the rest of the app) still gets the
+    real stream, and a sealed sink silently drops late writes.
+    """
+
+    def __init__(self, fallback):
+        self._fallback = fallback
+        self._local = threading.local()
+
+    def bind(self, sink):
+        self._local.sink = sink
+
+    def write(self, text):
+        sink = getattr(self._local, "sink", None)
+        return (sink if sink is not None else self._fallback).write(text)
+
+    def flush(self):
+        sink = getattr(self._local, "sink", None)
+        (sink if sink is not None else self._fallback).flush()
+
+    def writable(self):
+        return True
+
+    @property
+    def encoding(self):
+        return "utf-8"
+
+    def fileno(self):
+        return self._fallback.fileno()
+
+
+_ROUTED_OUT = _ThreadRoutedStream(sys.stdout)
+_ROUTED_ERR = _ThreadRoutedStream(sys.stderr)
+sys.stdout, sys.stderr = _ROUTED_OUT, _ROUTED_ERR
 
 
 # --------------------------------------------------------------------------
@@ -605,15 +655,16 @@ def run_code(code, timeout_ms=_TIMEOUT_DEFAULT_MS):
 
     buf_out = _CappedBuffer()
     buf_err = _CappedBuffer()
-    old_out, old_err = sys.stdout, sys.stderr
-    sys.stdout, sys.stderr = buf_out, buf_err
-    # The swap is process-wide, so every exit path must put the real streams
-    # back: Thread.start can raise ("can't start new thread") and join can be
-    # interrupted, and the old restore after the join then never ran (#A-98).
+    # #228: sys.stdout is never swapped here. The routed streams installed at
+    # import time carry each thread's writes to its own sink, so a worker that
+    # survives a hard timeout cannot write into the app's real stdout. Sealing
+    # the buffers makes its late writes no-ops once the result is read.
     try:
         state = {"error": None, "timed_out": False}
 
         def _worker():
+            _ROUTED_OUT.bind(buf_out)
+            _ROUTED_ERR.bind(buf_err)
             deadline = time.monotonic() + (timeout_ms / 1000.0)
             tracer = _TRACER_NS["_make_tracer"](time.monotonic, deadline)
             _AUDIT_SCOPE.active = getattr(_AUDIT_SCOPE, "active", 0) + 1
@@ -638,6 +689,8 @@ def run_code(code, timeout_ms=_TIMEOUT_DEFAULT_MS):
                     _ungate_builtins(saved)
             finally:
                 _AUDIT_SCOPE.active -= 1
+                buf_out.seal()
+                buf_err.seal()
 
         t = threading.Thread(target=_worker, daemon=True)
         t.start()
@@ -657,7 +710,10 @@ def run_code(code, timeout_ms=_TIMEOUT_DEFAULT_MS):
             result["timed_out"] = state["timed_out"]
             result["error"] = state["error"]
     finally:
-        sys.stdout, sys.stderr = old_out, old_err
+        # A hard timeout can leave the worker alive; sealing makes any later
+        # write a no-op instead of a line on the app's real stdout.
+        buf_out.seal()
+        buf_err.seal()
 
     result["stdout"] = buf_out.getvalue()
     result["stderr"] = buf_err.getvalue()

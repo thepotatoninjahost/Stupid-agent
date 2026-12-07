@@ -395,19 +395,42 @@ Struck in this pass (original numbers): 5 (the Artifact table has no writer, so 
 
 ## Build, manifest and resources
 222. app/proguard-rules.pro (lines 52-57) with watchdog/PatchRegistry.kt line 65: `HealingAgent` is one of the 20 dispatchable classes, but R8 keep rules cover only `host.vorv.tools.**`, `host.vorv.kernel.**` and `host.vorv.llm.**`. In a RELEASE build the healer's class and its `HealerApi` may be renamed; `HealingAgent::class.java.name` then no longer matches the literal key in DISPATCH_BASES, `isPatchableClass` returns false, and the self-repair path refuses to heal the healer as "outside the patchable surface". Debug builds hide this because R8 does not run.
+
+   **Fixed (2026-12-07):** `proguard-rules.pro` now keeps `host.vorv.healer.HealingAgent` and `host.vorv.healer.HealerApi`, so a release build cannot rename the class the dispatch table names as a string. `ProguardKeepTest` fails if either rule disappears (it is red at 65f50e4, AssertionError line 27). The release build itself is exercised separately by `assembleRelease`.
 223. gradle/libs.versions.toml line ~41 says "Rhino 1.7.15.1 — the CVE-2025-66453 (toFixed DoS) fix release (audit M-3)" while the pin is `rhino = "1.9.2"`; JsExecToolTest's M-11 comment says the behaviour was "verified against the pinned Rhino 1.7.15.1 jar". Both comments name a version the build does not use, so the CVE statement is attached to the wrong jar.
+
+   **Fixed (2026-12-07):** both comments now name Rhino 1.9.2, the version the build resolves.
 224. gradle/wrapper/gradle-wrapper.properties: the Gradle distribution comes from `mirrors.cloud.tencent.com`, not services.gradle.org. The SHA-256 pin protects integrity, but every build now depends on a third-party mirror for availability, and the comment itself calls the switch temporary.
+
+
+   **Fixed (2026-12-07):** the distribution URL is back to `services.gradle.org`; the SHA-256 pin is unchanged. `./gradlew --version` downloaded and ran Gradle 9.8.2 from the official host on this machine after the change.
 
 ## Python sandbox and forge scripts
 225. app/src/main/python/vorv_runner.py (~line 470): `sys.addaudithook(_audit)` installs a PROCESS-WIDE hook that raises PermissionError on the `open` event. Audit hooks cannot be removed, so after the first python_exec every other Python caller in the app process (including Chaquopy importing a module for the first time) is denied file opens. The whitelist is pre-imported before the hook, which hides this for the sandbox's own modules, but the hook outlives every run.
+
+   **Already fixed (2026-12-07):** the runner scopes the audit hook with a per-thread `_AUDIT_SCOPE.active` depth and checks it in `_audit`, so the process-wide hook is inert outside a sandbox run; the module comment cites #225.
 226. tools/forge/docker-rootfs.py (~line 150): `name = member.name.lstrip("./")` strips every leading '.' and '/', so a root-level dotfile such as `.dockerenv` is written to the rootfs as `dockerenv`, and a `../` prefix is silently flattened rather than rejected. The pinned digest makes the input trusted, but the extracted tree is not byte-faithful to the image.
+
+   **Already fixed (2026-12-07):** the extractor strips only a `./` prefix, refuses absolute and `..` members, and keeps root-level dotfiles intact (the "Finding 29" comment records the same defect).
 227. tools/forge/fetch-maven.py (~line 37): `urllib.request.urlretrieve` has no timeout, and the curl calls in fetch-runtime.sh/fetch-linux.sh have `--retry 3` but no `--max-time`; a mirror that accepts the connection and stalls hangs the build indefinitely instead of failing.
+
+   **Fixed (2026-12-07):** `urlopen` now has a 120-second timeout and the curl calls carry `--connect-timeout 30 --max-time 900`, so a stalled mirror fails the build instead of hanging it. Python compile and `bash -n` pass for the changed scripts.
 228. app/src/main/python/vorv_runner.py run_code (~line 600): `sys.stdout`/`sys.stderr` are swapped process-wide for the run and restored after `t.join`. On a hard timeout the daemon worker is still alive, so it keeps executing and, once the restore happens, writes to the process's real stdout — output escapes the tool's captured result and lands in logcat.
+
+
+   **Fixed (2026-12-07):** `sys.stdout`/`sys.stderr` are replaced once at import with `_ThreadRoutedStream`; a worker binds its own captured buffers and seals them when the run ends, so a thread that survives a hard timeout writes into a sealed sink instead of the app's real stdout. Two consecutive `run_code` calls in a real Python process captured their own output correctly.
 
 ## tools/train and tools/bench
 229. tools/train/prepare_corpus.py answerable() (~line 100): the de-duplication returns `[e for e in kept if best[key] == e]` and `best` keeps the FIRST example when weights are equal. Two byte-identical rows with the same weight therefore both compare equal to `best[key]` and BOTH survive, contradicting the docstring ("at most one copy of an example survives"). The test only covers duplicates with different weights (0.6 vs 1.9), so it cannot catch this.
+
+   **Fixed (2026-12-07):** `answerable` now returns the values of the per-key winner map, so equal-weight duplicates survive once. `two identical rows survive once` is one of the two failures when the modified tests run against 65f50e4; the existing different-weight test still passes.
 230. tools/train/train_vorv_l.py TrainingArguments (~line 180): `fp16=not (torch.cuda.is_available() and torch.cuda.is_bf16_supported())`. On a CPU-only host this sets fp16=True, which Transformers rejects; the script's promise is a clear refusal, but it would crash in the trainer instead of naming the missing GPU.
+
+   **Fixed (2026-12-07):** `precision_flags` returns `(False, False)` with no CUDA and the trainer passes its result to `TrainingArguments`; `Precision` tests cover CPU, bf16-capable and fp16-only GPUs.
 231. tools/train/make_bundle.py build_manifest (~line 110): `val_loss = metrics.get("valLoss", metrics.get("tunedLoss"))` accepts a metrics file that only has tunedLoss, so the bundle can be packed without a base measurement even though the phone's promotion gate compares against a champion loss. Related: train_vorv_l.py writes only baseLoss/tunedLoss, so every bundle it packs takes this fallback silently.
+
+
+   **Fixed (2026-12-07):** `build_manifest` requires `valLoss` (the fallback to `tunedLoss` is gone), and `train_vorv_l.py` writes `valLoss` beside `tunedLoss`. `tuned_loss_without_a_held_out_loss_is_refused` is red at 65f50e4 (the old fallback accepted it); the existing bundle test now carries a real valLoss.
 
 ## Forge app builder and the docs that describe it
 232. app/src/main/java/host/vorv/forge/PhoneBuilder.kt packApk(): every template entry is rewritten with `ZipEntry(entry.name)` into a default `ZipOutputStream`, which DEFLATES it, and no zipalign step exists anywhere in the build path. The template's manifest says targetSdkVersion 34 (aapt2 dump badging), and Android documents: "Apps that target Android 11 (API level 30) or higher can't be installed if they contain a compressed resources.arsc file or if this file is not aligned on a 4-byte boundary." Verified by reproducing the exact packApk logic in Java: resources.arsc is written method=8 (Defl:N), 19 bytes. apksigner verify still passes, so build_app reports success and the install then fails with -124.

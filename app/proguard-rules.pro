@@ -54,5 +54,12 @@
 -keep class host.vorv.kernel.** { *; }
 -keep class host.vorv.llm.** { *; }
 
+# #222: HealingAgent is one of the dispatchable classes listed by name in
+# PatchRegistry.DISPATCH_BASES, and self_fix resolves it reflectively. Without
+# a keep rule R8 renames it in a release build, the name no longer matches the
+# literal registry key, and the healer stops being patchable.
+-keep class host.vorv.healer.HealingAgent { *; }
+-keep class host.vorv.healer.HealerApi { *; }
+
 # Keep line numbers for readable crash reports.
 -keepattributes SourceFile,LineNumberTable

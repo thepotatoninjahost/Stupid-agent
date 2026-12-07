@@ -36,7 +36,10 @@ def main(argv):
         if not os.path.isfile(cached) or digest(cached) != f["sha256"]:
             print("fetching " + name)
             part = cached + ".part"
-            urllib.request.urlretrieve(f["url"], part)
+            # #227: urlretrieve has no timeout. A mirror that accepts the
+            # connection and then stalls must fail this build, not hang it.
+            with urllib.request.urlopen(f["url"], timeout=120) as response, open(part, "wb") as out:
+                shutil.copyfileobj(response, out)
             got = digest(part)
             if got != f["sha256"]:
                 os.remove(part)

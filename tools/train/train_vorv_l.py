@@ -55,6 +55,16 @@ def example_weight(row: dict) -> float:
     return float(weight)
 
 
+def precision_flags(cuda_available: bool, bf16_supported: bool) -> tuple[bool, bool]:
+    """(bf16, fp16) for TrainingArguments.
+
+    #230: no CUDA means no half precision of either kind — CPU fp16 is not
+    """
+    if not cuda_available:
+        return False, False
+    return (True, False) if bf16_supported else (False, True)
+
+
 def to_prompt(row: dict) -> str:
     """One training string. Corrections are phrased as the thing to do instead."""
     kind = row.get("kind", "CHAT_ASSISTANT")
@@ -166,6 +176,13 @@ def main(argv: list[str] | None = None) -> int:
         target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
     ))
 
+    # #230: on a CPU-only host the old expression set fp16=True, which
+    # Transformers rejects. A host with no CUDA gets neither half precision.
+    _cuda = torch.cuda.is_available()
+    want_bf16, want_fp16 = precision_flags(
+        _cuda, torch.cuda.is_bf16_supported() if _cuda else False,
+    )
+
     trainer = Trainer(
         model=model,
         args=TrainingArguments(
@@ -177,8 +194,8 @@ def main(argv: list[str] | None = None) -> int:
             logging_steps=10,
             save_strategy="no",
             report_to=[],
-            bf16=torch.cuda.is_bf16_supported() if torch.cuda.is_available() else False,
-            fp16=not (torch.cuda.is_available() and torch.cuda.is_bf16_supported()),
+            bf16=want_bf16,
+            fp16=want_fp16,
         ),
         train_dataset=train_ds,
         data_collator=DataCollatorForLanguageModeling(tokenizer, mlm=False),
@@ -193,6 +210,9 @@ def main(argv: list[str] | None = None) -> int:
     metrics = {
         "baseLoss": base_loss,
         "tunedLoss": tuned_loss,
+        # #231: the held-out measurement the phone's promotion gate compares
+        # against. Writing only tunedLoss made every bundle fall back silently.
+        "valLoss": tuned_loss,
         "trainRows": len(train),
         "valRows": len(val),
         "stepped": args.steps,

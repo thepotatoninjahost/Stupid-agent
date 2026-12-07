@@ -70,6 +70,16 @@ class CorpusTest(unittest.TestCase):
         manifest = pc.build(source, self.tmp / "out")
         self.assertEqual(10, manifest["rowsAnswerable"])
 
+    def test_two_identical_rows_survive_once(self) -> None:
+        # #229: equal dicts compare equal, so the old value comparison kept
+        # both copies when their weights were also equal.
+        rows = [chat(1), chat(1)] + [chat(i) for i in range(2, 11)]
+        source = write_ledger(self.tmp, rows)
+        manifest = pc.build(source, self.tmp / "out")
+        self.assertEqual(10, manifest["rowsAnswerable"])
+        body = (self.tmp / "out" / "train.jsonl").read_text()
+        self.assertEqual(1, body.count('"input":"q1"'))
+
     def test_bad_json_stops_the_run_and_names_the_line(self) -> None:
         path = self.tmp / "ledger.jsonl"
         path.write_text('{"kind":"CHAT_ASSISTANT","input":"q","output":"a"}\nnot json\n', encoding="utf-8")

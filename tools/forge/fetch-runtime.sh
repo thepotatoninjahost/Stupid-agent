@@ -35,11 +35,11 @@ while IFS=$'\t' read -r name url sha prefix take; do
     # replaced openjdk-17 17.0.21-2 with 17.0.21.1 and every build 404ed). The
     # hash, not the host, is the authority: try the canonical mirror, then the
     # Cloudflare mirror, and fail loudly naming the package.
-    if ! curl -fsSL --retry 3 -o "$deb.part" "$url"; then
+    if ! curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 -o "$deb.part" "$url"; then
       alt="${url/packages.termux.dev/packages-cf.termux.dev}"
       if [ "$alt" != "$url" ]; then
         echo "  $url did not answer; trying $alt" >&2
-        curl -fsSL --retry 3 -o "$deb.part" "$alt"
+        curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 -o "$deb.part" "$alt"
       fi
     fi
     got="$(sha256sum "$deb.part" | cut -d' ' -f1)"

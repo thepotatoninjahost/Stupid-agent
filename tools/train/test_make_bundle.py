@@ -34,7 +34,7 @@ class MakeBundleTest(unittest.TestCase):
             handle.write(b"gguf" * 4096)
         self.metrics = os.path.join(self.dir, "metrics.json")
         with open(self.metrics, "w", encoding="utf-8") as handle:
-            json.dump({"baseLoss": 1.31, "tunedLoss": 1.08, "stepped": 120}, handle)
+            json.dump({"baseLoss": 1.31, "tunedLoss": 1.08, "valLoss": 1.08, "stepped": 120}, handle)
         self.probes = os.path.join(self.dir, "probes.json")
         with open(self.probes, "w", encoding="utf-8") as handle:
             json.dump(probes(), handle)
@@ -63,6 +63,13 @@ class MakeBundleTest(unittest.TestCase):
         self.assertEqual(1.08, manifest["valLoss"])
         self.assertEqual(make_bundle.SUITE_VERSION, manifest["suiteVersion"])
         self.assertEqual(set(make_bundle.KINDS), set(manifest["passed"]))
+
+    def test_tuned_loss_without_a_held_out_loss_is_refused(self):
+        # #231: tunedLoss is the training result, not the comparison the phone
+        # makes against its champion.
+        with self.assertRaises(make_bundle.BundleError) as caught:
+            self.build(metrics={"baseLoss": 1.31, "tunedLoss": 1.08})
+        self.assertIn("valLoss", str(caught.exception))
 
     def test_the_zip_holds_manifest_metrics_and_model(self):
         manifest = self.build()

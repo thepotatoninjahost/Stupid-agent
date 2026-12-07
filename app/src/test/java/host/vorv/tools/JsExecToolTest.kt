@@ -359,7 +359,7 @@ class JsExecToolTest {
 
     @Test fun `hard StackOverflowError is reported as failure, never a fake success (M-11)`() {
         // JSON.parse recurses in Rhino's native Java JSON parser, which has no
-        // depth guard — verified against the pinned Rhino 1.7.15.1 jar: deep
+        // depth guard — verified against the pinned Rhino 1.9.2 jar: deep
         // nesting throws a RAW java.lang.StackOverflowError (an Error, not an
         // Exception, and no instruction is counted so no timeout fires).
         // The old `catch (Exception)` let that Error kill the worker thread
