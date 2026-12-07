@@ -74,6 +74,7 @@ fun VorvApp(
                         onRefreshModels = vm::refreshProviderModels,
                         onTestProvider = vm::testProvider,
                         onSaveGitHubToken = vm::setGitHubToken,
+                        onSaveZaiKey = vm::setZaiKey,
                     )
                 }
             }

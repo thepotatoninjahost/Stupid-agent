@@ -41,8 +41,11 @@ fun SettingsScreen(
     onRefreshModels: () -> Unit = {},
     onTestProvider: () -> Unit = {},
     onSaveGitHubToken: (String) -> Unit = {},
+    onSaveZaiKey: (String) -> Unit = {},
 ) {
     var key by remember { mutableStateOf("") }
+    var zaiKey by remember { mutableStateOf("") }
+    var zaiSaved by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
     var providerUrl by remember { mutableStateOf(state.cloudBaseUrl) }
     var providerModel by remember { mutableStateOf(state.cloudCustomModel) }
@@ -351,6 +354,38 @@ fun SettingsScreen(
             Surface(shape = RoundedCornerShape(10.dp), color = Success.copy(alpha = 0.15f), modifier = Modifier.fillMaxWidth()) {
                 Text("✓ API key set — cloud mode available", color = Success, fontSize = 12.sp, modifier = Modifier.padding(10.dp))
             }
+        }
+
+        // A-4: web_search calls Z.ai's own API. The chat provider's key only
+        // works here when that provider is Z.ai, so this slot is separate and
+        // the screen states whether a search key exists instead of implying it.
+        Text("Web search key (Z.ai)", color = OnBackground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            "web_search asks Z.ai's Web Search API. A key from z.ai works here whatever " +
+                "coder runs the chat; it is stored encrypted like the others. " +
+                (if (state.hasZaiKey) "A search key is saved." else "No search key is saved yet."),
+            color = OnSurfaceVariant, fontSize = 11.sp,
+        )
+        OutlinedTextField(
+            value = zaiKey,
+            onValueChange = { zaiKey = it; zaiSaved = false },
+            placeholder = { Text("Paste a Z.ai API key for web_search…") },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = Primary,
+                unfocusedBorderColor = Border,
+            ),
+        )
+        Button(
+            onClick = { if (zaiKey.isNotBlank()) { onSaveZaiKey(zaiKey); zaiKey = ""; zaiSaved = true } },
+            enabled = zaiKey.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(50),
+        ) {
+            Text(if (zaiSaved) "Search key saved ✓" else "Save Z.ai search key")
         }
 
         // ------------------------------------------ a coder you choose
@@ -747,6 +782,9 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(50),
         ) { Text("Clear ALL data", color = Error, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+        state.dataWipeNote?.let { note ->
+            Text(note, color = OnSurfaceVariant, fontSize = 11.sp)
+        }
 
         Spacer(Modifier.height(8.dp))
         Text("About Vorv", color = OnBackground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)

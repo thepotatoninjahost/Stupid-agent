@@ -130,8 +130,7 @@ class PythonExecTool(private val appContext: android.content.Context) : Tool {
         when (consentedTasks.putIfAbsent(ctx.taskId, false)) {
             null -> {
                 // First call for this task: we own the ask.
-                val confirm = ctx.confirm
-                if (confirm == null) {
+                if (ctx.confirm == null && ctx.decide == null) {
                     consentedTasks.remove(ctx.taskId)
                     return@withContext ToolResult(
                         ok = false, output = "", durationMs = System.currentTimeMillis() - t0,
@@ -141,8 +140,8 @@ class PythonExecTool(private val appContext: android.content.Context) : Tool {
                 }
                 // N-I4: the COMPLETE program is shown — never truncated, no
                 // matter how long. The user approves exactly what they see.
-                val allowed = try {
-                    confirm(
+                val decision = try {
+                    ctx.askConsent(
                         "Vorv wants to run PYTHON CODE in-app (first run for this task; later " +
                             "runs in the same task won't re-prompt). The sandbox blocks files, " +
                             "network and processes — but an in-process sandbox is hardening, " +
@@ -163,11 +162,15 @@ class PythonExecTool(private val appContext: android.content.Context) : Tool {
                             "python_exec (fail closed). Nothing was executed.",
                     )
                 }
-                if (!allowed) {
+                if (decision != host.vorv.agent.ConsentDecision.ALLOWED) {
                     consentedTasks.remove(ctx.taskId)
                     return@withContext ToolResult(
                         ok = false, output = "", durationMs = System.currentTimeMillis() - t0,
-                        error = "User DENIED python execution. Do not claim it ran.",
+                        error = if (decision == host.vorv.agent.ConsentDecision.NO_ANSWER) {
+                            noAnswerText("the Python code")
+                        } else {
+                            "User DENIED python execution. Do not claim it ran."
+                        },
                     )
                 }
                 // Granted — and ONLY now does the task count as consented.

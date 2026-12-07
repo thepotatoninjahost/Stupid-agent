@@ -54,6 +54,8 @@ interface KernelApi {
         llm: host.vorv.llm.Llm,
         workspaceUri: String?,
         confirm: (suspend (String) -> Boolean)? = null,
+        /** A-41: three-state consent; null keeps the legacy Boolean bridge. */
+        decide: (suspend (String) -> host.vorv.agent.ConsentDecision)? = null,
     ): TaskResult
 }
 

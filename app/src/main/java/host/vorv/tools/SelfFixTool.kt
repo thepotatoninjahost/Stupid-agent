@@ -138,12 +138,13 @@ class SelfFixTool(
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult {
         val t0 = System.currentTimeMillis()
-        val confirm = ctx.confirm
-            ?: return ToolResult(
+        if (ctx.confirm == null && ctx.decide == null) {
+            return ToolResult(
                 ok = false, output = "", durationMs = elapsed(t0),
                 error = "user-consent bridge unavailable — self_fix refuses to run " +
                     "without it (fail closed)",
             )
+        }
 
         val problem = input.get("problem")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
         if (problem.length < 10) {
@@ -264,7 +265,16 @@ class SelfFixTool(
             }
 
             // ONE question, about the whole plan.
-            if (!confirm(planMessage(plan))) {
+            val planDecision = ctx.askConsent(planMessage(plan))
+            if (planDecision != host.vorv.agent.ConsentDecision.ALLOWED) {
+                if (planDecision == host.vorv.agent.ConsentDecision.NO_ANSWER) {
+                    // Nothing was approved, so no decision is recorded: the
+                    // plan may be asked about again.
+                    return ToolResult(
+                        ok = false, output = "", durationMs = elapsed(t0),
+                        error = noAnswerText("the self-fix plan"),
+                    )
+                }
                 val notRecorded = PlanStore.requireDecision(
                     appContext, plan.id, approved = false, note = "owner denied the plan",
                 )
@@ -302,7 +312,9 @@ class SelfFixTool(
                     // The plan was approved, but the device still signs this
                     // exact patch: an in-app "yes" is app code and can be
                     // skipped, so it is not a token the healer accepts.
-                    if (!confirm(approvalMessage(proposal))) {
+                    if (ctx.askConsent(approvalMessage(proposal)) !=
+                        host.vorv.agent.ConsentDecision.ALLOWED
+                    ) {
                         null
                     } else {
                         host.vorv.watchdog.PatchApprovalBroker.request(

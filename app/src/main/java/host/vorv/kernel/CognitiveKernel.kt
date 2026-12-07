@@ -185,6 +185,7 @@ class CognitiveKernel(
         llm: Llm,
         workspaceUri: String?,
         confirm: (suspend (String) -> Boolean)?,
+        decide: (suspend (String) -> host.vorv.agent.ConsentDecision)?,
     ): KernelApi.TaskResult {
         // #33: a DB failure on the very first log line used to escape run()
         // with no TaskResult at all. The episode log is bookkeeping; the task
@@ -529,6 +530,7 @@ class CognitiveKernel(
                                 iteration = iterations,
                                 workspaceUri = workspaceUri,
                                 confirm = confirm,
+                                decide = decide,
                             )
 
                             val t0 = System.currentTimeMillis()

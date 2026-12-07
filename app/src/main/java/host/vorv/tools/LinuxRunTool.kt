@@ -86,12 +86,17 @@ class LinuxRunTool(private val guest: GuestShell) : Tool {
             if (SessionGrants.shellAllCommands) {
                 SessionGrants.auditAutoRun(command)
             } else {
-                val confirm = ctx.confirm
-                    ?: return@withContext fail(
+                if (ctx.confirm == null && ctx.decide == null) {
+                    return@withContext fail(
                         "User confirmation bridge unavailable — refusing to run linux_run (fail closed).",
                     )
-                if (!confirm("${ShellTool.CONSENT_PREFIX}\n\n$command\n\nAllow?")) {
-                    return@withContext fail("User DENIED the linux_run command. Do not claim it ran.")
+                }
+                when (ctx.askConsent("${ShellTool.CONSENT_PREFIX}\n\n$command\n\nAllow?")) {
+                    host.vorv.agent.ConsentDecision.ALLOWED -> Unit
+                    host.vorv.agent.ConsentDecision.DENIED ->
+                        return@withContext fail("User DENIED the linux_run command. Do not claim it ran.")
+                    host.vorv.agent.ConsentDecision.NO_ANSWER ->
+                        return@withContext fail(noAnswerText("the linux_run command"))
                 }
             }
 

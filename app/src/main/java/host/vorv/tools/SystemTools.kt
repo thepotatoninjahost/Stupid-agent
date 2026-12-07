@@ -161,10 +161,11 @@ class AppIntentTool(private val appContext: Context) : Tool {
             ?: return@withContext ToolResult(ok = false, output = "", error = "missing data",
                 durationMs = System.currentTimeMillis() - t0)
 
-        val confirm = ctx.confirm
-            ?: return@withContext ToolResult(ok = false, output = "",
+        if (ctx.confirm == null && ctx.decide == null) {
+            return@withContext ToolResult(ok = false, output = "",
                 error = "User confirmation bridge unavailable — refusing to send intent (fail closed).",
                 durationMs = System.currentTimeMillis() - t0)
+        }
 
         try {
             val intent = when (action.lowercase()) {
@@ -209,11 +210,16 @@ class AppIntentTool(private val appContext: Context) : Tool {
                 "share" -> shareConsentText(data)
                 else -> "launch the app '$data'"
             }
-            val allowed = confirm("Vorv wants to $summary")
-            if (!allowed) {
-                return@withContext ToolResult(ok = false, output = "",
-                    error = "User DENIED the confirmation to $summary. Do not claim it happened.",
-                    durationMs = System.currentTimeMillis() - t0)
+            when (ctx.askConsent("Vorv wants to $summary")) {
+                host.vorv.agent.ConsentDecision.ALLOWED -> Unit
+                host.vorv.agent.ConsentDecision.DENIED ->
+                    return@withContext ToolResult(ok = false, output = "",
+                        error = "User DENIED the confirmation to $summary. Do not claim it happened.",
+                        durationMs = System.currentTimeMillis() - t0)
+                host.vorv.agent.ConsentDecision.NO_ANSWER ->
+                    return@withContext ToolResult(ok = false, output = "",
+                        error = noAnswerText("the intent"),
+                        durationMs = System.currentTimeMillis() - t0)
             }
 
             appContext.startActivity(intent)
@@ -277,15 +283,21 @@ class NotifyTool(private val appContext: Context) : Tool {
             }
         }
 
-        val confirm = ctx.confirm
-            ?: return@withContext ToolResult(ok = false, output = "",
+        if (ctx.confirm == null && ctx.decide == null) {
+            return@withContext ToolResult(ok = false, output = "",
                 error = "User confirmation bridge unavailable — refusing to post notification (fail closed).",
                 durationMs = System.currentTimeMillis() - t0)
-        val allowed = confirm("Vorv wants to post a system notification.\n\nTitle:\n$title\n\nText:\n$text\n\nAllow?")
-        if (!allowed) {
-            return@withContext ToolResult(ok = false, output = "",
-                error = "User DENIED the notification. It was not posted.",
-                durationMs = System.currentTimeMillis() - t0)
+        }
+        when (ctx.askConsent("Vorv wants to post a system notification.\n\nTitle:\n$title\n\nText:\n$text\n\nAllow?")) {
+            host.vorv.agent.ConsentDecision.ALLOWED -> Unit
+            host.vorv.agent.ConsentDecision.DENIED ->
+                return@withContext ToolResult(ok = false, output = "",
+                    error = "User DENIED the notification. It was not posted.",
+                    durationMs = System.currentTimeMillis() - t0)
+            host.vorv.agent.ConsentDecision.NO_ANSWER ->
+                return@withContext ToolResult(ok = false, output = "",
+                    error = noAnswerText("the notification"),
+                    durationMs = System.currentTimeMillis() - t0)
         }
 
         try {

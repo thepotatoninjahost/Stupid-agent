@@ -348,6 +348,13 @@ class AgentViewModel(
         }
 
     init {
+        // A-4: the Z.ai search key is a separate secret. Publish its presence
+        // from the store, so Settings never guesses whether web_search can run.
+        viewModelScope.launch {
+            secrets.zaiApiKey.collect { k ->
+                _state.update { it.copy(hasZaiKey = k.isNotBlank()) }
+            }
+        }
         // Step 7: the Brain numbers are read from the table at boot, not
         // carried over from a previous process's opinion.
         viewModelScope.launch(Dispatchers.IO) {
@@ -758,6 +765,29 @@ class AgentViewModel(
      * guess. On success the engine switches to cloud automatically: pasting
      * a key is an unambiguous instruction to use cloud.
      */
+    /**
+     * A-4: web_search talks to Z.ai, and the chat provider's key is not a Z.ai
+     * key unless that provider IS Z.ai. Setup used to mirror the chat key into
+     * the search slot and offer no field of its own, so on OpenRouter/OpenAI
+     * every search failed while the screen said a key was saved.
+     */
+    fun setZaiKey(key: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val one = try {
+                host.vorv.llm.provider.ApiKey.normalize(key)
+            } catch (e: IllegalArgumentException) {
+                _state.update { it.copy(keyTestResult = "✗ Z.ai search key: ${e.message}") }
+                return@launch
+            }
+            if (one.isBlank()) {
+                _state.update { it.copy(keyTestResult = "✗ No Z.ai search key was typed, so nothing was saved.") }
+                return@launch
+            }
+            secrets.setZaiApiKey(one)
+            _state.update { it.copy(hasZaiKey = true) }
+        }
+    }
+
     fun setApiKey(key: String) {
         viewModelScope.launch(Dispatchers.IO) {
             // One key, or a refusal that says what is wrong. The field is a
@@ -774,7 +804,10 @@ class AgentViewModel(
                 _state.update { it.copy(keyTesting = false, keyTestResult = "✗ No key was typed, so nothing was saved.") }
                 return@launch
             }
-            secrets.setZaiApiKey(one)
+            // A-4: only Z.ai's own key doubles as the search key. Mirroring an
+            // OpenRouter/OpenAI key here overwrote a separately saved search
+            // key and made web_search fail with a key that was never Z.ai's.
+            if (_state.value.providerId == "z.ai") secrets.setZaiApiKey(one)
             // B-1 (code review, 2026-11): publish key presence IMMEDIATELY.
             // The hot SecretsStore flow also carries this update now, but
             // send()'s engineAvailable gate reads AgentState.hasApiKey —
@@ -1618,7 +1651,11 @@ class AgentViewModel(
                 val promptWithContext = buildPromptWithContext(trimmed, localEngine = mode == "local")
                 val result = try {
                     withTimeout(timeoutMs) {
-                        kernel.run(task.id, promptWithContext, llm, wsUri, confirm = ::requestConfirmation)
+                        kernel.run(
+                            task.id, promptWithContext, llm, wsUri,
+                            confirm = ::requestConfirmation,
+                            decide = { consent.requestDecision(it) },
+                        )
                     }
                 } catch (e: TimeoutCancellationException) {
                     // Screen recording 20:32: the bare timeout notice left the
@@ -2010,7 +2047,11 @@ class AgentViewModel(
                 val timeoutMs = if (mode == "local") LOCAL_TASK_TIMEOUT_MS else CLOUD_TASK_TIMEOUT_MS
                 val result = try {
                     withTimeout(timeoutMs) {
-                        kernel.run(task.id, prompt, llm, wsUri, confirm = ::requestConfirmation)
+                        kernel.run(
+                            task.id, prompt, llm, wsUri,
+                            confirm = ::requestConfirmation,
+                            decide = { consent.requestDecision(it) },
+                        )
                     }
                 } catch (e: TimeoutCancellationException) {
                     host.vorv.kernel.KernelApi.TaskResult(
@@ -2223,14 +2264,25 @@ class AgentViewModel(
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
-            val allowed = requestConfirmation(
+            _state.update { it.copy(dataWipeNote = null) }
+            // A-41: a Boolean could not tell a refusal from a dialog nobody
+            // answered; the wipe simply vanished in both cases. Say which.
+            val decision = consent.requestDecision(
                 "Delete ALL Vorv data — every memory, task, tool-call log and skill stat, " +
                     "the trained brain and every generation, the training files you exported, " +
                     "all scheduled reminders, tool output files and crash diagnostics? " +
                     "This cannot be undone. Your API key and settings are KEPT " +
                     "(they are settings, not agent data)."
             )
-            if (!allowed) return@launch
+            if (decision != host.vorv.agent.ConsentDecision.ALLOWED) {
+                val note = if (decision == host.vorv.agent.ConsentDecision.NO_ANSWER) {
+                    "Nothing was deleted: the confirmation timed out with no answer."
+                } else {
+                    "Nothing was deleted: you declined the confirmation."
+                }
+                _state.update { it.copy(dataWipeNote = note) }
+                return@launch
+            }
 
             // #169: a queued or paused training run would recreate the brain
             // folder after the wipe, so it is stopped before the files go.

@@ -39,7 +39,30 @@ data class ToolContext(
     val iteration: Int,
     val workspaceUri: String?,       // SAF URI — null if no folder granted
     val confirm: (suspend (message: String) -> Boolean)? = null,
-)
+    /**
+     * A-41: the three-state bridge. [confirm] cannot distinguish a refusal
+     * from a dialog nobody answered, and tools told the model "User DENIED"
+     * for both. When the app supplies this, [askConsent] reports NO_ANSWER.
+     */
+    val decide: (suspend (message: String) -> host.vorv.agent.ConsentDecision)? = null,
+) {
+    /** Asks for consent, distinguishing allowed, denied and nobody answered. */
+    suspend fun askConsent(message: String): host.vorv.agent.ConsentDecision {
+        decide?.let { return it(message) }
+        // Legacy/test bridge: a Boolean can only mean allowed or denied.
+        return if (confirm?.invoke(message) == true) {
+            host.vorv.agent.ConsentDecision.ALLOWED
+        } else {
+            host.vorv.agent.ConsentDecision.DENIED
+        }
+    }
+}
+
+/** A-41: the sentence a tool returns when the dialog timed out unanswered. */
+internal fun noAnswerText(what: String): String =
+    "No answer: the consent dialog timed out, so $what did not run. " +
+        "This is NOT a refusal by the user — ask again if it is still wanted."
+
 
 /**
  * M-2 (code review, 2026-11): THE shared honest-truncation helper for tool

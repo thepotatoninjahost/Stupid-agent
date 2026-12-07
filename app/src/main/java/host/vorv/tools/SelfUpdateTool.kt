@@ -258,7 +258,7 @@ class SelfUpdateTool(
                     "Self-modification. Nothing was sent.",
             )
         }
-        val confirm = ctx.confirm ?: return failure(
+        if (ctx.confirm == null && ctx.decide == null) return failure(
             "user-consent bridge unavailable — a push changes Vorv's own code, so it refuses " +
                 "to run without the owner's approval (fail closed).",
         )
@@ -300,9 +300,12 @@ class SelfUpdateTool(
         }
 
         val listed = files.joinToString("\n") { "  • ${it.first}" }
-        val approved = confirm(selfChangeConsent(message, listed))
-        if (!approved) {
-            return failure("The user DENIED the push — nothing was sent to GitHub.")
+        when (ctx.askConsent(selfChangeConsent(message, listed))) {
+            host.vorv.agent.ConsentDecision.ALLOWED -> Unit
+            host.vorv.agent.ConsentDecision.DENIED ->
+                return failure("The user DENIED the push — nothing was sent to GitHub.")
+            host.vorv.agent.ConsentDecision.NO_ANSWER ->
+                return failure(noAnswerText("the push"))
         }
 
         val commitMessage = selfChangeCommitMessage(message)
@@ -481,7 +484,7 @@ class SelfUpdateTool(
         input: JsonObject,
         ctx: ToolContext,
     ): ToolResult {
-        val confirm = ctx.confirm ?: return failure(
+        if (ctx.confirm == null && ctx.decide == null) return failure(
             "user-consent bridge unavailable — installing an update needs the owner's approval (fail closed).",
         )
         val commit = input.get("commit")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
@@ -513,14 +516,20 @@ class SelfUpdateTool(
         }
 
         val installed = AppInstaller(appContext).installedVersion(appContext.packageName)
-        val approved = confirm(
+        val installDecision = ctx.askConsent(
             "Install the new Vorv over this one?\n\nBuild: ${release.title}\n" +
                 "Version code: ${installed ?: 0} → ${readVersionCode(apk) ?: "?"}\n\n" +
                 "Android will show its own install prompt. Vorv closes and reopens on the new build.",
         )
-        if (!approved) {
+        if (installDecision != host.vorv.agent.ConsentDecision.ALLOWED) {
             apk.delete()
-            return failure("The user DENIED the install — the downloaded build was deleted.")
+            return failure(
+                if (installDecision == host.vorv.agent.ConsentDecision.NO_ANSWER) {
+                    noAnswerText("the install") + " The downloaded build was deleted."
+                } else {
+                    "The user DENIED the install — the downloaded build was deleted."
+                },
+            )
         }
 
         // The one caller that may replace Vorv with Vorv: the APK was just

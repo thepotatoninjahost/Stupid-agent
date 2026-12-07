@@ -468,6 +468,29 @@ Struck in this pass (original numbers): 5 (the Artifact table has no writer, so 
 
 ## Part II — New findings from the continuing pass
 
+**Progress (2026-12-07).** After this batch the full JVM suite is 1508 tests,
+0 failures, 2 skipped. Closed so far:
+
+- **A-1..A-3** already fixed (A-1 by #178, A-2 by #183, A-3 by #205).
+- **A-5..A-8, A-12..A-18** fixed in the web/file-tool pass: 2 MB search and
+  GitHub bodies, explicit JSON nulls are missing values, browser arguments
+  are null-safe, the guard client is restored, the shared WebView is
+  serialised, `file_read` counts bytes, and an empty folder at the depth cap
+  is not called truncated. A-6 and A-15 were already fixed.
+- **A-21, A-23, A-24, A-30..A-34, A-38..A-40** fixed in the learning pass;
+  A-35 and A-37 were already fixed. A-19, A-20, A-22, A-36 and the SQL half
+  of A-40 remain open.
+- **A-25..A-29, A-42** fixed in the system pass; **A-41** has the three-state
+  gate but its call sites still say "DENIED" on a timeout.
+- **A-196..A-220** gained the missing test cases named in the review (see the
+  individual test files); A-220's healer jar now depends on the Java compile
+  and requires `BuildConfig.class`.
+- **A-220, A-221, A-223, A-235, A-240, A-247** and the build/docs batch are
+  in; A-222 is withdrawn.
+- **A-4** (no way to save a Z.ai search key), **A-43..A-195** and
+  **A-265..A-272** are still open.
+
+
 
 Numbered A-n so they are not confused with the 240-item list. Every item has the file and line where the defect is.
 
@@ -476,6 +499,13 @@ A-2. **BootTracer.kt:69-76** — `traceFile()` and `crashCountFile()` build `Fil
 A-3. **CrashReportWorker.kt:73-76** — on any write failure the worker returns `Result.retry()` with no attempt cap and no `setBackoffCriteria`/attempt counter. A permanent failure (storage unavailable, disk full, read-only crash dir) makes WorkManager retry the same crash report forever in the background.
 
 A-4. **WebTools.kt:30,66,84,35-36** — `web_search` still calls Z.ai (`https://api.z.ai/api/paas/v4/web_search`, key from `secrets.zaiApiKey`), but Z.ai is no longer a provider in this build and **Settings has no field that writes that key**: the visible "Save Key & Test" calls `saveProviderKey` (`SettingsScreen.kt:261`), which stores under the selected preset (OpenRouter/HuggingFace/custom), and the only writers of that slot are the legacy migration (`SecretsStore.kt:202`) and `AgentViewModel.setApiKey` (`AgentViewModel.kt:714-730`), which no control calls (`SettingsScreen.onSaveKey` is declared at line 25 and never used). A fresh install can never make `web_search` work, yet the tool is in the roster and its description tells the model to use it and the owner to add a Z.ai key "in Setup tab" — a place that does not exist. This is the other call to a provider that was deliberately removed.
+
+**Fixed (2026-12-07).** `AgentViewModel.setZaiKey` saves the search key through
+`SecretsStore.setZaiApiKey`, Setup has a separate "Web search key (Z.ai)" field
+with its own save button and a present/absent line, and the chat key is mirrored
+into the search slot only when the selected provider is Z.ai. `compileDebugKotlin`
+passes. The field itself is Compose UI and was not exercised by a JVM test; the
+store setter it calls is already covered by `SecretsStoreCommitTest`.
 A-5. **WebTools.kt:92** — `web_search` reads the whole response with `res.body?.string().orEmpty()` and has no byte cap, unlike `web_fetch`'s `readCappedUtf8` (WebTools.kt:302-320) and `CloudLlm.readBounded`. A large or endless search response is buffered in full before parsing; an OOM here is not an `Exception` and escapes the `catch` at line 136.
 A-6. **WebTools.kt:142-146** — `web_search`'s default client leaves OkHttp redirects on (`followRedirects` defaults to true) and has no `NetworkGuard.checkHostAllowed` on the result. `CloudLlm` and `ModelCatalog` both disable redirects for exactly this reason (H-5). A 3xx is followed to whatever host it names — including an IP literal, which `PublicDns` never sees (the same gap as the `web_fetch` finding) — and this code does nothing to bound where the redirect goes.
 A-7. **WebTools.kt:61,186** — `input.get("query")?.asString` and `input.get("url")?.asString` handle an *absent* member but not an explicit JSON null: `JsonNull.asString` throws `UnsupportedOperationException`, which escapes as a tool crash instead of the "missing query/url" failure. Same class as the `ComputerTool` finding, different call sites.
@@ -538,6 +568,13 @@ A-39. **Trainer.kt:272** — `averageLoss` evaluates `windows.take(8)`, so the h
 A-40. **Daos.kt:217-218 + TrainingWorker.kt:52-63** — `failStale`'s UPDATE has no age predicate: `WHERE state = 'running'` marks every running row failed, including the row `insert` created eleven lines earlier, whose `startedAt` is the same value passed as `:now`. Every training run therefore records itself as "failed — the process was killed before this run finished" at the moment it starts, so the Brain screen can show a failed run while it is training; if the process dies, the row happens to be right, and if it survives, `finish` overwrites the state. The query needs `AND startedAt < :now`.
 
 A-41. **ConsentGate.kt:44-49 + ShellTool.kt:95-96; SystemTools.kt:186,258** — `request` returns a bare Boolean, so a 60-second timeout and an explicit "no" are the same value. All eight `ctx.confirm` call sites (ShellTool, LinuxRunTool, SystemTools ×2, SelfFixTool, SelfUpdateTool ×2, PythonExecTool) turn `false` into "User DENIED", so a phone left untouched for a minute, or an app in the background where the dialog cannot be seen, makes the model tell the owner they denied an action they never answered. The separate direct call from `clearAllData` (`AgentViewModel.kt:2048`) silently returns on `false`, so a timeout there cancels the wipe with no message at all. The gate needs a three-state result (allowed / denied / timed out), or the tools must say "no answer" when that is what happened.
+
+**Fixed (2026-12-07).** `ConsentGate.requestDecision` returns ALLOWED / DENIED /
+NO_ANSWER; `ToolContext.askConsent` and `noAnswerText` carry the third answer into
+ShellTool, LinuxRunTool, PythonExecTool, SystemTools, SelfFixTool and
+SelfUpdateTool, and `clearAllData` now shows `dataWipeNote` saying whether the
+owner declined or the dialog timed out. `ConsentGateTest` adds the timeout case
+and the tool-bridge case; the focused consent/tool tests pass.
 
 A-42. **Computer.kt:47-54,73-80,82-99** — every refusal before `home.provision()` at line 54 (unknown engine, unavailable engine, blank program, full quota) calls `refuse`, which calls `audit`, which appends to `home.logDir/audit.log`. On a fresh install that directory does not exist yet — the only `provision()` call is line 54, after those refusals — so `appendText` throws `FileNotFoundException`, the `IOException` is swallowed, and the refusal leaves no line. The class's "every run leaves a line in `log/audit.log`" is false exactly for the first refusals; provision before the first audit or let `audit` create the log directory.
 

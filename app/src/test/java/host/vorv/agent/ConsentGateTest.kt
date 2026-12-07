@@ -64,6 +64,36 @@ class ConsentGateTest {
         assertNull(state.value.pendingConfirmation)
     }
 
+    // A-41: a Boolean said "denied" for both a refusal and a timeout, and the
+    // tools told the model the owner refused something they never answered.
+    @Test
+    fun `a timed-out dialog is NO_ANSWER, not a denial`() = runTest {
+        val (gate, state) = gate(timeoutMs = 5_000L)
+        val answer = async { gate.requestDecision("Vorv wants to write a file. Allow?") }
+        runCurrent()
+        assertTrue(state.value.pendingConfirmation != null)
+
+        advanceTimeBy(5_001L)
+        runCurrent()
+
+        assertEquals(ConsentDecision.NO_ANSWER, answer.await())
+        assertNull(state.value.pendingConfirmation)
+    }
+
+    @Test
+    fun `the tool bridge prefers the three-state decision`() = runTest {
+        val ctx = host.vorv.tools.ToolContext(
+            "task", 0, null,
+            confirm = { false },
+            decide = { ConsentDecision.NO_ANSWER },
+        )
+        assertEquals(ConsentDecision.NO_ANSWER, ctx.askConsent("Allow?"))
+        assertTrue(
+            "the sentence must not blame the owner",
+            host.vorv.tools.noAnswerText("the command").contains("NOT a refusal"),
+        )
+    }
+
     @Test
     fun `an answer to a question that is gone changes nothing`() = runTest {
         val (gate, state) = gate()

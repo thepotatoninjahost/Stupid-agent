@@ -92,6 +92,8 @@ data class AgentState(
     val episodes: List<Episode> = emptyList(),
     val llmMode: String = "cloud",       // "local" | "cloud"
     val hasApiKey: Boolean = false,
+    /** A-4: a separate Z.ai key is saved, so web_search can run. */
+    val hasZaiKey: Boolean = false,
     /** 0.9.37 — a GitHub key is saved, so Vorv can push a change to its own code. */
     val hasGitHubToken: Boolean = false,
     /** 0.9.13 — a different provider's address; blank means the owner's default. */
@@ -142,6 +144,8 @@ data class AgentState(
      * Cleared on next successful operation or explicit user dismissal.
      */
     val setupError: String? = null,
+    /** A-41: why a data wipe did not run — a refusal and a timeout differ. */
+    val dataWipeNote: String? = null,
     /** Active consent dialog (one at a time; concurrent requests queue via the mutex). */
     val pendingConfirmation: PendingConfirmation? = null,
     /** The app carries the Linux payload (proot + Debian rootfs). */
