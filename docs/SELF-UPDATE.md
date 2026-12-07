@@ -48,9 +48,12 @@ wrong, and it is worth saying exactly what the copy is for:
    instead of pretending.
 
 3. **Build other apps.** `build_app` compiles Java projects on the phone into a
-   signed APK, and `native_test` installs and drives them. That pipeline cannot
-   build Vorv itself: Vorv needs Compose, Kotlin resources and a resource table,
-   and the arm64 `aapt2` builds that exist are host binaries that need glibc.
+   signed APK, and `native_test` is built to install and drive them. The APK
+   packaging rules (stored, aligned `resources.arsc`; the launcher class must be
+   `host.vorv.app.Main`) have unit coverage, but a full build → install → drive
+   run has not been observed on a phone yet. That pipeline cannot build Vorv
+   itself: Vorv needs Compose, Kotlin resources and a resource table, and the
+   arm64 `aapt2` builds that exist are host binaries that need glibc.
 
 ## What only the owner can do (one time)
 

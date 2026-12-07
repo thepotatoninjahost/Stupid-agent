@@ -31,9 +31,11 @@ Checked package by package on `packages.debian.org/bookworm/arm64` (2026-11-16):
 | `zipalign` | 10.0.0+r36-1 | **arm64** | APK alignment, native |
 | `android-sdk-build-tools` | 29.0.3+9 | **arm64** | the build-tools set |
 | `apksigner` | 31.0.2-1 | all | signing (Java) |
-| `openjdk-17-jdk-headless` | 17.0.21+9-1~deb12u1 | **arm64** | javac + java |
+| `openjdk-17-jdk-headless` | 17.0.19+10-1~deb12u2 | **arm64** | javac + java |
 
-The JDK version is `17.0.21+9`, the same version already in the payload. Note the
+The distro JDK is the version pinned in `tools/forge/runtime-manifest.json`
+(`17.0.19+10-1~deb12u2`); it is not byte-identical to the Termux payload's
+`17.0.21.1`, and this note no longer claims they are the same build. Note the
 distinction that matters: the Termux JDK currently shipped is **bionic**-linked because
 it was built for Android; on Debian the glibc JDK from the distro is the correct one.
 

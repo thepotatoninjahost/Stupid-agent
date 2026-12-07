@@ -887,7 +887,10 @@ class AgentViewModel(
             val p = host.vorv.llm.provider.ProviderRegistry.byId(id)
             // The previous provider's model id does not exist here, so it is
             // replaced (never kept) — a Z.ai id sent to OpenRouter is a 404.
-            val nextModel = if (p != null && p.baseUrl.isNotBlank()) p.suggestions.firstOrNull().orEmpty() else ""
+            // #240: never save a removed suggestion as the next route.
+            val nextModel = if (p != null && p.baseUrl.isNotBlank()) {
+                p.suggestions.firstOrNull { !host.vorv.llm.provider.ProviderRegistry.isRemovedModelId(it) }.orEmpty()
+            } else ""
             if (p != null && p.baseUrl.isNotBlank()) {
                 prefs.setCloudBaseUrl(p.baseUrl)
                 prefs.setCloudCustomModel(nextModel)
@@ -1535,15 +1538,26 @@ class AgentViewModel(
                 // 0.9.19 — the gate and the header now read the SAME answer. When
                 // nothing can reply, the task stops with the reason in the chat
                 // instead of spending a minute discovering it.
+                // #240: a removed model id saved in Setup used to be sent
+                // first on every task, 404, and be saved again — a cycle that
+                // nothing broke. Clear it (and an address saved for the
+                // removed provider) before this task builds its route.
+                val savedBaseUrl = prefs.cloudBaseUrl.first()
+                val savedModel = prefs.cloudCustomModel.first()
+                val taskModel = usableSavedModel(savedModel)
+                if (taskModel != savedModel) {
+                    prefs.setCloudCustomModel("")
+                    prefs.setCloudBaseUrl("")
+                }
                 val facts = brainFacts(_state.value).copy(
                     llmMode = chosenMode,
                     providerId = providerId,
                     keyPresent = key.isNotBlank(),
                     keyReadError = null,
                     baseUrl = host.vorv.llm.provider.BrainTarget
-                        .baseFor(prefs.cloudBaseUrl.first(), providerId),
+                        .baseFor(savedBaseUrl, providerId),
                     modelId = host.vorv.llm.provider.BrainTarget
-                        .resolveFor(prefs.cloudBaseUrl.first(), prefs.cloudCustomModel.first(), providerId).modelId,
+                        .resolveFor(savedBaseUrl, taskModel, providerId).modelId,
                     localModelId = choice.id,
                     localDownloaded = ModelManager.isDownloaded(choice),
                 )
@@ -2424,3 +2438,11 @@ private fun normalizeProviderId(raw: String): String =
     if (host.vorv.llm.provider.ProviderRegistry.byId(raw) == null) {
         host.vorv.llm.provider.ProviderRegistry.DEFAULT_ID
     } else raw
+
+/**
+ * #240: a model id the registry has removed cannot answer. Treating it as
+ * blank lets the selected provider's own default take over instead of sending
+ * the same dead id on every task.
+ */
+internal fun usableSavedModel(id: String): String =
+    if (host.vorv.llm.provider.ProviderRegistry.isRemovedModelId(id)) "" else id

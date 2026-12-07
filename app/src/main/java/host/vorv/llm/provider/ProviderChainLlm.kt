@@ -170,18 +170,33 @@ class ProviderChainLlm(
             modelFor: (Provider) -> String = { it.suggestions.firstOrNull() ?: "" },
             others: List<Provider> = ProviderRegistry.presets,
         ): List<Route> {
+            // #240: a removed model id was still sent first on every task, so
+            // every run began with a guaranteed 404. Replace it with the
+            // chosen provider's own default before the request is built.
+            val firstModel = if (ProviderRegistry.isRemovedModelId(chosenModelId)) {
+                chosen.defaultModel
+            } else {
+                chosenModelId
+            }
             val first = Route(
                 providerId = chosen.id,
-                label = if (chosenModelId.isBlank()) chosen.label else "${chosen.label} · $chosenModelId",
+                label = if (firstModel.isBlank()) chosen.label else "${chosen.label} · $firstModel",
                 baseUrl = chosenBaseUrl,
                 apiKey = keyFor(chosen),
-                modelId = chosenModelId,
+                modelId = firstModel,
             )
             val rest = others
                 .filter { it.id != chosen.id }
                 .mapNotNull { p ->
                     val key = keyFor(p)
-                    val model = modelFor(p)
+                    // A removed id is never a fallback target either; use the
+                    // provider's own suggestion instead of a hard-coded dead one.
+                    val offered = modelFor(p)
+                    val model = if (ProviderRegistry.isRemovedModelId(offered)) {
+                        p.suggestions.firstOrNull { !ProviderRegistry.isRemovedModelId(it) }.orEmpty()
+                    } else {
+                        offered
+                    }
                     if (key.isBlank() || model.isBlank() || p.baseUrl.isBlank()) return@mapNotNull null
                     Route(
                         providerId = p.id,

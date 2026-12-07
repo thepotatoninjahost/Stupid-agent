@@ -19,7 +19,8 @@ Two things have to be true for Android to allow this at all:
 1. **The binaries must be executable.** Android only permits executing files the
    installer unpacked into `nativeLibraryDir` (`extractNativeLibs=true`). So
    `proot`, its loader and its helper libraries ship as `libforge-proot.so`,
-   `libforge-proot-loader.so` and `libtalloc.so.2` — real names in the APK,
+   `libforge-proot-loader.so` and `libtalloc.so` — real names in the APK (the
+   fetch step renames proot's `DT_NEEDED` target to this name),
    renamed only so the platform treats them as native libraries.
 2. **`proot` must find its loader.** The Termux build of `proot` has a
    compiled-in loader path of `/data/data/com.termux/...`. `PROOT_LOADER` points

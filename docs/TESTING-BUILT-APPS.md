@@ -49,7 +49,9 @@ This proves **web apps** (HTML/CSS/JS/PWA). It does **not** prove a native
 Android app, because:
 
 - building an APK on the phone needs `aapt2` + `d8` on a JVM the phone can
-  load, which does not exist yet (see `OWN-COMPUTER.md`);
+  load. The APK ships that JVM and `PhoneBuilder`, but a complete
+  build → install → drive run has not been observed on a phone yet (see
+  `OWN-COMPUTER.md`);
 - driving another app's UI needs accessibility privileges, which the user has
   to grant and which this app does not request.
 

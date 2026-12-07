@@ -9,6 +9,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -191,6 +192,43 @@ class ProviderChainLlmTest {
         assertEquals(listOf("openrouter", "huggingface"), routes.map { it.providerId })
         assertTrue("the model must be named", routes[1].label.contains("·"))
         assertTrue("a keyed provider keeps its own address", routes[1].baseUrl.contains("huggingface.co"))
+    }
+
+    /**
+     * #240: the removed id was the first route on every task, so every run
+     * began with a 404. It must be replaced by the chosen provider's default.
+     */
+    @Test
+    fun `a removed saved model is replaced, not sent first`() {
+        val routes = ProviderChainLlm.routes(
+            chosen = ProviderRegistry.byId(ProviderRegistry.DEFAULT_ID)!!,
+            chosenBaseUrl = "https://openrouter.ai/api/v1",
+            chosenModelId = "openai/gpt-oss-20b",
+            keyFor = { "" },
+        )
+        assertFalse(
+            "a removed model must not be the first request: ${routes.first().modelId}",
+            ProviderRegistry.isRemovedModelId(routes.first().modelId),
+        )
+        assertEquals("openrouter/free", routes.first().modelId)
+    }
+
+    @Test
+    fun `a removed fallback suggestion is skipped`() {
+        val keys = mapOf("openrouter" to "okey", "huggingface" to "hkey")
+        val routes = ProviderChainLlm.routes(
+            chosen = ProviderRegistry.byId(ProviderRegistry.DEFAULT_ID)!!,
+            chosenBaseUrl = "https://openrouter.ai/api/v1",
+            chosenModelId = "qwen/qwen3-coder",
+            keyFor = { keys[it.id] ?: "" },
+            modelFor = { "z-ai/glm-4.6" },
+        )
+        assertTrue("a removed model is not a route", routes.none { ProviderRegistry.isRemovedModelId(it.modelId) })
+        assertEquals(
+            "the fallback keeps the provider's own live suggestion",
+            "deepseek-ai/DeepSeek-V4.1-Flash:fastest",
+            routes[1].modelId,
+        )
     }
 
     @Test

@@ -61,15 +61,17 @@ user's phone, not here.
 ## The remaining gap: building the APK on the phone
 
 Building an APK needs a compiler (`kotlinc`/`javac`), a dexer (`d8`) and a
-resource packager (`aapt2`). All of them are host programs; the phone has no
-JVM they can run on. Two honest routes:
+resource packager (`aapt2`). The APK now ships an arm64 JVM payload
+(`libforge-java.so` + `libjvm.so`) and `PhoneBuilder` packs the result, so the
+missing component is no longer the JVM. Two honest routes:
 
 1. **Build off-device, test on-device (works today).** A GitHub Actions
    workflow builds the APK on a real runner; the app downloads the artifact to
    its own computer and then `native_test` installs, opens and taps through it.
    The phone still does the part the user cares about — using the app.
-2. **Build on-device (large, needs the phone to verify).** Ship the toolchain
-   as native libraries and run the JVM-based tools on ART, the way AIDE did
-   (a Java compiler compiled to DEX, `d8` compiled to DEX, `aapt2` ported to
-   arm64). It is possible without root and without Termux, but nobody has
-   proven it on this device yet, so it is not promised here.
+2. **Build on-device (implemented, needs the phone to verify).** `PhoneBuilder`
+   compiles Java with the packaged JVM, dexes with `d8`, packs with `aapt2`,
+   stores and 4-byte-aligns `resources.arsc`, and refuses a source that does not
+   produce `host.vorv.app.Main`. Unit tests cover the argv, packaging and
+   launcher rules; a full on-device build → install → drive run has not been
+   observed yet, so it is not promised beyond that.

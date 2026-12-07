@@ -61,7 +61,7 @@ genuinely own, and it is enough to write and run real programs:
 |---|---|---|
 | JS (`JsEngine`) | Rhino interpreter compiled into the APK | **implemented, tested** |
 | Python (`PythonEngine`) | CPython 3.11 via Chaquopy, compiled into the APK (bionic `.so`, no Termux) | implemented, wired to `python_exec` |
-| Kotlin patch (`ForgeCompiler`) | needs a JVM; only possible with a bionic-linked runtime payload, which does not exist yet | unproven — do not advertise |
+| Kotlin patch (`ForgeCompiler`) | the APK ships its own arm64 JVM payload (`libforge-java.so` + `libjvm.so`); `HealingAgent` launches the compiler with it | implemented; an on-device compile has not been observed yet |
 
 `host.vorv.computer` is the single place that decides what can run: engines
 that are not present are reported as refused with a reason, never silently
@@ -77,11 +77,13 @@ with no Termux, which the tests below demonstrate with an actual program.
 ### The Kotlin-compile question, stated honestly
 
 Self-repair that recompiles Kotlin on the phone needs a JVM that Android can
-execute. `ForgeCompiler` is written and proven to work *wherever a JVM
-exists* (verified on a desktop JVM against the app's own 531 classes). On the
-phone it will refuse with "toolchain incomplete" until a bionic-linked JVM
-payload is built and verified. Making the model write Kotlin it cannot compile
-would be the same lie in a new costume.
+execute. The APK now carries one: `app/src/main/jniLibs/arm64-v8a` ships
+`libforge-java.so` and `libjvm.so`, and `HealingAgent` builds `ForgeCompiler`
+with that launcher. `ForgeCompiler` is also proven on a desktop JVM against
+the app's own 531 classes. If the payload is missing or any manifest hash does
+not match, it refuses with "toolchain incomplete" rather than pretending.
+What is still unobserved is a complete on-device compile; that is the next
+device check, not a missing component.
 
 ## 3. What was proven here (2026-11-13)
 
@@ -124,12 +126,16 @@ permission, the second app and the injection surface alive.
   `sha256` and size. `Toolchain.verify` refuses to use the toolchain if any
   file is missing or does not match; nothing is ever executed before it
   verifies.
-- The payload is extracted once per version (stamp file), never re-downloaded
-  at runtime, never fetched over the network at run time.
+- The Forge JVM payload is packaged in the APK, extracted once per version
+  (stamp file) and never downloaded at run time. The separate Debian Linux
+  system is a different payload and is fetched by `tools/forge/fetch-linux.sh`
+  before installation (see `OWN-LINUX-SYSTEM.md`); it is not claimed to be
+  offline-only.
 - The compiler runs with `-no-stdlib -no-reflect -no-daemon` and a per-run
   working directory it owns; it is killed by the existing watchdog on timeout.
-- Builds run in `:forge`, a separate process, so a compiler OOM kills the
-  build, not the agent's memory.
+- Builds run under the per-run watchdog timeout in the app process; the
+  manifest declares only `:watchdog`, not a `:forge` process. A compiler OOM is
+  a real risk and is not claimed to be isolated.
 
 ## 6. Order of work
 
