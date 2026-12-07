@@ -441,15 +441,24 @@ class CloudLlm(
                             // (Qwen coder models do). That is a call, not an
                             // answer: chat used to print the tags verbatim under
                             // "[uncited] — no tool evidence" and the task stalled.
-                            val leaked = if (content.contains("<tool_call>")) {
-                                ToolCallParser.parse(content, tools.map { it.name }.toSet())
-                            } else {
-                                null
-                            }
-                            if (leaked is Llm.LlmResponse.ToolUse) {
-                                leaked
-                            } else {
+                            if (!content.contains("<tool_call>")) {
                                 Llm.LlmResponse.Text(content, done = finish == "stop")
+                            } else {
+                                val leaked = ToolCallParser.parse(content, tools.map { it.name }.toSet())
+                                if (leaked is Llm.LlmResponse.ToolUse) {
+                                    leaked
+                                } else {
+                                    // A-166: markup the parser cannot turn into a
+                                    // call (no <function=…>, or cut off before it)
+                                    // used to come back as Text, tags and all, and
+                                    // chat printed it as an uncited answer. A named
+                                    // failure is honest; the kernel can report it.
+                                    throw NonRetryableLlmException(
+                                        "provider returned tool-call markup that could not be " +
+                                            "parsed (${content.length} chars, no call extracted); " +
+                                            "refusing to show it as an answer",
+                                    )
+                                }
                             }
                         }
                     }
@@ -670,8 +679,11 @@ class CloudLlm(
                         val json = JsonParser.parseString(text).asJsonObject
                         val choices = json.getAsJsonArray("choices")
                         if (choices == null || choices.size() == 0) {
+                            // A-182: ModelRescue only recognises ModelReplyException,
+                            // so a 200 with no choices was never rescued. Name the
+                            // failure with the type the rescue path understands.
                             return Result.failure(
-                                RuntimeException("No choices in response: ${text.take(200)}"),
+                                ModelReplyException("No choices in response: ${text.take(200)}"),
                             )
                         }
                         val message = choices[0].asJsonObject.get("message")

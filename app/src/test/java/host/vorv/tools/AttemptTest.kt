@@ -24,6 +24,14 @@ class AttemptTest {
         Attempt.logger = original
     }
 
+    // A-193: Attempt promises it never throws, even if the logger a caller
+    // installed throws while reporting the original failure.
+    @Test
+    fun `a throwing logger cannot mask the original failure`() {
+        Attempt.logger = { throw IllegalStateException("logger broke") }
+        assertNull(Attempt.of("read a file") { error("the real failure") })
+    }
+
     @Test
     fun `a success returns the value and says nothing`() {
         assertEquals("ok", Attempt.of("read a file") { "ok" })

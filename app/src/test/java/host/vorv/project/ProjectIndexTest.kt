@@ -162,6 +162,25 @@ class ProjectIndexTest {
         "debug.log" to "noise",
     )
 
+    // A-187: a negation must keep the basename in a subfolder too, and `**/`
+    // must match zero directories as well as one or more.
+    @Test
+    fun `a negation keeps a basename and double-star matches zero directories`() {
+        val files = mutableMapOf(
+            ".gitignore" to "*.log\n!keep.log\nsrc/**/gen.tmp\n",
+            "sub/keep.log" to "kept",
+            "sub/noise.log" to "noise",
+            "src/gen.tmp" to "generated",
+            "src/deep/gen.tmp" to "generated",
+        )
+        val paths = ProjectIndexer(MapFileSource(files)).build().files.map { it.path }
+
+        assertTrue("a negated basename must keep sub/keep.log", paths.contains("sub/keep.log"))
+        assertFalse(paths.contains("sub/noise.log"))
+        assertFalse("src/**/gen.tmp must match src/gen.tmp", paths.contains("src/gen.tmp"))
+        assertFalse(paths.contains("src/deep/gen.tmp"))
+    }
+
     @Test
     fun `the walk skips build output, git-ignored paths and binaries`() {
         val files = workspace()

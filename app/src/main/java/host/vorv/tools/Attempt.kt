@@ -43,6 +43,12 @@ object Attempt {
     inline fun <T> orDefault(what: String, fallback: T, block: () -> T): T = of(what, block) ?: fallback
 
     fun note(what: String, t: Throwable) {
-        logger("$what failed — ${t.javaClass.simpleName}: ${t.message ?: "no message"}")
+        // A-193: a caller-installed logger may throw; Attempt promises it never
+        // does, and losing a log line must not mask the original failure.
+        try {
+            logger("$what failed — ${t.javaClass.simpleName}: ${t.message ?: "no message"}")
+        } catch (_: Throwable) {
+            // nothing useful can be reported from inside the reporter
+        }
     }
 }

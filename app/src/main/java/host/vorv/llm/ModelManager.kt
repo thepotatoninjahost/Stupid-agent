@@ -219,9 +219,15 @@ object ModelManager {
             display_name = choice.displayName,
             model_type = ModelType.LLM,
         )
+        // A-175: Completed used to emit 100 and only then run the on-disk
+        // check, so a failed verification still showed a full bar. Progress is
+        // capped below 100 and the single 100 is emitted after verification.
         return ModelManagerWrapper.pullFlow(input).mapNotNull { pullEventPercent(it) }
             .onCompletion { cause ->
-                if (cause == null) verifyOrThrow(choice)
+                if (cause == null) {
+                    verifyOrThrow(choice)
+                    emit(100)
+                }
             }
             .flowOn(Dispatchers.IO)
     }
@@ -323,9 +329,11 @@ internal fun pullEventPercent(event: ModelManagerWrapper.PullEvent): Int? = when
     is ModelManagerWrapper.PullEvent.Progress -> {
         val total = event.files.sumOf { it.total_bytes }
         val done = event.files.sumOf { it.downloaded_bytes }
-        if (total <= 0L) null else ((done * 100) / total).toInt().coerceIn(0, 100)
+        // A-175: never claim the last percent before the file is verified.
+        if (total <= 0L) null else ((done * 100) / total).toInt().coerceIn(0, 99)
     }
-    is ModelManagerWrapper.PullEvent.Completed -> 100
+    // A-175: the real 100 is emitted only after verifyOrThrow succeeds.
+    is ModelManagerWrapper.PullEvent.Completed -> null
     is ModelManagerWrapper.PullEvent.Error ->
         throw RuntimeException("Model pull failed (code=${event.code}): ${event.message}")
     else -> null

@@ -131,7 +131,19 @@ class FallbackLlm(
                 // Degenerate budget: keep only the newest message so the
                 // secondary still answers the ACTUAL current question.
                 val newest = rest.lastOrNull() ?: return messages
-                window.add(newest)
+                if (newest.role == "tool") {
+                    // A-168: a tool result without the assistant call that
+                    // requested it is an orphan the API rejects. Keep the call
+                    // too (the pair is the smallest valid exchange), or send
+                    // nothing rather than starting a request with a tool role.
+                    val call = rest.dropLast(1).lastOrNull { it.role == "assistant" }
+                    if (call != null) {
+                        window.add(call)
+                        window.add(newest)
+                    }
+                } else {
+                    window.add(newest)
+                }
             }
             return if (system != null) listOf(system) + window.toList() else window.toList()
         }

@@ -85,7 +85,12 @@ class ProjectContextTest {
         }
         val budgetTokens = 200
         val text = ProjectContext.build(snapshot(*files.toTypedArray()), "change something", budgetTokens)
-        assertTrue("chars=${text.length}", text.length < budgetTokens * 4 * 3)
+        // A-185: the whole assembled section, including the record summary,
+        // headings and skipped list, must fit the budget it was given.
+        assertTrue(
+            "chars=${text.length}, budget=${budgetTokens * 4}",
+            text.length <= budgetTokens * 4,
+        )
     }
 
     @Test

@@ -3,6 +3,7 @@ package host.vorv.project
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.AbstractList
 
 /**
  * Plan Step 7, item 5: the map is an outline, it never exceeds its budget, and a
@@ -42,7 +43,13 @@ class RepoMapTest {
         assertTrue(text.contains("Llm.kt: CloudLlm"))
         assertTrue(text.contains("app/main/"))
         assertTrue(text.contains("App.kt: start"))
-        assertTrue("the larger directory must sort first", text.indexOf("app/llm/") < text.indexOf("app/main/"))
+        // A-189: the old message claimed size ordering, but RepoMap.build sorts
+        // directory keys alphabetically. Assert the rule the code implements
+        // instead of certifying a size sort that does not exist.
+        assertTrue(
+            "directories are listed alphabetically",
+            text.indexOf("app/llm/") < text.indexOf("app/main/"),
+        )
     }
 
     @Test
@@ -86,15 +93,29 @@ class RepoMapTest {
 
     @Test
     fun `the map is built twice only when the index or the budget moves`() {
-        val repoMap = RepoMap
-        val snapshot = IndexSnapshot(revision = 3, files = listOf(file("a/A.kt")))
+        // A-189: equal text alone cannot show the second call reused anything —
+        // a full rebuild produces the same string. Count reads of the file list
+        // instead, so removing the cache makes this fail.
+        var reads = 0
+        val counted = object : AbstractList<IndexedFile>() {
+            override val size: Int get() = 1
+            override fun get(index: Int): IndexedFile {
+                reads++
+                return file("a/A.kt")
+            }
+        }
+        val snapshot = IndexSnapshot(revision = 3, files = counted)
         val first = RepoMap.map(snapshot, 100)
+        val afterFirst = reads
+        assertTrue("the first map must read the snapshot", afterFirst > 0)
+
         val second = RepoMap.map(snapshot, 100)
         assertEquals(first, second)
-        val other = RepoMap.map(snapshot.copy(revision = 4), 100)
-        assertEquals(first, other)
+        assertEquals("the second call must reuse the cached map", afterFirst, reads)
+
         val wider = RepoMap.map(snapshot, 200)
-        assertTrue(wider.length > 0)
+        assertTrue(wider.isNotEmpty())
+        assertTrue("a new budget must rebuild", reads > afterFirst)
     }
 
     @Test

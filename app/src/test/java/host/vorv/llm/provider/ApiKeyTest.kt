@@ -21,6 +21,14 @@ class ApiKeyTest {
         assertEquals("sk-or-v1-abc", ApiKey.normalize("sk-or-v1-abc"))
     }
 
+    // A-178: the line count is the paste's, including blank lines.
+    @Test
+    fun `two keys on three lines reports three lines`() {
+        val e = runCatching { ApiKey.normalize("sk-a\n\nsk-b") }.exceptionOrNull()
+        assertTrue("expected a refusal, got $e", e is IllegalArgumentException)
+        assertTrue(e!!.message!!.contains("2 values on 3 lines"))
+    }
+
     @Test
     fun `four keys on four lines are refused and the count is named`() {
         val e = runCatching { ApiKey.normalize("sk-a\nsk-b\nsk-c\nsk-d") }.exceptionOrNull()

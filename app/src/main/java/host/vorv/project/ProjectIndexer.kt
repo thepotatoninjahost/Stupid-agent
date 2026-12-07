@@ -115,8 +115,12 @@ class Ignores private constructor(
             if (dirPatterns.any { it.matches(s) }) return "ignored directory: $s"
         }
         val normalised = path.removePrefix("./")
-        if (negations.any { it.matches(normalised) }) return null
-        for (p in patterns) if (p.matches(normalised) || p.matches(normalised.substringAfterLast('/'))) {
+        // A-187: ignore patterns already matched the basename as well; a
+        // negation like "!keep.log" must keep sub/keep.log too, or the two
+        // rules disagree about the same file.
+        val base = normalised.substringAfterLast('/')
+        if (negations.any { it.matches(normalised) || it.matches(base) }) return null
+        for (p in patterns) if (p.matches(normalised) || p.matches(base)) {
             return "ignored by .gitignore"
         }
         return null
@@ -157,6 +161,9 @@ class Ignores private constructor(
             var i = 0
             while (i < body.length) {
                 when {
+                    // A-187: `**/` means zero or more directories, so
+                    // src/**/a.tmp must also match src/a.tmp.
+                    body.startsWith("**/", i) -> { sb.append("(?:.*/)?"); i += 3 }
                     body.startsWith("**", i) -> { sb.append(".*"); i += 2 }
                     body[i] == '*' -> { sb.append("[^/]*"); i++ }
                     body[i] == '?' -> { sb.append("[^/]"); i++ }

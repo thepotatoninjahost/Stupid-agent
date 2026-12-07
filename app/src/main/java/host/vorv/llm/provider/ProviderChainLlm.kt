@@ -96,6 +96,13 @@ class ProviderChainLlm(
         }
 
     override suspend fun step(messages: List<Llm.Message>, tools: List<Llm.ToolSpec>): Llm.LlmResponse {
+        // A-183: with no keyed route the old chain walked the keyless routes
+        // and reported their 401s, blaming providers for a missing key.
+        if (ordered.isEmpty()) {
+            throw host.vorv.llm.NonRetryableLlmException(
+                "No provider route has a key. Paste one in Setup before sending.",
+            )
+        }
         val failures = ArrayList<String>()
         var lastCode: Int? = null
 

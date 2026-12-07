@@ -174,7 +174,9 @@ object ToolCallParser {
 
         // 4. ANSWER: prefix, or the raw text.
         val ans = answerRegex.find(trimmed)
-        val body = ans?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() } ?: trimmed
+        // A-176: a marker with an empty body is not an answer. Falling back to
+        // `trimmed` here returned the literal "ANSWER:" as the reply.
+        val body = if (ans != null) ans.groupValues[1].trim() else trimmed
         return Llm.LlmResponse.Text(body, done = complete)
     }
 

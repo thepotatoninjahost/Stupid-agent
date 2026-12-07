@@ -53,9 +53,10 @@ class PullEventPercentTest {
     }
 
     @Test
-    fun `completed maps to 100`() {
-        // Completed is a Kotlin object in the SDK — the singleton instance.
-        assertEquals(100, pullEventPercent(ModelManagerWrapper.PullEvent.Completed))
+    fun `completed is not the last word on disk`() {
+        // A-175: the downloader's "completed" is a claim; the real 100 is
+        // emitted by pull() only after verifyOrThrow succeeds.
+        assertNull(pullEventPercent(ModelManagerWrapper.PullEvent.Completed))
     }
 
     @Test
@@ -70,8 +71,8 @@ class PullEventPercentTest {
     }
 
     @Test
-    fun `percent never exceeds 100`() {
+    fun `percent never claims 100 before verification`() {
         val e = progress(FileProgress("model.gguf", 2000L, 1000L))
-        assertEquals(100, pullEventPercent(e))
+        assertEquals(99, pullEventPercent(e))
     }
 }

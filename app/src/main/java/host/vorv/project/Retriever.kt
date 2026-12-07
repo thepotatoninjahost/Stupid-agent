@@ -308,6 +308,9 @@ data class ProjectRecord(
         }
 
         /** A tab or newline in a value would break the file; collapse it instead. */
-        private fun oneLine(text: String): String = text.replace('\t', ' ').replace('\n', ' ').trim()
+        // A-188: readLines() splits on CR, CRLF and LF; a bare \r left in the
+        // written value truncated the record on the next read.
+        private fun oneLine(text: String): String =
+            text.replace('\t', ' ').replace('\r', ' ').replace('\n', ' ').trim()
     }
 }

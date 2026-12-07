@@ -25,8 +25,11 @@ object ApiKey {
         if (key.isEmpty()) return key
         if (key.any { it.isWhitespace() }) {
             val values = raw.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            // A-178: the line count is the paste's, not the surviving values'.
+            // "sk-a\n\nsk-b" is two values on three lines, not "2 on 2".
+            val lines = raw.lines().size
             val what = if (values.size > 1) {
-                "holds ${values.size} values on ${values.size} lines"
+                "holds ${values.size} values on $lines lines"
             } else {
                 "has a space or line break in the middle"
             }

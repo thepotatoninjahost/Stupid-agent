@@ -245,6 +245,12 @@ class ToolCallParserTest {
 
     // ---------------------------------------------------- answers
 
+    // A-176: a marker with no body is an empty answer, not the literal marker.
+    @Test fun `an ANSWER marker with no body is empty, not the marker`() {
+        val r = parse("ANSWER:")
+        assertEquals("", (r as Llm.LlmResponse.Text).content)
+    }
+
     @Test fun `parses ANSWER prefix`() {
         val r = parse("ANSWER: The file has 42 lines.")
         assertEquals("The file has 42 lines.", parseText(r))
