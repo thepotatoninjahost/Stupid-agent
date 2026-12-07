@@ -46,7 +46,15 @@ object MemoryExtractor {
 
     private val OPERATOR_PATTERNS = listOf(
         // Explicit: "my name is ...", "call me ..." — any case, names as typed.
-        Regex("""(?:my name is|call me)\s+([a-z][a-z0-9' -]{1,30})""", RegexOption.IGNORE_CASE),
+        // A-131: the name capture must stop at the sentence that follows it.
+        // "call me Ash from now on" used to capture "Ash from now on"; take(2)
+        // then stored "Ash from" as the owner's name.
+        Regex(
+            """(?:my name is|call me)\s+([a-z][a-z0-9' -]{0,29}?)""" +
+                """(?=\s+(?:from now on|from here on|please|thanks|thank you|and|but|so|when|if|now)\b""" +
+                """|[,.!?;]|$)""",
+            RegexOption.IGNORE_CASE,
+        ),
         // "I am"/"I'm" is only an introduction when a capitalised name follows.
         // The old pattern also read "I am trying to build it" as the name
         // "trying to" and "I'm not sure" as "not sure" (finding 25).

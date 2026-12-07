@@ -66,8 +66,7 @@ class LinuxSystem(private val context: Context) : GuestShell {
      * tried last: on Android 10+ it is expected to fail, which is the platform
      * saying the loader must not live in app storage at all.
      */
-    fun resolveLoader(): File? =
-        loaderCandidates(nativeDir, loaderDir).firstOrNull { it.isFile && it.canExecute() }
+    fun resolveLoader(): File? = loaderFrom(nativeDir, loaderDir)
 
     private fun missingLoaderMessage(): String =
         "proot's loader cannot run on this install, so Linux cannot start. Android only runs " +
@@ -445,6 +444,20 @@ class LinuxSystem(private val context: Context) : GuestShell {
          * Pure and ordered so a test can pin it: the installer-unpacked library
          * in nativeLibraryDir must always be chosen over a copy in app storage.
          */
+        /**
+         * A-156: a native loader that is present but NOT executable must not
+         * fall through to the filesDir copy. Android 10+ refuses to exec from
+         * app storage, so that fallback would silently choose a path that
+         * cannot run instead of reporting the reinstall fix. Pure, so the
+         * half-installed state is testable without a device.
+         */
+        internal fun loaderFrom(nativeDir: File, legacyLoaderDir: File): File? {
+            val native = loaderCandidates(nativeDir, legacyLoaderDir)
+                .firstOrNull { it.parentFile == nativeDir && it.isFile }
+                ?: return null
+            return native.takeIf { it.canExecute() }
+        }
+
         internal fun loaderCandidates(nativeDir: File, legacyLoaderDir: File): List<File> = listOf(
             File(nativeDir, "libforge-proot-loader.so"),
             File(nativeDir, "loader"),
@@ -545,7 +558,10 @@ class LinuxSystem(private val context: Context) : GuestShell {
                 synchronized(into) {
                     val room = MAX_OUTPUT - into.length
                     if (room > 0) into.append(buf, 0, minOf(n, room))
-                    if (into.length >= MAX_OUTPUT && !into.endsWith(TRUNCATED)) into.append(TRUNCATED)
+                    // A-153: the marker means "more bytes existed". Reaching
+                    // the cap exactly is not evidence; a later read that finds
+                    // another byte (n > room, where room is 0) is.
+                    if (n > room && !into.endsWith(TRUNCATED)) into.append(TRUNCATED)
                 }
             }
         }

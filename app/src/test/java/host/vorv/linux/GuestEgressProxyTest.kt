@@ -137,6 +137,28 @@ class GuestEgressProxyTest {
         assertTrue(response, response.endsWith("ok"))
     }
 
+    // A-152: the 502 is the only answer that distinguishes "policy allowed it,
+    // nothing answered" from success, and the malformed-target rejections run
+    // before DNS or a socket are touched.
+    @Test
+    fun `an allowed host with nothing listening is reported as 502`() {
+        val port = allowAll().also { proxy = it }.ensureStarted()
+        val response = request(
+            port,
+            "CONNECT allowed.test:1 HTTP/1.1\r\nHost: allowed.test:1\r\n\r\n",
+        )
+        assertTrue("the upstream failure must be visible: $response", response.startsWith("HTTP/1.1 502"))
+    }
+
+    @Test
+    fun `a malformed CONNECT target is refused before any socket`() {
+        val port = allowAll().also { proxy = it }.ensureStarted()
+        for (target in listOf("allowed.test", "allowed.test:0", "[::1")) {
+            val response = request(port, "CONNECT $target HTTP/1.1\r\nHost: x\r\n\r\n")
+            assertTrue("$target must be a 400: $response", response.startsWith("HTTP/1.1 400"))
+        }
+    }
+
     // ------------------------------------------------------------------- deny
 
     @Test

@@ -958,9 +958,26 @@ internal fun evidenceContainsRef(evidence: String, ref: String): Boolean {
     if (ref.length < MIN_BACKED_REF_CHARS) return false
     val startsWord = isRegexWordChar(ref.first())
     val endsWord = isRegexWordChar(ref.last())
-    return if (startsWord && endsWord) {
-        Regex("\\b" + Regex.escape(ref) + "\\b").containsMatchIn(evidence)
-    } else {
-        evidence.contains(ref)
+    if (!startsWord || !endsWord) return evidence.contains(ref)
+    // A-127: \b treats '.', so "example.com.evil" and "report.txt.bak" used
+    // to back a cite of the shorter name. The right edge is a boundary only
+    // when the next character is not a word character and is not a dot that
+    // continues the name with a letter or digit.
+    var from = 0
+    while (true) {
+        val idx = evidence.indexOf(ref, from)
+        if (idx < 0) return false
+        val beforeOk = idx == 0 || !isRegexWordChar(evidence[idx - 1])
+        val end = idx + ref.length
+        val afterOk = if (end >= evidence.length) {
+            true
+        } else {
+            val next = evidence[end]
+            !isRegexWordChar(next) &&
+                !(next == '.' && end + 1 < evidence.length &&
+                    (evidence[end + 1].isLetterOrDigit()))
+        }
+        if (beforeOk && afterOk) return true
+        from = idx + 1
     }
 }

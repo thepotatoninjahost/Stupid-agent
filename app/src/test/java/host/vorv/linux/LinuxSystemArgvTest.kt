@@ -102,6 +102,22 @@ class LinuxSystemArgvTest {
         assertTrue(env.getValue("PATH").contains("/usr/bin"))
     }
 
+    // A-156: the half-installed state. A native loader that exists but is not
+    // executable must fail honestly, not fall through to app storage, which
+    // Android 10+ refuses to execute.
+    @Test
+    fun `a non-executable native loader does not fall through to app storage`() {
+        val native = Files.createTempDirectory("loader-native-noexec").toFile()
+        val appStorage = Files.createTempDirectory("loader-legacy-exec").toFile()
+        File(native, "libforge-proot-loader.so").apply {
+            writeText("payload")
+            setExecutable(false)
+        }
+        File(appStorage, "loader").apply { writeText("payload"); setExecutable(true) }
+
+        assertEquals(null, LinuxSystem.loaderFrom(native, appStorage))
+    }
+
     @Test
     fun `the loader is taken from nativeLibraryDir and never from app storage`() {
         val native = Files.createTempDirectory("loader-native").toFile()

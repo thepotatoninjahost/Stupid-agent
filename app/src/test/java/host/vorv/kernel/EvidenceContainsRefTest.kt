@@ -66,6 +66,12 @@ class EvidenceContainsRefTest {
         // — the pre-fix contains() passed this.
         val evidence = "fetched https://notexample.community/ — the real page"
         assertFalse(evidenceContainsRef(evidence, "example.com"))
+        // A-127: the right edge is the other direction. A dot followed by a
+        // letter/digit continues the name, so the shorter ref did not occur.
+        assertFalse(evidenceContainsRef("read report.txt.bak", "report.txt"))
+        assertFalse(evidenceContainsRef("https://example.com.evil/", "example.com"))
+        assertTrue(evidenceContainsRef("https://example.com/", "example.com"))
+        assertTrue(evidenceContainsRef("see report.txt.", "report.txt"))
     }
 
     @Test

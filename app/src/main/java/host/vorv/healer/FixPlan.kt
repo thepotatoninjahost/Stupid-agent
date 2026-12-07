@@ -227,7 +227,12 @@ object PlanStore {
                 null
             } ?: return@mapNotNull null
             val steps = doc.getAsJsonArray("steps")
-            val done = steps?.count { it.asJsonObject.get("status")?.asString == "applied" } ?: 0
+            // A-122: producers record "patched"/"failed"; nothing writes
+            // "applied" to a plan step. Count both spellings so a successful
+            // plan no longer lists as 0 steps applied.
+            val done = steps?.count {
+                it.asJsonObject.get("status")?.asString in setOf("patched", "applied")
+            } ?: 0
             val total = steps?.size() ?: 0
             val at = doc.get("created_at")?.takeIf { !it.isJsonNull }?.asLong ?: 0L
             "${fmt.format(Date(at))}  ${doc.get("id")?.asString}  ${doc.get("status")?.asString}  " +

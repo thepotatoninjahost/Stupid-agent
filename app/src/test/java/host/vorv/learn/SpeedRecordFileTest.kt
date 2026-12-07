@@ -41,6 +41,23 @@ class SpeedRecordFileTest {
         return rows
     }
 
+    // A-144: the real file is still header-only, so the rule above judges
+    // nothing. This fixture proves the same comparison does refuse a drop; a
+    // recorded regression cannot pass merely because no row exists yet.
+    @Test
+    fun `a recorded thirty percent drop is refused`() {
+        val rows = parseLines(
+            listOf(
+                "generation\tconfig\ttokens_per_second\tat",
+                "1\tphone\t100.0\t1000",
+                "2\tphone\t69.0\t2000",
+            )
+        )
+        val verdict = SpeedRecord.verdict(rows[0], rows[1])
+        assertTrue("a 31% drop must be refused: ${verdict.sentence}", !verdict.accepted)
+        assertTrue(verdict.sentence, verdict.sentence.contains("20"))
+    }
+
     @Test
     fun `no recorded build is more than 20 percent slower than the build before it`() {
         val file = recordsFile()

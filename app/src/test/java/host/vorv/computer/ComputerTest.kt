@@ -84,10 +84,15 @@ class ComputerTest {
 
     @Test
     fun `an engine crash is captured and does not propagate`() {
-        val computer = Computer(tmpHome(), listOf(FakeEngine("js") { _, _ -> throw IllegalStateException("boom") }))
+        val home = tmpHome()
+        val computer = Computer(home, listOf(FakeEngine("js") { _, _ -> throw IllegalStateException("boom") }))
         val outcome = computer.run("js", "1", 1_000)
         assertTrue(outcome is Computer.Outcome.Failed)
         assertTrue((outcome as Computer.Outcome.Failed).detail.contains("boom"))
+        // A-105: the crash is the run the audit exists to explain.
+        val audit = home.auditFile.readText()
+        assertTrue("the crash left no audit line: $audit", audit.contains("verdict=failed"))
+        assertTrue(audit, audit.contains("engine crashed"))
     }
 
     @Test

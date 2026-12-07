@@ -76,6 +76,9 @@ object BrainReport {
             champion == null && all.isEmpty() -> "No generation has been trained yet."
             champion == null -> "Nothing is serving: ${all.size} generation(s) trained, none accepted."
             all.size == 1 -> "Generation ${champion.id} is serving. It is the first one."
+            target == null ->
+                "Generation ${champion.id} is serving. ${all.size} generations kept, but no older " +
+                    "generation can be rolled back to."
             else -> "Generation ${champion.id} is serving. ${all.size} generations kept, all reversible."
         }
         return View(

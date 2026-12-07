@@ -25,7 +25,10 @@ object CrashParser {
         val lines = stackTrace.lines()
         for (line in lines) {
             // Match: "at host.vorv.<rest>(<file>:<line>)"
-            val match = Regex("at\\s+(host\\.vorv\\.[A-Za-z0-9_.]+)").find(line)
+            // A-116: include '$' so the capture carries the inner-class suffix;
+            // otherwise the strip below can never run and the test's name is a
+            // claim the code does not exercise.
+            val match = Regex("at\\s+(host\\.vorv\\.[A-Za-z0-9_.\\$]+)").find(line)
             if (match != null) {
                 var className = match.groupValues[1]
                 // Strip inner-class suffixes — the outer class is what we want

@@ -72,6 +72,11 @@ class PlanStoreTest {
             .getAsJsonArray("steps")[0].asJsonObject
         assertEquals("patched", step.get("status").asString)
         assertEquals("plan-1", step.get("patch_id").asString)
+        // A-122: the read-back line counts what the producer writes.
+        assertTrue(
+            "a patched step must count as done: ${PlanStore.list(ctx)}",
+            PlanStore.list(ctx).any { it.contains("plan-test-3") && it.contains("1/1 step(s) applied") },
+        )
     }
 
     @Test

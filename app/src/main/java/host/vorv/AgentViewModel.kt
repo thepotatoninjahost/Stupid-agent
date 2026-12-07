@@ -635,10 +635,16 @@ class AgentViewModel(
                 }
                 host.vorv.learn.BrainReport.build(host.vorv.learn.BrainPaths.dir(appContext), runs)
             } catch (t: Throwable) {
-                _state.update { it.copy(brainNote = "Could not read the brain: ${t.javaClass.simpleName}: ${t.message}") }
+                // A-88: a read failure has its own banner. Writing it into
+                // brainNote mixed it with live notes and nothing could clear it
+                // without also erasing things like "Training started…".
+                _state.update { it.brainReadFailed("Could not read the brain: ${t.javaClass.simpleName}: ${t.message}") }
                 return@launch
             }
-            _state.update { it.copy(brain = view, brainBusy = view.runs.any { it.state == "running" }) }
+            _state.update {
+                it.copy(brain = view, brainBusy = view.runs.any { r -> r.state == "running" })
+                    .brainReadSucceeded()
+            }
         }
     }
 
@@ -2184,13 +2190,46 @@ class AgentViewModel(
     /** Expand a task card and load its verifiable tool-call log (M-7 + acceptance test #8 UI). */
     fun toggleTaskDetails(taskId: String) {
         if (_state.value.expandedTaskId == taskId) {
-            _state.update { it.copy(expandedTaskId = null, toolCallsForTask = emptyList()) }
+            _state.update {
+                it.copy(
+                    expandedTaskId = null, toolCallsForTask = emptyList(),
+                    toolCallsLoadedFor = null, toolCallsError = null,
+                )
+            }
             return
         }
-        _state.update { it.copy(expandedTaskId = taskId) }
+        // A-91: the list is empty and untagged until THIS task's query returns.
+        // The old code left the previous task's calls on screen for the length
+        // of the query, and a query failure escaped the coroutine.
+        _state.update {
+            it.copy(
+                expandedTaskId = taskId, toolCallsForTask = emptyList(),
+                toolCallsLoadedFor = null, toolCallsError = null,
+            )
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            val calls = db.toolCallDao().forTask(taskId)
-            _state.update { if (it.expandedTaskId == taskId) it.copy(toolCallsForTask = calls) else it }
+            val result = try {
+                Result.success(db.toolCallDao().forTask(taskId))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            _state.update { s ->
+                if (s.expandedTaskId != taskId) return@update s
+                result.fold(
+                    onSuccess = { calls ->
+                        s.copy(toolCallsForTask = calls, toolCallsLoadedFor = taskId, toolCallsError = null)
+                    },
+                    onFailure = { e ->
+                        s.copy(
+                            toolCallsForTask = emptyList(), toolCallsLoadedFor = taskId,
+                            toolCallsError = "Could not read this task's tool calls: " +
+                                "${e.javaClass.simpleName}: ${e.message}",
+                        )
+                    },
+                )
+            }
         }
     }
 

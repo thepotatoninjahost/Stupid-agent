@@ -1,6 +1,7 @@
 package host.vorv.linux
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -24,11 +25,27 @@ class GuestStreamsTest {
         assertTrue(out.none { it != 'x' })
     }
 
+    // A-153: a stream that ends exactly at the cap is complete, not truncated.
+    @Test
+    fun `an exact-cap stream is not labelled truncated`() {
+        val out = StringBuilder()
+        LinuxSystem.drainCapped(stream(LinuxSystem.MAX_OUTPUT), out)
+        assertEquals(LinuxSystem.MAX_OUTPUT, out.length)
+        assertFalse(
+            "nothing was cut, so no marker may be added",
+            out.endsWith(LinuxSystem.TRUNCATED),
+        )
+    }
+
     @Test
     fun `a flood stops at the ceiling and carries the marker once`() {
         val out = StringBuilder()
         LinuxSystem.drainCapped(stream(LinuxSystem.MAX_OUTPUT * 2), out)
-        assertTrue("length ${out.length}", out.length in LinuxSystem.MAX_OUTPUT..(LinuxSystem.MAX_OUTPUT + 200))
+        assertEquals(
+            "the marker means exactly one run of cut output",
+            LinuxSystem.MAX_OUTPUT + LinuxSystem.TRUNCATED.length,
+            out.length,
+        )
         assertEquals(
             "the marker is appended exactly once",
             1,

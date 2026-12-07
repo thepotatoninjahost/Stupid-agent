@@ -77,6 +77,8 @@ data class AgentState(
     val brainImporting: Boolean = false,
     /** The last thing the Brain screen did, in the owner's words. */
     val brainNote: String = "",
+    /** A-88: a failed brain read has its own banner, so a success can clear it. */
+    val brainReadError: String? = null,
     /** Step 7 — what the learning ledger actually holds, read from the table. */
     val ledgerRows: Int = 0,
     val ledgerExamples: Int = 0,
@@ -182,6 +184,10 @@ data class AgentState(
     val expandedTaskId: String? = null,
     /** Tool calls for the expanded task. */
     val toolCallsForTask: List<ToolCall> = emptyList(),
+    /** A-91: which task the list above belongs to; null until its query returns. */
+    val toolCallsLoadedFor: String? = null,
+    /** A-91: the query failed; the sentence is shown on that task's card. */
+    val toolCallsError: String? = null,
 )
 
 /**
@@ -200,6 +206,23 @@ fun failoverNotice(answeredBy: String): String =
  */
 fun AgentState.withResolvedLlmLabel(resolvedLabel: String): AgentState =
     copy(currentLlmLabel = failoverLabel ?: resolvedLabel)
+
+/**
+ * A-88: a successful brain read clears the READ error only. `brainNote` also
+ * carries live operation notes ("Training started…", an import result), which
+ * a refresh must not erase.
+ */
+fun AgentState.brainReadSucceeded(): AgentState = copy(brainReadError = null)
+
+fun AgentState.brainReadFailed(reason: String): AgentState = copy(brainReadError = reason)
+
+/**
+ * A-91: the calls to render on a task card. Null means "the query for THIS
+ * task has not returned", so the screen cannot show the previous task's log
+ * under the newly expanded one. A non-null list belongs to [taskId].
+ */
+fun AgentState.toolCallsForTask(taskId: String): List<ToolCall>? =
+    toolCallsForTask.takeIf { toolCallsLoadedFor == taskId }
 
 /**
  * A-270 — training and a GPU import are separate long operations, but they

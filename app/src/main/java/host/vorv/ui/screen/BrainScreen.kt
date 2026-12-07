@@ -57,6 +57,15 @@ fun BrainScreen(
                 color = OnSurfaceVariant, fontSize = 12.sp,
             )
         }
+        if (state.brainReadError != null) {
+            item {
+                // A-88: a read failure is its own banner, so a successful
+                // refresh can take it down; live training notes survive below.
+                Surface(shape = RoundedCornerShape(10.dp), color = Error.copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth()) {
+                    Text(state.brainReadError!!, color = Error, fontSize = 12.sp, modifier = Modifier.padding(10.dp))
+                }
+            }
+        }
         if (state.brainNote.isNotBlank()) {
             item {
                 Surface(shape = RoundedCornerShape(10.dp), color = SurfaceVariant, modifier = Modifier.fillMaxWidth()) {

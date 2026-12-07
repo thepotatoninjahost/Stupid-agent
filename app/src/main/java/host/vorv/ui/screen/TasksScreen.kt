@@ -12,6 +12,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import host.vorv.AgentState
+import host.vorv.toolCallsForTask
 import host.vorv.ui.theme.*
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -63,12 +64,19 @@ fun TasksScreen(
 
                     if (expanded) {
                         Spacer(Modifier.height(8.dp))
-                        if (state.toolCallsForTask.isEmpty()) {
+                        // A-91: only this task's returned list may render.
+                        // Null means its query has not come back yet.
+                        val calls = state.toolCallsForTask(task.id)
+                        if (state.toolCallsError != null && state.toolCallsLoadedFor == task.id) {
+                            Text(state.toolCallsError!!, color = Error, fontSize = 11.sp)
+                        } else if (calls == null) {
+                            Text("Loading tool calls…", color = OnSurfaceVariant, fontSize = 11.sp)
+                        } else if (calls.isEmpty()) {
                             Text("No tool calls recorded for this task.", color = OnSurfaceVariant, fontSize = 11.sp)
                         } else {
-                            Text("Tool calls (${state.toolCallsForTask.size})", color = Primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("Tool calls (${calls.size})", color = Primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(4.dp))
-                            state.toolCallsForTask.forEach { call ->
+                            calls.forEach { call ->
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
                                     color = Background,

@@ -1,6 +1,7 @@
 package host.vorv.learn
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -55,6 +56,11 @@ class BrainReportTest {
         assertTrue(BrainReport.generationLine(refused).contains("refused"))
         assertTrue(BrainReport.generationLine(refused).contains("loss 1.600"))
         assertTrue("a refusal keeps its reason", refused.decision.contains("Not promoted"))
+        // A-133: generation 1 serves and generation 2 was refused, so there is
+        // no rollback target. The headline must not promise "all reversible".
+        assertNull(view.rollbackTarget)
+        assertFalse(view.headline.contains("all reversible"))
+        assertTrue(view.headline.contains("no older generation"))
     }
 
     @Test

@@ -187,15 +187,28 @@ object PatchVerifier {
             // first access) with the patch already signed and applied. A
             // type-changed field is now reported as an omission with the exact
             // expected and actual types, feeding the regeneration prompt.
-            val patchedFields = patched.fields.associate { it.name to it.type }
+            // A-50: static-ness is part of field linkage. A patch that turns a
+            // public static field into an instance field of the same name and
+            // type used to pass, then app code hit IncompatibleClassChangeError.
+            val patchedFields = patched.fields.associate {
+                it.name to (it.type to java.lang.reflect.Modifier.isStatic(it.modifiers))
+            }
             for (f in originalClass.fields) {
-                val patchedType = patchedFields[f.name]
-                if (patchedType == null) {
+                val found = patchedFields[f.name]
+                if (found == null) {
                     missingFields.add("field ${f.type.simpleName} ${f.name}")
-                } else if (patchedType != f.type) {
-                    missingFields.add(
-                        "field ${f.name} changed type: ${f.type.name} → " +
-                            "${patchedType.name} — keep the original type ${f.type.name}")
+                } else {
+                    val (patchedType, patchedStatic) = found
+                    val originalStatic = java.lang.reflect.Modifier.isStatic(f.modifiers)
+                    if (patchedType != f.type) {
+                        missingFields.add(
+                            "field ${f.name} changed type: ${f.type.name} → " +
+                                "${patchedType.name} — keep the original type ${f.type.name}")
+                    } else if (patchedStatic != originalStatic) {
+                        missingFields.add(
+                            "field ${f.name} changed ${if (originalStatic) "static" else "instance"} " +
+                                "to ${if (patchedStatic) "static" else "instance"} — keep the original binding")
+                    }
                 }
             }
         } catch (e: LinkageError) {

@@ -48,7 +48,15 @@ object ForgeProbe {
             Gate(
                 name = "Runtime",
                 ok = runtime.isFile && runtime.canExecute(),
-                detail = if (runtime.isFile) "ready" else "runtime missing from the APK",
+                // A-45: the detail must come from the same canExecute() test as
+                // ok. A present-but-not-executable launcher used to report
+                // "Runtime — ready" while ok was false.
+                detail = when {
+                    !runtime.isFile -> "runtime missing from the APK"
+                    !runtime.canExecute() ->
+                        "runtime is present but not executable — reinstall the APK so Android extracts it with exec permission"
+                    else -> "ready"
+                },
             ),
             Gate(
                 name = "Toolchain",

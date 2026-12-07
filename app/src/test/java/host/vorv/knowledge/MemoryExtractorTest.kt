@@ -25,7 +25,8 @@ class MemoryExtractorTest {
     fun `call me also captures the operator`() {
         val out = MemoryExtractor.fromUserMessage("Hey, call me Ash from now on")
         assertEquals("operator", out.first().kind)
-        assertTrue(out.first().content.contains("Ash"))
+        // A-131: "from now on" is the sentence, not part of the name.
+        assertEquals("The operator's name is Ash.", out.first().content)
     }
 
     @Test

@@ -158,6 +158,13 @@ object LearningLedger {
     /** A tool log can be megabytes; a ledger row is evidence, not a dump. */
     const val MAX_TEXT = 4_000
 
+    /** Appends only the characters that still fit, never materialising the rest. */
+    private fun StringBuilder.appendBounded(text: String) {
+        val room = MAX_TEXT - length
+        if (room <= 0) return
+        append(text, 0, minOf(text.length, room))
+    }
+
     /**
      * One tool call, as a ledger row.
      *
@@ -179,11 +186,20 @@ object LearningLedger {
         kind = if (tool == "build_app" || tool == "native_test") Kind.BUILD_RESULT else Kind.TOOL_CALL,
         sessionId = "tool",
         inputText = tool.take(MAX_TEXT),
+        // A-141: cap every append. Building the whole log first and taking
+        // 4,000 characters at the end still allocated the whole log — a 200 MB
+        // build output became 200 MB of transient strings.
         outputText = buildString {
-            append(output)
-            if (!error.isNullOrBlank()) append("\n--- error ---\n").append(error)
-            if (stderr.isNotBlank()) append("\n--- stderr ---\n").append(stderr)
-        }.take(MAX_TEXT),
+            appendBounded(output)
+            if (!error.isNullOrBlank()) {
+                appendBounded("\n--- error ---\n")
+                appendBounded(error)
+            }
+            if (stderr.isNotBlank()) {
+                appendBounded("\n--- stderr ---\n")
+                appendBounded(stderr)
+            }
+        },
         toolCsv = tool,
         ok = ok,
         errorClass = if (ok) null else "tool:$tool",

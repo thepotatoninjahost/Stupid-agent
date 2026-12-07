@@ -89,7 +89,12 @@ class ComputerTool(
     private suspend fun runJs(code: String, budget: Long, started: Long): ToolResult {
         val home = ComputerHome(ComputerProbe.home(appContext).root)
         val computer = Computer(home, listOf(JsEngine()), ComputerHome.DEFAULT_QUOTA)
-        return when (val outcome = computer.run("js", code, budget)) {
+        // A-44: the quota check needs an estimate; leaving it at the default
+        // 0 made the promise "refuses work that would push past quota" true
+        // only for a tree that was already full. The program text is the
+        // working set this entry point can measure before the run.
+        val estimatedBytes = code.toByteArray(Charsets.UTF_8).size.toLong()
+        return when (val outcome = computer.run("js", code, budget, estimatedBytes)) {
             is Computer.Outcome.Ok -> ToolResult(
                 ok = true,
                 output = outcome.output.joinToString("\n").ifBlank { "(no output)" },

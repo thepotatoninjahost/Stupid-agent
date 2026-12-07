@@ -61,18 +61,21 @@ class Computer(
             if (home.provision().isNotEmpty()) return refuse("workspace cannot be created at ${home.root}")
 
             val started = System.currentTimeMillis()
-            val run = try {
-                engine.run(code, timeoutMs)
+            // A-105: a crash is an outcome like any other and must reach the
+            // common audit tail. Returning from the catch skipped the one line
+            // an audit exists to explain.
+            val outcome = try {
+                val run = engine.run(code, timeoutMs)
+                val elapsed = System.currentTimeMillis() - started
+                when {
+                    run.timedOut -> Outcome.TimedOut(kind, run.output, timeoutMs)
+                    run.error != null -> Outcome.Failed(kind, run.error, run.output)
+                    else -> Outcome.Ok(kind, run.output, elapsed)
+                }
             } catch (e: Exception) {
-                return Outcome.Failed(kind, "engine crashed: ${e.message ?: e.javaClass.simpleName}", emptyList())
+                Outcome.Failed(kind, "engine crashed: ${e.message ?: e.javaClass.simpleName}", emptyList())
             }
             val elapsed = System.currentTimeMillis() - started
-
-            val outcome = when {
-                run.timedOut -> Outcome.TimedOut(kind, run.output, timeoutMs)
-                run.error != null -> Outcome.Failed(kind, run.error, run.output)
-                else -> Outcome.Ok(kind, run.output, elapsed)
-            }
             audit(kind, outcome, elapsed, code.length)
             return outcome
         } finally {
