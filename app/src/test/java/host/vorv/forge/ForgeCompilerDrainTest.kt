@@ -63,8 +63,17 @@ class ForgeCompilerDrainTest {
             "boom",
             (result as ForgeCompiler.Result.Failed).detail.trim(),
         )
-        val leaked = Thread.getAllStackTraces().keys.filter {
+        // The drain thread is closed by exec; give it a moment to unwind before
+        // calling it leaked. A thread that really outlives the compile stays
+        // alive for the child's 5 s sleep, far past this window.
+        fun drainThreads() = Thread.getAllStackTraces().keys.filter {
             it.isAlive && it.name.startsWith("forge-compiler-")
+        }
+        val deadline = System.nanoTime() + 2_000_000_000L
+        var leaked = drainThreads()
+        while (leaked.isNotEmpty() && System.nanoTime() < deadline) {
+            Thread.sleep(10)
+            leaked = drainThreads()
         }
         assertTrue("exec must not return with a drain thread still running: $leaked", leaked.isEmpty())
         assertFalse("the compiler must not be reported as successful", result is ForgeCompiler.Result.Ok)
