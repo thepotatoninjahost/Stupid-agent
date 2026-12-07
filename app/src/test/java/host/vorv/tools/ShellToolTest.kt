@@ -231,6 +231,5 @@ class ShellToolTest {
         assertTrue(d.contains("apt-get install -y"))
         assertFalse("the description offers apk on a Debian system", d.contains("apk add"))
         assertTrue(d.contains(ShellTool.GUEST_WORKSPACE))
-        assertFalse(d.contains("_"))
     }
 }

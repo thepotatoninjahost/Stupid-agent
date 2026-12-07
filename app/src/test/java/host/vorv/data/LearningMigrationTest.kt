@@ -113,6 +113,34 @@ class LearningMigrationTest {
         }
     }
 
+    /**
+     * #212: the UNIQUE index proves raw SQL is refused, not that the app's own
+     * write path handles a repeat. `LearningStore.record` must strengthen the
+     * existing row instead of throwing or adding a second copy.
+     */
+    @Test
+    fun `the app path records a repeated fact once`() = kotlinx.coroutines.runBlocking {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<Context>()
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(context, VorvDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val store = host.vorv.learn.LearningStore(db.learningDao())
+            val row = host.vorv.learn.LearningLedger.Row(
+                ts = 1_700_000_000_000,
+                kind = host.vorv.learn.LearningLedger.Kind.CHAT_ASSISTANT,
+                sessionId = "s1",
+                inputText = "the same question",
+                outputText = "the same answer",
+            )
+            store.record(row)
+            store.record(row)
+            assertEquals("a repeated fact is one row, not two", 1, db.learningDao().all().size)
+        } finally {
+            db.close()
+        }
+    }
+
     @Test
     fun `the database ships the ledger migration`() {
         assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_4_5))

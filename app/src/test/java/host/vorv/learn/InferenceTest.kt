@@ -40,7 +40,9 @@ class InferenceTest {
         val tok = Tokenizer.train("the quick brown fox jumps over the lazy dog\n".repeat(20), 300)
         val core = VorvCore(cfg.copy(vocab = tok.vocabSize), seed = 4)
         val answer = Inference.answer(core, tok, "the quick", maxTokens = 8)
-        assertTrue(answer.length >= 0)
+        // #210: `assertTrue(answer.length >= 0)` was always true. The decoded
+        // answer must respect the requested token budget, which is a real bound.
+        assertTrue("answer is longer than the 8-token budget: '$answer'", answer.length <= 8)
         // whatever it says must be decodable text, never an exception or a raw id dump
         assertTrue(answer.none { it.code in 0xE000..0xF8FF })
     }

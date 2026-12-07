@@ -1,6 +1,7 @@
 package host.vorv.learn
 
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
@@ -12,6 +13,10 @@ import java.io.File
  *
  * The comparison itself is [SpeedRecord.verdict], the same code the phone uses,
  * so CI and the phone cannot disagree about what "a regression" means.
+ *
+ * #215: the parser used to drop any row whose speed or timestamp did not parse,
+ * so a corrupted line silently removed itself from the check. A malformed row
+ * is now a hard failure that names its line.
  */
 class SpeedRecordFileTest {
 
@@ -19,16 +24,22 @@ class SpeedRecordFileTest {
         listOf(File("docs/BENCHMARKS.tsv"), File("../docs/BENCHMARKS.tsv"))
             .firstOrNull { it.isFile }
 
-    private fun parse(file: File): List<SpeedRecord.Row> = file.readLines()
-        .map { it.trim() }
-        .filter { it.isNotEmpty() && !it.startsWith("generation") }
-        .mapNotNull { line ->
+    private fun parseLines(lines: List<String>): List<SpeedRecord.Row> {
+        val rows = ArrayList<SpeedRecord.Row>()
+        lines.forEachIndexed { index, raw ->
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("generation")) return@forEachIndexed
             val parts = line.split('\t')
-            val generation = parts.getOrNull(0)?.toIntOrNull() ?: return@mapNotNull null
-            val speed = parts.getOrNull(2)?.toDoubleOrNull() ?: return@mapNotNull null
-            val at = parts.getOrNull(3)?.toLongOrNull() ?: return@mapNotNull null
-            SpeedRecord.Row(generation, parts.getOrNull(1) ?: "", speed, at)
+            val generation = parts.getOrNull(0)?.toIntOrNull()
+                ?: throw AssertionError("BENCHMARKS.tsv line ${index + 1} has no generation: '$line'")
+            val speed = parts.getOrNull(2)?.toDoubleOrNull()
+                ?: throw AssertionError("BENCHMARKS.tsv line ${index + 1} has no speed: '$line'")
+            val at = parts.getOrNull(3)?.toLongOrNull()
+                ?: throw AssertionError("BENCHMARKS.tsv line ${index + 1} has no timestamp: '$line'")
+            rows += SpeedRecord.Row(generation, parts.getOrNull(1) ?: "", speed, at)
         }
+        return rows
+    }
 
     @Test
     fun `no recorded build is more than 20 percent slower than the build before it`() {
@@ -37,7 +48,7 @@ class SpeedRecordFileTest {
             "docs/BENCHMARKS.tsv is not in this checkout, so no phone speed has been recorded here.",
             file != null,
         )
-        val rows = parse(file!!)
+        val rows = parseLines(file!!.readLines())
         val judged = ArrayList<String>()
         val regressions = ArrayList<String>()
         rows.map { it.config }.distinct().forEach { config ->
@@ -61,6 +72,27 @@ class SpeedRecordFileTest {
             } else {
                 judged.joinToString("\n")
             },
+        )
+    }
+
+    @Test
+    fun `a corrupt row is a failure, not a silent drop`() {
+        val error = runCatching {
+            parseLines(
+                listOf(
+                    "generation\tconfig\tspeed\ttimestamp",
+                    "7\tphone\t12.5\t1700000000",
+                    "8\tphone\tnot-a-number\t1700000100",
+                ),
+            )
+        }.exceptionOrNull()
+        assertTrue(
+            "a row the check cannot read must fail it: ${error?.message}",
+            error is AssertionError,
+        )
+        assertTrue(
+            "the failure must name the line: ${error?.message}",
+            error!!.message!!.contains("line 3"),
         )
     }
 }

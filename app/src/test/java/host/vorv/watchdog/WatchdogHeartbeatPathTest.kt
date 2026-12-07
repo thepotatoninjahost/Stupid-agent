@@ -72,11 +72,16 @@ class WatchdogHeartbeatPathTest {
 
     @Test
     fun `writer and reader agree on the path`() {
-        // The watchdog reads heartbeatFile(this); the writer writes
-        // heartbeatFile(context). Same function = same file, by construction.
+        // #219: comparing the function with itself proved nothing. Pin the
+        // path the reader uses to the internal file the writer must produce.
         assertEquals(
+            File(context.filesDir, "watchdog/heartbeat.txt").absolutePath,
             WatchdogService.heartbeatFile(context).absolutePath,
-            WatchdogService.heartbeatFile(context).absolutePath,
+        )
+        WatchdogService.writeHeartbeat(context, "path_probe")
+        assertTrue(
+            "the writer must create the file the reader opens",
+            File(context.filesDir, "watchdog/heartbeat.txt").isFile,
         )
     }
 

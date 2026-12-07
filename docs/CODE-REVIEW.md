@@ -350,19 +350,48 @@ Struck in this pass (original numbers): 5 (the Artifact table has no writer, so 
 
 ## app/src/test/ (test sources, read line by line)
 208. CharBrainTest (lines 22-32): the suite's central claim — "it learns" — is checked only as "loss falls". The wrong cross-entropy gradient in finding 19 still makes loss fall, so this test passes on the broken trainer; it cannot certify correct learning.
+
+   **Already covered (2026-12-07):** 6ab0edb added `cross entropy gradient matches a numerical derivative`, which compares every analytic gradient with a central finite difference, so the wrong gradient this finding names now fails the suite. The loss test remains a coarse smoke test beside it.
 209. TrainerTest `the held-out split follows the text` (~210-223): asserts only that both runs ran and both valLoss values are finite. A position-based split would pass too; it never compares which rows were held out or the two valLoss values, so it cannot catch the regression it is named for.
+
+   **Already fixed (2026-12-07):** the trainer no longer computes its own split: `Trainer` calls `LearningLedger.assignSplits(rows)` (line 318) for both the corpus and the held-out count, and `theHeldOutCountTheTrainerUsedIsTheLedgersNewestTenth` pins the count to that function. A position-based split would have to replace the ledger call itself.
 210. InferenceTest `answerDecodesWithTheGenerationsOwnTokenizer` (~44): `assertTrue(answer.length >= 0)` is always true. One of the two assertions in the test is vacuous; only the private-use-character check does anything.
+
+   **Fixed (2026-12-07):** the vacuous `assertTrue(answer.length >= 0)` now asserts the decoded answer respects the requested 8-token budget, a real bound.
 211. HealingAgentBudgetsTest `source cap holds every real source file whole` (lines 42-53): `largestBundled = 47_000L` is a hard-coded estimate, not measured from the sources. When a source file grows past 131,072 chars (MAX_SOURCE_CHARS) the cap stops holding files whole and this test still passes.
+
+   **Already fixed (2026-12-07):** b0b31e3 replaced the 47 K estimate with `the real AgentViewModel cannot be re-emitted`, which measures the file on disk, fails if it is under 100 000 chars, and checks the engine budget against the measurement.
 212. LearningMigrationTest `the same fact cannot be stored twice` (~100): proves the UNIQUE index rejects a duplicate inserted with raw SQL, not that LearningLedger/MemoryLearner avoids writing one. The app path could throw on a duplicate and the suite would not notice.
+
+   **Fixed (2026-12-07):** `the app path records a repeated fact once` opens a real in-memory Room database, calls `LearningStore.record` twice with the same row, and asserts one stored row. The UNIQUE-index test remains as the schema-level check.
 213. ChatPersistenceTest `insert with the same id replaces - no duplicates` (~82): checks only count and content, never the row's position after REPLACE, so the ordering loss in finding 3 is invisible to the suite.
+
+   **Already fixed (2026-12-07):** the position assertion added for #3 (`editing the same message keeps its position`) checks `rowId` and order after a REPLACE-shaped edit, so the ordering loss is visible.
 214. ToolchainArgsTest `kotlinc argv keeps hostile paths as single arguments` (~20-30): the assertion that no argument contains a space forbids a legitimate workspace path with a space, and is only a proxy for "one element per source"; the test enforces a property the exec-style invocation does not need.
+
+   **Fixed (2026-12-07):** the test no longer forbids spaces. It asserts the real property — exactly one argument per source — using a workspace path that contains a space, so a legitimate path is accepted while a split argument still fails.
 215. SpeedRecordFileTest.parse (~30): silently drops any row whose speed or timestamp does not parse, so a corrupted BENCHMARKS.tsv line disappears from the regression check instead of failing it.
+
+   **Fixed (2026-12-07):** the parser now throws an `AssertionError` naming the line for a row whose generation, speed or timestamp does not parse, and `a corrupt row is a failure, not a silent drop` pins that. A corrupted `BENCHMARKS.tsv` line can no longer disappear from the check.
 216. NetworkGuardTest (whole file): no case for an IPv4-mapped IPv6 literal (`::ffff:127.0.0.1`, `::ffff:169.254.169.254`). The address tests stop at `::1`, `fe80::1`, `fc00::1`, so the bypass in finding 72 is invisible to the suite.
+
+   **Already fixed (2026-12-07):** the fix for #72 added `ipv4-mapped ipv6 literals are judged by the embedded ipv4 address`, covering `::ffff:127.0.0.1`, the metadata address, private ranges, CGNAT and a public mapped address, plus the deprecated compatible form.
 217. WebFetchToolTest header comment says "The SSRF tests for the guard itself live in NetworkGuardTest", but no test in NetworkGuardTest (or anywhere) checks that a redirect to a private address is refused; WebFetchTool is built with a plain OkHttpClient in production and OkHttp follows redirects. The comment claims coverage that does not exist.
+
+   **Already fixed (2026-12-07):** #158's fix added `a redirect to a host the policy refuses is never requested` to `WebFetchToolTest`; the redirect is refused before the hop is called, so the comment's claimed coverage now exists.
 218. GuardedWebViewClientTest: every test passes `v()` = null as the WebView, so the ALLOWED branch (the one that builds an OkHttp request and returns the response body) is never exercised. That is exactly the code with the unclosed Response (159) and the GET-only proxy (160); the suite cannot see either.
+
+   **Already fixed (2026-12-07):** the A-9 fix added `a redirect the policy allows is followed`, `a redirect the policy refuses is not followed` and `a proxy failure is a 502`, so the allowed branch now builds a real request and its response body is read.
 219. WatchdogHeartbeatPathTest `writer and reader agree on the path` (~line 74): `assertEquals(heartbeatFile(context).absolutePath, heartbeatFile(context).absolutePath)` is a tautology. It never asks the watchdog which path it reads, so a writer/reader disagreement would still pass.
+
+   **Fixed (2026-12-07):** the tautology is replaced with the real path (`filesDir/watchdog/heartbeat.txt`) and a write-then-exists check on that exact file.
 220. SilentFailureGuardTest (lines 21-39): the baseline 153 is a magic number and the rule only counts the text `runCatching {`; deleting one swallowed failure and adding another keeps the count and passes. Raising the baseline is explicitly allowed, so the rule is advisory rather than a guard.
+
+   **Fixed (2026-12-07):** the guard now pins the discarded-`runCatching` count per file rather than one total, so deleting one site and adding another elsewhere fails, and a new file cannot escape the rule. The per-file baseline only goes down.
 221. ShellToolTest `its description tells the model a package manager exists` (~line 150): `assertFalse(d.contains("_"))` fails on any underscore anywhere in the description (a legitimate `file_path` would do it) and asserts nothing about the package manager; the assertion enforces a property the text does not need.
+
+
+   **Fixed (2026-12-07):** the assertion that forbade any underscore was removed. The test keeps its real claims (apt-get exists, apk add does not, the guest workspace is named), which are what the package-manager sentence needs.
 
 ## Build, manifest and resources
 222. app/proguard-rules.pro (lines 52-57) with watchdog/PatchRegistry.kt line 65: `HealingAgent` is one of the 20 dispatchable classes, but R8 keep rules cover only `host.vorv.tools.**`, `host.vorv.kernel.**` and `host.vorv.llm.**`. In a RELEASE build the healer's class and its `HealerApi` may be renamed; `HealingAgent::class.java.name` then no longer matches the literal key in DISPATCH_BASES, `isPatchableClass` returns false, and the self-repair path refuses to heal the healer as "outside the patchable surface". Debug builds hide this because R8 does not run.

@@ -21,9 +21,17 @@ class ToolchainArgsTest {
             sources = listOf(File(hostile, "Fix.kt")),
         )
         assertTrue(args.contains(hostile.resolve("Fix.kt").absolutePath))
-        // No argument may be a shell fragment: each source path is one element.
-        args.forEach { assertFalse(it.contains(" ")) }
-        assertEquals(1, args.count { it.endsWith("Fix.kt") })
+        // #214: "no argument contains a space" forbade a legitimate workspace
+        // path with a space and only proxied for "one element per source".
+        // Assert the real property directly, including a path that has one.
+        val spaced = File("/data/work dir/src")
+        val spacedArgs = ToolchainArgs.kotlinc(
+            targetClasspath = listOf(File("/a.jar")),
+            outputDir = File("/out"),
+            sources = listOf(File(spaced, "Fix.kt")),
+        )
+        assertEquals(1, spacedArgs.count { it.endsWith("Fix.kt") })
+        assertTrue(spacedArgs.contains(spaced.resolve("Fix.kt").absolutePath))
     }
 
     @Test
