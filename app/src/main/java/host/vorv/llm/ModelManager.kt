@@ -151,6 +151,26 @@ object ModelManager {
     }
 
     /**
+     * #168: the bytes actually on disk for a pulled model.
+     *
+     * getPaths() is the SDK's answer for where the files are; File.length() is
+     * the measurement. The catalogue's approxBytes is a menu figure ("For UI
+     * display only") and must never be reported as disk usage. Call this after
+     * isDownloaded(), which initialises the manager: before init getPaths()
+     * answers null whatever is on disk (#102), and this must not claim a size
+     * it could not read.
+     */
+    fun measuredBytes(paths: com.geniex.sdk.bean.ModelPaths?): Long {
+        val path = paths?.model_path ?: return 0L
+        val file = java.io.File(path)
+        return if (file.isFile) file.length() else 0L
+    }
+
+    /** The bytes on disk for [choice], or 0 when the SDK reports no model. */
+    suspend fun bytesOnDisk(choice: ModelChoice): Long =
+        measuredBytes(ModelManagerWrapper.getPaths(choice.hfRepo))
+
+    /**
      * The repair model: the one on-device model, when it is on disk.
      *
      * Patch generation (self-fix, self-repair, crash analysis) uses

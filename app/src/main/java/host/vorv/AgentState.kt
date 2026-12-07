@@ -99,6 +99,8 @@ data class AgentState(
     /** v0.7.0 — verbatim result of the last key/model probe (Setup screen). */
     val keyTestResult: String? = null,
     val localModelReady: Boolean = false,
+    /** #168: bytes measured on disk, never the catalogue's approximate size. */
+    val localBytesOnDisk: Long = 0,
     val downloadingModel: Boolean = false,
     val downloadProgress: Int = 0,
     val selectedModelId: String = "omnicoder9b",

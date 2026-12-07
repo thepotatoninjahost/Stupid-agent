@@ -446,8 +446,9 @@ class AgentViewModel(
                 val id = prefs.localModelId.first()
                 val choice = ModelChoice.fromId(id)
                 val ready = ModelManager.isDownloaded(choice)
+                val bytes = if (ready) ModelManager.bytesOnDisk(choice) else 0L
                 _state.update { prev ->
-                    val next = prev.copy(llmMode = mode, localModelReady = ready)
+                    val next = prev.copy(llmMode = mode, localModelReady = ready, localBytesOnDisk = bytes)
                     refresh(next, choice)
                 }
             }
@@ -541,8 +542,9 @@ class AgentViewModel(
                 // Engine lifecycle is owned by ModelRepository (audit H-4) —
                 // it serializes swaps behind a mutex and refuses to swap mid-task.
                 val ready = ModelManager.isDownloaded(choice)
+                val bytes = if (ready) ModelManager.bytesOnDisk(choice) else 0L
                 _state.update { prev ->
-                    val next = prev.copy(selectedModelId = id, localModelReady = ready)
+                    val next = prev.copy(selectedModelId = id, localModelReady = ready, localBytesOnDisk = bytes)
                     refresh(next, choice)
                 }
             }
@@ -1146,8 +1148,14 @@ class AgentViewModel(
                 // built from it.
                 prefs.setLocalModelId(id)
                 val ready = ModelManager.isDownloaded(choice)
+                val bytes = if (ready) ModelManager.bytesOnDisk(choice) else 0L
                 _state.update { prev ->
-                    val next = prev.copy(selectedModelId = id, localModelReady = ready, setupError = null)
+                    val next = prev.copy(
+                        selectedModelId = id,
+                        localModelReady = ready,
+                        localBytesOnDisk = bytes,
+                        setupError = null,
+                    )
                     refresh(next, choice)
                 }
             } catch (e: IllegalStateException) {
@@ -1181,6 +1189,7 @@ class AgentViewModel(
                 _state.update { prev ->
                     val next = prev.copy(
                         localModelReady = true,
+                        localBytesOnDisk = ModelManager.bytesOnDisk(choice),
                         downloadingModel = false,
                         downloadedModelIds = newDownloaded,
                         setupError = null,
@@ -1220,6 +1229,7 @@ class AgentViewModel(
                 _state.update { prev ->
                     val next = prev.copy(
                         localModelReady = false,
+                        localBytesOnDisk = 0L,
                         llmMode = "cloud",
                         downloadedModelIds = newDownloaded,
                     )
@@ -2260,7 +2270,9 @@ class AgentViewModel(
             localModelName = choice.displayName.substringBefore("(").trim(),
             localDownloaded = s.localModelReady,
             localExpectedBytes = choice.approxBytes,
-            localBytes = if (s.localModelReady) choice.approxBytes else 0L,
+            // #168: the bytes on disk are a measurement, never the catalogue's
+            // approximate size. Nothing measured means nothing shown.
+            localBytes = if (s.localModelReady) s.localBytesOnDisk else 0L,
         )
     }
 
