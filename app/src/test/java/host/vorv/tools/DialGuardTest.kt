@@ -1,7 +1,9 @@
 package host.vorv.tools
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DialGuardTest {
@@ -11,6 +13,25 @@ class DialGuardTest {
         assertNull(DialGuard.validate("5551234567"))
         assertNull(DialGuard.validate("+44 20 7946 0958"))
         assertNull(DialGuard.validate("(555) 123-4567"))
+    }
+
+    // A-194: the reasons were interchangeable to the suite, and the 15/16
+    // boundary and the dot separator had no case.
+    @Test fun `the refusal reason is the one the model must repeat`() {
+        assertEquals("empty phone number", DialGuard.validate("   "))
+        assertTrue(DialGuard.validate("555;rm -rf")!!.contains("invalid characters"))
+        assertTrue(DialGuard.validate("123")!!.contains("too short"))
+        assertTrue(DialGuard.validate("1-900-555-0199")!!.contains("premium-rate"))
+        assertTrue(DialGuard.validate("1234567890123456")!!.contains("too long"))
+    }
+
+    @Test fun `fifteen digits are allowed and sixteen are not`() {
+        assertNull("the 15-digit ceiling is valid", DialGuard.validate("123456789012345"))
+        assertNotNull("16 digits must be refused", DialGuard.validate("1234567890123456"))
+    }
+
+    @Test fun `a dotted number is accepted`() {
+        assertNull(DialGuard.validate("555.123.4567"))
     }
 
     @Test fun `us premium 900 refused`() {

@@ -13,6 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -85,6 +86,54 @@ class BrainFactsStoreTest {
 
             assertEquals("""{"lastError":"from-prefs"}""", store.load())
             assertEquals("the backed-up key must be gone", "", runBlocking { prefs.readBrainFactsJson() })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    // A-165: when the no-backup write fails, the backed-up prefs copy must
+    // survive. Erasing it first, or unconditionally, loses the only copy on a
+    // full disk — the failure the move out of SharedPreferences exists for.
+    @Test
+    fun `migrateLegacy keeps the prefs value when the file cannot be written`() {
+        val llmPath = File(context.noBackupFilesDir, "llm")
+        llmPath.deleteRecursively()
+        assertTrue("could not make the directory name a file", llmPath.createNewFile())
+        try {
+            val legacy = """{"lastError":"must-survive"}"""
+            val (prefs, scope) = seedLegacyPrefs(legacy)
+            try {
+                val store = BrainFactsStore(context)
+                runBlocking { store.migrateLegacy(prefs) }
+
+                assertNull("a failed write must not report facts", store.load())
+                assertEquals(
+                    "the backed-up copy must survive a failed no-backup write",
+                    legacy,
+                    runBlocking { prefs.readBrainFactsJson() },
+                )
+            } finally {
+                scope.cancel()
+            }
+        } finally {
+            llmPath.delete()
+        }
+    }
+
+    @Test
+    fun `migrateLegacy with a blank value writes nothing and leaves no trace`() {
+        val llmPath = File(context.noBackupFilesDir, "llm")
+        llmPath.deleteRecursively()
+        val (prefs, scope) = seedLegacyPrefs("")
+        try {
+            val store = BrainFactsStore(context)
+            runBlocking { store.migrateLegacy(prefs) }
+
+            assertFalse(
+                "a blank legacy value must not create the file",
+                File(context.noBackupFilesDir, "llm/brain_facts.json").exists(),
+            )
+            assertEquals("", runBlocking { prefs.readBrainFactsJson() })
         } finally {
             scope.cancel()
         }

@@ -1,10 +1,16 @@
 package host.vorv.forge
 
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 import java.nio.file.Files
 
@@ -18,7 +24,11 @@ import java.nio.file.Files
  * delivered before it starts, so a failed build can never be "tested" by
  * installing the old one.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
 class DeliverableApkTest {
+
+    private val context = ApplicationProvider.getApplicationContext<Application>()
 
     private fun tempProject(): File =
         Files.createTempDirectory("vorv-project").toFile().apply { deleteOnExit() }
@@ -31,6 +41,24 @@ class DeliverableApkTest {
         assertTrue(
             "native_test only accepts an APK under the project root",
             apk.canonicalPath.startsWith(project.canonicalPath + File.separator),
+        )
+    }
+
+    // A-113: the old case called clearPreviousApk directly, so deleting the
+    // call from build() would have left it green. This one runs the build and
+    // checks the stale APK is already gone when the build fails.
+    @Test
+    fun `a failed build deletes the previous apk`() = runBlocking {
+        val project = tempProject()
+        val previous = File(project, "app.apk").apply { writeText("the old app") }
+        assertTrue("fixture must exist", previous.isFile)
+
+        val build = PhoneBuilder(context, ForgeRuntime(context)).build(project)
+
+        assertFalse("a build without the toolchain must fail", build.ok)
+        assertFalse(
+            "native_test must not find the previous APK after a failed build",
+            previous.exists(),
         )
     }
 

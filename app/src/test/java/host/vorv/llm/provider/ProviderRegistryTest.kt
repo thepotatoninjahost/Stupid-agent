@@ -114,6 +114,24 @@ class ProviderRegistryTest {
         )
     }
 
+    // A-184: every GET /models goes through modelsUrl, which had no test.
+    @Test
+    fun `models url is built once, with or without a trailing slash`() {
+        assertEquals(
+            "https://openrouter.ai/api/v1/models",
+            ProviderRegistry.modelsUrl("https://openrouter.ai/api/v1"),
+        )
+        assertEquals(
+            "https://openrouter.ai/api/v1/models",
+            ProviderRegistry.modelsUrl("https://openrouter.ai/api/v1/"),
+        )
+        // A path without its leading slash is normalised, not doubled.
+        assertEquals(
+            "https://example.test/v1/models",
+            ProviderRegistry.modelsUrl("https://example.test/v1", "models"),
+        )
+    }
+
     @Test
     fun `an unknown id becomes the owner's own provider, not a crash`() {
         val p = ProviderRegistry.byIdOrCustom("mine", "https://llm.example.test/v1")

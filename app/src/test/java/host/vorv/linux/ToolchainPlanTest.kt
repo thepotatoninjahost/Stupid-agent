@@ -20,19 +20,29 @@ class ToolchainPlanTest {
         assertTrue("toolchain.json is missing from the source tree", plan.isFile)
         val root = JsonParser.parseString(plan.readText()).asJsonObject
         val packages = root.getAsJsonArray("packages")
-        assertTrue("expected the full Debian closure, found ${packages.size()}", packages.size() > 100)
+        assertTrue("expected the full Debian closure, found ${packages.size()}", packages.size() >= 160)
         val names = packages.map { it.asJsonObject["name"].asString }
         listOf("openjdk-17-jdk-headless", "aapt", "zipalign", "apksigner").forEach {
             assertTrue("$it is not in the plan", names.contains(it))
         }
+        val digests = packages.map { it.asJsonObject["sha256"].asString }
+        assertEquals(
+            "two packages share a digest, so one file is pinned by the wrong hash",
+            digests.size,
+            digests.toSet().size,
+        )
         packages.forEach { p ->
             val o = p.asJsonObject
-            assertEquals(
-                "${o["name"].asString} has no usable sha256",
-                64,
-                o["sha256"].asString.length,
+            // A-161: a 64-character length accepts zeros, letters above f, or
+            // another package's hash. The download trusts this value.
+            assertTrue(
+                "${o["name"].asString} has no usable sha256: ${o["sha256"].asString}",
+                o["sha256"].asString.matches(Regex("^[0-9a-f]{64}$")),
             )
-            assertTrue(o["url"].asString.startsWith("http"))
+            assertTrue(
+                "${o["name"].asString} is fetched over ${o["url"].asString}, not https",
+                o["url"].asString.startsWith("https://"),
+            )
             assertTrue(o["size"].asLong > 0)
         }
     }

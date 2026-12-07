@@ -95,6 +95,15 @@ class LocalPromptBudgetTest {
         assertEquals(0, LocalLlm.toolRosterTokens(emptyList()))
     }
 
+    // A-172: an exact roster cost for a known fixture. A regression that drops
+    // the parameters from the schema lowers this number and the lower bounds
+    // below would not notice.
+    @Test
+    fun `a known roster costs exactly the tokens its schemas cost`() {
+        val roster = List(2) { tool("t$it", 200) }
+        assertEquals("the whole schema JSON is paid for, not just the names", 155, LocalLlm.toolRosterTokens(roster))
+    }
+
     @Test
     fun `a bigger roster costs more prompt`() {
         val two = LocalLlm.toolRosterTokens(List(2) { tool("t$it", 200) })

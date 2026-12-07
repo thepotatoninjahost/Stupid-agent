@@ -27,6 +27,20 @@ class LocalModelTest {
         assertNull(verifyDownloaded("/data/model.gguf", big + 4096, big))
         // Rounded published sizes: 99% is still fine.
         assertNull(verifyDownloaded("/data/model.gguf", big / 100 * 99, big))
+        // A-173: the tolerance line itself. At 98% the file is accepted; one
+        // byte below it is refused, so a change to 97 or <= cannot pass.
+        assertNull(
+            "exactly 98% must be accepted",
+            verifyDownloaded("/data/model.gguf", (big * 98) / 100, big),
+        )
+        val justUnder = verifyDownloaded("/data/model.gguf", (big * 98) / 100 - 1, big)
+        assertTrue("one byte under 98% must be refused: $justUnder", justUnder!!.contains("incomplete"))
+        // The two branches that skip the tolerance.
+        assertNull("an unknown size skips the ratio check", verifyDownloaded("/data/x.gguf", 1L, 0L))
+        assertTrue(
+            "a blank path is still no file",
+            verifyDownloaded("  ", 4_444_121_888L, 4_444_121_888L)!!.contains("no model file"),
+        )
     }
 
     @Test

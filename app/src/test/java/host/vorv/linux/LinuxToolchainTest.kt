@@ -36,6 +36,7 @@ class LinuxToolchainTest {
     private val server = MockWebServer()
     private val work: File = Files.createTempDirectory("vorv-toolchain").toFile()
     private val commands = mutableListOf<String>()
+    private var forkServed = false
 
     @After fun tearDown() {
         server.shutdown()
@@ -83,6 +84,8 @@ class LinuxToolchainTest {
         unpackExit: Int = 0,
         failNames: Set<String> = emptySet(),
         failMulti: Boolean = false,
+        silentBatchFail: Boolean = false,
+        forkOnce: Boolean = false,
     ): suspend (String) -> LinuxSystem.Shell = { command ->
         commands += command
         when {
@@ -99,7 +102,16 @@ class LinuxToolchainTest {
                 }
             command.contains("for f in") -> {
                 val paths = Regex("'([^']*\\.deb)'").findAll(command).map { it.groupValues[1] }.toList()
-                if (failMulti && paths.size > 1) {
+                when {
+                    // A-157: a session that dies with NOTHING in its output.
+                    silentBatchFail -> LinuxSystem.Shell(4, "", null, false)
+                    // A-157: proot's own fork refusal, which earns one clean
+                    // whole-batch retry before any package is blamed.
+                    forkOnce && !forkServed && paths.size > 1 -> {
+                        forkServed = true
+                        LinuxSystem.Shell(4, "fork(): Resource temporarily unavailable", null, false)
+                    }
+                    failMulti && paths.size > 1 -> {
                     // A whole session dies, exactly as proot did on the phone in
                     // 0.9.7: every package in the batch looks broken, and none of
                     // them is.
@@ -111,7 +123,8 @@ class LinuxToolchainTest {
                         null,
                         false,
                     )
-                } else {
+                    }
+                    else -> {
                     val log = StringBuilder()
                     val failed = mutableListOf<String>()
                     paths.forEach { path ->
@@ -134,6 +147,7 @@ class LinuxToolchainTest {
                         null,
                         false,
                     )
+                    }
                 }
             }
             else -> LinuxSystem.Shell(127, "", "unexpected command", false)
@@ -518,6 +532,52 @@ class LinuxToolchainTest {
         } finally {
             java.util.Locale.setDefault(previous)
         }
+    }
+
+    // A-157: the fake always printed @@MISSING, so the no-marker fallback and
+    // the fork blip branch were never reached.
+    @Test
+    fun `a failed session with no marker retries every package and names the silent guest`() = runTest {
+        val bytes = deb(
+            mapOf("usr/bin/javac" to ("#!/bin/sh\n" to 0b111_101_101)),
+        )
+        server.enqueue(MockResponse().setBody(okio.Buffer().write(bytes)))
+        val rootfs = File(work, "rootfs-silent")
+        val result = LinuxToolchain(
+            rootfs,
+            runInGuest = guest(rootfs, silentBatchFail = true),
+        ).install(listOf(pkg("jdk", bytes))) { }
+
+        assertTrue("a guest that cannot unpack must fail the install", result.isFailure)
+        assertTrue(
+            "the refusal must say the guest gave no reason: ${result.exceptionOrNull()?.message}",
+            result.exceptionOrNull()!!.message!!.contains("the guest gave no reason"),
+        )
+        // One dead batch, then four attempts at the single package.
+        assertEquals(5, commands.count { it.contains("for f in") })
+    }
+
+    @Test
+    fun `a fork refusal earns one whole-batch retry`() = runTest {
+        val bytes = deb(
+            mapOf(
+                "usr/bin/javac" to ("#!/bin/sh\n" to 0b111_101_101),
+                "usr/bin/aapt" to ("#!/bin/sh\n" to 0b111_101_101),
+            ),
+        )
+        val other = deb(mapOf("usr/lib/libfoo.so" to ("x" to 0b110_100_100)))
+        server.enqueue(MockResponse().setBody(okio.Buffer().write(bytes)))
+        server.enqueue(MockResponse().setBody(okio.Buffer().write(other)))
+        val rootfs = File(work, "rootfs-fork")
+        val result = LinuxToolchain(
+            rootfs,
+            runInGuest = guest(rootfs, forkOnce = true),
+        ).install(listOf(pkg("jdk", bytes), pkg("libfoo", other))) { }
+
+        assertTrue(result.exceptionOrNull()?.message, result.isSuccess)
+        // The fork refusal retried the batch once and succeeded; no package was
+        // tried alone.
+        assertEquals(2, commands.count { it.contains("for f in") })
     }
 
     @Test

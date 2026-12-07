@@ -19,6 +19,15 @@ class BrainChoiceTest {
         assertFalse(BrainChoice.usable("local", hasApiKey = true, localModelReady = false))
     }
 
+    // A-163: no case asserted that a downloaded local brain is usable, so
+    // usable() could have returned false for every "local" input while the
+    // boot gate silently refused every send.
+    @Test
+    fun `a downloaded local coder is usable in local mode`() {
+        assertTrue(BrainChoice.usable("local", hasApiKey = false, localModelReady = true))
+        assertTrue(BrainChoice.usable("local", hasApiKey = true, localModelReady = true))
+    }
+
     @Test
     fun `no key but a downloaded coder runs on the coder`() {
         assertEquals("local", BrainChoice.mode("cloud", hasApiKey = false, localModelReady = true))

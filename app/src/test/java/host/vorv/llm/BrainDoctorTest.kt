@@ -20,6 +20,10 @@ class BrainDoctorTest {
         bytes: Long = 4_444_000_000L,
         expected: Long = 4_444_121_888L,
         engineError: String? = null,
+        initError: String? = null,
+        unit: String? = null,
+        runtimeError: String? = null,
+        abis: List<String> = listOf("arm64-v8a"),
         buildLabel: String = "v0.9.30+abc1234",
         localModelFile: String = "",
         localWindowTokens: Int = 0,
@@ -40,16 +44,51 @@ class BrainDoctorTest {
         localBytes = bytes,
         localExpectedBytes = expected,
         localEngineError = engineError,
+        localInitError = initError,
+        localComputeUnit = unit,
+        lastRuntimeError = runtimeError,
         buildLabel = buildLabel,
         localModelFile = localModelFile,
         localWindowTokens = localWindowTokens,
         lastPromptTokens = lastPromptTokens,
         freeStorageBytes = 50_000_000_000L,
-        abis = listOf("arm64-v8a"),
+        abis = abis,
     )
 
     private fun check(f: BrainFacts, name: String) =
         BrainDoctor.diagnose(f).firstOrNull { it.name == name } ?: error("no check named $name")
+
+    // A-164: the fields a failed local session actually fills were never
+    // fixtures, so four diagnose rows never ran.
+    @Test
+    fun `a model engine that never started is reported as a failure`() {
+        val c = check(facts(initError = "dlopen failed: library not found"), "model engine")
+        assertEquals(State.FAIL, c.state)
+        assertTrue(c.detail.contains("did not start"))
+        assertTrue(c.detail.contains("dlopen failed"))
+    }
+
+    @Test
+    fun `the compute unit is reported when the engine names one`() {
+        val c = check(facts(unit = "Hexagon NPU"), "compute unit")
+        assertEquals(State.OK, c.state)
+        assertTrue(c.detail.contains("Hexagon NPU"))
+    }
+
+    @Test
+    fun `the last chat error is quoted instead of claiming none`() {
+        val c = check(facts(runtimeError = "stream ended before the first token"), "last chat error")
+        assertEquals(State.FAIL, c.state)
+        assertTrue(c.detail.contains("stream ended before the first token"))
+    }
+
+    @Test
+    fun `a non-arm64 device is named as unable to run the local coder`() {
+        val c = check(facts(abis = listOf("x86_64")), "device")
+        assertEquals(State.FAIL, c.state)
+        assertTrue(c.detail.contains("x86_64"))
+        assertTrue(c.detail.contains("arm64-v8a"))
+    }
 
     @Test
     fun `an empty 200 is reported with what the provider sent, never called retired`() {

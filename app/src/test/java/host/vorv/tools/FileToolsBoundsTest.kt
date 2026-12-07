@@ -81,6 +81,28 @@ class FileToolsBoundsTest {
         assertTrue(out.toString().contains("sub/b.txt"))
     }
 
+    // A-195: the sentence is what the model reads. The old `when` had no
+    // combined branch, so a listing cut by both caps named only one.
+    @Test
+    fun `the truncation note names each cap, and both when both fired`() {
+        assertTrue(listTruncationNote(ListBudget()) == null)
+
+        assertTrue(
+            listTruncationNote(ListBudget().apply { truncatedByEntries = true })!!
+                .contains("$MAX_LIST_ENTRIES-entry cap"),
+        )
+        assertTrue(
+            listTruncationNote(ListBudget().apply { truncatedByDepth = true })!!
+                .contains("$MAX_LIST_DEPTH-level depth cap"),
+        )
+        val both = listTruncationNote(
+            ListBudget().apply { truncatedByEntries = true; truncatedByDepth = true },
+        )!!
+        assertTrue(both.contains("both"))
+        assertTrue(both.contains("$MAX_LIST_ENTRIES-entry"))
+        assertTrue(both.contains("$MAX_LIST_DEPTH-level"))
+    }
+
     @Test
     fun `depth beyond the cap is truncated with a flag`() {
         val dir = tempDir()

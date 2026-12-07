@@ -23,6 +23,7 @@ class BrainChoiceResolveTest {
         exchange: BrainFacts.Exchange? = null,
         keyError: String? = null,
         baseUrl: String = "https://api.z.ai/api/paas/v4",
+        unit: String? = null,
     ) = BrainFacts(
         llmMode = mode,
         providerId = "z.ai",
@@ -36,6 +37,7 @@ class BrainChoiceResolveTest {
         localModelId = "omnicoder9b",
         localModelName = "Qwen2.5-Coder-7B-Instruct",
         localDownloaded = local,
+        localComputeUnit = unit,
     )
 
     private fun ok200(text: String, at: Long = 1_000L) = BrainFacts.Exchange(
@@ -46,6 +48,31 @@ class BrainChoiceResolveTest {
         body = """{"choices":[{"message":{"content":"$text"}}]}""",
         at = at,
     )
+
+    // A-162: every other case starts in cloud mode, so the chosen-local branch
+    // and both of its outcomes were never run. The label is what the header
+    // shows, including the compute-unit suffix.
+    @Test
+    fun `a downloaded local coder is the local brain, with its compute unit`() {
+        val r = BrainChoice.resolve(facts(mode = "local", local = true, unit = "Hexagon NPU"))
+        assertEquals("local", r.mode)
+        assertTrue(r.usable)
+        assertEquals(
+            "Qwen2.5-Coder-7B-Instruct (on-phone, offline, Hexagon NPU)",
+            r.label,
+        )
+    }
+
+    @Test
+    fun `a local mode without the model names the download, not the cloud`() {
+        val r = BrainChoice.resolve(facts(mode = "local", local = false))
+        assertEquals("local", r.mode)
+        assertFalse(r.usable)
+        assertEquals(
+            "Qwen2.5-Coder-7B-Instruct is not downloaded yet — Setup → download it, or choose the cloud.",
+            r.reason,
+        )
+    }
 
     // A-56: a custom address with no model is refused by BrainTarget.refusal,
     // so the header must not call it usable and let the send fail later.

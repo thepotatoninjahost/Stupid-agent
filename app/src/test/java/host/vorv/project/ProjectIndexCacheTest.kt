@@ -51,6 +51,36 @@ class ProjectIndexCacheTest {
         assertEquals(2, attempts)
     }
 
+    // A-186: no two calls used the same folder, so the cache hit and the force
+    // path were never entered.
+    @Test
+    fun `the same folder is served from the cache, and force rebuilds it`() = runBlocking {
+        var opens = 0
+        val uri = "content://vorv-test/same-folder"
+        val first = ProjectIndexCache.cached(uri) {
+            opens++
+            MapFileSource(alpha)
+        }
+        val second = ProjectIndexCache.cached(uri) {
+            opens++
+            MapFileSource(alpha)
+        }
+
+        assertEquals("a fresh index must not be rebuilt", 1, opens)
+        assertNotNull(second.snapshot)
+        assertEquals(first.snapshot!!.revision, second.snapshot!!.revision)
+
+        val forced = ProjectIndexCache.cached(uri, force = true) {
+            opens++
+            MapFileSource(beta)
+        }
+        assertEquals("force must reopen the folder", 2, opens)
+        assertTrue(
+            "the forced build must replace the cached code",
+            forced.snapshot!!.files.any { it.path == "app/Other.kt" },
+        )
+    }
+
     @Test
     fun `a failed rebuild is reported against the folder that failed, not the cached one`() = runBlocking {
         val first = ProjectIndexCache.cached("content://vorv-test/gamma") { MapFileSource(beta) }

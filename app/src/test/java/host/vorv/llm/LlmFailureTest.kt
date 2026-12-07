@@ -7,6 +7,30 @@ import org.junit.Test
 /** The owner sees these sentences, so each one must name a next step. */
 class LlmFailureTest {
 
+    // A-171: ProviderChainLlm switches on these predicates; no test built an
+    // exception to assert them, and the body-only entitlement strings were
+    // never exercised.
+    @Test
+    fun `the failure predicates match what the provider sends`() {
+        val entitled = listOf(
+            LlmHttpException(402, ""),
+            LlmHttpException(400, "insufficient balance"),
+            LlmHttpException(400, "no quota left"),
+            LlmHttpException(400, "quota exceeded"),
+            LlmHttpException(400, "account in arrears"),
+            LlmHttpException(400, "billing problem"),
+        )
+        entitled.forEach { assertTrue("should be notEntitled: ${it.message}", it.notEntitled) }
+
+        assertTrue(LlmHttpException(404, "").unknownModel)
+        assertTrue(LlmHttpException(400, "model not found").unknownModel)
+        assertTrue("a 400 without model is not unknown", !LlmHttpException(400, "bad request").unknownModel)
+
+        assertTrue(LlmHttpException(429, "").overloaded)
+        assertTrue(LlmHttpException(503, "").overloaded)
+        assertTrue(!LlmHttpException(401, "").overloaded)
+    }
+
     @Test
     fun `a refused key points at the key`() {
         val s = explainLlmFailure(LlmHttpException(401, "unauthorized"))

@@ -70,6 +70,37 @@ class LearningMigrationTest {
                 cols,
             )
 
+            // A-109: names alone are not the schema Room validates. Pin the
+            // declared types, nullability and primary-key position too.
+            val details = mutableMapOf<String, Triple<String, Int, Int>>()
+            db.query("PRAGMA table_info(learning_rows)").use { c ->
+                while (c.moveToNext()) {
+                    details[c.getString(1)] = Triple(c.getString(2), c.getInt(3), c.getInt(5))
+                }
+            }
+            assertEquals(Triple("INTEGER", 1, 1), details["id"])
+            assertEquals(Triple("INTEGER", 1, 0), details["ts"])
+            assertEquals(Triple("TEXT", 1, 0), details["kind"])
+            assertEquals(Triple("TEXT", 1, 0), details["inputText"])
+            assertEquals("ok is nullable in the entity", Triple("INTEGER", 0, 0), details["ok"])
+            assertEquals(Triple("REAL", 1, 0), details["weight"])
+            assertEquals(Triple("TEXT", 1, 0), details["dedupeKey"])
+
+            data class IndexRow(val unique: Boolean, val column: String)
+            fun index(name: String): IndexRow {
+                var unique = false
+                db.query("PRAGMA index_list(learning_rows)").use { c ->
+                    while (c.moveToNext()) {
+                        if (c.getString(1) == name) unique = c.getInt(2) != 0
+                    }
+                }
+                val columns = mutableListOf<String>()
+                db.query("PRAGMA index_info($name)").use { c ->
+                    while (c.moveToNext()) columns.add(c.getString(2))
+                }
+                assertEquals("$name must be single-column", 1, columns.size)
+                return IndexRow(unique, columns.single())
+            }
             val idx = mutableListOf<String>()
             db.query("PRAGMA index_list(learning_rows)").use { c ->
                 while (c.moveToNext()) idx.add(c.getString(1))
@@ -77,6 +108,9 @@ class LearningMigrationTest {
             assertTrue(idx.contains("index_learning_rows_dedupeKey"))
             assertTrue(idx.contains("index_learning_rows_ts"))
             assertTrue(idx.contains("index_learning_rows_kind"))
+            assertEquals(IndexRow(true, "dedupeKey"), index("index_learning_rows_dedupeKey"))
+            assertEquals(IndexRow(false, "ts"), index("index_learning_rows_ts"))
+            assertEquals(IndexRow(false, "kind"), index("index_learning_rows_kind"))
 
             // Chat history is untouched by the upgrade.
             db.query("SELECT content FROM chat_messages WHERE id = 'm-1'").use { c ->
@@ -144,5 +178,11 @@ class LearningMigrationTest {
     @Test
     fun `the database ships the ledger migration`() {
         assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_4_5))
+        // A-110: membership of one object says nothing about the path. The
+        // database is at version 8, so all seven steps must be present.
+        assertEquals(7, VorvDatabase.ALL_MIGRATIONS.size)
+        assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_5_6))
+        assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_6_7))
+        assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_7_8))
     }
 }

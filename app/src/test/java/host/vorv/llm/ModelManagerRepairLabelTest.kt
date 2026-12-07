@@ -21,11 +21,16 @@ class ModelManagerRepairLabelTest {
     @Test fun `every label carries its purpose and names its model`() {
         for (choice in ModelChoice.entries) {
             val label = ModelManager.repairLabel(choice, "crash analysis")
+            val name = choice.displayName.substringBefore(" (")
+            // A-174: assert the two pieces literally, not by recomputing the
+            // production rule from the production string.
+            assertEquals("$name (crash analysis)", label)
             assertTrue("label must name its purpose: $label", label.contains("crash analysis"))
-            assertTrue(
-                "label must name its model: $label",
-                label.contains(choice.displayName.substringBefore(" (")),
-            )
+            assertTrue("label must name its model: $label", label.contains(name))
         }
+    }
+
+    @Test fun `an empty purpose is shown as empty, not silently removed`() {
+        assertEquals("OmniCoder-9B ()", ModelManager.repairLabel(ModelChoice.OMNICODER9B, ""))
     }
 }

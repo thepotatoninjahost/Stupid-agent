@@ -49,6 +49,24 @@ class LlmBodyLimitTest {
         assertTrue(text, text.contains("first ${CloudLlm.MAX_RESPONSE_CHARS} chars"))
     }
 
+    // A-170: the branch is `size >= maxBytes` plus one probe byte, so a body
+    // exactly at the ceiling must be untouched and one byte more must be cut.
+    @Test
+    fun `a body exactly at the byte cap is complete, not truncated`() {
+        val body = "x".repeat(CloudLlm.MAX_RESPONSE_BYTES)
+        val text = CloudLlm.readBounded(body.toResponseBody("text/plain".toMediaType()))
+        assertEquals("a complete body must come back unchanged", body.length, text.length)
+        assertTrue("no marker on an exact-cap body", !text.contains("truncated"))
+    }
+
+    @Test
+    fun `one byte over the cap is marked truncated`() {
+        val body = "x".repeat(CloudLlm.MAX_RESPONSE_BYTES + 1)
+        val text = CloudLlm.readBounded(body.toResponseBody("text/plain".toMediaType()))
+        assertTrue(text, text.contains("truncated"))
+        assertTrue(text, text.contains("stopped at ${CloudLlm.MAX_RESPONSE_BYTES} bytes"))
+    }
+
     /** #92: a byte cap below the char cap used to produce NO marker at all. */
     @Test
     fun `a byte cap smaller than the char cap still announces itself`() {

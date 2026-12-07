@@ -28,6 +28,25 @@ class CompletionTextTest {
         assertEquals("VORV_KEY_OK", CompletionText.of(message("""{"reasoning_content":"VORV_KEY_OK"}""")))
     }
 
+    // A-167: gateways wrap the thought in reasoning_details; a reply whose
+    // only text is there was read as empty and called retired.
+    @Test
+    fun `reasoning sent as details parts counts as an answer`() {
+        val m = message(
+            """{"content":"","reasoning_details":[{"type":"reasoning.text","text":"VORV_KEY_OK"}]}"""
+        )
+        assertEquals("VORV_KEY_OK", CompletionText.reasoning(m))
+        assertEquals("VORV_KEY_OK", CompletionText.of(m))
+    }
+
+    @Test
+    fun `content nested one level down reads as an answer`() {
+        val m = message(
+            """{"content":[{"type":"text","text":{"value":"VORV_KEY_OK"}}]}"""
+        )
+        assertEquals("VORV_KEY_OK", CompletionText.of(m))
+    }
+
     @Test
     fun `a null content does not crash and keeps reasoning`() {
         assertEquals("thought", CompletionText.of(message("""{"content":null,"reasoning":"thought"}""")))

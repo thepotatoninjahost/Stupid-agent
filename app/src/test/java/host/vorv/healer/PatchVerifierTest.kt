@@ -1,6 +1,7 @@
 package host.vorv.healer
 
 import host.vorv.healer.fixture.DependsTarget
+import host.vorv.healer.fixture.FieldTarget
 import host.vorv.healer.fixture.FixtureTarget
 import host.vorv.testutil.JavacFixture
 import host.vorv.watchdog.UrlShadowLoader
@@ -93,6 +94,101 @@ class PatchVerifierTest {
         assertTrue(
             "the reason must say the patch dex was not used: ${v.problems}",
             v.problems.any { it.contains("running original") },
+        )
+    }
+
+    // A-121: the field-type branch and the constructor branch had no fixture.
+    @Test
+    fun `a patch that changes a public field's type is rejected`() {
+        val type = FieldTarget::class.java.name
+        val v = PatchVerifier.verifyWithLoader(
+            loaderFor(
+                type,
+                """
+                package host.vorv.healer.fixture;
+                public class FieldTarget {
+                    public String count;
+                    public FieldTarget(long count) {}
+                    public String go() { return "patched"; }
+                }
+                """.trimIndent(),
+            ),
+            FieldTarget::class.java,
+        )
+        assertFalse("a changed field type must be rejected", v.ok)
+        assertTrue(
+            "the field and both types must be named: ${v.missingFields}",
+            v.missingFields.any { it.contains("count") && it.contains("String") },
+        )
+    }
+
+    @Test
+    fun `a patch that drops the public constructor is rejected`() {
+        val type = FieldTarget::class.java.name
+        val v = PatchVerifier.verifyWithLoader(
+            loaderFor(
+                type,
+                """
+                package host.vorv.healer.fixture;
+                public class FieldTarget {
+                    public long count;
+                    public FieldTarget() {}
+                    public String go() { return "patched"; }
+                }
+                """.trimIndent(),
+            ),
+            FieldTarget::class.java,
+        )
+        assertFalse("a missing public constructor must be rejected", v.ok)
+        assertTrue(
+            "the missing constructor and its parameter must be named: ${v.missingConstructors}",
+            v.missingConstructors.any { it.contains("constructor") && it.contains("long") },
+        )
+    }
+
+    @Test
+    fun `an abstract patch class is rejected`() {
+        val type = FieldTarget::class.java.name
+        val v = PatchVerifier.verifyWithLoader(
+            loaderFor(
+                type,
+                """
+                package host.vorv.healer.fixture;
+                public abstract class FieldTarget {
+                    public long count;
+                    public FieldTarget(long count) {}
+                    public String go() { return "patched"; }
+                }
+                """.trimIndent(),
+            ),
+            FieldTarget::class.java,
+        )
+        assertFalse("an abstract patch cannot be instantiated", v.ok)
+        assertTrue(
+            "the reason must say abstract or interface: ${v.problems}",
+            v.problems.any { it.contains("abstract") },
+        )
+    }
+
+    @Test
+    fun `a patch for a registered tool without its dispatch interface is rejected`() {
+        val type = host.vorv.tools.JsExecTool::class.java.name
+        val v = PatchVerifier.verifyWithLoader(
+            loaderFor(
+                type,
+                """
+                package host.vorv.tools;
+                public class JsExecTool {
+                    public JsExecTool() {}
+                }
+                """.trimIndent(),
+            ),
+            host.vorv.tools.JsExecTool::class.java,
+        )
+        assertFalse(v.ok)
+        assertTrue(
+            "the missing dispatch interface must be named: ${v.problems}",
+            v.problems.any { it.contains("dispatch interface") },
         )
     }
 

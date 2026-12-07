@@ -30,6 +30,10 @@ object JavacFixture {
         assumeTrue("this JVM has no system Java compiler", compiler != null)
 
         val root = Files.createTempDirectory("vorv-javac-").toFile()
+        // A-192: every compile left its src/ + out/ tree under java.io.tmpdir.
+        // Registering parent-first makes the JVM's reverse-order deleteOnExit
+        // remove children before root.
+        root.walkTopDown().forEach { it.deleteOnExit() }
         val pkg = fqcn.substringBeforeLast('.')
         val simple = fqcn.substringAfterLast('.')
         val srcDir = File(root, "src/" + pkg.replace('.', '/')).apply { mkdirs() }

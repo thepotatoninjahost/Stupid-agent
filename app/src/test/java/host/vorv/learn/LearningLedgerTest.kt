@@ -63,6 +63,41 @@ class LearningLedgerTest {
         )
     }
 
+    // A-140: these fixtures stayed on the safe side of four rules.
+    @Test
+    fun `blank dedupe keys still split by position, not by a key collision`() {
+        // Every row here has an empty dedupeKey. The old set-based rule marked
+        // every blank-key row VAL once one of them was in the newest slice.
+        val rows = (1..20).map {
+            row(it.toLong(), LearningLedger.Kind.CHAT_ASSISTANT, "q$it", "a$it")
+        }
+        val split = LearningLedger.assignSplits(rows)
+        assertEquals(2, split.count { it.split == LearningLedger.Split.VAL })
+        assertTrue(split.filter { it.split == LearningLedger.Split.VAL }.all { it.ts >= 19 })
+    }
+
+    @Test
+    fun `pruning six corrections still enforces the cap`() {
+        val rows = (1..6).map {
+            row(it.toLong(), LearningLedger.Kind.CORRECTION, "q$it", "a$it")
+        }
+        val pruned = LearningLedger.prune(rows, keep = 4)
+        assertEquals("the cap must hold even when every row is a correction", 4, pruned.size)
+    }
+
+    @Test
+    fun `forgetting rust keeps trust and crust`() {
+        val rows = listOf(
+            row(1, LearningLedger.Kind.CHAT_ASSISTANT, "rust lifetimes", "use a borrow"),
+            row(2, LearningLedger.Kind.CHAT_ASSISTANT, "trust the plan", "keep the receipt"),
+            row(3, LearningLedger.Kind.CHAT_ASSISTANT, "crust recipe", "bake it"),
+        )
+        val kept = LearningLedger.forget(rows, "rust")
+        assertEquals("only the whole-word match may be deleted", 2, kept.size)
+        assertTrue(kept.any { it.inputText == "trust the plan" })
+        assertTrue(kept.any { it.inputText == "crust recipe" })
+    }
+
     @Test
     fun `a repeated fact strengthens instead of adding a row`() {
         val first = row(10, LearningLedger.Kind.CHAT_ASSISTANT, "which distro", "debian 12 bookworm")

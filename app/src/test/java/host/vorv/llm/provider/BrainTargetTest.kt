@@ -25,6 +25,22 @@ class BrainTargetTest {
         assertNull(BrainTarget.refusal("", ""))
     }
 
+    // A-180: a typed model with a blank address is dropped today. Pin that
+    // explicitly (or change it deliberately), and exercise the trims.
+    @Test
+    fun `a blank address drops a typed model rather than pairing it with the default`() {
+        val t = BrainTarget.resolve("", "qwen/qwen3-coder")
+        assertEquals(BrainTarget.DEFAULT_BASE, t.baseUrl)
+        assertEquals(BrainTarget.DEFAULT_MODEL, t.modelId)
+    }
+
+    @Test
+    fun `both fields are trimmed before use`() {
+        val t = BrainTarget.resolve("  https://x.test/v1  ", "  m  ")
+        assertEquals("https://x.test/v1", t.baseUrl)
+        assertEquals("m", t.modelId)
+    }
+
     @Test
     fun `a chosen address keeps its model, and trailing slashes are normalised`() {
         val t = BrainTarget.resolve("https://api.z.ai/api/paas/v4/", "some-model")

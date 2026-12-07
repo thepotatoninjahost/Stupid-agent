@@ -103,6 +103,33 @@ class NotificationChannelsTest {
         )
     }
 
+    // A-191: every NotifyTool case granted the permission, so the H-2 refusal
+    // could be deleted and the suite stayed green while no notification showed.
+    @Test
+    fun `notify without the permission fails honestly`() = runBlocking {
+        shadowOf(context).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        assertTrue(
+            ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED,
+        )
+
+        val result = NotifyTool(context).run(
+            JsonObject().apply {
+                addProperty("title", "Task done")
+                addProperty("text", "report.csv saved")
+            },
+            ToolContext(taskId = "test", iteration = 1, workspaceUri = null, confirm = { true }),
+        )
+
+        assertFalse("a notification that cannot appear must not report success", result.ok)
+        assertTrue(
+            "the refusal must name the missing permission and the Settings fix: ${result.error}",
+            result.error!!.contains("will NOT appear") &&
+                result.error!!.contains("POST_NOTIFICATIONS") &&
+                result.error!!.contains("Settings"),
+        )
+    }
+
     @Test
     fun `the two channel ids can never collide again`() {
         // Direct pin on the M-6 root cause: distinct ids BY CONSTANT, not by

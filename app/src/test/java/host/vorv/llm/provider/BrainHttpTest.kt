@@ -32,6 +32,29 @@ class BrainHttpTest {
         assertNull(headers(xApiKey, "abc")["Authorization"])
     }
 
+    // A-179: API_KEY and NONE were never exercised, so an added header in
+    // either branch would go unnoticed.
+    @Test
+    fun `api-key style uses the api-key header`() {
+        val p = Provider.custom("https://x").copy(authStyle = Provider.AuthStyle.API_KEY)
+        assertEquals("abc", headers(p, "abc")["api-key"])
+        assertNull(headers(p, "abc")["Authorization"])
+        assertNull(headers(p, "abc")["x-api-key"])
+    }
+
+    @Test
+    fun `none style sends no credential at all`() {
+        val p = Provider.custom("https://x").copy(authStyle = Provider.AuthStyle.NONE)
+        assertTrue("no auth header for NONE: ${headers(p, "abc")}", headers(p, "abc").isEmpty())
+    }
+
+    @Test
+    fun `the header label names the provider and the model`() {
+        assertEquals("somewhere · m", BrainHttp.labelFor(Provider.custom("https://x").copy(label = "somewhere"), "m"))
+        assertEquals("m", BrainHttp.labelFor(null, "m"))
+        assertEquals("m", BrainHttp.labelFor(Provider.custom("https://x").copy(label = "  "), "m"))
+    }
+
     @Test
     fun `a blank key adds no header at all`() {
         assertTrue(headers(null, "   ").isEmpty())

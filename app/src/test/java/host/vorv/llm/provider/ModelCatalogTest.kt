@@ -17,6 +17,24 @@ class ModelCatalogTest {
 
     private val catalog = ModelCatalog()
 
+    // A-181: only the `data` envelope was ever parsed. These are the other
+    // three shapes parseStrict accepts, plus the name-only entry.
+    @Test
+    fun `a bare array, a models envelope and a name-only entry are readable`() {
+        assertEquals(
+            listOf("a", "b"),
+            catalog.parseStrict("""[{"id":"a"},{"id":"b"}]""")!!.map { it.id },
+        )
+        assertEquals(
+            listOf("a"),
+            catalog.parseStrict("""{"models":[{"id":"a"}]}""")!!.map { it.id },
+        )
+        assertEquals(
+            listOf("name-only"),
+            catalog.parseStrict("""{"data":[{"name":"name-only"}]}""")!!.map { it.id },
+        )
+    }
+
     @Test
     fun `l2 the default client goes through the network guard`() = runBlocking {
         // localhost resolves through OkHttp's Dns; with the guard as the
