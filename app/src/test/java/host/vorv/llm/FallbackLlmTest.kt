@@ -269,6 +269,45 @@ class FallbackLlmTest {
         assertTrue("tool result kept", hasResult)
     }
 
+    // A-168: with a budget too small for any single message, the window is
+    // rebuilt around the newest message. When that message is a tool result,
+    // the assistant call that requested it must come too, or the request
+    // opens with an orphan role="tool" the API rejects.
+    @Test
+    fun `a degenerate budget keeps the assistant call with its tool result`() {
+        val call = Llm.ToolCall("id1", "file_read", "{\"path\":\"a.txt\"}")
+        val messages = listOf(
+            msg("system", "SYS"),
+            msg("user", "read a.txt"),
+            msg("assistant", "", listOf(call)),
+            Llm.Message("tool", "BODY", toolCallId = "id1"),
+        )
+
+        val out = FallbackLlm.compactFor(messages, 1)
+
+        assertEquals(
+            "the smallest valid exchange is the call and its result",
+            listOf("system", "assistant", "tool"),
+            out.map { it.role },
+        )
+        assertTrue("the kept assistant message must be the caller", out[1].toolCalls.any { it.id == "id1" })
+        assertEquals("id1", out[2].toolCallId)
+    }
+
+    @Test
+    fun `a degenerate budget never opens with an orphan tool result`() {
+        val messages = listOf(
+            msg("system", "SYS"),
+            msg("user", "u"),
+            Llm.Message("tool", "BODY", toolCallId = "missing"),
+        )
+
+        val out = FallbackLlm.compactFor(messages, 1)
+
+        assertEquals("nothing valid to send but the system prompt", listOf("system"), out.map { it.role })
+        assertTrue(out.none { it.role == "tool" })
+    }
+
     // ------------------------------------------------------- no catalogue
 
     @Test

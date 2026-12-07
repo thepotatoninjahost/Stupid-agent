@@ -112,6 +112,31 @@ class ProjectRecordTest {
         assertEquals(listOf("one two"), loaded.conventions)
     }
 
+    // A-188: readLines() ends a line at CR, CRLF or LF. A value still holding
+    // a CR was written raw and truncated at it on the next load. Every line
+    // break must collapse before the file is written.
+    @Test
+    fun `a value with a carriage return round trips without truncation`() {
+        val record = ProjectRecord(
+            root = "/w",
+            name = "w",
+            buildCommand = "a\r\nb",
+            testCommand = "a\rb",
+            lintCommand = "a\nb",
+            conventions = listOf("one\ttwo\rthree"),
+            lastPlan = "plan\r\nline",
+        )
+        val directory = temp.newFolder()
+        ProjectRecord.save(record, directory)
+        val loaded = ProjectRecord.load(directory)!!
+
+        assertEquals("a  b", loaded.buildCommand)
+        assertEquals("a b", loaded.testCommand)
+        assertEquals("a b", loaded.lintCommand)
+        assertEquals(listOf("one two three"), loaded.conventions)
+        assertEquals("plan  line", loaded.lastPlan)
+    }
+
     @Test
     fun `nothing is loaded when the record was never written`() {
         assertNull(ProjectRecord.load(temp.newFolder()))
