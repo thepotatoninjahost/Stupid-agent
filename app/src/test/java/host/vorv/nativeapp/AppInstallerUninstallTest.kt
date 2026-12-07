@@ -36,10 +36,19 @@ class AppInstallerUninstallTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private val pkg = "com.example.todo"
 
+    @org.junit.Before
+    fun warmUpPackageInstaller() {
+        // The first PackageInstaller use in a JVM is much slower than the rest;
+        // paying it here keeps it out of the verdict wait.
+        AppInstaller(context)
+        context.packageManager.packageInstaller
+        Shadow.extract<ShadowPackageInstaller>(context.packageManager.packageInstaller)
+    }
+
     private fun shadowInstaller(): ShadowPackageInstaller =
         Shadow.extract(context.packageManager.packageInstaller)
 
-    private suspend fun statusSender(): IntentSender = withTimeout(10_000) {
+    private suspend fun statusSender(): IntentSender = withTimeout(60_000) {
         var sender: IntentSender? = null
         while (sender == null) {
             // The paused main looper also has to run: the uninstall call is made

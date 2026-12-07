@@ -1138,17 +1138,21 @@ class AgentViewModel(
     fun setLocalModel(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val choice = ModelChoice.fromId(id)
-            prefs.setLocalModelId(id)
             try {
                 modelRepository.swapModel(choice)
-                _state.update { it.copy(setupError = null) }
+                // #167: only a swap that happened may move the saved selection.
+                // Saved first, a refusal (a task is running) left the preference
+                // pointing at a model that was never loaded, and the next send
+                // built from it.
+                prefs.setLocalModelId(id)
+                val ready = ModelManager.isDownloaded(choice)
+                _state.update { prev ->
+                    val next = prev.copy(selectedModelId = id, localModelReady = ready, setupError = null)
+                    refresh(next, choice)
+                }
             } catch (e: IllegalStateException) {
+                // The refusal stands and the previous selection stays selected.
                 _state.update { it.copy(setupError = e.message) }
-            }
-            val ready = ModelManager.isDownloaded(choice)
-            _state.update { prev ->
-                val next = prev.copy(selectedModelId = id, localModelReady = ready)
-                refresh(next, choice)
             }
         }
     }
