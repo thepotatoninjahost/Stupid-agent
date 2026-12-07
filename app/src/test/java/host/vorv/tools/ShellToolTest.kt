@@ -53,6 +53,16 @@ class ShellToolTest {
     @After
     fun clearSession() = SessionGrants.resetForTest()
 
+    // A-36: the description promised /workspace unconditionally, but only a
+    // primary-storage tree is bound. The model must be told the condition.
+    @Test
+    fun `the description does not promise an unbound workspace`() {
+        val description = ShellTool(FakeGuest(), context).description
+        assertTrue(description.contains("primary storage"))
+        assertTrue(description.contains("NOT bound"))
+        assertFalse(description.contains("workspace folder is visible at /workspace"))
+    }
+
     private fun input(command: String = "apk --version") =
         JsonObject().apply { addProperty("command", command) }
 

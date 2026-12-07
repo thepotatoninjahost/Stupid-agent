@@ -38,8 +38,10 @@ class ShellTool(
             "NEVER claim it cannot install tools. There is no apk on this system. ALWAYS " +
             "call this tool for anything involving the shell, compiling, installing software, or " +
             "running commands on this device. Never claim you have no shell without calling this " +
-            "first; if something is missing it returns an honest error naming the fix. The user's " +
-            "workspace folder is visible at " + GUEST_WORKSPACE + ". The internet is reachable only " +
+            "first; if something is missing it returns an honest error naming the fix. When the " +
+            "granted workspace folder lives on the phone's primary storage it is visible at " +
+            GUEST_WORKSPACE + "; a folder on an SD card or a cloud provider is NOT bound (the " +
+            "working directory is then /root), so list before relying on it. The internet is reachable only " +
             "through Vorv's guarded egress proxy: proxy-aware tools such as apt, git and curl work, " +
             "but private, loopback and cloud-metadata addresses are refused with a 403 naming the " +
             "reason, and raw sockets, UDP and tools that ignore proxy settings are not covered."
@@ -56,8 +58,8 @@ class ShellTool(
             })
             add("cwd", JsonObject().apply {
                 addProperty("type", "string")
-                addProperty("description", "Optional working directory. Default: $GUEST_WORKSPACE when a " +
-                    "workspace folder is granted, otherwise /root.")
+                addProperty("description", "Optional working directory. Default: $GUEST_WORKSPACE when the " +
+                    "granted folder is on primary storage and therefore bound, otherwise /root.")
             })
             add("timeout_ms", JsonObject().apply {
                 addProperty("type", "integer")

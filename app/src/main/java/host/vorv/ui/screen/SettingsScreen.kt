@@ -517,6 +517,13 @@ fun SettingsScreen(
 
         val guestRan = state.shellVerifiedThisSession ||
             (state.linuxTestResult?.startsWith("ALL GOOD") == true)
+        // A-36: a granted URI is not automatically a bindable folder. The shell
+        // binds only a primary-storage tree (SafPaths.rawWorkspacePath), so the
+        // gate must ask that same question instead of trusting any non-blank URI.
+        // rawWorkspacePath is pure and never throws (its decoder passes
+        // malformed escapes through), so there is no failure to swallow here.
+        val workspaceBindable = state.workspaceUri.isNotBlank() &&
+            host.vorv.tools.SafPaths.rawWorkspacePath(state.workspaceUri) != null
         val gates = listOf(
             Triple(
                 "The Linux payload is in this build",
@@ -543,9 +550,14 @@ fun SettingsScreen(
             ),
             Triple(
                 "Workspace visible at " + host.vorv.tools.ShellTool.GUEST_WORKSPACE,
-                if (state.workspaceUri.isNotBlank()) "✓" else "?",
-                if (state.workspaceUri.isNotBlank()) "the folder you granted is bound into the guest"
-                else "optional: grant a folder in the Files tab to edit the same files from both sides",
+                if (workspaceBindable) "✓" else "?",
+                when {
+                    workspaceBindable -> "the folder you granted is on primary storage and bound into the guest"
+                    state.workspaceUri.isNotBlank() ->
+                        "the folder you granted is not on the phone's primary storage (SD card or " +
+                            "cloud), so the guest cannot see it — pick a folder on internal storage"
+                    else -> "optional: grant a folder in the Files tab to edit the same files from both sides"
+                },
             ),
         )
 

@@ -578,6 +578,14 @@ A-35. **AtomicFiles.kt:42-46** — `writeAtomically` uses a fixed part name, `${
 
 A-36. **ShellTool.kt:42,108-111** — the description states unconditionally that "The user's workspace folder is visible at /workspace". The bind is only made when `SafPaths.rawWorkspacePath` returns a path, which it does only for a `com.android.externalstorage.documents` tree on the `primary` volume (SafPaths.kt:45-59), and `FilesScreen.kt:23` uses an unrestricted `OpenDocumentTree()`, so an SD-card or cloud tree is selectable; for any other workspace URI `rawWorkspace` is null, no bind is passed, and the default cwd becomes `/root` while the model is still told the workspace is at `/workspace`. The tool then answers "no such file" for files it promised the model could see. The Setup checklist repeats the promise: the "Workspace visible at /workspace" gate marks ✓ and says "the folder you granted is bound into the guest" (SettingsScreen.kt:490-495) whenever `workspaceUri` is merely non-blank. That is false for an SD-card or cloud tree, because `ShellTool.kt:108-114` builds its binds from `SafPaths.rawWorkspacePath` and passes none when it returns null; and it is false for `linux_run` on any storage, because that tool always calls `guest.run(…, emptyList(), "/root")` (`LinuxRunTool.kt:80`) while `prootArgv` mounts only /dev, /proc, /sys, the home folder and tmp plus whatever binds it is given (`LinuxSystem.kt:352-371`).
 
+**Fixed (2026-12-07).** The `shell` description and its `cwd` schema now say the
+workspace is bound only when the granted folder is on primary storage and name
+`/root` as the fallback. The Setup gate asks `SafPaths.rawWorkspacePath` — the
+same question the bind asks — and an SD-card or cloud grant is shown as not
+bound with the fix (pick internal storage). `ShellToolTest.the description does
+not promise an unbound workspace` fails on the old wording. The checklist text
+is Compose UI and was not exercised by a JVM test.
+
 A-37. **WeightsStore.kt:153-157** — `active()` parses any integer, including 0 and negatives, and passes it to `dirFor`, whose `require(generation >= 1)` throws `IllegalArgumentException`. A truncated or hand-edited `active` file containing `"0"` therefore throws out of `active()` instead of returning null as its `?:` paths assume, so a corrupt pointer is a crash rather than "no active generation".
 
 A-38. **VorvCore.kt:62-66** — `trainingBytes` counts parameters at 16 bytes each plus `ctx × d × layers × 3 × 8` for activations. It has no term for the logits tensor `forward` returns (`ctx × vocab` floats, tied projection) or for the per-layer attention matrices (`ctx² × heads`, in `causalSoftmax`), both of which the backward graph retains. For LARGE (ctx 768, vocab 8192, 12 heads, 9 layers) that omits roughly 25 MB of logits and 28 MB of scores per layer before gradients, so the KDoc's claim that a test proves "a rung cannot be chosen that the phone cannot hold" is not supported by this formula.
