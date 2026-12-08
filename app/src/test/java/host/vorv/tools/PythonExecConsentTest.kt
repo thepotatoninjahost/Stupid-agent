@@ -56,6 +56,9 @@ class PythonExecConsentTest {
             "must name the failure and the closed gate: ${r1.error}",
             r1.error!!.contains("consent dialog failed") && r1.error!!.contains("fail closed"),
         )
+        // A-198: the bridge's own words travel with the FAILED state; the old
+        // lossy catch dropped them and turned a crash into a wrong answer.
+        assertTrue("must keep the bridge's cause: ${r1.error}", r1.error!!.contains("bridge glitch"))
     }
 
     @Test

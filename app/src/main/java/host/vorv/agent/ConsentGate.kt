@@ -21,11 +21,19 @@ import java.util.UUID
  * the model tell the owner they refused something they never saw. The gate now
  * reports the difference; [request] keeps the old Boolean shape for callers
  * that only need "may I act?", and [requestDecision] is the honest one.
+ *
+ * A-198: the bridge itself can fail — a UI glitch while the dialog opens. That
+ * is neither an answer nor a denial, so it has its own state, and the cause
+ * travels with it. The tool contract converts a throw into [FAILED] instead of
+ * letting it escape `run()` as an unhandled exception.
  */
-enum class ConsentDecision {
-    ALLOWED,
-    DENIED,
-    NO_ANSWER,
+sealed class ConsentDecision {
+    object ALLOWED : ConsentDecision()
+    object DENIED : ConsentDecision()
+    object NO_ANSWER : ConsentDecision()
+
+    /** The consent bridge threw; [reason] is what it said. */
+    data class FAILED(val reason: String) : ConsentDecision()
 }
 
 /**

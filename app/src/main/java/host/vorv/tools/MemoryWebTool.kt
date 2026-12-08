@@ -51,8 +51,10 @@ class MemoryWebTool(private val dao: KnowledgeGraphDao) : Tool {
         return when (action) {
             "stats" -> stats(t0)
             "query" -> {
-                val q = input.get("q")?.takeIf { !it.isJsonNull }?.asString
-                    ?: return fail("action=query needs a 'q' keyword", t0)
+                // A-199: a blank keyword is not a keyword. It reached LIKE
+                // '%%' and returned the whole store as if it were a match.
+                val q = input.get("q")?.takeIf { !it.isJsonNull }?.asString?.takeIf { it.isNotBlank() }
+                    ?: return fail("action=query needs a 'q' keyword, and it must not be blank", t0)
                 query(q, t0)
             }
             "node" -> {

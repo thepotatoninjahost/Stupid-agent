@@ -2330,10 +2330,14 @@ class AgentViewModel(
                     "(they are settings, not agent data)."
             )
             if (decision != host.vorv.agent.ConsentDecision.ALLOWED) {
-                val note = if (decision == host.vorv.agent.ConsentDecision.NO_ANSWER) {
-                    "Nothing was deleted: the confirmation timed out with no answer."
-                } else {
-                    "Nothing was deleted: you declined the confirmation."
+                val note = when (decision) {
+                    is host.vorv.agent.ConsentDecision.FAILED ->
+                        "Nothing was deleted: the confirmation dialog failed " +
+                            "(${decision.reason}), so no answer was recorded."
+                    host.vorv.agent.ConsentDecision.NO_ANSWER ->
+                        "Nothing was deleted: the confirmation timed out with no answer."
+                    else ->
+                        "Nothing was deleted: you declined the confirmation."
                 }
                 _state.update { it.copy(dataWipeNote = note) }
                 return@launch

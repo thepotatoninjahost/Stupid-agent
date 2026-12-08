@@ -267,6 +267,12 @@ class SelfFixTool(
             // ONE question, about the whole plan.
             val planDecision = ctx.askConsent(planMessage(plan))
             if (planDecision != host.vorv.agent.ConsentDecision.ALLOWED) {
+                if (planDecision is host.vorv.agent.ConsentDecision.FAILED) {
+                    return ToolResult(
+                        ok = false, output = "", durationMs = elapsed(t0),
+                        error = consentFailureText(planDecision.reason, "the self-fix plan"),
+                    )
+                }
                 if (planDecision == host.vorv.agent.ConsentDecision.NO_ANSWER) {
                     // Nothing was approved, so no decision is recorded: the
                     // plan may be asked about again.

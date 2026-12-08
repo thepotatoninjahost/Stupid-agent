@@ -131,6 +131,34 @@ class ConsentGateTest {
         assertEquals(ConsentDecision.NO_ANSWER, silent.await())
     }
 
+    /**
+     * A-198: a consent bridge that throws is its own state carrying the cause,
+     * not an exception out of a tool and not a denial — while a stop mid-dialog
+     * is a cancellation and must still propagate.
+     */
+    @Test
+    fun `a throwing bridge becomes a failed decision and a stop still propagates`() = runTest {
+        val broken = host.vorv.tools.ToolContext(
+            "task", 0, null,
+            confirm = { throw IllegalStateException("window gone") },
+        )
+        val decision = broken.askConsent("Allow?")
+        assertTrue("a throw must be a state, not an escape: $decision", decision is ConsentDecision.FAILED)
+        assertEquals("window gone", (decision as ConsentDecision.FAILED).reason)
+
+        var cancelled = false
+        val stopping = host.vorv.tools.ToolContext(
+            "task", 0, null,
+            confirm = { throw kotlinx.coroutines.CancellationException("user pressed stop") },
+        )
+        try {
+            stopping.askConsent("Allow?")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            cancelled = true
+        }
+        assertTrue("a stop is not a bridge fault and must not be swallowed", cancelled)
+    }
+
     @Test
     fun `only the shell question offers the session grant`() = runTest {
         SessionGrants.resetForTest()

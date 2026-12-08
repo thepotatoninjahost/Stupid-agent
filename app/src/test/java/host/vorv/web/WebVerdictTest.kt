@@ -118,4 +118,18 @@ class WebVerdictTest {
         assertTrue(report.contains("FAIL save"))
         assertTrue(report.contains("ok   load"))
     }
+
+    /**
+     * A-97: the detail is parsed but was never printed, so the one sentence
+     * that says why a check failed was dropped from the report the owner reads.
+     */
+    @Test
+    fun `the report carries the detail of a failed check`() {
+        val v = WebVerdict.fromEvaluation(
+            """{"ok":true,"checks":[{"name":"add","pass":false,"detail":"got 3, want 4"}]}""",
+            emptyList(),
+        )
+        val report = v.report()
+        assertTrue("the failure reason must be in the report: $report", report.contains("got 3, want 4"))
+    }
 }

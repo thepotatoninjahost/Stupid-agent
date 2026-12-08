@@ -30,7 +30,12 @@ data class WebVerdict(
         reason?.let { append(" — ").append(it) }
         if (checks.isNotEmpty()) {
             append("\nchecks:")
-            checks.forEach { append("\n  ").append(if (it.passed) "ok   " else "FAIL ").append(it.name) }
+            checks.forEach {
+                append("\n  ").append(if (it.passed) "ok   " else "FAIL ").append(it.name)
+                // A-97: the parsed detail is why a check failed. Printing only
+                // the name dropped the one sentence the report exists to say.
+                if (it.detail.isNotBlank()) append(" — ").append(it.detail)
+            }
         }
         if (consoleErrors.isNotEmpty()) {
             append("\npage errors:")

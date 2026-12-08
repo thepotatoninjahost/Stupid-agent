@@ -210,7 +210,7 @@ class AppIntentTool(private val appContext: Context) : Tool {
                 "share" -> shareConsentText(data)
                 else -> "launch the app '$data'"
             }
-            when (ctx.askConsent("Vorv wants to $summary")) {
+            when (val decision = ctx.askConsent("Vorv wants to $summary")) {
                 host.vorv.agent.ConsentDecision.ALLOWED -> Unit
                 host.vorv.agent.ConsentDecision.DENIED ->
                     return@withContext ToolResult(ok = false, output = "",
@@ -219,6 +219,10 @@ class AppIntentTool(private val appContext: Context) : Tool {
                 host.vorv.agent.ConsentDecision.NO_ANSWER ->
                     return@withContext ToolResult(ok = false, output = "",
                         error = noAnswerText("the intent"),
+                        durationMs = System.currentTimeMillis() - t0)
+                is host.vorv.agent.ConsentDecision.FAILED ->
+                    return@withContext ToolResult(ok = false, output = "",
+                        error = consentFailureText(decision.reason, "the intent"),
                         durationMs = System.currentTimeMillis() - t0)
             }
 
@@ -288,7 +292,7 @@ class NotifyTool(private val appContext: Context) : Tool {
                 error = "User confirmation bridge unavailable — refusing to post notification (fail closed).",
                 durationMs = System.currentTimeMillis() - t0)
         }
-        when (ctx.askConsent("Vorv wants to post a system notification.\n\nTitle:\n$title\n\nText:\n$text\n\nAllow?")) {
+        when (val decision = ctx.askConsent("Vorv wants to post a system notification.\n\nTitle:\n$title\n\nText:\n$text\n\nAllow?")) {
             host.vorv.agent.ConsentDecision.ALLOWED -> Unit
             host.vorv.agent.ConsentDecision.DENIED ->
                 return@withContext ToolResult(ok = false, output = "",
@@ -297,6 +301,10 @@ class NotifyTool(private val appContext: Context) : Tool {
             host.vorv.agent.ConsentDecision.NO_ANSWER ->
                 return@withContext ToolResult(ok = false, output = "",
                     error = noAnswerText("the notification"),
+                    durationMs = System.currentTimeMillis() - t0)
+            is host.vorv.agent.ConsentDecision.FAILED ->
+                return@withContext ToolResult(ok = false, output = "",
+                    error = consentFailureText(decision.reason, "the notification"),
                     durationMs = System.currentTimeMillis() - t0)
         }
 

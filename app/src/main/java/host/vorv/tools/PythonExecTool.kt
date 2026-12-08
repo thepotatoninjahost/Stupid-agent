@@ -151,15 +151,18 @@ class PythonExecTool(private val appContext: android.content.Context) : Tool {
                     // entry so a retry re-asks, then propagate the cancellation.
                     consentedTasks.remove(ctx.taskId)
                     throw e
-                } catch (e: Exception) {
-                    // The bridge itself failed: clean up and FAIL CLOSED —
-                    // the old code left the task marked consented here, so
-                    // the model's plain retry ran the code unconsented.
+                }
+                // A-198: the bridge's own failure is a state now, not a throw.
+                // Clean up and FAIL CLOSED with the cause — the old code left
+                // the task marked consented here, so the model's plain retry
+                // ran the code unconsented.
+                if (decision is host.vorv.agent.ConsentDecision.FAILED) {
                     consentedTasks.remove(ctx.taskId)
                     return@withContext ToolResult(
                         ok = false, output = "", durationMs = System.currentTimeMillis() - t0,
-                        error = "The consent dialog failed (${e.message}) — refusing to run " +
-                            "python_exec (fail closed). Nothing was executed.",
+                        error = consentFailureText(
+                            decision.reason, "python_exec", "Nothing was executed.",
+                        ),
                     )
                 }
                 if (decision != host.vorv.agent.ConsentDecision.ALLOWED) {

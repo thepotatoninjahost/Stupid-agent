@@ -246,7 +246,8 @@ class LinuxToolchain(
     /**
      * `dpkg-deb -x` lays files down but runs no post-install script, so Debian's
      * `/usr/bin/javac` (an update-alternatives link) is never created — the JDK
-     * really lives at java-1.17.0-openjdk-arm64/bin/ under /usr/lib/jvm.
+     * really lives at java-17-openjdk-arm64/bin/ under /usr/lib/jvm, found with
+     * a `java-1*-openjdk-*` glob (AGENTS.md names the same path).
      * 0.9.6 found exactly that: aapt present, javac absent. Make the links here,
      * against whatever JDK the plan actually installed, and report its home.
      */
@@ -437,6 +438,22 @@ class LinuxToolchain(
             // it: a file the app can see and the guest cannot is a different
             // fault from a corrupt archive, and must not be reported the same.
             append("if [ ! -f \"\$f\" ]; then echo \"@@GONE \$f\"; fail=\"\$fail \$n\"; continue; fi; ")
+            // A-245: never unpack a package over an equal or newer one the
+            // guest already has. The plan is a pre-security snapshot, and
+            // dpkg-deb/tar write files WITHOUT consulting dpkg's database —
+            // so an older pinned library silently replaces a security-patched
+            // file while dpkg still records the newer version and a normal
+            // apt upgrade sees nothing to repair. dpkg's own comparison
+            // decides, so epochs, revisions and `~` are handled correctly.
+            // If the archive or dpkg-query cannot answer, the check falls
+            // through to the unpack exactly as before (it never skips blindly).
+            append("p=\$(dpkg-deb -f \"\$f\" Package 2>/dev/null); ")
+            append("v=\$(dpkg-deb -f \"\$f\" Version 2>/dev/null); ")
+            append("have=\$(dpkg-query -W -f='\${Version}' \"\$p\" 2>/dev/null); ")
+            append("if [ -n \"\$p\" ] && [ -n \"\$v\" ] && [ -n \"\$have\" ] && " +
+                "dpkg --compare-versions \"\$have\" ge \"\$v\" 2>/dev/null; then " +
+                "echo \"@@OK \$n (guest has \$p \$have, not older than \$v)\"; " +
+                ": > \"\$d/\$n\"; continue; fi; ")
             append("echo \"@@PKG \$n\"; ")
             // 0.9.14 — unpack with tar keeping directory links, never with
             // `dpkg-deb -x` alone.

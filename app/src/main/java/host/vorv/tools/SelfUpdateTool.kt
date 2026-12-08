@@ -300,12 +300,14 @@ class SelfUpdateTool(
         }
 
         val listed = files.joinToString("\n") { "  • ${it.first}" }
-        when (ctx.askConsent(selfChangeConsent(message, listed))) {
+        when (val decision = ctx.askConsent(selfChangeConsent(message, listed))) {
             host.vorv.agent.ConsentDecision.ALLOWED -> Unit
             host.vorv.agent.ConsentDecision.DENIED ->
                 return failure("The user DENIED the push — nothing was sent to GitHub.")
             host.vorv.agent.ConsentDecision.NO_ANSWER ->
                 return failure(noAnswerText("the push"))
+            is host.vorv.agent.ConsentDecision.FAILED ->
+                return failure(consentFailureText(decision.reason, "the push"))
         }
 
         val commitMessage = selfChangeCommitMessage(message)
@@ -524,10 +526,14 @@ class SelfUpdateTool(
         if (installDecision != host.vorv.agent.ConsentDecision.ALLOWED) {
             apk.delete()
             return failure(
-                if (installDecision == host.vorv.agent.ConsentDecision.NO_ANSWER) {
-                    noAnswerText("the install") + " The downloaded build was deleted."
-                } else {
-                    "The user DENIED the install — the downloaded build was deleted."
+                when (installDecision) {
+                    is host.vorv.agent.ConsentDecision.FAILED ->
+                        consentFailureText(installDecision.reason, "the install") +
+                            " The downloaded build was deleted."
+                    host.vorv.agent.ConsentDecision.NO_ANSWER ->
+                        noAnswerText("the install") + " The downloaded build was deleted."
+                    else ->
+                        "The user DENIED the install — the downloaded build was deleted."
                 },
             )
         }

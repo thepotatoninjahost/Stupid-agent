@@ -65,7 +65,9 @@ class LinuxRunTool(private val guest: GuestShell) : Tool {
     }
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult =
-        withContext(Dispatchers.Default) {
+        // #135: the guest command blocks for up to ten minutes; Dispatchers.Default
+        // is the CPU pool and a stuck command parks one of its threads.
+        withContext(Dispatchers.IO) {
             val started = System.currentTimeMillis()
             val command = input.get("command")?.asString?.trim()
             if (command.isNullOrEmpty()) {
@@ -91,12 +93,14 @@ class LinuxRunTool(private val guest: GuestShell) : Tool {
                         "User confirmation bridge unavailable — refusing to run linux_run (fail closed).",
                     )
                 }
-                when (ctx.askConsent("${ShellTool.CONSENT_PREFIX}\n\n$command\n\nAllow?")) {
+                when (val decision = ctx.askConsent("${ShellTool.CONSENT_PREFIX}\n\n$command\n\nAllow?")) {
                     host.vorv.agent.ConsentDecision.ALLOWED -> Unit
                     host.vorv.agent.ConsentDecision.DENIED ->
                         return@withContext fail("User DENIED the linux_run command. Do not claim it ran.")
                     host.vorv.agent.ConsentDecision.NO_ANSWER ->
                         return@withContext fail(noAnswerText("the linux_run command"))
+                    is host.vorv.agent.ConsentDecision.FAILED ->
+                        return@withContext fail(consentFailureText(decision.reason, "the linux_run command"))
                 }
             }
 

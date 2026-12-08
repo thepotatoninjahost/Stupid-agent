@@ -468,28 +468,40 @@ Struck in this pass (original numbers): 5 (the Artifact table has no writer, so 
 
 ## Part II — New findings from the continuing pass
 
-**Status (2026-12-07).** Part I findings 1–240 are closed. Part II:
+**Status (2026-12-08, re-verified one finding at a time).** Every finding in
+Part I (1–240) and Part II (A-1..A-272) was re-checked against the tree at
+`08e4178`; the full audit, evidence and limits are in
+`docs/REVIEW-VERIFICATION.md`. The earlier "all closed" sentence was a claim
+and was too broad: 479 findings hold, 27 do not, 5 are withdrawn or obsolete,
+and 1 was reclassified after reading the code.
 
-- **A-1..A-43** fixed or verified, with the tests named in the batch notes.
-  A-43 now writes `Skill.level` in the same UPDATE as xp and repairs stale
-  rows at boot.
-- **A-44..A-160** fixed or verified; the named tests were strengthened in
-  `094a1b7`, `34dca10` and `5eadf1c`. A-149 now measures the loaded artifact
-  on the held-out windows and reads a trainer-written eval, and A-150 asserts
-  the exact memory total and that XLARGE stays opt-in.
-- **A-161..A-195** audited: every named test now pins its claim or the finding
-  is fixed in the closure batch — A-166 (unparseable tool markup is a named
-  failure), A-168 (no orphan tool result in the fallback window), A-175 (100
-  only after disk verification), A-176 (empty ANSWER body), A-177 (loopback
-  only where Android policy permits), A-178 (line count), A-182
-  (ModelReplyException for no choices), A-183 (all-keyless chain refused),
-  A-185 (whole project section under budget), A-187 (negations and `**/`),
-  A-188 (CR stripped), A-189 (test corrected) and A-193 (logger cannot mask a
-  failure).
-- **A-196..A-264** build/docs/tests batch; **A-265..A-272** were already fixed.
+Still true and open:
 
-Final full suite: **1608 tests, 0 failures, 2 skipped**. The Python sandbox
-self-test and the bench/train tool tests pass. No on-device run was possible.
+- **Part I:** 16 (a JS native call still cannot be interrupted; process
+  isolation is the real fix). 135 was fixed in this pass: `linux_run` now runs
+  the blocking command on `Dispatchers.IO`.
+- **Part II, product behaviour:** none — A-198 (consent bridge failure state),
+  A-245 (no `.deb` downgrade over a newer guest package) and 84 (`file_write`
+  staged swap) are fixed, each with a test.
+- **Part II, test-strength gaps:** A-106, A-110, A-111, A-112, A-119, A-123,
+  A-125, A-148, A-155, A-159, A-172, A-196, A-197, A-202, A-208, A-212,
+  A-213, A-214 (18).
+- **Part II, payload and manifest truth:** A-254, A-255, A-256, A-257, A-258,
+  A-259, A-260, A-262.
+
+Fixed in the re-verification pass, each with the check that proves it: A-97
+(failing check's detail is printed), A-199 (a blank `memory_web` query is
+refused), A-224 (`google()` before the Central mirror), A-228 (stale test
+counts), A-237 (the real JDK directory in the comment), A-198 (the consent
+contract's `FAILED` state carries the bridge's cause), A-245 (the installer
+skips a package the guest already has at an equal or newer version), 84
+(`file_write` stages the new content before a two-rename swap). A-21 was
+reclassified as not a defect: the trim orders by weight, so a `CORRECTION` is
+the last row it reaches.
+
+Final full suite at the previous claim: **1608 tests, 0 failures, 2 skipped**.
+The Python sandbox self-test and the bench/train tool tests pass. No on-device
+run was possible.
 
 
 

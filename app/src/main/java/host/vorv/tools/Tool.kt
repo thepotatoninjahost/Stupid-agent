@@ -46,17 +46,41 @@ data class ToolContext(
      */
     val decide: (suspend (message: String) -> host.vorv.agent.ConsentDecision)? = null,
 ) {
-    /** Asks for consent, distinguishing allowed, denied and nobody answered. */
+    /**
+     * Asks for consent, distinguishing allowed, denied and nobody answered.
+     *
+     * A-198: the bridge is called inside this contract, so a bridge that throws
+     * becomes [ConsentDecision.FAILED] WITH its cause instead of an exception
+     * out of a tool. A stop mid-dialog is a cancellation, not a bridge fault,
+     * and still propagates.
+     */
     suspend fun askConsent(message: String): host.vorv.agent.ConsentDecision {
-        decide?.let { return it(message) }
-        // Legacy/test bridge: a Boolean can only mean allowed or denied.
-        return if (confirm?.invoke(message) == true) {
-            host.vorv.agent.ConsentDecision.ALLOWED
-        } else {
-            host.vorv.agent.ConsentDecision.DENIED
+        return try {
+            decide?.let { return it(message) }
+            // Legacy/test bridge: a Boolean can only mean allowed or denied.
+            if (confirm?.invoke(message) == true) {
+                host.vorv.agent.ConsentDecision.ALLOWED
+            } else {
+                host.vorv.agent.ConsentDecision.DENIED
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            host.vorv.agent.ConsentDecision.FAILED(e.message ?: e.javaClass.simpleName)
         }
     }
 }
+
+/**
+ * A-198: the sentence a tool returns when the consent dialog itself failed.
+ * The cause is named — dropping it made a bridge crash look like an answer.
+ */
+internal fun consentFailureText(
+    reason: String,
+    what: String,
+    nothingHappened: String = "Nothing ran.",
+): String =
+    "The consent dialog failed ($reason) — refusing to run $what (fail closed). $nothingHappened"
 
 /** A-41: the sentence a tool returns when the dialog timed out unanswered. */
 internal fun noAnswerText(what: String): String =

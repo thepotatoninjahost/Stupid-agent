@@ -113,12 +113,14 @@ class ShellTool(
                     "User confirmation bridge unavailable — refusing to run shell commands (fail closed).",
                 )
             }
-            when (ctx.askConsent("$CONSENT_PREFIX\n\n$command\n\nAllow?")) {
+            when (val decision = ctx.askConsent("$CONSENT_PREFIX\n\n$command\n\nAllow?")) {
                 host.vorv.agent.ConsentDecision.ALLOWED -> Unit
                 host.vorv.agent.ConsentDecision.DENIED ->
                     return@withContext fail("User DENIED the shell command. Do not claim it ran.")
                 host.vorv.agent.ConsentDecision.NO_ANSWER ->
                     return@withContext fail(noAnswerText("the shell command"))
+                is host.vorv.agent.ConsentDecision.FAILED ->
+                    return@withContext fail(consentFailureText(decision.reason, "the shell command"))
             }
         }
 

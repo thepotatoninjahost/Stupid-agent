@@ -185,4 +185,21 @@ class MemoryWebToolTest {
         assertFalse(r.ok)
         assertTrue(r.error!!.contains("needs a 'q'"))
     }
+
+    /**
+     * A-199: a blank keyword passed the absent/null guard and became LIKE '%%',
+     * which returns the whole store as if it were a match.
+     */
+    @Test
+    fun `a blank query is refused instead of matching the whole store`() {
+        val dao = db.knowledgeGraphDao()
+        runBlocking {
+            dao.upsertNode(
+                KnowledgeNodeEntity(kind = "fact", topic = "porch", content = "Porch light 7:15pm", source = "chat-learned"),
+            )
+        }
+        val r = act("query", "q" to "   ")
+        assertFalse("a blank query must fail, not scan everything", r.ok)
+        assertTrue(r.error!!.contains("'q'"))
+    }
 }

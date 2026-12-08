@@ -209,6 +209,115 @@ internal const val RECOMMENDED_WRITE_CHUNK_CHARS = 4_000
 /** ContentResolver stream mode: append past the end ("wa") or truncate ("wt"). */
 internal fun fileWriteStreamMode(append: Boolean): String = if (append) "wa" else "wt"
 
+/** 84: the staging name a write is assembled under before it is swapped in. */
+internal const val ATOMIC_STAGING_SUFFIX = ".vorv-new"
+
+/** 84: where the previous document waits while the swap runs. */
+internal const val ATOMIC_BACKUP_SUFFIX = ".vorv-old"
+
+/** Outcome of [stageDocumentWrite]: the document holding the new content, or why not. */
+internal data class DocumentWrite(val document: DocumentFile?, val error: String? = null)
+
+/**
+ * 84: a SAF provider may append an extension to a renamed document, so the
+ * backup is found by name prefix, not only by the exact name asked for.
+ */
+private fun findSuffixed(dir: DocumentFile, name: String, suffix: String): DocumentFile? {
+    val exact = dir.findFile(name + suffix)?.takeIf { it.isFile }
+    if (exact != null) return exact
+    return dir.listFiles().firstOrNull {
+        it.isFile && it.name?.startsWith(name + suffix) == true
+    }
+}
+
+/**
+ * 84 (code review, 2026-11): replace [name] in [dir] without ever truncating
+ * the existing document in place.
+ *
+ * SAF has no rename-over-existing primitive, which is why the old code wrote
+ * straight into the target and a crash mid-write left the user's document
+ * cut off with no backup. The two renames below are the closest the platform
+ * offers: the full content is written and closed under a staging name while
+ * the real document is untouched, then the old document is moved aside and
+ * the staging one moved into its place. A kill at any point leaves either the
+ * old document, or its complete previous bytes under the backup name — never
+ * a half-written document under the real name. A leftover backup from an
+ * interrupted swap is repaired on the next write. A provider that cannot
+ * rename is refused: the code never falls back to an in-place write, because
+ * that is the same truncation risk under a different trigger.
+ *
+ * [write] must write the complete content to the document it is given.
+ * Returns the final document, whose [DocumentFile.getName] may differ from
+ * [name] if the provider renamed it.
+ */
+internal fun stageDocumentWrite(
+    dir: DocumentFile,
+    name: String,
+    mime: String,
+    write: (DocumentFile) -> Unit,
+): DocumentWrite {
+    // A crash between the two renames leaves the previous content under the
+    // backup name. Put it back before anything else, so the next write starts
+    // from a real document rather than from a half-finished swap.
+    var existing = dir.findFile(name)?.takeIf { it.isFile }
+    if (existing == null) {
+        val orphan = findSuffixed(dir, name, ATOMIC_BACKUP_SUFFIX)
+        if (orphan != null && orphan.renameTo(name)) existing = orphan
+    }
+
+    val staging = dir.createFile(mime, name + ATOMIC_STAGING_SUFFIX)
+        ?: return DocumentWrite(null, "could not create a staging document beside '$name'")
+    // The whole content is written and closed HERE, while the real document is
+    // still untouched: a failure or kill during this step loses only the
+    // staging copy.
+    try {
+        write(staging)
+    } catch (e: Exception) {
+        staging.delete()
+        return DocumentWrite(null, "the write failed before '$name' was touched: ${e.message}")
+    }
+
+    if (existing == null) {
+        if (!staging.renameTo(name)) {
+            staging.delete()
+            return DocumentWrite(null, "could not give the new document the name '$name'")
+        }
+        return DocumentWrite(staging)
+    }
+
+    // Smallest window the platform allows: move the old document aside, move
+    // the complete new one into its place, then drop the old.
+    findSuffixed(dir, name, ATOMIC_BACKUP_SUFFIX)?.delete()
+    if (!existing.renameTo(name + ATOMIC_BACKUP_SUFFIX)) {
+        // A provider that cannot rename has no atomic swap. Writing in place
+        // would reopen the defect this function exists to close — a failure
+        // would truncate the user's document — so refuse, original intact.
+        staging.delete()
+        return DocumentWrite(
+            null,
+            "the provider cannot rename '$name', so the overwrite was refused " +
+                "— the original is unchanged",
+        )
+    }
+    if (!staging.renameTo(name)) {
+        val restored = existing.renameTo(name)
+        staging.delete()
+        return DocumentWrite(
+            null,
+            if (restored) {
+                "could not replace '$name' — the original is unchanged"
+            } else {
+                "could not replace '$name' — the old content is kept as the backup " +
+                    "and is restored on the next write"
+            },
+        )
+    }
+    // This object is the old document, renamed aside: delete it by object, not
+    // by a guessed name a provider may have extended.
+    existing.delete()
+    return DocumentWrite(staging)
+}
+
 /**
  * file_write — write/create/overwrite a file in the workspace.
  */
@@ -286,25 +395,45 @@ class FileWriteTool(private val appContext: Context) : Tool {
                             error = "'$path' exists as a DIRECTORY — pick a different file name.",
                             durationMs = System.currentTimeMillis() - t0)
                     }
-                    val target = existing?.takeIf { it.isFile }
-                        ?: run {
-                            // A-15: findFile() hides a provider failure, so a
-                            // null here can mean the grant is gone, not that
-                            // the name is free. Probe before creating.
-                            requireWorkspaceReachable(appContext, current)
-                            current.createFile("text/plain", segment)
+                    // 84: an overwrite never truncates the real document in
+                    // place — the content is written to a staging document
+                    // first and swapped in (see [stageDocumentWrite]). Append
+                    // is exempt by construction: it only ever adds to the end,
+                    // so a kill leaves the old content plus a prefix of this
+                    // chunk, never a truncated old file.
+                    val target: DocumentFile = if (append) {
+                        val file = existing?.takeIf { it.isFile }
+                            ?: run {
+                                // A-15: findFile() hides a provider failure, so a
+                                // null here can mean the grant is gone, not that
+                                // the name is free. Probe before creating.
+                                requireWorkspaceReachable(appContext, current)
+                                current.createFile("text/plain", segment)
+                            }
+                            ?: return@withContext ToolResult(ok = false, output = "", error = "Could not create file: $segment", durationMs = System.currentTimeMillis() - t0)
+                        // "wa" appends (a new file created just above starts empty).
+                        try {
+                            appContext.contentResolver
+                                .openOutputStream(file.uri, fileWriteStreamMode(true))?.use { os ->
+                                    os.write(content.toByteArray())
+                                } ?: return@withContext ToolResult(ok = false, output = "", error = "Could not open output stream", durationMs = System.currentTimeMillis() - t0)
+                        } catch (e: Exception) {
+                            return@withContext ToolResult(ok = false, output = "", error = "Write failed: ${e.message}", durationMs = System.currentTimeMillis() - t0)
                         }
-                        ?: return@withContext ToolResult(ok = false, output = "", error = "Could not create file: $segment", durationMs = System.currentTimeMillis() - t0)
-                    // "wa" appends (a new file created just above starts empty),
-                    // "wt" truncates. Appending is how a payload bigger than the
-                    // engine's output ceiling is written without truncation.
-                    val mode = fileWriteStreamMode(append)
-                    try {
-                        appContext.contentResolver.openOutputStream(target.uri, mode)?.use { os ->
-                            os.write(content.toByteArray())
-                        } ?: return@withContext ToolResult(ok = false, output = "", error = "Could not open output stream", durationMs = System.currentTimeMillis() - t0)
-                    } catch (e: Exception) {
-                        return@withContext ToolResult(ok = false, output = "", error = "Write failed: ${e.message}", durationMs = System.currentTimeMillis() - t0)
+                        file
+                    } else {
+                        if (existing == null) requireWorkspaceReachable(appContext, current)
+                        val written = stageDocumentWrite(current, segment, "text/plain") { doc ->
+                            appContext.contentResolver
+                                .openOutputStream(doc.uri, fileWriteStreamMode(false))?.use { os ->
+                                    os.write(content.toByteArray())
+                                } ?: throw java.io.IOException("could not open the staging stream")
+                        }
+                        written.document ?: return@withContext ToolResult(
+                            ok = false, output = "",
+                            error = "Write failed: ${written.error}",
+                            durationMs = System.currentTimeMillis() - t0,
+                        )
                     }
                     // M9 (code review, 2026-11): SAF providers may rename a file
                     // on create (adding an extension, uniquifying a collision).

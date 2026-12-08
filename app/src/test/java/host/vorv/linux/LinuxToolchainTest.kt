@@ -588,4 +588,127 @@ class LinuxToolchainTest {
         assertTrue(result.exceptionOrNull()!!.message!!.contains("no package list"))
         assertTrue(commands.isEmpty())
     }
+
+    // A-245: the plan is a pre-security snapshot. Unpacking it over the guest's
+    // own security-patched copy downgrades the file while dpkg's database still
+    // records the newer version, so apt never repairs it. The script asks
+    // dpkg's own comparison before touching the archive.
+    @Test
+    fun `a package older than the guest's own copy is skipped, not unpacked`() {
+        val bin = File(work, "older-bin").apply { mkdirs() }
+        File(bin, "dpkg-deb").apply {
+            writeText(
+                "#!/bin/sh\n" +
+                    "case \"\$1\" in\n" +
+                    "  -f) case \"\$3\" in Package) echo liblzma5;; Version) echo 5.4.1-1+deb12u1;; esac;;\n" +
+                    "  --fsys-tarfile) echo payload; exit 0;;\n" +
+                    "  -x) exit 0;;\n" +
+                    "esac\nexit 0\n",
+            )
+            setExecutable(true)
+        }
+        File(bin, "dpkg-query").apply {
+            writeText("#!/bin/sh\necho 5.4.1-1+deb12u2\n")
+            setExecutable(true)
+        }
+        // Debian's own comparison is the rule; this fixture stands it in: the
+        // guest's 5.4.1-1+deb12u2 is newer than the pinned 5.4.1-1+deb12u1.
+        File(bin, "dpkg").apply {
+            writeText(
+                "#!/bin/sh\n" +
+                    "[ \"\$1\" = --compare-versions ] && [ \"\$2\" = 5.4.1-1+deb12u2 ] && " +
+                    "[ \"\$3\" = ge ] && [ \"\$4\" = 5.4.1-1+deb12u1 ] && exit 0\nexit 1\n",
+            )
+            setExecutable(true)
+        }
+        val tarRan = File(work, "tar-ran-older")
+        File(bin, "tar").apply {
+            writeText("#!/bin/sh\n: > '$tarRan'\nexit 0\n")
+            setExecutable(true)
+        }
+        val root = File(work, "older-root").apply { mkdirs() }
+        val loader = File(root, "lib/ld-linux-aarch64.so.1").apply {
+            parentFile?.mkdirs()
+            writeText("loader")
+        }
+        val unpacked = File(work, "older-unpacked").apply { mkdirs() }
+        val deb = File(work, "liblzma5_5.4.1-1+deb12u1_arm64.deb").apply { writeText("archive") }
+
+        val script = LinuxToolchain.batchScript(
+            listOf(deb.absolutePath),
+            unpackedDir = unpacked.absolutePath,
+            root = root.absolutePath,
+            loader = loader.absolutePath,
+        )
+        val process = ProcessBuilder("/bin/sh", "-c", script).apply {
+            environment()["PATH"] = bin.absolutePath + ":" + System.getenv("PATH").orEmpty()
+        }.start()
+        val output = process.inputStream.bufferedReader().readText()
+        val exit = process.waitFor()
+
+        assertEquals("the batch must succeed: $output", 0, exit)
+        assertTrue(
+            "the skip must name the guest's version: $output",
+            output.contains("@@OK ${deb.name} (guest has liblzma5 5.4.1-1+deb12u2"),
+        )
+        assertFalse("an older archive must not be unpacked over the guest's copy", tarRan.exists())
+        assertTrue(
+            "the skipped package must keep a marker so a retry skips it again",
+            File(unpacked, deb.name).exists(),
+        )
+    }
+
+    @Test
+    fun `a package newer than the guest's own copy is still unpacked`() {
+        val bin = File(work, "newer-bin").apply { mkdirs() }
+        File(bin, "dpkg-deb").apply {
+            writeText(
+                "#!/bin/sh\n" +
+                    "case \"\$1\" in\n" +
+                    "  -f) case \"\$3\" in Package) echo liblzma5;; Version) echo 5.4.1-1+deb12u2;; esac;;\n" +
+                    "  --fsys-tarfile) echo payload; exit 0;;\n" +
+                    "  -x) exit 0;;\n" +
+                    "esac\nexit 0\n",
+            )
+            setExecutable(true)
+        }
+        File(bin, "dpkg-query").apply {
+            writeText("#!/bin/sh\necho 5.4.1-1+deb12u1\n")
+            setExecutable(true)
+        }
+        // The guest is older, so the comparison must fail and the archive must
+        // still be unpacked exactly as before.
+        File(bin, "dpkg").apply {
+            writeText("#!/bin/sh\nexit 1\n")
+            setExecutable(true)
+        }
+        val tarRan = File(work, "tar-ran-newer")
+        File(bin, "tar").apply {
+            writeText("#!/bin/sh\n: > '$tarRan'\nexit 0\n")
+            setExecutable(true)
+        }
+        val root = File(work, "newer-root").apply { mkdirs() }
+        val loader = File(root, "lib/ld-linux-aarch64.so.1").apply {
+            parentFile?.mkdirs()
+            writeText("loader")
+        }
+        val unpacked = File(work, "newer-unpacked").apply { mkdirs() }
+        val deb = File(work, "liblzma5_5.4.1-1+deb12u2_arm64.deb").apply { writeText("archive") }
+
+        val script = LinuxToolchain.batchScript(
+            listOf(deb.absolutePath),
+            unpackedDir = unpacked.absolutePath,
+            root = root.absolutePath,
+            loader = loader.absolutePath,
+        )
+        val process = ProcessBuilder("/bin/sh", "-c", script).apply {
+            environment()["PATH"] = bin.absolutePath + ":" + System.getenv("PATH").orEmpty()
+        }.start()
+        val output = process.inputStream.bufferedReader().readText()
+        val exit = process.waitFor()
+
+        assertEquals("the batch must succeed: $output", 0, exit)
+        assertTrue("a newer archive must still be unpacked: $output", tarRan.exists())
+        assertTrue(output, output.contains("@@OK ${deb.name}"))
+    }
 }
