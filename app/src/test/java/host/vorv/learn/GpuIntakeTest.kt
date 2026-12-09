@@ -23,18 +23,30 @@ class GpuIntakeTest {
     private val payload = ByteArray(64 * 1024) { (it * 31).toByte() }
     private val kinds = EvalSuite.ALL.groupBy { it.kind }.mapValues { it.value.size }
 
-    private fun sha(bytes: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    private fun sha(bytes: ByteArray): String = sha256(bytes)
+
+    /** A-262: the ledger export this phone holds; its hash is what the bundle names. */
+    private fun rootWithExport(name: String): File {
+        val root = tmp.newFolder(name)
+        val exports = File(root.parentFile, CorpusExport.FOLDER).apply { mkdirs() }
+        File(exports, "ledger-test-${System.nanoTime()}.jsonl").writeText(EXPORT_TEXT)
+        return root
+    }
 
     private fun counts(pass: Boolean) =
         kinds.entries.joinToString(",") { "\"${it.key.name}\": ${if (pass) it.value else 0}" }
 
-    private fun bundleZip(valLoss: Double, suite: Int = EvalSuite.VERSION): File {
+    private fun bundleZip(
+        valLoss: Double,
+        suite: Int = EvalSuite.VERSION,
+        sourceSha: String = SOURCE_SHA,
+    ): File {
         val manifest = """
             {
               "origin": "gpu",
               "baseModel": "Qwen/Qwen2.5-Coder-7B-Instruct",
               "corpusSha256": "corpus-fingerprint",
+              "sourceSha256": "$sourceSha",
               "valLoss": $valLoss,
               "suiteVersion": $suite,
               "passed": {${counts(true)}},
@@ -65,7 +77,7 @@ class GpuIntakeTest {
 
     @Test
     fun an_accepted_bundle_becomes_a_recorded_generation_with_its_file_on_disk() {
-        val root = tmp.newFolder("brain")
+        val root = rootWithExport("brain")
         val result = GpuIntake.import(bundleZip(0.80), root, champion(1.20), minModelBytes = 1024)
         val done = result as GpuIntake.Result.Done
         assertTrue(done.outcome.message, done.outcome.accepted)
@@ -85,7 +97,7 @@ class GpuIntakeTest {
 
     @Test
     fun a_refused_bundle_is_still_recorded_so_the_refusal_is_readable() {
-        val root = tmp.newFolder("brain")
+        val root = rootWithExport("brain")
         val result = GpuIntake.import(bundleZip(1.90), root, champion(1.20), minModelBytes = 1024)
         val done = result as GpuIntake.Result.Done
         assertFalse(done.outcome.accepted)
@@ -97,14 +109,22 @@ class GpuIntakeTest {
 
     @Test
     fun nothing_serves_after_a_refusal() {
-        val root = tmp.newFolder("brain")
+        val root = rootWithExport("brain")
         GpuIntake.import(bundleZip(1.90), root, champion(1.20), minModelBytes = 1024)
         assertEquals(null, GenerationStore(root).champion())
     }
 
+    private companion object {
+        val EXPORT_TEXT = """{"kind":"CHAT_ASSISTANT","input":"q","output":"a","weight":1.0}
+"""
+        fun sha256(bytes: ByteArray): String =
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val SOURCE_SHA: String by lazy { sha256(EXPORT_TEXT.toByteArray()) }
+    }
+
     @Test
     fun a_bundle_from_another_suite_is_refused_and_its_file_is_deleted() {
-        val root = tmp.newFolder("brain")
+        val root = rootWithExport("brain")
         val failed = GpuIntake.import(bundleZip(0.5, suite = 99), root, champion(1.2), minModelBytes = 1024)
             as GpuIntake.Result.Failed
         assertTrue(failed.message, failed.message.contains("cannot be compared"))
@@ -112,6 +132,19 @@ class GpuIntakeTest {
         assertFalse(java.io.File(root, "gpu/generation-1/model.gguf").exists())
         // #70: a structural refusal must not leave an empty generation folder.
         assertFalse(java.io.File(root, "gpu/generation-1").exists())
+        assertNoStagingLeft(root)
+    }
+
+    /** A-262: the export must be one this phone actually holds. */
+    @Test
+    fun a_bundle_trained_on_an_export_this_phone_does_not_have_is_refused() {
+        val root = rootWithExport("brain")
+        val failed = GpuIntake.import(
+            bundleZip(0.5, sourceSha = "0".repeat(64)), root, champion(1.2), minModelBytes = 1024,
+        ) as GpuIntake.Result.Failed
+        assertTrue(failed.message, failed.message.contains("no export on this phone has that fingerprint"))
+        assertTrue(GenerationStore(root).generations().isEmpty())
+        assertFalse(File(root, "gpu/generation-1").exists())
         assertNoStagingLeft(root)
     }
 
@@ -123,7 +156,7 @@ class GpuIntakeTest {
 
     @Test
     fun a_truncated_zip_leaves_no_generation_and_names_the_problem() {
-        val root = tmp.newFolder("brain")
+        val root = rootWithExport("brain")
         val broken = tmp.newFile("broken.zip").apply { writeText("PK-not-really") }
         val result = GpuIntake.import(broken, root, null, minModelBytes = 1024)
         val failed = result as GpuIntake.Result.Failed
@@ -136,7 +169,7 @@ class GpuIntakeTest {
 
     @Test
     fun the_second_bundle_gets_the_next_number_and_promotes_only_if_it_wins() {
-        val root = tmp.newFolder("brain")
+        val root = rootWithExport("brain")
         GpuIntake.import(bundleZip(0.80), root, champion(1.20), minModelBytes = 1024)
         val second = GpuIntake.import(bundleZip(1.10), root, champion(0.80), minModelBytes = 1024)
             as GpuIntake.Result.Done
@@ -147,7 +180,7 @@ class GpuIntakeTest {
 
     @Test
     fun a_bundle_whose_file_is_smaller_than_the_floor_is_refused_and_not_kept() {
-        val root = tmp.newFolder("brain")
+        val root = rootWithExport("brain")
         val failed = GpuIntake.import(bundleZip(0.5), root, null, minModelBytes = 10L * 1024 * 1024)
             as GpuIntake.Result.Failed
         assertTrue(failed.message, failed.message.contains("stub"))
@@ -159,7 +192,7 @@ class GpuIntakeTest {
 
     @Test
     fun a_corrupt_model_is_refused_and_its_file_is_deleted() {
-        val root = tmp.newFolder("brain")
+        val root = rootWithExport("brain")
         val zip = bundleZip(0.5)
         // Rewrite the model bytes so the manifest's fingerprint no longer holds.
         val tampered = tmp.newFile("tampered.zip")

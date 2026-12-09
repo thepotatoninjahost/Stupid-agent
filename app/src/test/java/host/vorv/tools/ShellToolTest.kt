@@ -211,16 +211,48 @@ class ShellToolTest {
     fun `the session grant replaces the dialog and is audited`() = runBlocking {
         val guest = FakeGuest()
         var asked = 0
-        val audit = mutableListOf<String>()
-        SessionGrants.auditSink = { kind, summary, _ -> audit += "$kind $summary" }
+        val audit = mutableListOf<Triple<String, String, String>>()
+        SessionGrants.auditSink = { kind, summary, details -> audit += Triple(kind, summary, details) }
         SessionGrants.grantShellForSession()
         val tool = ShellTool(guest, context)
         val confirm = suspend { _: String -> asked++; true }
         tool.run(input("id"), ctx(confirm = confirm))
-        tool.run(input("uname"), ctx(confirm = confirm))
+        // A-208: the summary is cut at 200 chars; the DETAILS must carry the
+        // complete command, because that is the record the grant replaces the
+        // per-command dialog with.
+        val longCommand = "echo " + "a".repeat(240)
+        tool.run(input(longCommand), ctx(confirm = confirm))
         assertEquals("the session grant must skip the dialog", 0, asked)
         assertEquals(2, guest.calls.size)
         assertEquals(2, audit.size)
+        assertEquals(2, SessionGrants.autoRunCount)
+
+        val first = com.google.gson.JsonParser.parseString(audit[0].third).asJsonObject
+        assertEquals("shell_session_auto", audit[0].first)
+        assertEquals("id", first.get("command").asString)
+        assertEquals(1, first.get("n").asInt)
+
+        val second = com.google.gson.JsonParser.parseString(audit[1].third).asJsonObject
+        assertEquals("the complete command, not the summary", longCommand, second.get("command").asString)
+        assertEquals(2, second.get("n").asInt)
+        assertEquals("the summary is capped at 200 chars", 200, audit[1].second.length)
+        assertTrue("the command is longer than its summary", longCommand.length > audit[1].second.length)
+    }
+
+    @Test
+    fun `cwd is passed through and the timeout is clamped`() = runBlocking {
+        val guest = FakeGuest()
+        val input = input("pwd").apply {
+            addProperty("cwd", "/tmp")
+            addProperty("timeout_ms", 1)
+        }
+        ShellTool(guest, context).run(input, ctx(confirm = { true }))
+        assertEquals("/tmp", guest.calls.single().third)
+        assertEquals("a 1 ms request cannot undercut the 1 s floor", 1_000L, guest.lastTimeoutMs)
+
+        val high = input("pwd").apply { addProperty("timeout_ms", 999_999) }
+        ShellTool(guest, context).run(high, ctx(confirm = { true }))
+        assertEquals("a 999 s request is capped at 120 s", 120_000L, guest.lastTimeoutMs)
     }
 
     @Test

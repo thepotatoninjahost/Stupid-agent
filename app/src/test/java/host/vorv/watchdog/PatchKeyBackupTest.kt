@@ -29,13 +29,25 @@ class PatchKeyBackupTest {
 
     @Test
     fun `backup rules exclude the patch key and the patch artifacts`() {
+        // A-212: a substring match cannot tell a real exclude from a comment,
+        // and it did not check WHICH section an exclude sits in. Parse the
+        // elements and assert each section on its own.
         for (name in listOf("backup_rules.xml", "data_extraction_rules.xml")) {
             val text = xml(name)
-            for (path in listOf("hotpatch", "hotpatch_quarantine", "patchkeys")) {
-                assertTrue(
-                    "$name must exclude the file domain path \"$path\"",
-                    text.contains("""<exclude domain="file" path="$path" />"""),
-                )
+            val sections = if (name == "backup_rules.xml") {
+                listOf("full-backup-content" to text)
+            } else {
+                listOf("cloud-backup" to section(text, "cloud-backup"),
+                    "device-transfer" to section(text, "device-transfer"))
+            }
+            for ((label, body) in sections) {
+                val excludes = excludes(body)
+                for (path in listOf("hotpatch", "hotpatch_quarantine", "patchkeys")) {
+                    assertTrue(
+                        "$name/$label must exclude the file domain path \"$path\", got $excludes",
+                        ("file" to path) in excludes,
+                    )
+                }
             }
         }
     }
@@ -82,6 +94,21 @@ class PatchKeyBackupTest {
         val kp = gen.generateKeyPair()
         return kp.private.encoded to kp.public.encoded
     }
+
+    /** The body of one data-extraction section, without its sibling. */
+    private fun section(text: String, tag: String): String {
+        val start = text.indexOf("<$tag>")
+        val end = text.indexOf("</$tag>", start)
+        assertTrue("$tag section must exist", start >= 0 && end > start)
+        return text.substring(start, end)
+    }
+
+    /** Every `<exclude domain="…" path="…" />` in [body], as pairs. */
+    private fun excludes(body: String): Set<Pair<String, String>> =
+        Regex("""<exclude\s+domain="([^"]+)"\s+path="([^"]+)"\s*/>""")
+            .findAll(body)
+            .map { it.groupValues[1] to it.groupValues[2] }
+            .toSet()
 
     /** Gradle's test cwd is the module directory; accept either layout. */
     private fun xml(name: String): String {

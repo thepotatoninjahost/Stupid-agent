@@ -45,6 +45,7 @@ object GpuImport {
     data class Manifest(
         val baseModel: String,
         val corpusSha256: String,
+        val sourceSha256: String,
         val valLoss: Double?,
         val suiteVersion: Int,
         val passed: Map<EvalSuite.Kind, Int>,
@@ -73,6 +74,8 @@ object GpuImport {
     fun check(
         bundle: Bundle,
         champion: PromotionGate.Report?,
+        /** SHA-256 of every ledger export the phone still holds (A-262). */
+        exportSha256: Set<String>,
         minModelBytes: Long = MIN_MODEL_BYTES,
     ): Result {
         val manifest = when (val parsed = readManifest(bundle.manifestText)) {
@@ -112,6 +115,24 @@ object GpuImport {
                 "The model file's fingerprint does not match the bundle " +
                     "(${short(declaredSha)} expected, ${short(bundle.modelSha256)} measured), so the " +
                     "file is corrupt or was changed. Nothing was imported."
+            )
+        }
+
+        // A-262: the bundle names the ledger export it was trained on. That
+        // name was carried into the record and never checked, so a model from
+        // another owner's ledger was promoted as if it described this phone's.
+        if (exportSha256.isEmpty()) {
+            return Result.Refused(
+                "This phone holds no ledger export, so the bundle's claim about the data it " +
+                    "was trained on cannot be checked. Export the ledger first, or keep the export " +
+                    "the GPU run was given. Nothing was imported."
+            )
+        }
+        if (exportSha256.none { it.equals(manifest.sourceSha256, ignoreCase = true) }) {
+            return Result.Refused(
+                "This bundle was trained on ledger export ${short(manifest.sourceSha256)}, and no " +
+                    "export on this phone has that fingerprint. Its probe numbers describe a " +
+                    "different corpus, so the candidate cannot be compared. Nothing was imported."
             )
         }
 
@@ -155,10 +176,12 @@ object GpuImport {
         val suite = obj.int("suiteVersion", -1)
         val base = obj.string("baseModel")
         val corpusSha = obj.string("corpusSha256")
-        if (suite <= 0 || base.isBlank() || corpusSha.isBlank()) {
+        val sourceSha = obj.string("sourceSha256")
+        if (suite <= 0 || base.isBlank() || corpusSha.isBlank() || sourceSha.isBlank()) {
             return Parse.Failed(
-                "${MANIFEST} is missing the suite version, the base model or the corpus " +
-                    "fingerprint, so there is no way to tell what was trained on what."
+                "${MANIFEST} is missing the suite version, the base model, the corpus " +
+                    "fingerprint or the ledger-export fingerprint, so there is no way to tell " +
+                    "what was trained on what."
             )
         }
         val passed = kindCounts(obj.objectOrNull("passed"))
@@ -182,6 +205,7 @@ object GpuImport {
             Manifest(
                 baseModel = base,
                 corpusSha256 = corpusSha,
+                sourceSha256 = sourceSha,
                 valLoss = valLoss,
                 suiteVersion = suite,
                 passed = passed,

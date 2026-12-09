@@ -40,15 +40,10 @@ class ForgeCompiler(
     enum class Stage { COMPILE, DEX, OUTPUT }
 
     private val compilerClasspath: List<File> by lazy {
-        listOf(
-            File(toolchainLibDir, "kotlin-compiler-embeddable-2.4.21.jar"),
-            File(toolchainLibDir, "kotlin-stdlib-2.4.21.jar"),
-            File(toolchainLibDir, "kotlinx-coroutines-core-jvm-1.11.0.jar"),
-            File(toolchainLibDir, "annotations-26.0.2.jar"),
-        )
+        ForgeJars.COMPILER_CLASSPATH.map { File(toolchainLibDir, it) }
     }
 
-    private val d8Jar: File by lazy { File(toolchainLibDir, "d8.jar") }
+    private val d8Jar: File by lazy { File(toolchainLibDir, ForgeJars.D8) }
 
     /**
      * The compiler runs with `-no-stdlib`, so `kotlin.*` must be resolvable
@@ -57,7 +52,7 @@ class ForgeCompiler(
      * with "cannot access built-in declaration 'kotlin.Any'".
      */
     fun targetClasspathWithStdlib(targetClasspath: List<File>): List<File> {
-        val stdlib = File(toolchainLibDir, "kotlin-stdlib-2.4.21.jar")
+        val stdlib = File(toolchainLibDir, ForgeJars.KOTLIN_STDLIB)
         val already = targetClasspath.any { it.isFile && it.name.startsWith("kotlin-stdlib") }
         return if (already || !stdlib.isFile) targetClasspath else targetClasspath + stdlib
     }

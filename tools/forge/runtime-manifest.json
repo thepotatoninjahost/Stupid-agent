@@ -10,23 +10,23 @@
       "bytes": 96280964,
       "license": "GPL-2.0 WITH Classpath-exception-2.0",
       "prefix": "data/data/com.termux/files/usr/lib/jvm/java-17-openjdk",
-      "take": [
-        "bin/java",
-        "bin/javac",
-        "bin/jar",
-        "bin/keytool",
-        "lib/modules",
-        "lib/server/libjvm.so",
-        "lib/libjava.so",
-        "lib/libjli.so",
-        "lib/libnet.so",
-        "lib/libnio.so",
-        "lib/libzip.so",
-        "lib/libmanagement.so",
-        "lib/libverify.so",
-        "lib/libextnet.so",
-        "conf"
-      ]
+      "take": {
+        "bin/java": "libforge-java.so",
+        "bin/javac": "libforge-javac.so",
+        "bin/jar": "libforge-jar.so",
+        "bin/keytool": "libforge-keytool.so",
+        "lib/modules": "modules",
+        "lib/server/libjvm.so": "libjvm.so",
+        "lib/libjava.so": "libjava.so",
+        "lib/libjli.so": "libjli.so",
+        "lib/libnet.so": "libnet.so",
+        "lib/libnio.so": "libnio.so",
+        "lib/libzip.so": "libzip.so",
+        "lib/libmanagement.so": "libmanagement.so",
+        "lib/libverify.so": "libverify.so",
+        "lib/libextnet.so": "libextnet.so",
+        "conf": "conf"
+      }
     },
     {
       "name": "libandroid-shmem",
@@ -35,9 +35,9 @@
       "bytes": 7216,
       "license": "Apache-2.0",
       "prefix": "data/data/com.termux/files/usr/lib",
-      "take": [
-        "libandroid-shmem.so"
-      ]
+      "take": {
+        "libandroid-shmem.so": "libandroid-shmem.so"
+      }
     },
     {
       "name": "libandroid-spawn",
@@ -46,9 +46,9 @@
       "bytes": 15216,
       "license": "Apache-2.0",
       "prefix": "data/data/com.termux/files/usr/lib",
-      "take": [
-        "libandroid-spawn.so"
-      ]
+      "take": {
+        "libandroid-spawn.so": "libandroid-spawn.so"
+      }
     }
   ],
   "sdkFiles": [
@@ -114,7 +114,7 @@
     },
     "toolchain": {
       "what": "The Android build tools: openjdk-17 (javac/java), aapt, zipalign, apksigner and every library they link against, fetched once on first setup and unpacked into the guest. Payloads are Debian .deb archives, each checked against the sha256 apt published for it.",
-      "where": "On the phone, at run time \u2014 203 MB of .deb files is too much to ship inside the APK.",
+      "where": "On the phone, at run time — 203 MB of .deb files is too much to ship inside the APK.",
       "packages": [
         {
           "name": "aapt",

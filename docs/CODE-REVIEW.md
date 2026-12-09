@@ -468,28 +468,32 @@ Struck in this pass (original numbers): 5 (the Artifact table has no writer, so 
 
 ## Part II — New findings from the continuing pass
 
-**Status (2026-12-08, re-verified one finding at a time).** Every finding in
-Part I (1–240) and Part II (A-1..A-272) was re-checked against the tree at
-`08e4178`; the full audit, evidence and limits are in
+**Status (2026-12-08, second pass).** Every finding in Part I (1–240) and Part
+II (A-1..A-272) was re-checked against the tree at `112a9bc` plus the working
+tree; the full audit, evidence and limits are in
 `docs/REVIEW-VERIFICATION.md`. The earlier "all closed" sentence was a claim
-and was too broad: 479 findings hold, 27 do not, 5 are withdrawn or obsolete,
+and was too broad: 504 findings hold, 2 do not, 5 are withdrawn or obsolete,
 and 1 was reclassified after reading the code.
 
 Still true and open:
 
 - **Part I:** 16 (a JS native call still cannot be interrupted; process
-  isolation is the real fix). 135 was fixed in this pass: `linux_run` now runs
-  the blocking command on `Dispatchers.IO`.
-- **Part II, product behaviour:** none — A-198 (consent bridge failure state),
-  A-245 (no `.deb` downgrade over a newer guest package) and 84 (`file_write`
-  staged swap) are fixed, each with a test.
-- **Part II, test-strength gaps:** A-106, A-110, A-111, A-112, A-119, A-123,
-  A-125, A-148, A-155, A-159, A-172, A-196, A-197, A-202, A-208, A-212,
-  A-213, A-214 (18).
-- **Part II, payload and manifest truth:** A-254, A-255, A-256, A-257, A-258,
-  A-259, A-260, A-262.
+  isolation is the real fix). 135 was fixed in the first pass: `linux_run`
+  now runs the blocking command on `Dispatchers.IO`.
+- **Part II, product behaviour:** A-258 only — the apt closure still pulls
+  `default-jre`, `openjdk-17-jre`, the GTK/X11 subtree and the unused
+  `zipalign`. Removing them needs the dependency closure resolved against the
+  roots the guest actually uses and a rebuilt payload; a blind deletion could
+  break a working toolchain, and only the phone can prove the guest still runs.
+  The three lists are now pinned to each other, so they cannot drift.
+- **Part II, test-strength gaps:** none. A-110, A-111, A-112, A-119, A-125,
+  A-196, A-197, A-202, A-208, A-212 and A-213 were fixed in the second pass;
+  A-106, A-123, A-148, A-155, A-159, A-172 and A-214 were already pinned and
+  the recheck table was stale.
+- **Part II, payload and manifest truth:** A-254, A-255, A-256, A-257, A-259,
+  A-260 and A-262 were fixed in the second pass (A-258 remains, above).
 
-Fixed in the re-verification pass, each with the check that proves it: A-97
+Fixed in the re-verification passes, each with the check that proves it: A-97
 (failing check's detail is printed), A-199 (a blank `memory_web` query is
 refused), A-224 (`google()` before the Central mirror), A-228 (stale test
 counts), A-237 (the real JDK directory in the comment), A-198 (the consent
@@ -499,9 +503,17 @@ skips a package the guest already has at an equal or newer version), 84
 reclassified as not a defect: the trim orders by weight, so a `CORRECTION` is
 the last row it reaches.
 
-Final full suite at the previous claim: **1608 tests, 0 failures, 2 skipped**.
-The Python sandbox self-test and the bench/train tool tests pass. No on-device
-run was possible.
+Second pass: eleven tests were added or strengthened, the production roster
+is now built in `ToolRosterPatchTest` instead of grepped, `ForgeJars` is the
+one jar-name list and a new `ToolchainInventoryTest` pins it (and the three
+package inventories) to the manifest, `fix-proot-deps.py` patches every `.so`
+runpath and was run on the payload (14 files, no `.so` runpath names Termux),
+`make_bundle.py` now requires the ledger export's `sourceSha256`, and
+`GpuImport` compares it with the exports on the phone before promotion.
+
+Final full suite: **1640 tests, 0 failures, 0 errors, 2 skipped**. The Python
+`test_make_bundle` + `test_prepare_corpus` tests pass (26). No on-device run
+was possible.
 
 
 

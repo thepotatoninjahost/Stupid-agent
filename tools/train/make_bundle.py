@@ -16,7 +16,7 @@ Usage (on Kaggle/Colab, after training):
 
     python make_bundle.py --model out/model.gguf --probes out/probes.json \\
         --metrics out/metrics.json --base Tesslate/OmniCoder-9B-GGUF \\
-        --corpus-sha256 <sha> --out out/vorv-l-bundle.zip
+        --corpus-sha256 <sha> --source-sha256 <sha> --out out/vorv-l-bundle.zip
 """
 
 from __future__ import annotations
@@ -90,6 +90,7 @@ def build_manifest(
     metrics: dict,
     base: str,
     corpus_sha256: str,
+    source_sha256: str,
     config: str,
 ) -> dict:
     if not os.path.isfile(model):
@@ -111,6 +112,14 @@ def build_manifest(
         raise BundleError(
             "--corpus-sha256 is required; without it nobody can tell which ledger trained this model."
         )
+    # A-262: corpusSha256 hashes the split files, which the phone never keeps.
+    # sourceSha256 is the digest of the export the phone DOES hold, so it is the
+    # value the phone can compare before it promotes anything.
+    if not source_sha256:
+        raise BundleError(
+            "--source-sha256 is required; it is the ledger export's own digest, and the "
+            "phone compares it with the exports it holds."
+        )
     # The size floor is checked last: it is the coarsest test, so a bundle that
     # is wrong in a specific way is told that instead of "too small".
     if size < MIN_MODEL_BYTES:
@@ -127,6 +136,7 @@ def build_manifest(
         "origin": "gpu",
         "baseModel": base,
         "corpusSha256": corpus_sha256,
+        "sourceSha256": source_sha256,
         "valLoss": float(val_loss),
         "suiteVersion": SUITE_VERSION,
         "passed": passed,
@@ -158,6 +168,10 @@ def main(argv=None) -> int:
     parser.add_argument("--metrics", default="", help="metrics.json from training")
     parser.add_argument("--base", required=True, help="base model the adapter was trained on")
     parser.add_argument("--corpus-sha256", default="", help="fingerprint of the corpus that trained it")
+    parser.add_argument(
+        "--source-sha256", default="",
+        help="the phone's ledger export digest (prepare_corpus manifest sourceSha256)",
+    )
     parser.add_argument("--config", default="", help="training config, as text or JSON")
     parser.add_argument("--out", required=True, help="where to write the bundle zip")
     args = parser.parse_args(argv)
@@ -166,7 +180,8 @@ def main(argv=None) -> int:
         probes = read_json(args.probes)
         metrics = read_json(args.metrics) if args.metrics else {}
         manifest = build_manifest(
-            args.model, probes, metrics, args.base, args.corpus_sha256, args.config
+            args.model, probes, metrics, args.base, args.corpus_sha256,
+            args.source_sha256, args.config
         )
         write_bundle(args.model, manifest, args.metrics, args.out)
     except BundleError as error:

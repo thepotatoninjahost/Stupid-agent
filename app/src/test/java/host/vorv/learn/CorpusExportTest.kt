@@ -57,6 +57,22 @@ class CorpusExportTest {
         assertTrue(result.file == null || !result.file.exists())
     }
 
+    /** A-262: a GPU bundle names an export; this is the checkable set. */
+    @Test
+    fun `every export's exact bytes have a fingerprint`() {
+        val text = "{\"kind\":\"CHAT_ASSISTANT\",\"input\":\"q\",\"output\":\"a\"}"
+        val file = File(CorpusExport.folder(context), "ledger-fingerprint.jsonl")
+        file.writeText(text)
+        val expected = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
+        assertTrue(
+            "the export's own hash must be in the set the GPU import checks",
+            CorpusExport.fingerprints(CorpusExport.folder(context)).contains(expected),
+        )
+    }
+
     @Test
     fun `the folder lives inside the app, not on a shared shelf`() {
         val folder = CorpusExport.folder(context)

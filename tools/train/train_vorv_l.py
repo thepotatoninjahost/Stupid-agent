@@ -285,12 +285,16 @@ def main(argv: list[str] | None = None) -> int:
     import make_bundle
 
     try:
+        # A-262: `--corpus` is prepare_corpus.py's output directory, and its
+        # manifest records the digest of the export the phone can check.
+        corpus_manifest = make_bundle.read_json(str(args.corpus / "manifest.json"))
         bundle_manifest = make_bundle.build_manifest(
             str(args.gguf),
             make_bundle.read_json(str(args.probes)),
             metrics,
             args.base,
             corpus_sha256_of(args.corpus),
+            corpus_manifest.get("sourceSha256", ""),
             json.dumps(config),
         )
         make_bundle.write_bundle(str(args.gguf), bundle_manifest, str(args.out / "metrics.json"), str(args.bundle))

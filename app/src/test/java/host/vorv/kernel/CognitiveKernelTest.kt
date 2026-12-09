@@ -278,6 +278,20 @@ class CognitiveKernelTest {
         assertTrue(sink.episodes.none { it.first == "citation_forged" })
     }
 
+    /** A-125: the positive exec case existed; an exec cite with no round-trip is a forgery. */
+    @Test
+    fun `an exec citation with no exec round-trip is forged`() = runTest {
+        val sink = FakeSink()
+        val llm = FakeLlm(listOf(Llm.LlmResponse.Text(
+            "It ran [cite:exec:call-1].", done = true)))
+        val result = kernel(sink, emptyList()).run("t1", "q", llm, null)
+
+        assertTrue(result.citations.isEmpty())
+        assertTrue("no exec evidence → the flag is back", result.answer.startsWith("[uncited]"))
+        assertTrue("the forge must be logged",
+            sink.episodes.any { it.first == "citation_forged" && it.second.contains("exec:call-1") })
+    }
+
     @Test
     fun `failed tool output is not citation evidence`() = runTest {
         val sink = FakeSink()

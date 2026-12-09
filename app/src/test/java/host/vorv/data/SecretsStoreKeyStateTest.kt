@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import java.io.File
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -112,6 +113,30 @@ class SecretsStoreKeyStateTest {
             seen,
         )
         assertTrue("trimmed empty key must read as no-key", store.zaiApiKey.value.isBlank())
+    }
+
+    /**
+     * A-111: every case read the same cached SharedPreferences object, so a
+     * writer that returned before the disk write landed would still pass.
+     * commit() must have put the value in the XML file by the time the save
+     * returns.
+     */
+    @Test
+    fun `a saved key is on disk before the save returns`() = runTest {
+        val name = "vorv_secrets_disk_${System.nanoTime()}"
+        val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+        val store = SecretsStore(context, prefsOverride = prefs)
+
+        store.setZaiApiKey("sk-on-disk")
+        advanceUntilIdle()
+
+        val xml = java.io.File(context.applicationInfo.dataDir, "shared_prefs/$name.xml")
+        assertTrue("the prefs file must exist at $xml", xml.isFile)
+        val text = xml.readText()
+        assertTrue(
+            "commit() must have written the key before the save returned: $text",
+            text.contains("sk-on-disk"),
+        )
     }
 
     @Test

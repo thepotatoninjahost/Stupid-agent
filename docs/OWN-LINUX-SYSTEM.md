@@ -69,9 +69,11 @@ can reach.
 
 ## What was verified, and how
 
-* The Debian 12.15 arm64 root filesystem is pinned by sha256 in
-  `tools/forge/runtime-manifest.json`; the same checksum is enforced by
-  `tools/forge/fetch-linux.sh`, which refuses a payload that does not match.
+* The Debian 12.15 arm64 root filesystem's UPSTREAM layer is pinned by
+  `imageManifest` and `layer` sha256 in `tools/forge/runtime-manifest.json`.
+  The separate `rootfs.sha256` field is the hash of the gzipped asset this
+  build produces from that layer, not an upstream pin; `fetch-linux.sh`
+  checks the gzip against it and refuses a mismatch (A-256).
 * The shipped tar is a Debian tree, checked from the file itself:
   `/etc/debian_version` reads `12.15`, `apt-get` and `dpkg` are present, and it
   holds 4,217 entries (28 MB gzipped).

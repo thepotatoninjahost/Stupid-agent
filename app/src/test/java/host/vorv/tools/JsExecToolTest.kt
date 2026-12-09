@@ -174,6 +174,34 @@ class JsExecToolTest {
         assertTrue(r.describe(), r.stderr.contains("ERR: broken"))
     }
 
+    // A-196: every attack case asserted only that the run failed. The scope
+    // must also be fresh: a script cannot leave a property or a replaced
+    // console behind for the next run, or one task could shape another's.
+
+    @Test fun `a global set by one run does not exist in the next`() {
+        val first = runJs("this.leak = 42; console.log(typeof this.leak);")
+        assertTrue(first.describe(), first.ok)
+        assertTrue(first.describe(), first.output.contains("number"))
+
+        val second = runJs("console.log(typeof this.leak);")
+        assertTrue(second.describe(), second.ok)
+        assertTrue("the next run must start with a fresh scope: ${second.describe()}",
+            second.output.contains("undefined"))
+    }
+
+    @Test fun `a script cannot replace console for the next run`() {
+        // The assignment itself is refused ("Java method log cannot be
+        // assigned to"); catching it must leave the real console in place.
+        val first = runJs(
+            "try { console.log = function () { throw new Error('hijacked'); }; } catch (e) { } console.log('still here');")
+        assertTrue(first.describe(), first.ok)
+        assertTrue(first.describe(), first.output.contains("still here"))
+
+        val second = runJs("console.log('clean');")
+        assertTrue(second.describe(), second.ok)
+        assertTrue(second.describe(), second.output.contains("clean"))
+    }
+
     @Test fun `return value is captured`() {
         val r = runJs("6 * 7")
         assertTrue(r.describe(), r.ok)

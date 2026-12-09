@@ -135,8 +135,8 @@ jobs:
       # provisionPayload downloads ~250 MB (OpenJDK modules 125 MB, Termux d8/
       # apksigner/android.jar 121 MB, proot + libtalloc + a 96 MB Debian rootfs)
       # and hash-verifies every byte, on every run. The key is the manifest, so
-      # any pin, URL or version change in tools/forge/runtime-manifest.json
-      # invalidates it; the sha256 values inside that manifest stay the
+      # any pin, URL or version change in tools/forge/runtime-manifest.json or its
+      # recorded closure toolchain-packages.json invalidates it; the sha256 values inside that manifest stay the
       # authority for correctness, this only saves the bandwidth.
       #
       # continue-on-error on both steps on purpose: the Actions cache service
@@ -152,7 +152,7 @@ jobs:
           path: |
             app/src/main/assets/forge
             app/src/main/jniLibs/arm64-v8a
-          key: forge-${{ runner.os }}-${{ hashFiles('tools/forge/runtime-manifest.json') }}
+          key: forge-${{ runner.os }}-${{ hashFiles('tools/forge/runtime-manifest.json', 'tools/forge/toolchain-packages.json') }}
 
       - name: Decode release keystore
         if: env.HAS_KEYSTORE == 'true'
@@ -182,7 +182,7 @@ jobs:
           path: |
             app/src/main/assets/forge
             app/src/main/jniLibs/arm64-v8a
-          key: forge-${{ runner.os }}-${{ hashFiles('tools/forge/runtime-manifest.json') }}
+          key: forge-${{ runner.os }}-${{ hashFiles('tools/forge/runtime-manifest.json', 'tools/forge/toolchain-packages.json') }}
 
       # F-5 (code review, 2026-11): the payload is git-ignored, so an APK can be
       # built without a computer in it and only say so after install. This

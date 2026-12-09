@@ -549,12 +549,7 @@ class HealingAgent(
     }
 
     private fun writeTempDex(bytes: ByteArray): String {
-        val dir = File(context.cacheDir, "healer")
-        // M8: sweep candidates orphaned by earlier runs (crash mid-verify)
-        // before writing the new one — accumulation is bounded at one file.
-        sweepCandidateDex(dir)
-        val f = File(dir, "candidate_${System.currentTimeMillis()}.dex")
-        f.parentFile?.mkdirs()
+        val f = newCandidateDexFile(File(context.cacheDir, "healer"))
         f.writeBytes(bytes)
         return f.absolutePath
     }
@@ -876,6 +871,21 @@ class HealingAgent(
     // --- SAF helpers (workspace round-trip) ---
 
     }
+
+/**
+ * A-119: the sweep and the new name are ONE step. The old test called
+ * [sweepCandidateDex] directly, so deleting the sweep from `writeTempDex`
+ * would leave it green while candidate dex files piled up. This is the
+ * function production calls; two calls leave exactly one candidate.
+ */
+internal fun newCandidateDexFile(dir: File, now: Long = System.currentTimeMillis()): File {
+    // M8: sweep candidates orphaned by earlier runs (crash mid-verify)
+    // before writing the new one — accumulation is bounded at one file.
+    sweepCandidateDex(dir)
+    val f = File(dir, "candidate_$now.dex")
+    f.parentFile?.mkdirs()
+    return f
+}
 
 /**
  * M8 (code review, 2026-11): deletes leftover verifier scratch files

@@ -50,6 +50,7 @@ class MakeBundleTest(unittest.TestCase):
             "metrics": json.load(open(self.metrics)),
             "base": "Tesslate/OmniCoder-9B-GGUF",
             "corpus_sha256": "abc123",
+            "source_sha256": "export123",
             "config": '{"loraR": 16}',
         }
         args.update(kwargs)
@@ -122,6 +123,13 @@ class MakeBundleTest(unittest.TestCase):
             self.build(corpus_sha256="")
         self.assertIn("corpus-sha256", str(caught.exception))
 
+    def test_no_ledger_export_fingerprint_means_no_bundle(self):
+        # A-262: the phone compares this with the export it holds. Without it
+        # the bundle would be promoted on numbers nobody can attach to data.
+        with self.assertRaises(make_bundle.BundleError) as caught:
+            self.build(source_sha256="")
+        self.assertIn("source-sha256", str(caught.exception))
+
     def test_more_passes_than_probes_is_refused(self):
         impossible = {kind: 9 for kind in make_bundle.KINDS}
         with self.assertRaises(make_bundle.BundleError) as caught:
@@ -132,7 +140,7 @@ class MakeBundleTest(unittest.TestCase):
         out = os.path.join(self.dir, "should-not-exist.zip")
         code = make_bundle.main([
             "--model", self.model, "--probes", self.probes, "--metrics", self.metrics,
-            "--base", "", "--corpus-sha256", "x", "--out", out,
+            "--base", "", "--corpus-sha256", "x", "--source-sha256", "y", "--out", out,
         ])
         self.assertEqual(2, code)
         self.assertFalse(os.path.exists(out))

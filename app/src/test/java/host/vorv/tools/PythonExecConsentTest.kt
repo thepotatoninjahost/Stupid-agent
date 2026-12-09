@@ -1,8 +1,11 @@
 package host.vorv.tools
 
 import com.google.gson.JsonObject
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -85,6 +88,55 @@ class PythonExecConsentTest {
         val r2 = tool.run(code, ctx(confirm = { asked++; false }))
         assertTrue(asked == 1)
         assertTrue(r2.error!!.contains("DENIED"))
+    }
+
+    /**
+     * A-202: only the refusal paths had a case. An explicit ALLOW must pass
+     * the gate and reach execution — on this JVM the Python runtime is not
+     * available, so the proof is that the failure is the missing runtime, not
+     * a consent refusal or a second prompt.
+     */
+    @Test
+    fun `an approved first run passes the gate and reaches Python init`() = runBlocking {
+        var asked = 0
+        val r = tool.run(code, ctx(confirm = { asked++; true }))
+        assertEquals("the dialog is shown once", 1, asked)
+        assertFalse(r.ok)
+        assertTrue(
+            "an approval must not be reported as a refusal: ${r.error}",
+            !r.error!!.contains("DENIED") &&
+                !r.error!!.contains("fail closed") &&
+                !r.error!!.contains("already open"),
+        )
+        assertTrue(
+            "the approved run must reach execution: ${r.error}",
+            r.error.isNotBlank(),
+        )
+    }
+
+    /** A-202: two calls racing the same gate must ask once, not twice. */
+    @Test
+    fun `a parallel call while the dialog is open fails closed without a second ask`() = runBlocking {
+        val gate = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        var asked = 0
+        val first = async(kotlinx.coroutines.Dispatchers.IO) {
+            tool.run(code, ctx(confirm = { asked++; gate.await() }))
+        }
+        // Wait until the first call owns the ask.
+        val deadline = System.currentTimeMillis() + 5_000
+        while (asked == 0 && System.currentTimeMillis() < deadline) {
+            kotlinx.coroutines.delay(10)
+        }
+        assertEquals("the first call must open the dialog", 1, asked)
+
+        val second = tool.run(code, ctx(confirm = { asked++; true }))
+        assertFalse(second.ok)
+        assertTrue("the second call must say the dialog is open: ${second.error}",
+            second.error!!.contains("already open"))
+        assertEquals("the second call must not open a second dialog", 1, asked)
+
+        gate.complete(false)
+        assertFalse("the waiting call is denied once the owner answers", first.await().ok)
     }
 
     @Test

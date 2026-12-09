@@ -24,10 +24,13 @@ python3 - "$manifest" <<'PY' > "$cache/plan.tsv"
 import json, sys
 m = json.load(open(sys.argv[1]))
 for p in m["packages"]:
-    print("\t".join([p["name"], p["url"], p["sha256"], p["prefix"], ",".join(p["take"])]))
+    # A-259: ONE shape. `take` is a source -> destination map here, exactly
+    # as in linuxSystem.packages, so a reader cannot meet the other shape.
+    for src, dest in p["take"].items():
+        print("\t".join([p["name"], p["url"], p["sha256"], p["prefix"], src, dest]))
 PY
 
-while IFS=$'\t' read -r name url sha prefix take; do
+while IFS=$'\t' read -r name url sha prefix f dest; do
   deb="$cache/$name.deb"
   if [ ! -f "$deb" ] || [ "$(sha256sum "$deb" | cut -d' ' -f1)" != "$sha" ]; then
     echo "fetching $name"
@@ -62,21 +65,20 @@ while IFS=$'\t' read -r name url sha prefix take; do
   rm -rf "$work"; mkdir -p "$work"
   dpkg-deb -x "$deb" "$work"
 
-  IFS=',' read -ra files <<< "$take"
-  for f in "${files[@]}"; do
-    src="$work/$prefix/$f"
-    [ -e "$src" ] || { echo "missing $name:$f" >&2; exit 1; }
-    case "$f" in
-      bin/*) cp "$src" "$jni/libforge-$(basename "$f").so"; chmod 755 "$jni/libforge-$(basename "$f").so" ;;
-      lib/modules) cp "$src" "$jvm/modules" ;;
-      lib/server/libjvm.so) cp "$src" "$jni/libjvm.so" ;;
-      lib/*.so) cp "$src" "$jni/$(basename "$f")" ;;
-      # A-253: copy the CONTENTS. `cp -r conf jvm/conf` nests jvm/conf/conf
-      # on a second run; clearing first keeps the tree flat.
-      conf) rm -rf "$jvm/conf"; cp -r "$src" "$jvm/conf" ;;
-      *) dest="$jni/$(basename "$f")"; rm -rf "$dest"; cp -r "$src" "$dest" ;;
-    esac
-  done
+  src="$work/$prefix/$f"
+  [ -e "$src" ] || { echo "missing $name:$f" >&2; exit 1; }
+  # A-259: the destination comes from the manifest's map, so the data and the
+  # fetcher cannot disagree about where a file lands.
+  case "$f" in
+    lib/modules) cp "$src" "$jvm/$dest" ;;
+    # A-253: copy the CONTENTS. `cp -r conf jvm/conf` nests jvm/conf/conf
+    # on a second run; clearing first keeps the tree flat.
+    conf) rm -rf "$jvm/$dest"; cp -r "$src" "$jvm/$dest" ;;
+    *)
+      destfile="$jni/$dest"; rm -rf "$destfile"; cp -r "$src" "$destfile"
+      case "$f" in bin/*) chmod 755 "$destfile" ;; esac
+      ;;
+  esac
 done < "$cache/plan.tsv"
 
 python3 - "$manifest" "$sdk" "$tools" <<'PY'

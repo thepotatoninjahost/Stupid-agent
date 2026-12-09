@@ -166,20 +166,36 @@ class JsExecTool(
          * stops at [MAX_STREAM_CHARS] and says so.
          */
         private fun emit(target: StringBuilder, prefix: String = "", args: Array<out Any?>) {
-            if (target.length >= MAX_STREAM_CHARS) return
+            // A-197: a line that exactly filled the buffer left no room and
+            // every later line was dropped without the marker. A full stream
+            // must say so, whether the last write was cut or exact.
+            synchronized(writeLock) {
+                if (target.length >= MAX_STREAM_CHARS) {
+                    markTruncated(target)
+                    return
+                }
+            }
             // Formatting stays OUTSIDE the lock: a script object's toString
             // runs script code and may never return; the lock must cover only
             // the bounded StringBuilder writes or a snapshot could hang.
             val line = prefix + args.joinToString(" ") { fmt(it) }
             synchronized(writeLock) {
-                if (target.length >= MAX_STREAM_CHARS) return
                 val room = MAX_STREAM_CHARS - target.length
-                if (line.length <= room) {
+                if (room <= 0) {
+                    markTruncated(target)
+                } else if (line.length <= room) {
                     target.appendLine(line)
                 } else {
                     target.appendLine(line.take(room))
-                    target.appendLine("… output truncated at ${MAX_STREAM_CHARS / 1024} KB")
+                    markTruncated(target)
                 }
+            }
+        }
+
+        /** One marker per stream, even after the buffer is exactly full. */
+        private fun markTruncated(target: StringBuilder) {
+            if (!target.contains("output truncated at")) {
+                target.appendLine("… output truncated at ${MAX_STREAM_CHARS / 1024} KB")
             }
         }
 

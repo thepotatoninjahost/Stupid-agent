@@ -44,25 +44,8 @@ class PatchRegistryTest {
         assertTrue(PatchRegistry.isPatchableClass("host.vorv.healer.HealingAgent"))
     }
 
-    @Test
-    fun `every patchable tool is actually constructed through the registry`() {
-        // The audited bug: a patch was reported applied and could never run,
-        // because AgentViewModel built every tool with `Tool(appContext)`
-        // instead of `PatchRegistry.create`. A patch that cannot dispatch is
-        // a lie told to the owner, so this pins the construction sites.
-        //
-        // 0.9.37 moved the roster to tools/ToolRoster.kt: the test reads both
-        // files, so the construction sites are pinned wherever they live.
-        val source = listOf(
-            "src/main/java/host/vorv/AgentViewModel.kt",
-            "src/main/java/host/vorv/tools/ToolRoster.kt",
-        ).joinToString("\n") { java.io.File(it).readText() }
-        val toolClasses = PatchRegistry.DISPATCH_BASES.keys.filter { it.startsWith("host.vorv.tools.") }
-        assertTrue("tool patch surface is suspiciously small", toolClasses.size >= 17)
-        val missing = toolClasses.filter { !source.contains("patched(\"$it\"") }
-        assertEquals("built directly, so a patch for these would never run: $missing",
-            emptyList<String>(), missing)
-    }
+    // A-213 moved to ToolRosterPatchTest: it BUILDS the production roster,
+    // instead of grepping source text for `patched("..."`.
 
     @Test
     fun `non-dispatch surface classes are refused`() {

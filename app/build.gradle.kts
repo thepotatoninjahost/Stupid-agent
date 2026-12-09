@@ -212,10 +212,23 @@ val requiredPayload = listOf(
     "src/main/assets/forge/linux/rootfs.tar",
     "src/main/assets/forge/linux/toolchain.json",
     "src/main/assets/forge/jvm/modules",
-    "src/main/assets/forge/tools/d8.jar",
-    "src/main/assets/forge/tools/android.jar",
-    "src/main/assets/forge/tools/apksigner.jar",
 )
+
+/**
+ * A-257: the jar names come from the manifest the fetcher reads, not from a
+ * glob. A version bump therefore changes the files this gate requires, instead
+ * of a `kotlin-compiler-embeddable-*` glob accepting the new jar while the app
+ * still looks for the old name on the phone.
+ */
+val payloadJars: List<String> by lazy {
+    val manifest = File(rootDir, "tools/forge/runtime-manifest.json")
+    runCatching {
+        val json = groovy.json.JsonSlurper().parse(manifest) as Map<*, *>
+        val maven = (json["mavenFiles"] as List<*>).map { (it as Map<*, *>)["as"] as String }
+        val sdk = (json["sdkFiles"] as List<*>).map { (it as Map<*, *>)["as"] as String }
+        maven + sdk
+    }.getOrElse { emptyList() }
+}
 
 /**
  * The payload is git-ignored on purpose (~250 MB), so a fresh clone — CI
@@ -228,14 +241,14 @@ val requiredPayload = listOf(
  */
 fun payloadProblems(): List<String> {
     val missing = requiredPayload.filterNot { File(projectDir, it).isFile }
-    val kotlinCompiler = File(projectDir, "src/main/assets/forge/tools")
-        .listFiles { f -> f.name.startsWith("kotlin-compiler-embeddable-") }
-        .orEmpty()
-    return missing + if (kotlinCompiler.isEmpty()) {
-        listOf("src/main/assets/forge/tools/kotlin-compiler-embeddable-*.jar")
+    val missingJars = if (payloadJars.isEmpty()) {
+        listOf("tools/forge/runtime-manifest.json mavenFiles (unreadable or empty)")
     } else {
-        emptyList()
+        payloadJars
+            .filterNot { File(projectDir, "src/main/assets/forge/tools/$it").isFile }
+            .map { "src/main/assets/forge/tools/$it" }
     }
+    return missing + missingJars
 }
 
 /** The SDK the payload copies android.jar / d8 / apksigner out of. */

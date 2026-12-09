@@ -112,6 +112,9 @@ class SecretsStore(context: Context, prefsOverride: SharedPreferences? = null) {
      */
     private val _readError = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 
+    /** Test hook: the thread that ran the production seed; null on the test path. */
+    @Volatile internal var seedThreadForTest: String? = null
+
     init {
         if (overridePrefs != null) {
             // Test path — synchronous, no Keystore, B-1 contract visible at
@@ -122,6 +125,9 @@ class SecretsStore(context: Context, prefsOverride: SharedPreferences? = null) {
             // M5: production — read the encrypted file OFF the main thread.
             // First access builds EncryptedSharedPreferences here too.
             seedScope.launch {
+                // M5 witness: the seed must run on the IO pool, not on the
+                // thread that constructed the store (the app's main thread).
+                seedThreadForTest = Thread.currentThread().name
                 val generation = writes
                 val stored = runCatching { prefs.getString(KEY_ZAI, "") ?: "" }
                     .onFailure { e ->

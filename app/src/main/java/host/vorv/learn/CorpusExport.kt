@@ -33,6 +33,20 @@ object CorpusExport {
     fun folder(context: Context): File =
         File(context.filesDir, FOLDER).apply { if (!exists() && !mkdirs()) { /* reported by the caller */ } }
 
+    /**
+     * A-262: the SHA-256 of every JSONL export in [dir]. A GPU bundle names
+     * the ledger export it trained on; this is the set the phone can compare
+     * that claim against instead of recording it unread.
+     */
+    fun fingerprints(dir: File): Set<String> =
+        (dir.listFiles { f -> f.isFile && f.name.endsWith(".jsonl") } ?: emptyArray())
+            .map { file ->
+                java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(file.readBytes())
+                    .joinToString("") { "%02x".format(it) }
+            }
+            .toSet()
+
     fun write(context: Context, jsonl: String, rows: Int, now: Long = System.currentTimeMillis()): Result {
         if (jsonl.isBlank() || rows <= 0) {
             // nothing to teach: refuse before touching the folder, so no

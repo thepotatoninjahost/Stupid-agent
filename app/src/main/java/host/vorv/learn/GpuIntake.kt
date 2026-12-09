@@ -59,7 +59,12 @@ object GpuIntake {
                 return Result.Failed(read.message)
             }
         }
-        val verdict = GpuImport.check(unwrapped.bundle, champion, minModelBytes)
+        // A-262: the bundle's ledger fingerprint is checked against the
+        // exports actually on this phone before anything is moved or kept.
+        val exportsSha256 = CorpusExport.fingerprints(
+            File(root.parentFile ?: root, CorpusExport.FOLDER),
+        )
+        val verdict = GpuImport.check(unwrapped.bundle, champion, exportsSha256, minModelBytes)
         val accepted = verdict is GpuImport.Result.Accepted
         val manifest = (verdict as? GpuImport.Result.Accepted)?.manifest
         val decisionText = when (verdict) {

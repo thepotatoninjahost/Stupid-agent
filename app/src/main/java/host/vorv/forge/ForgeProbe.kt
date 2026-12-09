@@ -34,15 +34,7 @@ object ForgeProbe {
         // The compiler, dexer and API jar are APK assets until the payload
         // is provisioned into filesDir/forge/tools (ForgeRuntime.provision).
         val libDir = ForgeRuntime(context).toolsDir
-        val libs = listOf(
-            "kotlin-compiler-embeddable-2.4.21.jar",
-            "kotlin-stdlib-2.4.21.jar",
-            "kotlinx-coroutines-core-jvm-1.11.0.jar",
-            "annotations-26.0.2.jar",
-            "d8.jar",
-            "android.jar",
-            "apksigner.jar",
-        )
+        val libs = ForgeJars.ALL
         val missingLibs = libs.filterNot { File(libDir, it).isFile }
         return listOf(
             Gate(

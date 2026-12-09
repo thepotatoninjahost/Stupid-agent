@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
-"""Make proot's own shared-library dependencies resolvable inside Vorv.
+"""Make the payload's shared-library dependencies resolvable inside Vorv.
 
-proot and its libraries were built for Termux, so their DT_RUNPATH says
+The JVM and proot were built for Termux, so their DT_RUNPATH says
 /data/data/com.termux/files/usr/lib. That directory does not exist in Vorv, the
 app cannot create it (it is another app's private data), and Android's dynamic
-linker therefore cannot find libtalloc.so or libandroid-shmem.so. proot then
-dies in the linker, before main(), which looks exactly like "proot does not
-start" with no useful message.
+linker therefore cannot use it.
 
-Two in-place edits fix it without touching link order or offsets:
+proot needs three in-place edits without touching link order or offsets:
 
   DT_RUNPATH  -> $ORIGIN   the loader searches the directory the binary itself
                            was loaded from, which is nativeLibraryDir, where
@@ -21,15 +19,24 @@ Two in-place edits fix it without touching link order or offsets:
                            would refuse it; making the two identical removes
                            that question entirely.
 
+The JVM libraries keep a Termux path too. Their runpath becomes
+$ORIGIN:$ORIGIN/../lib, which covers both places they are loaded from:
+nativeLibraryDir and filesDir/forge/jvm/lib/server (ForgeRuntime copies
+libjvm.so into lib/server there, and its dependencies live in ../lib).
+
 Every replacement is same-length-or-shorter and NUL padded, so the dynamic
 string table keeps its offsets. If a string is not there, or the result is not
 what was asked for, this exits non-zero — the build must not silently ship a
-payload that cannot load.
+payload that cannot load. The script is idempotent: running it on a payload
+that is already patched checks the result instead of failing.
 """
+import os
+import struct
 import sys
 
 TERMUX_LIB = b"/data/data/com.termux/files/usr/lib"
 ORIGIN = b"$ORIGIN"
+JVM_RUNPATH = b"$ORIGIN:$ORIGIN/../lib"
 
 
 def patch(path: str, old: bytes, new: bytes, expect_at_least: int = 1) -> int:
@@ -46,12 +53,11 @@ def patch(path: str, old: bytes, new: bytes, expect_at_least: int = 1) -> int:
     return count
 
 
-def dt_strings(path: str) -> dict:
-    """Read DT_RUNPATH / DT_SONAME out of the dynamic section (ELF64 LE)."""
-    import struct
+def _elf(path: str):
+    """(file bytes, {tag: value}, strtab offset, vaddr->offset) for ELF64 LE."""
     d = open(path, "rb").read()
     if d[:4] != b"\x7fELF" or d[4] != 2:
-        return {}
+        return None
     e_phoff, = struct.unpack_from("<Q", d, 0x20)
     e_phentsize, e_phnum = struct.unpack_from("<HH", d, 0x36)
     loads, dyn = [], None
@@ -72,22 +78,62 @@ def dt_strings(path: str) -> dict:
         raise ValueError(f"{path}: vaddr {vaddr:#x} is in no PT_LOAD segment")
 
     if dyn is None:
-        return {}
+        return d, {}, None, to_off
     strtab = None
     entries = {}
     for i in range(dyn[1] // 16):
         tag, val = struct.unpack_from("<qQ", d, dyn[0] + i * 16)
         if tag == 5:
             strtab = to_off(val)
-        elif tag in (14, 29):
+        elif tag in (14, 15, 29):
             entries[tag] = val
+    return d, entries, strtab, to_off
+
+
+def dt_strings(path: str) -> dict:
+    """Read DT_RUNPATH / DT_RPATH / DT_SONAME (ELF64 LE)."""
+    parsed = _elf(path)
+    if parsed is None:
+        return {}
+    d, entries, strtab, _ = parsed
     out = {}
-    for tag, name in ((14, "soname"), (29, "runpath")):
-        if tag in entries:
+    for tag, name in ((29, "runpath"), (15, "rpath"), (14, "soname")):
+        if tag in entries and strtab is not None:
             start = strtab + entries[tag]
             end = d.index(b"\0", start)
             out[name] = d[start:end].decode("utf-8", "replace")
     return out
+
+
+def _runpath_slot(path: str):
+    """(start, end, value) of the runpath string, preferring DT_RUNPATH."""
+    parsed = _elf(path)
+    if parsed is None:
+        return None
+    d, entries, strtab, _ = parsed
+    if strtab is None:
+        return None
+    for tag in (29, 15):
+        if tag in entries:
+            start = strtab + entries[tag]
+            end = d.index(b"\0", start)
+            return start, end, d[start:end].decode("utf-8", "replace")
+    return None
+
+
+def set_runpath(path: str, new: bytes) -> bool:
+    slot = _runpath_slot(path)
+    if slot is None:
+        return False
+    start, end, old = slot
+    if old.encode() == new:
+        return False
+    if len(new) > end - start:
+        sys.exit(f"REFUSED: {path} has only {end - start} bytes for a runpath")
+    data = bytearray(open(path, "rb").read())
+    data[start:end] = new + b"\0" * (end - start - len(new))
+    open(path, "wb").write(data)
+    return True
 
 
 def main(argv: list[str]) -> int:
@@ -98,28 +144,52 @@ def main(argv: list[str]) -> int:
     talloc = f"{jni}/libtalloc.so"
     shmem = f"{jni}/libandroid-shmem.so"
 
-    for lib, minimum in ((proot, 1), (talloc, 1), (shmem, 1)):
+    for lib, minimum in ((proot, 0), (talloc, 0), (shmem, 0)):
         n = patch(lib, TERMUX_LIB, ORIGIN, minimum)
-        print(f"runpath  {lib}: {n} Termux path(s) -> $ORIGIN")
-    patch(talloc, b"libtalloc.so.2", b"libtalloc.so")
+        if n:
+            print(f"runpath  {lib}: {n} Termux path(s) -> $ORIGIN")
+    patch(talloc, b"libtalloc.so.2", b"libtalloc.so", expect_at_least=0)
     print(f"soname   {talloc}: libtalloc.so.2 -> libtalloc.so")
+
+    # A-254: every library that still names Termux in its runpath gets the two
+    # directories it is actually loaded from. This includes libjvm, libjava,
+    # libjli and the launchers, which the old script left alone.
+    patched = []
+    for name in sorted(os.listdir(jni)):
+        if not name.endswith(".so") or name == "libforge-proot.so":
+            continue
+        path = os.path.join(jni, name)
+        slot = _runpath_slot(path)
+        if slot is None or "com.termux" not in slot[2]:
+            continue
+        set_runpath(path, JVM_RUNPATH)
+        patched.append(name)
+    if patched:
+        print(f"runpath  {len(patched)} JVM/library file(s) -> {JVM_RUNPATH.decode()}: "
+              + ", ".join(patched))
 
     # The post-condition is the whole point: a build that ships the Termux path
     # as its runpath again must fail here, not on the owner's phone. proot also
     # carries the string as its compiled-in libexec/ default loader path, which
-    # PROOT_LOADER overrides — so the check reads the dynamic entry itself.
+    # PROOT_LOADER overrides, so the check reads the dynamic entry itself.
     for lib in (proot, talloc, shmem):
         dyn = dt_strings(lib)
         if dyn.get("runpath") != "$ORIGIN":
             sys.exit(f"FAILED: {lib} runpath is {dyn.get('runpath')!r}, expected '$ORIGIN'")
     if dt_strings(talloc).get("soname") != "libtalloc.so":
         sys.exit(f"FAILED: libtalloc.so soname is {dt_strings(talloc).get('soname')!r}")
-    for lib in (proot, talloc, shmem):
-        print(f"checked  {lib}: runpath=$ORIGIN")
-    # A-254: this check covers exactly the three files above. The JVM libraries
-    # (libjvm.so and its dependencies) are not patched here; bionic's
-    # nativeLibraryDir lookup is what they rely on, and that is a device check.
-    print("proot dependency resolution: proot, libtalloc and libandroid-shmem use $ORIGIN")
+    for name in sorted(os.listdir(jni)):
+        if not name.endswith(".so"):
+            continue
+        dyn = dt_strings(os.path.join(jni, name))
+        for key in ("runpath", "rpath"):
+            value = dyn.get(key)
+            if value and "com.termux" in value:
+                sys.exit(f"FAILED: {name} {key} still points at Termux: {value}")
+    print(
+        "payload runpaths: no .so RUNPATH/RPATH references /data/data/com.termux "
+        "(proot's compiled-in loader default remains; PROOT_LOADER overrides it)"
+    )
     return 0
 
 

@@ -30,9 +30,9 @@ class ForgeRuntime(private val context: Context) {
     /** Jars shipped with the payload: the Android API, the dexer, the signer. */
     val toolsDir: File get() = File(context.filesDir, "forge/tools")
 
-    val androidJar: File get() = File(toolsDir, "android.jar")
-    val d8Jar: File get() = File(toolsDir, "d8.jar")
-    val apksignerJar: File get() = File(toolsDir, "apksigner.jar")
+    val androidJar: File get() = File(toolsDir, ForgeJars.ANDROID)
+    val d8Jar: File get() = File(toolsDir, ForgeJars.D8)
+    val apksignerJar: File get() = File(toolsDir, ForgeJars.APKSIGNER)
 
     private val launcher: File
         get() = File(context.applicationInfo.nativeLibraryDir, "libforge-java.so")
@@ -40,7 +40,7 @@ class ForgeRuntime(private val context: Context) {
     fun isAvailable(): Boolean = launcher.isFile
 
     /** The Kotlin compiler self-repair needs, shipped in the same payload. */
-    val kotlinCompilerJar: File get() = File(toolsDir, "kotlin-compiler-embeddable-2.4.21.jar")
+    val kotlinCompilerJar: File get() = File(toolsDir, ForgeJars.KOTLIN_COMPILER)
 
     fun isProvisioned(): Boolean =
         androidJar.isFile && kotlinCompilerJar.isFile && File(home, "lib/modules").isFile

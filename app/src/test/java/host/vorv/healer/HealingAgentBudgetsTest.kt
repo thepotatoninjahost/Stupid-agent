@@ -105,6 +105,28 @@ class HealingAgentBudgetsTest {
         }
     }
 
+    /** A-119: the production step is sweep-then-name, and two calls leave one file. */
+    @Test
+    fun `each new candidate sweeps the previous one before it is written`() {
+        val dir = File.createTempFile("heal-candidates", "").let { f ->
+            f.delete(); f.mkdirs(); f
+        }
+        try {
+            val first = newCandidateDexFile(dir, now = 1L).apply { writeText("first") }
+            val second = newCandidateDexFile(dir, now = 2L).apply { writeText("second") }
+
+            assertFalse("the previous candidate must be swept before the new one", first.exists())
+            assertTrue("the new candidate must exist", second.exists())
+            assertEquals(
+                "at most one verifier candidate may exist",
+                1,
+                dir.listFiles { f -> f.name.startsWith("candidate_") && f.name.endsWith(".dex") }!!.size,
+            )
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test
     fun `sweep on a missing directory is a no-op, not a crash`() {
         sweepCandidateDex(File("/nonexistent/healer-dir"))

@@ -1,29 +1,34 @@
 # Review verification — what was actually checked, and what is still open
 
-**Checked:** 2026-12-08, against HEAD `08e4178` plus the working tree.
+**Checked:** 2026-12-08, against HEAD `112a9bc` plus the working tree (second
+pass).
 **Scope:** every finding in `docs/CODE-REVIEW.md` — Part I 1–240 and Part II
 A-1..A-272, 512 in total.
-**Method:** read each finding's own text, then read the current source or test it
-names and decide whether the described mechanism can still happen. A passing
+**Method:** read each finding's own text, then read the current source or test
+it names and decide whether the described mechanism can still happen. A passing
 nearby test, a renamed symbol or a "Fixed" note in the document is not evidence.
-The check was static: no Gradle run was part of the audit, and no phone run is
-possible here.
+The audit was static; the test runs named below are the fix evidence. No phone
+run is possible here.
 
 ## Result
 
-| Verdict | At the recheck | Now |
-|---|---:|---:|
-| Confirmed fixed (the defect's mechanism is gone) | 476 | 479 |
-| Still true | 30 | 27 |
-| Withdrawn / obsolete (code or test deleted, no equivalent defect) | 5 | 5 |
-| Reclassified as not a defect after reading the code | 1 | 1 |
+| Verdict | At the recheck | After the first pass | Now |
+|---|---:|---:|---:|
+| Confirmed fixed (the defect's mechanism is gone) | 476 | 479 | 504 |
+| Still true | 30 | 27 | 2 |
+| Withdrawn / obsolete (code or test deleted, no equivalent defect) | 5 | 5 | 5 |
+| Reclassified as not a defect after reading the code | 1 | 1 | 1 |
+
+The second pass fixed 25 of the 27 open findings: the 18 test-strength gaps and
+7 payload/manifest items. It also found that the recheck table was stale for
+seven test gaps whose test was already in the tree — A-106, A-123, A-148,
+A-155, A-159, A-172 and A-214 — so those are counted as fixed now.
 
 The document's previous sentence — "Part I findings 1–240 are closed" and
-"A-265..A-272 were already fixed" — was a claim, and it was too broad. The
-findings below are where the current tree did not match the claim; 84, A-198
-and A-245 were fixed after the recheck, leaving 27 open.
+"A-265..A-272 were already fixed" — was a claim, and it was too broad. What
+remains is listed below in full.
 
-## Fixed in this pass
+## Fixed in the first pass
 
 | Finding | Change | Test |
 |---|---|---|
@@ -36,6 +41,42 @@ and A-245 were fixed after the recheck, leaving 27 open.
 | A-198 | the consent contract has its own `FAILED` state carrying the bridge's cause; `askConsent` converts a throw instead of letting it escape, and `python_exec` keeps its "consent dialog failed … fail closed" sentence | `ConsentGateTest.a throwing bridge becomes a failed decision and a stop still propagates`, `PythonExecConsentTest` (3 cases; the new and two existing A-198 cases were run against the old bare call and failed) |
 | A-245 | `batchScript` asks `dpkg-deb` for the archive's package/version and `dpkg --compare-versions`; an equal or newer guest copy is skipped and marked, an older one is unpacked as before | `LinuxToolchainTest.a package older than the guest's own copy is skipped, not unpacked` + `…newer than the guest's own copy is still unpacked` (real `/bin/sh` with stand-in dpkg tools) |
 | 84 | `file_write` overwrites through a staging document and a two-rename swap; a failure leaves the old document intact, an interrupted swap is repaired on the next write, and a provider that cannot rename is refused instead of written in place | `FileWriteAtomicTest` (6 cases) |
+
+## Fixed in the second pass — tests that now pin their claim
+
+| Finding | Change | Evidence |
+|---|---|---|
+| A-110 | `MigrationTest` builds a complete v1 file, runs every migration, and opens it through the real `VorvDatabase`; the DAO reads the row back | new case; Room's own schema validation runs |
+| A-111 | a save is checked by reading the SharedPreferences XML on disk, so `apply()`-style early return cannot pass | new case in `SecretsStoreKeyStateTest` |
+| A-112 | the production seed's `readError` is asserted, and `seedThreadForTest` proves the seed ran on the IO pool, not the caller | new case in `SecretsStoreMainThreadTest` |
+| A-119 | `newCandidateDexFile` is the one production step (sweep, then name); two calls leave one candidate | new case; removing the sweep makes it fail (9 tests, 1 failed) |
+| A-125 | an exec citation with no exec round-trip becomes `[uncited]` and is logged as forged | new case in `CognitiveKernelTest` |
+| A-196 | a global set by one run and a replaced `console` are both absent in the next run | two new cases in `JsExecToolTest` |
+| A-197 | a line that exactly fills the 64 KiB stream is kept whole; later output appends the truncation marker | new case; the old early `return` makes it fail (3 tests, 1 failed) |
+| A-202 | an approved first run reaches execution (the failure is the missing JVM runtime, not consent), and a parallel call while the dialog is open asks once and fails closed | two new cases in `PythonExecConsentTest` |
+| A-208 | the audit sink's `detailsJson` is parsed: complete command, `n=1/2`, 200-char summary split; `cwd` and the 1 s/120 s timeout clamp are covered | strengthened `ShellToolTest` case + new case |
+| A-212 | each backup section's `<exclude>` elements are parsed and asserted per domain/path, instead of a substring of the whole file | strengthened `PatchKeyBackupTest` |
+| A-213 | the production roster is BUILT; every patchable tool is in it, and a registered patch is the instance the roster returns | new `ToolRosterPatchTest`; the old source-grep test was removed |
+| A-106, A-123, A-148, A-155, A-159, A-172, A-214 | already pinned in the tree; the recheck table had not been updated | `JsEngineTest` safe-scope case, `CitationStripperTest` `stripValidated` cases, `TokenizerDuplicateMergeTest`, `LinuxPayloadTest` consistency case, `ProvisioningTest` unreadable-stamp and tree-deletion cases, `LocalLlmBudgetTest` exact 155-token roster, `PatchRegistryTest` nested-class fallback |
+
+## Fixed in the second pass — payload and manifest truth
+
+| Finding | Change | Evidence |
+|---|---|---|
+| A-254 | `fix-proot-deps.py` now patches the runpath of every `.so` that still names Termux, not only the three proot files; it is idempotent and fails the build if any runpath still names Termux | run on a copy of the shipped payload: 14 files patched (`libjvm`, `libjava`, `libjli`, the four launchers, the JVM natives); `readelf` shows `$ORIGIN:$ORIGIN/../lib`; no `.so` runpath contains `com.termux` |
+| A-255 | `runtime-manifest.json`, `toolchain-packages.json` and the asset `toolchain.json` are asserted to be one set; the CI cache key hashes both source files | `ToolchainInventoryTest.the three package inventories are the same set` |
+| A-256 | `OWN-LINUX-SYSTEM.md` now says `rootfs.sha256` is the gzip artifact's hash and names `imageManifest`/`layer` as the upstream pins | documentation check |
+| A-257 | one `ForgeJars` list feeds `ForgeCompiler`, `ForgeProbe` and `ForgeRuntime`; the build gate reads the jar names from `mavenFiles` + `sdkFiles`, not a glob | `ToolchainInventoryTest.the compiler and tool jar names match the manifest` |
+| A-259 | `take` is a source → destination map in every package block; `fetch-runtime.sh` emits and consumes pairs | `ToolchainInventoryTest.every take is a source-to-destination map` + `bash -n fetch-runtime.sh` |
+| A-260 | the recorded closure is an object with `what`, `suite`, `generated`, `generator`, `architecture`, `total` and `packages` | `ToolchainInventoryTest.the recorded closure carries its suite, date, generator and architecture` |
+| A-262 | a bundle must carry `sourceSha256` (the phone export's digest); `make_bundle.py` refuses without it, and `GpuImport` compares it with the exports on the phone before promotion | `GpuImportTest` mismatch/missing cases, `GpuIntakeTest.a_bundle_trained_on_an_export_this_phone_does_not_have_is_refused`, `CorpusExportTest` fingerprint case; Python `test_make_bundle` (26 tests) |
+
+## Still true
+
+| Finding | Current evidence | Why it is open |
+|---|---|---|
+| 16 | `JsEngine.kt:96-107` | A script stuck in a long native call cannot be interrupted from Java. The engine keeps one stuck worker instead of spawning one per call, which bounds the damage; it does not stop the call. The real fix is process isolation, the same class of change `CHANGES.md` defers for `python_exec`. Not attempted here: it is a new process, an IPC contract and a device-only failure mode. |
+| A-258 | `tools/forge/toolchain-packages.json` (and the two matching lists) | The apt closure still pulls `default-jre`, `openjdk-17-jre`, the GTK/X11 subtree and the unused `zipalign`. Removing them needs the Debian dependency closure resolved against the roots actually used (`aapt`, `openjdk-17-jdk-headless`) and a rebuilt payload; a blind deletion could break a working toolchain, and only the phone can prove the guest still runs. What is now pinned is that the three lists agree, so the drift this finding also names cannot happen. |
 
 ## Reclassified as not a defect
 
@@ -50,79 +91,30 @@ and A-245 were fixed after the recheck, leaving 27 open.
 | A-86, A-207 | `ShellQuote` and its test are gone; only historical notes mention them. |
 | A-158, A-177, A-222 | Withdrawn in the review itself, or the cited defect does not exist in the current tree. |
 
-The rest of Part II — including A-91..A-95, A-243, A-244 and A-246..A-264
-apart from the payload items listed below — was checked against the current
-scripts and code: each named mechanism is gone, and the fix is in the tree.
-
-## Still true — product behaviour
-
-| Finding | Current evidence | Why it is open |
-|---|---|---|
-| 16 | `JsEngine.kt:96-107` | A script stuck in a long native call cannot be interrupted from Java. The engine keeps one stuck worker instead of spawning one per call, which bounds the damage but does not stop the call. A real fix is process isolation, the same class of change `CHANGES.md` defers for `python_exec`. |
-
-## Still true — tests that do not pin their claim
-
-These are test-strength gaps: the product code is not shown broken, but the
-named test would stay green if the defect returned.
-
-| Finding | Test | What is missing |
-|---|---|---|
-| A-106 | `JsEngineTest.kt:29` | catches every `Throwable`; no class-name-lookup case |
-| A-110 | `MigrationTest.kt:159` | reads column names only; never opens a migrated file through Room |
-| A-111 | `SecretsStoreKeyStateTest.kt:91` | reuses the same cached prefs; no disk/process check |
-| A-112 | `SecretsStoreMainThreadTest.kt:25` | asserts only the empty value; no `readError`, no thread witness |
-| A-119 | `HealingAgentBudgetsTest.kt:96` | calls `sweepCandidateDex` directly; `writeTempDex` is unwired |
-| A-123 | `CitationStripper.kt:21` | `strip` survives; only tests call it |
-| A-125 | `CognitiveKernelTest.kt:272` | only positive exec citations; no forged ref |
-| A-148 | `TokenizerTest` | no duplicate-pair file case |
-| A-155 | `LinuxPayloadTest.kt:40` | `assertNotNull` on a non-nullable `List` |
-| A-159 | `ProvisioningTest` | no unreadable-stamp case, no tree-deletion assertion |
-| A-172 | token-budget tests | no test asserts `toolRosterTokens`; only lower bounds |
-| A-196 | `JsExecToolTest.kt:118-129` | `Packages`/`ProcessBuilder` cases assert only `!ok`; no global-write case |
-| A-197 | `JsSandboxOutputCapTest` | no line exactly fills the buffer; marker only on a cut line |
-| A-202 | `PythonExecConsentTest.kt:51-88` | no approved-run case, no concurrent-dialog case |
-| A-208 | `ShellToolTest.kt:215-223` | audit sink discards `detailsJson`, asserts only `audit.size` |
-| A-212 | `PatchKeyBackupTest.kt:36-45` | substring-matches both XML files; not per-section |
-| A-213 | `PatchRegistryTest.kt:58-62` | greps source text for construction sites; never builds the roster |
-| A-214 | `PatchVerifierTest.kt:244-265` | nested-class parent fallback still untested |
-
-## Still true — payload and manifest truth
-
-| Finding | Evidence | Why it is open |
-|---|---|---|
-| A-254 | `libjvm.so` (7), `libjava.so` (4), `libforge-java.so` (1) still carry `com.termux` runpaths | `fix-proot-deps.py` patches the proot binaries, not the JVM set |
-| A-255 | `runtime-manifest.json` still holds a second 169-entry toolchain copy | `build.yml:155` hashes only `runtime-manifest.json`; the duplicate can drift |
-| A-256 | `rootfs.sha256` is the hash of our gzip output | `OWN-LINUX-SYSTEM.md:72-74` calls it the upstream pin; it is the build artifact's hash |
-| A-257 | `ForgeCompiler.kt:44-47`, `ForgeProbe.kt:38-40` | Kotlin compiler jar names are hardcoded at 2.4.21 while the manifest is the source of truth |
-| A-258 | `toolchain.json` closure | still pulls `default-jre`, `openjdk-17-jre`, GTK and unused `zipalign` |
-| A-259 | `runtime-manifest.json` | `take` is a list in top-level `packages` and a rename map in `linuxSystem.packages`; each reader would break on the other's shape |
-| A-260 | `toolchain-packages.json` | still a bare 169-entry array: no suite, date, generator, architecture or total |
-| A-262 | `GpuImport.kt:47,157-184` | `corpusSha256` is carried into the generation record and never compared with the export it claims to describe |
-
 ## Limits of this verification
 
-- Static reading only: no Gradle test run and no device run were part of the
-  audit. A "confirmed fixed" verdict means the code cannot exhibit the
-  described mechanism; it does not mean a test was executed.
-- Where the review's line numbers were stale, the current symbol was found by
-  search; a finding whose code moved and whose mechanism survived is still
-  recorded above.
-- Nine fixes landed in this pass (135, A-97, A-199, A-224, A-228, A-237,
-  A-198, A-245, 84). Five have new tests (A-97, A-199, A-198, A-245, 84). Four
-  have no test: the `linux_run` dispatcher change (135), the `google()`
-  repository order (A-224), the documentation count fix (A-228) and the
-  comment fix (A-237). Their rows above record the build change or source
-  check that stands in place of a test.
-- A-198's test was run against the old bare bridge call and failed there
-  (3 cases), proving it exercises the failure it names. The `FileWriteAtomicTest`
-  cases use `DocumentFile`'s `java.io.File`-backed provider: they prove the
-  staging/swap protocol and its cleanup, not the `ContentResolver` stream that
-  production uses, and not on-device crash behaviour. The provider-extension
-  case is simulated with that same provider, so a real SAF provider's rename
-  rules are not exercised.
-- The two 84 cases for a rename-less provider and an extended backup name were
-  run against the code before the last change and failed there (6 tests, 2
-  failed), proving they exercise the paths they name.
-- After the fixes, `./gradlew :app:testDebugUnitTest` ran 1619 tests with 0
-  failures and 2 skipped. That run is the fix evidence; the audit above was
-  static, and no phone run took place.
+- Static reading for the verdicts; the test runs below are the evidence for the
+  fixes. No on-device run took place.
+- A-254 was verified by running the script on a copy of the payload in this
+  workspace and reading the result with `readelf`. The payload is git-ignored
+  and rebuilt by `fetch-runtime.sh` in CI, where the script runs again. Whether
+  `$ORIGIN` resolves the JVM's libraries on Android is a device check.
+- A-262's comparison is proven by unit tests. A GPU run must pass
+  `--source-sha256`; `make_bundle.py` refuses to write a bundle without it, so
+  the old bundle shape cannot reach the phone silently.
+- The test-strength fixes are regression pins. A-119 and A-197 were shown to
+  fail when their mechanism was removed (mutations above). The others exercise
+  a path the product already had right: A-110 opens the migrated file through
+  Room, A-213 builds the roster and dispatches a patch, A-208 parses the audit
+  JSON, and so on. They would fail if the mechanism returned; they are not
+  evidence of on-device behaviour.
+- A-110's v1 file is the complete v1 schema as recorded in this document; it
+  is a reconstruction, not a file recovered from a phone. Room's validation is
+  the check that the migrations produce a schema Room accepts.
+- `FileWriteAtomicTest` (84) still uses `DocumentFile.fromFile`; it proves the
+  staging/swap protocol, not a real SAF provider's rename rules or a device
+  crash.
+- Full suite after the last change:
+  `./gradlew :app:testDebugUnitTest` ran **1640 tests, 0 failures, 0 errors,
+  2 skipped**. Python: `test_make_bundle` + `test_prepare_corpus` ran 26 tests,
+  OK.

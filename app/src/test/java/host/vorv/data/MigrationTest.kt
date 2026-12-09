@@ -473,4 +473,98 @@ class MigrationTest {
     fun `database exposes the 7_8 migration`() {
         assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_7_8))
     }
+
+    // ------------------------------------------- A-110: the file opens through Room
+
+    /**
+     * A-110: reading PRAGMA columns proves the DDL ran, not that Room accepts
+     * the result. This builds a complete v1 file, migrates it, and opens it
+     * through the real database — Room's own schema validation is the check.
+     */
+    @Test
+    fun `a migrated file opens through Room and serves its rows`() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<Context>()
+        val name = "migration-room.db"
+        context.deleteDatabase(name)
+        val raw = openFullV1Db(context, name)
+        try {
+            raw.execSQL(
+                """INSERT INTO tool_calls (id, taskId, ts, iteration, toolName, inputJson, outputJson, exitCode, durationMs, errorMessage)
+                   VALUES ('row-1', 'task-1', 12345, 1, 'file_read', '{}', 'hello', 0, 42, NULL)"""
+            )
+        } finally {
+            raw.close()
+        }
+
+        val db = androidx.room.Room.databaseBuilder(context, VorvDatabase::class.java, name)
+            .addMigrations(*VorvDatabase.ALL_MIGRATIONS)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val calls = kotlinx.coroutines.runBlocking { db.toolCallDao().forTask("task-1") }
+            assertEquals("the migrated row must be readable through the DAO", 1, calls.size)
+            assertEquals("hello", calls.single().outputJson)
+            assertEquals(null, calls.single().outputFilePath)
+        } finally {
+            db.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    /** The complete v1 schema: the entities Room had before any migration. */
+    private fun openFullV1Db(context: Context, name: String): SupportSQLiteDatabase {
+        val ddl = listOf(
+            """CREATE TABLE IF NOT EXISTS `episodes` (
+                `id` TEXT NOT NULL, `ts` INTEGER NOT NULL, `kind` TEXT NOT NULL,
+                `summary` TEXT NOT NULL, `detailsJson` TEXT NOT NULL, PRIMARY KEY(`id`))""",
+            "CREATE INDEX IF NOT EXISTS `index_episodes_ts` ON `episodes` (`ts`)",
+            "CREATE INDEX IF NOT EXISTS `index_episodes_kind` ON `episodes` (`kind`)",
+            """CREATE TABLE IF NOT EXISTS `knowledge` (
+                `id` TEXT NOT NULL, `ts` INTEGER NOT NULL, `topic` TEXT NOT NULL,
+                `content` TEXT NOT NULL, `source` TEXT NOT NULL, `citationType` TEXT NOT NULL,
+                `citationRef` TEXT NOT NULL, `confidence` REAL NOT NULL,
+                `timesRecalled` INTEGER NOT NULL, `lastRecalledAt` INTEGER,
+                PRIMARY KEY(`id`))""",
+            "CREATE INDEX IF NOT EXISTS `index_knowledge_topic` ON `knowledge` (`topic`)",
+            "CREATE INDEX IF NOT EXISTS `index_knowledge_source` ON `knowledge` (`source`)",
+            "CREATE INDEX IF NOT EXISTS `index_knowledge_citationType` ON `knowledge` (`citationType`)",
+            """CREATE TABLE IF NOT EXISTS `skills` (
+                `id` TEXT NOT NULL, `name` TEXT NOT NULL, `domain` TEXT NOT NULL,
+                `level` INTEGER NOT NULL, `xp` INTEGER NOT NULL,
+                `successCount` INTEGER NOT NULL, `failCount` INTEGER NOT NULL,
+                `lastUsedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))""",
+            "CREATE UNIQUE INDEX IF NOT EXISTS `index_skills_name` ON `skills` (`name`)",
+            "CREATE INDEX IF NOT EXISTS `index_skills_domain` ON `skills` (`domain`)",
+            """CREATE TABLE IF NOT EXISTS `tasks` (
+                `id` TEXT NOT NULL, `prompt` TEXT NOT NULL, `status` TEXT NOT NULL,
+                `createdAt` INTEGER NOT NULL, `startedAt` INTEGER, `completedAt` INTEGER,
+                `iterations` INTEGER NOT NULL, `summary` TEXT, `error` TEXT,
+                PRIMARY KEY(`id`))""",
+            "CREATE INDEX IF NOT EXISTS `index_tasks_status` ON `tasks` (`status`)",
+            "CREATE INDEX IF NOT EXISTS `index_tasks_createdAt` ON `tasks` (`createdAt`)",
+            v1ToolCallsDdl,
+            "CREATE INDEX IF NOT EXISTS `index_tool_calls_taskId` ON `tool_calls` (`taskId`)",
+            "CREATE INDEX IF NOT EXISTS `index_tool_calls_ts` ON `tool_calls` (`ts`)",
+            "CREATE INDEX IF NOT EXISTS `index_tool_calls_toolName` ON `tool_calls` (`toolName`)",
+            """CREATE TABLE IF NOT EXISTS `artifacts` (
+                `id` TEXT NOT NULL, `taskId` TEXT NOT NULL, `ts` INTEGER NOT NULL,
+                `name` TEXT NOT NULL, `language` TEXT NOT NULL, `contentUri` TEXT,
+                `contentPreview` TEXT NOT NULL, `fullContent` TEXT NOT NULL,
+                PRIMARY KEY(`id`))""",
+            "CREATE INDEX IF NOT EXISTS `index_artifacts_taskId` ON `artifacts` (`taskId`)",
+            "CREATE INDEX IF NOT EXISTS `index_artifacts_ts` ON `artifacts` (`ts`)",
+            """CREATE VIRTUAL TABLE IF NOT EXISTS `knowledge_fts` USING FTS4(
+                `topic` TEXT NOT NULL, `content` TEXT NOT NULL, content=`knowledge`)""",
+        )
+        val config = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(name)
+            .callback(object : SupportSQLiteOpenHelper.Callback(1) {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    ddl.forEach { db.execSQL(it) }
+                }
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+            })
+            .build()
+        return FrameworkSQLiteOpenHelperFactory().create(config).writableDatabase
+    }
 }
