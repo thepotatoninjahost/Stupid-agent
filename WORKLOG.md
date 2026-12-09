@@ -1,4 +1,4 @@
-## 2026-12-09 — the version pin becomes exact, and 0.9.37 installs over the installed app
+## 2026-12-09 — the version pin becomes exact, and 0.9.37 arrives as a clean install
 
 **What was wrong.** The sideload gate and `UpdateKeyTest` pinned the certificate
 but treated the versionCode as a floor (`>=`). A build could ship as code 85
@@ -21,8 +21,12 @@ then passes again at 84. CI runs
 [48226139101](https://github.com/thepotatoninjahost/Stupid-agent/actions/runs/48226139101)
 and 48226139098 completed success, and the `v0.9.37` asset rebuilt at 04:20Z
 (373,403,520 bytes, versionCode 84). The owner then installed
-`Vorv-0.9.37.apk` on the Galaxy S25 over the app already there; the install
-succeeded and the data stayed, which is what an in-place update does. Not
+`Vorv-0.9.37.apk` on the Galaxy S25 as a **clean install**: the app was not on
+the phone before it. That is not an update. No APK has installed over an older
+one yet, so the in-place path is still untested on the device. The next build
+must raise `versionCode` and the pin to 85 together before an over-install can
+be tried. The commit `8381035` that added this entry is titled "… and the
+in-place 0.9.37 install"; the "in-place" part of that message is wrong. Not
 checked from here: the phone itself — only the owner can run it. The rule is
 the official one: "The version code of the update must be higher or equal to
 the version code of the installed app"
