@@ -233,6 +233,10 @@ jobs:
       # When a release keystore is configured, its APK is checked too. A release
       # key that differs from the installed debug key cannot update the app, so
       # publishing it would be the same data-loss trap under another name.
+      #
+      # The versionCode must equal the pin, not only exceed it. An exact pin
+      # cannot go stale: a build that forgets to move the pin fails here, and
+      # `UpdateKeyTest` fails the same way in the test job.
       - name: Gate — every installable APK must update the installed app
         run: |
           set -euo pipefail

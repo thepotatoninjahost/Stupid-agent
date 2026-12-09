@@ -79,11 +79,13 @@ the signing certificate is the same, and the versionCode is equal or higher
 ([app updates](https://developer.android.com/google/play/app-updates)). A
 different certificate forces an uninstall, and an uninstall deletes all app
 data. `app/vorv-debug.pin` records the sideload key's certificate fingerprint
-and the highest versionCode shipped with it; `tools/forge/verify-apk-signing.py`
+and the exact versionCode the build ships; `tools/forge/verify-apk-signing.py`
 checks the finished APK against both, and CI runs it before anything is
-uploaded. A release APK signed with a different key is refused there too: it
-could not update the installed app. Raise `version-code` in the pin in the same
-commit that raises `versionCode` in `app/build.gradle.kts`.
+uploaded. The version pin is exact, not a floor: a build whose versionCode
+does not match the pin fails in the gate and in `UpdateKeyTest`, so the pin
+cannot go stale. A release APK signed with a different key is refused there
+too: it could not update the installed app. Set `version-code` in the pin in
+the same commit that changes `versionCode` in `app/build.gradle.kts`.
 
 R8 is where release-only failures live: run `minifyReleaseWithR8` (or
 `assembleRelease`) before shipping, because a debug build cannot catch a missing

@@ -9,9 +9,10 @@ certificate forces an uninstall, and an uninstall deletes all app data.
 
 The sideload APK is signed with the committed debug key
 `app/vorv-debug.keystore`. `app/vorv-debug.pin` pins that key's certificate
-fingerprint and the highest versionCode already shipped with it. This script
-checks the keystore and the finished APK against the pin, so a regenerated key
-or a versionCode downgrade fails here instead of on the phone.
+fingerprint and the exact versionCode the build ships. This script checks the
+keystore and the finished APK against the pin, so a regenerated key fails here
+instead of on the phone, and a versionCode that does not match the pin fails
+here before it can ship.
 
 Usage: verify-apk-signing.py <apk>
 """
@@ -179,7 +180,7 @@ def short(digest: str) -> str:
 def check(apk: Path) -> None:
     pin = read_pin(PIN)
     wanted = normalise_digest(pin["cert-sha256"])
-    highest = int(pin["version-code"])
+    pinned_code = int(pin["version-code"])
 
     if not KEYSTORE.is_file():
         raise Refused(
@@ -221,11 +222,14 @@ def check(apk: Path) -> None:
             f"{apk.name} has package {package}, not {PACKAGE_NAME}. Android "
             "treats it as another app, not an update."
         )
-    if version_code < highest:
+    if version_code != pinned_code:
         raise Refused(
-            f"{apk.name} has versionCode {version_code}, below the highest "
-            f"shipped {highest} recorded in app/vorv-debug.pin. Android "
-            "refuses a downgrade; raise versionCode before shipping."
+            f"{apk.name} has versionCode {version_code}, but "
+            f"app/vorv-debug.pin pins {pinned_code}. The pin is exact so it "
+            "cannot go stale: a lower versionCode is a downgrade Android "
+            "refuses, and a higher one would ship while the pin still names "
+            "the old number. Set versionCode in app/build.gradle.kts and "
+            "version-code in the pin to the same number in one commit."
         )
 
     print(

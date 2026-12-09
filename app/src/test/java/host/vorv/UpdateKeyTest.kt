@@ -15,10 +15,10 @@ import java.time.Instant
  * (https://developer.android.com/google/play/app-updates). A different
  * certificate forces an uninstall, and an uninstall deletes all app data.
  *
- * `app/vorv-debug.pin` records the sideload key's certificate and the highest
- * versionCode shipped with it; `tools/forge/verify-apk-signing.py` checks the
+ * `app/vorv-debug.pin` records the sideload key's certificate and the exact
+ * versionCode the build ships; `tools/forge/verify-apk-signing.py` checks the
  * built APK against the same file in CI. This test checks the source material,
- * so a replaced keystore fails before a build ever runs.
+ * so a replaced keystore or a stale version pin fails before a build runs.
  */
 class UpdateKeyTest {
 
@@ -60,13 +60,17 @@ class UpdateKeyTest {
     }
 
     @Test
-    fun `the build is not below the highest shipped versionCode`() {
-        val highest = pin().getValue("version-code").toInt()
-        assertTrue(
-            "versionCode ${BuildConfig.VERSION_CODE} is below the pinned highest " +
-                "shipped $highest; Android refuses a downgrade. Raise versionCode " +
-                "in app/build.gradle.kts, then raise version-code in the pin.",
-            BuildConfig.VERSION_CODE >= highest,
+    fun `the build versionCode matches the pinned versionCode exactly`() {
+        val pinned = pin().getValue("version-code").toInt()
+        assertEquals(
+            "versionCode ${BuildConfig.VERSION_CODE} does not match the pinned " +
+                "$pinned in app/vorv-debug.pin. The pin is exact so it cannot " +
+                "go stale: set versionCode in app/build.gradle.kts and " +
+                "version-code in the pin to the same number. A lower build is a " +
+                "downgrade Android refuses; a higher one ships without the pin " +
+                "moving.",
+            pinned,
+            BuildConfig.VERSION_CODE,
         )
     }
 }

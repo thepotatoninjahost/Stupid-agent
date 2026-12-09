@@ -184,7 +184,23 @@ class UpdateKeyGateTest(unittest.TestCase):
             )
             result = run_gate(apk)
             self.assertEqual(1, result.returncode, result.stdout)
-            self.assertIn("below the highest shipped", result.stderr)
+            self.assertIn("has versionCode 83", result.stderr)
+            self.assertIn("pins 84", result.stderr)
+
+    def test_a_version_above_the_pin_is_refused(self) -> None:
+        # The pin is exact, not a floor. A higher build would ship while the
+        # pin still names the old number, so the pin could go stale and a later
+        # build could pass with a versionCode below what is on the phone.
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = build_apk(
+                Path(tmp), "above-pin",
+                REPO / "app" / "vorv-debug.keystore", "vorvdebug", "android",
+                version_code=85,
+            )
+            result = run_gate(apk)
+            self.assertEqual(1, result.returncode, result.stdout)
+            self.assertIn("has versionCode 85", result.stderr)
+            self.assertIn("pins 84", result.stderr)
 
     def test_another_package_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

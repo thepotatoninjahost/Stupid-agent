@@ -6,12 +6,15 @@
 # certificate forces an uninstall, and an uninstall deletes all app data.
 #
 # `app/vorv-debug.keystore` signs every sideload APK that CI publishes. This
-# file pins its certificate fingerprint and the highest versionCode that has
-# shipped with it. `tools/forge/verify-apk-signing.py` checks the finished APK
-# against both, so a regenerated key or a versionCode downgrade fails in CI
-# instead of on the phone.
+# file pins its certificate fingerprint and the exact versionCode the build
+# ships. `tools/forge/verify-apk-signing.py` and `UpdateKeyTest` check both, so
+# a regenerated key fails in CI instead of on the phone, and a versionCode that
+# does not match the pin fails in both places.
 #
-# Raise version-code in the same commit that raises versionCode in
+# The version pin is exact, not a floor, so it cannot go stale: no build can
+# ship without this file changing in the same commit.
+#
+# Set version-code in the same commit that changes versionCode in
 # app/build.gradle.kts.
 cert-sha256=e28f673fd5aefabc531c78f9bcdff56e06a7b8d2fc0d1c8f29f6723a9be4464f
 version-code=84
