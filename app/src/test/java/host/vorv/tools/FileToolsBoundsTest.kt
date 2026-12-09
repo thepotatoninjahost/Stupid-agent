@@ -81,6 +81,23 @@ class FileToolsBoundsTest {
         assertTrue(out.toString().contains("sub/b.txt"))
     }
 
+    /**
+     * The owner's five workspace files all read "0KB" in chat, though each
+     * held real bytes. A listing must show the size it can prove.
+     */
+    @Test
+    fun `a small file shows bytes, not 0KB`() {
+        val dir = tempDir()
+        File(dir, "code.txt").writeText("x")
+
+        val out = StringBuilder()
+        listBounded(DocumentFile.fromFile(dir), "", out, ListBudget())
+
+        val text = out.toString()
+        assertFalse("a 1-byte file is not 0KB; was: $text", text.contains("0KB"))
+        assertTrue("the exact size must be shown; was: $text", text.contains("code.txt (1 B)"))
+    }
+
     // A-195: the sentence is what the model reads. The old `when` had no
     // combined branch, so a listing cut by both caps named only one.
     @Test

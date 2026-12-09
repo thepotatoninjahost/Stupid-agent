@@ -912,7 +912,7 @@ class AgentViewModel(
                 return@launch
             }
             _state.update { it.copy(keyTesting = true, keyTestResult = null) }
-            val probe = CloudLlm.probeAt(
+            val probe = CloudLlm.probeAnswerAt(
                 key,
                 host.vorv.llm.provider.BrainTarget.baseFor(baseUrl, pid),
                 modelId,
@@ -921,7 +921,10 @@ class AgentViewModel(
                 it.copy(
                     keyTesting = false,
                     keyTestResult = probe.fold(
-                        onSuccess = { text -> "✓ $modelId replied “${text.take(40)}” — works with your key." },
+                        onSuccess = { p ->
+                            "✓ ${answeredName(modelId, p.answeredModel)} replied “${p.text.take(40)}” — " +
+                                "works with your key."
+                        },
                         onFailure = { e -> "✗ $modelId: ${explainLlmFailure(e)}" },
                     ),
                 )
@@ -992,7 +995,7 @@ class AgentViewModel(
             )
             val base = target.baseUrl
             val model = target.modelId
-            var probe = CloudLlm.probeAt(normalized, base, model)
+            var probe = CloudLlm.probeAnswerAt(normalized, base, model)
             val provider = host.vorv.llm.provider.ProviderRegistry.byId(id)
                 ?: host.vorv.llm.provider.ProviderRegistry.byIdOrCustom(id, base)
             router.record(
@@ -1007,7 +1010,7 @@ class AgentViewModel(
                 if (switched != null) {
                     usedModel = switched.model
                     prefs.setCloudCustomModel(switched.model)
-                    probe = Result.success(switched.reply)
+                    probe = Result.success(CloudLlm.Probe(switched.reply, switched.model))
                     _state.update { s -> refresh(s.copy(cloudCustomModel = switched.model)) }
                 }
             }
@@ -1015,12 +1018,13 @@ class AgentViewModel(
                 it.copy(
                     keyTesting = false,
                     keyTestResult = probe.fold(
-                        onSuccess = { text ->
+                        onSuccess = { p ->
                             if (switched != null) {
                                 "✓ ${provider.label}: switched from $model to $usedModel — $model answered " +
-                                    "HTTP 200 with no text. $usedModel replied “${text.take(40)}”."
+                                    "HTTP 200 with no text. $usedModel replied “${p.text.take(40)}”."
                             } else {
-                                "✓ ${provider.label} answered “${text.take(40)}” with $usedModel — this coder works."
+                                "✓ ${provider.label} answered “${p.text.take(40)}” with " +
+                                    "${answeredName(model, p.answeredModel)} — this coder works."
                             }
                         },
                         onFailure = { e -> "✗ ${provider.label} · $model: ${explainLlmFailure(e)}" },
@@ -1081,7 +1085,7 @@ class AgentViewModel(
             val model = target.modelId
             val provider = host.vorv.llm.provider.ProviderRegistry.byId(id)
                 ?: host.vorv.llm.provider.ProviderRegistry.byIdOrCustom(id, s.cloudBaseUrl)
-            var probe = CloudLlm.probeAt(key, base, model)
+            var probe = CloudLlm.probeAnswerAt(key, base, model)
             router.record(id, (probe.exceptionOrNull() as? LlmHttpException)?.code)
             var usedModel = model
             var switched: host.vorv.llm.provider.ModelRescue.Healed? = null
@@ -1094,19 +1098,20 @@ class AgentViewModel(
                     usedModel = switched.model
                     prefs.setCloudCustomModel(switched.model)
                     _state.update { st -> refresh(st.copy(cloudCustomModel = switched.model)) }
-                    probe = Result.success(switched.reply)
+                    probe = Result.success(CloudLlm.Probe(switched.reply, switched.model))
                 }
             }
             _state.update {
                 it.copy(
                     keyTesting = false,
                     keyTestResult = probe.fold(
-                        onSuccess = { text ->
+                        onSuccess = { p ->
                             if (switched != null) {
                                 "✓ switched from $model to $usedModel — $model answered HTTP 200 with no text. " +
-                                    "$usedModel replied “${text.take(40)}” with your key, and is saved as the coder."
+                                    "$usedModel replied “${p.text.take(40)}” with your key, and is saved as the coder."
                             } else {
-                                "✓ $model replied “${text.take(40)}” — works with your key."
+                                "✓ ${answeredName(model, p.answeredModel)} replied “${p.text.take(40)}” — " +
+                                    "works with your key."
                             }
                         },
                         onFailure = { e -> "✗ $model: ${explainLlmFailure(e)}" },
@@ -1133,6 +1138,13 @@ class AgentViewModel(
 
     private fun providerLabel(id: String): String =
         host.vorv.llm.provider.ProviderRegistry.byId(id)?.label ?: id
+
+    /**
+     * The name a result shows. A router alias chose a different model, so name
+     * both: the alias the owner asked and the model that answered.
+     */
+    private fun answeredName(requested: String, answered: String): String =
+        if (answered.isBlank() || answered == requested) requested else "$requested → $answered"
 
     /**
      * Gate 0 — the chosen provider first, then every other provider this owner

@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.documentfile.provider.DocumentFile
 import host.vorv.AgentState
+import host.vorv.tools.fileSizeLabel
 import host.vorv.tools.requireWorkspaceReachable
 import host.vorv.ui.theme.*
 import kotlinx.coroutines.Dispatchers
@@ -116,13 +117,6 @@ internal object WorkspaceFiles {
             WorkspaceListing.Unreadable("The folder did not answer. Pick it again.")
         }
     }
-}
-
-/** Bytes, not a truncated "0KB", for anything under a kilobyte. */
-internal fun fileSizeLabel(bytes: Long): String = when {
-    bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
-    else -> "${bytes / (1024 * 1024)} MB"
 }
 
 @Composable

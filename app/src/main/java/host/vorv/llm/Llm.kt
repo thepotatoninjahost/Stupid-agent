@@ -210,7 +210,18 @@ class CloudLlm(
         }
     }
     private val model: String get() = modelName
-    override val label = "$model (cloud)"
+
+    /**
+     * The concrete model the provider says served the last reply. A router
+     * alias (`openrouter/free`) answers with the id it actually picked, so the
+     * header names that id instead of the alias the owner typed.
+     */
+    @Volatile
+    var answeredModel: String? = null
+        private set
+
+    override val label: String
+        get() = "${answeredModel ?: model} (cloud)"
 
     // H-5: whatever client a caller injects, a prompt is never re-sent to a
     // redirect target — so the policy is applied to the instance we use.
@@ -221,6 +232,7 @@ class CloudLlm(
     override suspend fun step(messages: List<Llm.Message>, tools: List<Llm.ToolSpec>): Llm.LlmResponse =
         withContext(Dispatchers.IO) {
             require(apiKey.isNotBlank()) { "$model requires an API key — add one in Setup tab." }
+            answeredModel = null
             // L-6: a key that cannot be sent is a deterministic failure. Say it
             // once, here, instead of retrying it four times and reporting that
             // "the call failed after 4 attempts".
@@ -371,6 +383,11 @@ class CloudLlm(
                             )
                         }
 
+                        // A router alias reports the model it picked here. Keep
+                        // it so the header names the model that actually spoke.
+                        json.get("model")?.takeIf { it.isJsonPrimitive }?.asString
+                            ?.trim()?.takeIf { it.isNotBlank() }?.let { answeredModel = it }
+
                         // Defensive: some error shapes return an empty choices array (audit M-4).
                         // #91: a missing/non-array/empty choices field cannot
                         // change on a retry, so it fails fast.
@@ -498,6 +515,13 @@ class CloudLlm(
         }
 
     /**
+     * What a probe proved: the reply, and the model the provider says answered.
+     * A router alias chooses the model, so the alias alone does not say which
+     * coder spoke.
+     */
+    data class Probe(val text: String, val answeredModel: String)
+
+    /**
      * C-2 (code review, 2026-11-20): start an OkHttp call without blocking the
      * thread, and cancel it when the coroutine is cancelled. `execute()` cannot
      * observe coroutine cancellation at all, which is why STOP used to wait for
@@ -539,6 +563,17 @@ class CloudLlm(
 
         /** A probe only keeps 600 chars, so this ceiling is generous. */
         internal const val PROBE_BODY_BYTES = 64_000
+
+        /**
+         * True for a router alias where the provider chooses the model.
+         * `openrouter/free` is OpenRouter's own alias; any id whose last path
+         * segment is exactly `free` is treated the same way. A concrete free
+         * model ends in `:free`, so it is NOT a router alias.
+         */
+        internal fun isFreeRouter(model: String): Boolean {
+            val id = model.trim().lowercase()
+            return id == "openrouter/free" || id.substringAfterLast('/') == "free"
+        }
 
         /**
          * Reads at most [maxBytes] of [body] and closes nothing (the caller's
@@ -609,17 +644,39 @@ class CloudLlm(
         suspend fun probe(apiKey: String, baseUrl: String, model: String): Result<String> =
             probeAt(apiKey, baseUrl, model)
 
+        /** Same probe, but names the concrete model when a router chose one. */
+        suspend fun probeAnswer(
+            apiKey: String,
+            baseUrl: String,
+            model: String,
+        ): Result<Probe> = probeAnswerAt(apiKey, baseUrl, model)
+
         /** The model hit its output ceiling with nothing to show for it. */
         private class CutOffReply(maxTokens: Int) :
             ModelReplyException("cut off at $maxTokens tokens before answering")
 
-        /** Same one-call proof, against any address that speaks this format. */
         suspend fun probeAt(
             apiKey: String,
             baseUrl: String,
             model: String,
             provider: host.vorv.llm.provider.Provider? = null,
+            client: OkHttpClient? = null,
         ): Result<String> =
+            probeAnswerAt(apiKey, baseUrl, model, provider, client).map { it.text }
+
+        /**
+         * Same one-call proof, against any address that speaks this format.
+         * [client] is a test seam, exactly as in the [CloudLlm] constructor:
+         * production passes none, so the shared guarded client (PublicDns)
+         * does the request.
+         */
+        suspend fun probeAnswerAt(
+            apiKey: String,
+            baseUrl: String,
+            model: String,
+            provider: host.vorv.llm.provider.Provider? = null,
+            client: OkHttpClient? = null,
+        ): Result<Probe> =
             withContext(Dispatchers.IO) {
                 if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("No API key saved yet."))
                 // A-266: this function promises a Result, so a refused key is
@@ -641,7 +698,7 @@ class CloudLlm(
                 // "retired". 64 costs a fraction of a cent and leaves room to
                 // speak; a TEST model at 64 may still be cut off, so one retry
                 // with real room follows below.
-                suspend fun ask(maxTokens: Int): Result<String> {
+                suspend fun ask(maxTokens: Int): Result<Probe> {
                     val body = JsonObject().apply {
                         addProperty("model", model)
                         addProperty("temperature", 0f)
@@ -661,7 +718,8 @@ class CloudLlm(
                         .build()
                     // M-1: a probe reads at most PROBE_BODY_BYTES; C-2: it also
                     // gets a wall and a cancellable transport, like `step`.
-                    return withTimeout(PROBE_BUDGET_MS) { client.newCall(req).awaitResponse() }.use { res ->
+                    val http = client ?: Companion.client
+                    return withTimeout(PROBE_BUDGET_MS) { http.newCall(req).awaitResponse() }.use { res ->
                         val text = readBounded(res.body, PROBE_BODY_BYTES)
                         val exchange = BrainFacts.Exchange(
                             url = url,
@@ -690,6 +748,10 @@ class CloudLlm(
                         // A gateway may send content as parts, or put the whole
                         // reply in "reasoning" — both used to read as "no text".
                         val content = CompletionText.of(message)
+                        // Even for a router alias, this names the exact model
+                        // that served the request.
+                        val answered = json.get("model")?.takeIf { it.isJsonPrimitive }
+                            ?.asString?.trim().orEmpty()
                         if (content.isBlank()) {
                             if (CompletionText.finishReason(text) == "length") {
                                 // Cut off before it said anything: the key and
@@ -708,12 +770,25 @@ class CloudLlm(
                                 ),
                             )
                         }
-                        Result.success(content)
+                        Result.success(Probe(content, answered))
                     }
                 }
                 try {
                     val first = ask(64)
-                    if (first.exceptionOrNull() !is CutOffReply) return@withContext first
+                    // A free router can pick a model that returns nothing on
+                    // one request. Ask the same alias again before judging it:
+                    // rescuing the owner onto another id is a bigger change
+                    // than one retry.
+                    val asked = if (
+                        isFreeRouter(model) &&
+                        first.exceptionOrNull() is ModelReplyException &&
+                        first.exceptionOrNull() !is CutOffReply
+                    ) {
+                        ask(64)
+                    } else {
+                        first
+                    }
+                    if (asked.exceptionOrNull() !is CutOffReply) return@withContext asked
                     // One retry with room to answer. The 2026-11-23 screenshot
                     // showed a working model cut off inside the probe's own
                     // ceiling, and the app told the owner it was retired.

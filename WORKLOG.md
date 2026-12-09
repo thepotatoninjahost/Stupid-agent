@@ -1,3 +1,45 @@
+## 2026-12-09 (evening) — three screenshot defects, and 0.9.39 ships code 86
+
+**What was wrong.** Three things the owner saw on the phone.
+
+1. The Setup test of `openrouter/free` ended red with "HTTP 200 but the reply
+   carried no text", so a working router looked dead. The free router picks a
+   model for each request, and one pick can return an empty message.
+2. The Tasks tab said "1 tasks logged".
+3. Chat listed every small workspace file as `0KB`, though each had real bytes.
+
+**What changed.**
+
+- `Llm.kt`: the Setup probe asks a free router once more before judging it.
+  The reply's own `model` field names the concrete model that served it,
+  `CloudLlm.label` shows that name, and Setup prints
+  `openrouter/free → google/gemma-4-31b-it:free`. A concrete model with an
+  empty reply is still not retried.
+- `TasksScreen.kt`: `tasksLoggedLine` writes "1 task logged" and "4 tasks
+  logged".
+- `FileTools.kt`: one `fileSizeLabel` (B, KB, MB, GB) is used by `file_list`
+  and the Files tab, so a 1-byte file reads `1 B`, not `0KB`.
+
+**Checked.** The size test and the singular-task test failed on the old code:
+"13 tests completed, 2 failed". With the router retry turned off, the new
+probe test failed: "4 tests completed, 1 failed". After the fix, the four
+focused classes ran 19 tests with 0 failures (`FreeRouterRetryTest` 4,
+`FileToolsBoundsTest` 11, `TasksLoggedLineTest` 2, `UpdateKeyTest` 2).
+`:app:assembleDebug` was BUILD SUCCESSFUL. The gate accepted `app-debug.apk`:
+"package host.vorv, versionCode 86, signed with the pinned update key
+e2:8f:…:46:4f". The Python update-key suite is `OK` (7 tests). Not checked:
+the phone. The owner must install `Vorv-0.9.39.apk` over 0.9.38 without an
+uninstall; the retry and the two labels have not been seen on a device.
+
+**Source for the router field.**
+https://learn.openrouter.ai/courses/first-request/read-the-response — "Even
+when you request a router or alias like `openrouter/free`, the response names
+the exact model slug (`google/gemma-4-31b-it:free`) and provider that served
+it." The free-router page
+(https://openrouter.ai/docs/guides/routing/routers/free-router) also says the
+response's `model` field shows which free model was used. The field is
+documented; the next phone test must still confirm what the S25 receives.
+
 ## 2026-12-09 (later) — the Files tab shows the folder, and 0.9.38 ships code 85
 
 **What was wrong.** The Files tab was only a folder picker. It had no file list

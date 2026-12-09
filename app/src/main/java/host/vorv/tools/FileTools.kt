@@ -507,6 +507,18 @@ internal fun listTruncationNote(budget: ListBudget): String? = when {
     else -> null
 }
 
+/**
+ * A size the model and the owner can check. The old listing divided by 1024
+ * and printed "0KB" for every file under a kilobyte, so the owner's five
+ * small workspace files all looked empty.
+ */
+internal fun fileSizeLabel(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+    bytes < 1024L * 1024 * 1024 -> "${bytes / (1024 * 1024)} MB"
+    else -> "${bytes / (1024L * 1024 * 1024)} GB"
+}
+
 /** M10: bounded recursive listing. Pure over DocumentFile, unit-testable. */
 internal fun listBounded(df: DocumentFile, prefix: String, out: StringBuilder, budget: ListBudget) {
     if (budget.depth >= MAX_LIST_DEPTH) {
@@ -534,8 +546,7 @@ internal fun listBounded(df: DocumentFile, prefix: String, out: StringBuilder, b
                 return
             }
         } else {
-            val kb = child.length() / 1024
-            out.appendLine("      $rel (${kb}KB)")
+            out.appendLine("      $rel (${fileSizeLabel(child.length())})")
         }
     }
 }

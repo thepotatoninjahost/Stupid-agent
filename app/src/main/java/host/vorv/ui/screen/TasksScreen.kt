@@ -18,6 +18,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** The count line above the cards. One task is singular. */
+internal fun tasksLoggedLine(count: Int): String =
+    "$count ${if (count == 1) "task" else "tasks"} logged. Tap a task to see its verifiable " +
+        "tool-call log — real input, real output, real duration."
+
 /**
  * Tasks screen (audit findings M-7 + acceptance test #8): each task card is
  * expandable to its verifiable tool-call log — real input, real output
@@ -34,7 +39,7 @@ fun TasksScreen(
         item { Text("Tasks", color = OnBackground, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
         item {
             Text(
-                "${state.recentTasks.size} tasks logged. Tap a task to see its verifiable tool-call log — real input, real output, real duration.",
+                tasksLoggedLine(state.recentTasks.size),
                 color = OnSurfaceVariant, fontSize = 12.sp
             )
         }
