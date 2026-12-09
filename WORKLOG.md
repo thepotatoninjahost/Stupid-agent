@@ -1,3 +1,24 @@
+## 2026-12-09 (later) — the Files tab shows the folder, and 0.9.38 ships code 85
+
+**What was wrong.** The Files tab was only a folder picker. It had no file list
+at all, so the phone test read "the files tab doesn't show any files" while
+`file_list` returned five files from the same folder. A tab named Files that
+never shows a file makes the owner doubt the grant, not the screen.
+
+**What changed.** `FilesScreen.kt` now lists the top level of the granted
+folder with name, folder tag, size in bytes/KB/MB and a Refresh button. It reads
+the same tree URI the tools read, reports a refused grant instead of an empty
+folder, and says "This folder is empty" only after the folder answers a direct
+query. `versionCode`/`versionName` move to 85/0.9.38, and `app/vorv-debug.pin`
+moves to 85 in the same commit.
+
+**Checked.** `:app:compileDebugKotlin` and `:app:assembleDebug` BUILD
+SUCCESSFUL. `UpdateKeyTest` with `--rerun`: 2 tests, 0 failures. The gate
+accepted `app-debug.apk`: "versionCode 85, signed with the pinned update key
+e2:8f:…:46:4f". Not checked: the phone. Nobody has opened the new list on a
+device, and no APK has installed over 0.9.37 yet — 0.9.38 is the build that can
+test that.
+
 ## 2026-12-09 — the version pin becomes exact, and 0.9.37 arrives as a clean install
 
 **What was wrong.** The sideload gate and `UpdateKeyTest` pinned the certificate
