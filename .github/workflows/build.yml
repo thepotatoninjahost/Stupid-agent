@@ -102,6 +102,15 @@ jobs:
       - name: Maven fetch self-test
         run: python3 tools/forge/test_fetch_maven.py
 
+      # Android accepts an in-place update only when the signing certificate is
+      # the same and the versionCode is equal or higher. These tiny signed APKs
+      # prove the gate refuses a changed key and a downgrade, without the
+      # 200 MB payload.
+      - name: Update-key self-test
+        run: python3 tools/forge/test_verify_apk_signing.py
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+
       - name: Unit tests (JUnit + Robolectric)
         run: ./gradlew test --no-daemon --stacktrace
         env:
@@ -212,6 +221,27 @@ jobs:
             fi
           done
           [ "$found" -gt 0 ] || { echo "no APK was produced"; exit 1; }
+
+      # Android accepts an in-place update only when the application ID is the
+      # same, the signing certificate is the same, and the versionCode is equal
+      # or higher (https://developer.android.com/google/play/app-updates).
+      # The sideload APK is signed with the committed debug key; this checks
+      # the finished file against the pinned key, so a changed key fails here
+      # instead of on the phone, where the only fix is an uninstall that
+      # deletes all app data.
+      #
+      # When a release keystore is configured, its APK is checked too. A release
+      # key that differs from the installed debug key cannot update the app, so
+      # publishing it would be the same data-loss trap under another name.
+      - name: Gate — every installable APK must update the installed app
+        run: |
+          set -euo pipefail
+          python3 tools/forge/verify-apk-signing.py app/build/outputs/apk/debug/app-debug.apk
+          if [ "${HAS_KEYSTORE:-false}" = "true" ]; then
+            python3 tools/forge/verify-apk-signing.py app/build/outputs/apk/release/app-release.apk
+          fi
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
 
       # --- Actions-storage quota hygiene -----------------------------------
       #

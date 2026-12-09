@@ -1,0 +1,17 @@
+# The sideload update key.
+#
+# Android accepts an in-place update only when the application ID is the same,
+# the signing certificate is the same, and the versionCode is equal or higher
+# (https://developer.android.com/google/play/app-updates). A different
+# certificate forces an uninstall, and an uninstall deletes all app data.
+#
+# `app/vorv-debug.keystore` signs every sideload APK that CI publishes. This
+# file pins its certificate fingerprint and the highest versionCode that has
+# shipped with it. `tools/forge/verify-apk-signing.py` checks the finished APK
+# against both, so a regenerated key or a versionCode downgrade fails in CI
+# instead of on the phone.
+#
+# Raise version-code in the same commit that raises versionCode in
+# app/build.gradle.kts.
+cert-sha256=e28f673fd5aefabc531c78f9bcdff56e06a7b8d2fc0d1c8f29f6723a9be4464f
+version-code=84

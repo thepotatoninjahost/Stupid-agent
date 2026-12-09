@@ -116,6 +116,7 @@ remains is listed below in full.
   staging/swap protocol, not a real SAF provider's rename rules or a device
   crash.
 - Full suite after the last change:
-  `./gradlew test` ran **1641 tests, 0 failures, 0 errors, 2 skipped** in
+  `./gradlew test` ran **1643 tests, 0 failures, 0 errors, 2 skipped** in
   each of debug and release. Python: `test_make_bundle` + `test_prepare_corpus`
-  ran 27 tests OK; `test_fix_proot_deps` ran 1, OK; `test_fetch_maven` ran 2, OK.
+  ran 27 tests OK; `test_fix_proot_deps` ran 1, OK; `test_fetch_maven` ran 2, OK;
+  `test_verify_apk_signing` ran 4, OK.
