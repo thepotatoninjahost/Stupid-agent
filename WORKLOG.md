@@ -27,8 +27,11 @@ focused classes ran 19 tests with 0 failures (`FreeRouterRetryTest` 4,
 `FileToolsBoundsTest` 11, `TasksLoggedLineTest` 2, `UpdateKeyTest` 2).
 `:app:assembleDebug` was BUILD SUCCESSFUL. The gate accepted `app-debug.apk`:
 "package host.vorv, versionCode 86, signed with the pinned update key
-e2:8f:…:46:4f". The Python update-key suite is `OK` (7 tests). Not checked:
-the phone. The owner must install `Vorv-0.9.39.apk` over 0.9.38 without an
+e2:8f:…:46:4f". The Python update-key suite is `OK` (7 tests). CI run
+[48403775953](https://github.com/thepotatoninjahost/Stupid-agent/actions/runs/48403775953)
+ended success: "Unit tests + sandbox self-test", "Build debug + release APKs"
+and "Publish signed release" all passed, and it published `v0.9.39`
+(373,471,396 bytes). Not checked: the phone. The owner must install `Vorv-0.9.39.apk` over 0.9.38 without an
 uninstall; the retry and the two labels have not been seen on a device.
 
 **Source for the router field.**
