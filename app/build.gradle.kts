@@ -305,6 +305,35 @@ tasks.register("checkPayload") {
 
 tasks.named("checkPayload") { dependsOn(provisionPayload) }
 
+/**
+ * A-254: patch the payload's ELF runpaths on EVERY build.
+ *
+ * The script used to run only inside `fetch-linux.sh`, which
+ * `provisionPayload` skips when the files are already in the tree — a
+ * restored cache or a local build could ship the Termux paths and fail only
+ * on the phone. This task is idempotent, reads every `.so`, and fails the
+ * build if any runpath still names Termux. It has no outputs on purpose: a
+ * build must re-check the bytes it is about to package.
+ */
+val patchPayloadRunpaths = tasks.register<Exec>("patchPayloadRunpaths") {
+    description = "A-254: rewrites Termux runpaths in the payload to ORIGIN."
+    group = "build"
+    workingDir = rootDir
+    commandLine("python3", "tools/forge/fix-proot-deps.py", "app/src/main/jniLibs/arm64-v8a")
+    onlyIf {
+        File(projectDir, "src/main/jniLibs/arm64-v8a")
+            .listFiles { f -> f.name.endsWith(".so") }
+            ?.isNotEmpty() == true
+    }
+    dependsOn(provisionPayload)
+}
+tasks.named("checkPayload") { dependsOn(patchPayloadRunpaths) }
+// The native libraries are an input to these merge tasks. Without this edge,
+// a build path that reached them without preBuild could package the old bytes.
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("NativeLibs") }.configureEach {
+    dependsOn(patchPayloadRunpaths)
+}
+
 tasks.named("preBuild") { dependsOn("checkPayload") }
 
 /**

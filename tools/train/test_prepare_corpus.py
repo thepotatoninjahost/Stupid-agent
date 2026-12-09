@@ -2,6 +2,7 @@
 """Tests for prepare_corpus: the corpus builder must refuse bad input loudly."""
 from __future__ import annotations
 
+import hashlib
 import json
 import tempfile
 import unittest
@@ -119,6 +120,15 @@ class CorpusTest(unittest.TestCase):
         second = pc.build(source, self.tmp / "b")
         self.assertEqual(first["trainSha256"], second["trainSha256"])
         self.assertEqual(first["valSha256"], second["valSha256"])
+
+    def test_source_sha256_hashes_the_file_bytes_not_normalized_text(self) -> None:
+        # A-262: the phone hashes the export file's bytes. A text read turns
+        # CRLF into LF, so this export must still get its raw-byte digest.
+        path = self.tmp / "ledger-crlf.jsonl"
+        raw = b'{"kind":"CHAT_ASSISTANT","input":"q","output":"a","weight":1.0}\r\n'
+        path.write_bytes(raw)
+        manifest = pc.build(path, self.tmp / "out")
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), manifest["sourceSha256"])
 
     def test_command_line_exit_code_says_what_happened(self) -> None:
         good = write_ledger(self.tmp, [chat(i) for i in range(4)])

@@ -468,8 +468,8 @@ Struck in this pass (original numbers): 5 (the Artifact table has no writer, so 
 
 ## Part II — New findings from the continuing pass
 
-**Status (2026-12-08, second pass).** Every finding in Part I (1–240) and Part
-II (A-1..A-272) was re-checked against the tree at `112a9bc` plus the working
+**Status (2026-12-09, third pass).** Every finding in Part I (1–240) and Part
+II (A-1..A-272) was re-checked against the tree at `57f39e0` plus the working
 tree; the full audit, evidence and limits are in
 `docs/REVIEW-VERIFICATION.md`. The earlier "all closed" sentence was a claim
 and was too broad: 504 findings hold, 2 do not, 5 are withdrawn or obsolete,
@@ -511,9 +511,16 @@ runpath and was run on the payload (14 files, no `.so` runpath names Termux),
 `make_bundle.py` now requires the ledger export's `sourceSha256`, and
 `GpuImport` compares it with the exports on the phone before promotion.
 
-Final full suite: **1640 tests, 0 failures, 0 errors, 2 skipped**. The Python
-`test_make_bundle` + `test_prepare_corpus` tests pass (26). No on-device run
-was possible.
+Third pass: `patchPayloadRunpaths` runs the runpath script on every build, so
+an existing or restored payload cannot skip it; `tools/forge/test_fix_proot_deps.py`
+builds six ELFs and proves the script is idempotent. `prepare_corpus.py` now
+hashes the export's bytes, not the line-ending-normalized text, and
+`CorpusExport.fingerprints` streams the digest; a CRLF case and a 2 MiB case
+pin those.
+
+Final full suite: **1641 tests, 0 failures, 0 errors, 2 skipped**. The Python
+`test_make_bundle` + `test_prepare_corpus` tests pass (27); `test_fix_proot_deps`
+passes (1). No on-device run was possible.
 
 
 

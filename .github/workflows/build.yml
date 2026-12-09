@@ -92,6 +92,11 @@ jobs:
       - name: Speed-record tool self-test
         run: python3 tools/bench/test_check_speed.py
 
+      # A-254: the runpath patch's own test. It builds tiny ELFs, so it runs
+      # without the 200 MB payload.
+      - name: Payload runpath self-test
+        run: python3 tools/forge/test_fix_proot_deps.py
+
       - name: Unit tests (JUnit + Robolectric)
         run: ./gradlew test --no-daemon --stacktrace
         env:

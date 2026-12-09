@@ -73,6 +73,22 @@ class CorpusExportTest {
         )
     }
 
+    /** A-262: a real export can be megabytes; the digest must be its raw bytes. */
+    @Test
+    fun `a multi-megabyte export gets its raw-byte fingerprint`() {
+        val file = File(CorpusExport.folder(context), "ledger-large.jsonl")
+        val block = ByteArray(64 * 1024) { (it * 31).toByte() }
+        file.outputStream().use { out -> repeat(32) { out.write(block) } }
+        val expected = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(file.readBytes())
+            .joinToString("") { "%02x".format(it) }
+
+        assertTrue(
+            "a multi-megabyte export must hash to its exact bytes",
+            CorpusExport.fingerprints(CorpusExport.folder(context)).contains(expected),
+        )
+    }
+
     @Test
     fun `the folder lives inside the app, not on a shared shelf`() {
         val folder = CorpusExport.folder(context)

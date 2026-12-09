@@ -40,12 +40,25 @@ object CorpusExport {
      */
     fun fingerprints(dir: File): Set<String> =
         (dir.listFiles { f -> f.isFile && f.name.endsWith(".jsonl") } ?: emptyArray())
-            .map { file ->
-                java.security.MessageDigest.getInstance("SHA-256")
-                    .digest(file.readBytes())
-                    .joinToString("") { "%02x".format(it) }
-            }
+            .map { file -> sha256Of(file) }
             .toSet()
+
+    /**
+     * A-262: a streaming digest. `readBytes()` held a whole export in memory,
+     * so one large ledger could fail an import the phone should accept.
+     */
+    private fun sha256Of(file: File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered(64 * 1024).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
 
     fun write(context: Context, jsonl: String, rows: Int, now: Long = System.currentTimeMillis()): Result {
         if (jsonl.isBlank() || rows <= 0) {

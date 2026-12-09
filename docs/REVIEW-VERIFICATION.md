@@ -1,6 +1,6 @@
 # Review verification — what was actually checked, and what is still open
 
-**Checked:** 2026-12-08, against HEAD `112a9bc` plus the working tree (second
+**Checked:** 2026-12-09, against HEAD `57f39e0` plus the working tree (third
 pass).
 **Scope:** every finding in `docs/CODE-REVIEW.md` — Part I 1–240 and Part II
 A-1..A-272, 512 in total.
@@ -63,13 +63,13 @@ remains is listed below in full.
 
 | Finding | Change | Evidence |
 |---|---|---|
-| A-254 | `fix-proot-deps.py` now patches the runpath of every `.so` that still names Termux, not only the three proot files; it is idempotent and fails the build if any runpath still names Termux | run on a copy of the shipped payload: 14 files patched (`libjvm`, `libjava`, `libjli`, the four launchers, the JVM natives); `readelf` shows `$ORIGIN:$ORIGIN/../lib`; no `.so` runpath contains `com.termux` |
+| A-254 | `fix-proot-deps.py` patches the runpath of every `.so` that still names Termux; `patchPayloadRunpaths` runs it on every build (wired to `checkPayload` and the native-lib merge), so a cached or local payload cannot skip it; it is idempotent and fails the build if any runpath still names Termux | run on the shipped payload: 14 files patched (`libjvm`, `libjava`, `libjli`, the four launchers, the JVM natives); `readelf` shows `$ORIGIN:$ORIGIN/../lib`; `tools/forge/test_fix_proot_deps.py` builds six ELFs, runs the script twice, and finds no Termux runpath; `./gradlew :app:checkPayload` ran the task and printed the post-check |
 | A-255 | `runtime-manifest.json`, `toolchain-packages.json` and the asset `toolchain.json` are asserted to be one set; the CI cache key hashes both source files | `ToolchainInventoryTest.the three package inventories are the same set` |
 | A-256 | `OWN-LINUX-SYSTEM.md` now says `rootfs.sha256` is the gzip artifact's hash and names `imageManifest`/`layer` as the upstream pins | documentation check |
 | A-257 | one `ForgeJars` list feeds `ForgeCompiler`, `ForgeProbe` and `ForgeRuntime`; the build gate reads the jar names from `mavenFiles` + `sdkFiles`, not a glob | `ToolchainInventoryTest.the compiler and tool jar names match the manifest` |
 | A-259 | `take` is a source → destination map in every package block; `fetch-runtime.sh` emits and consumes pairs | `ToolchainInventoryTest.every take is a source-to-destination map` + `bash -n fetch-runtime.sh` |
-| A-260 | the recorded closure is an object with `what`, `suite`, `generated`, `generator`, `architecture`, `total` and `packages` | `ToolchainInventoryTest.the recorded closure carries its suite, date, generator and architecture` |
-| A-262 | a bundle must carry `sourceSha256` (the phone export's digest); `make_bundle.py` refuses without it, and `GpuImport` compares it with the exports on the phone before promotion | `GpuImportTest` mismatch/missing cases, `GpuIntakeTest.a_bundle_trained_on_an_export_this_phone_does_not_have_is_refused`, `CorpusExportTest` fingerprint case; Python `test_make_bundle` (26 tests) |
+| A-260 | the recorded closure is an object with `what`, `suite`, `recorded`, `generator`, `architecture`, `total` and `packages` | `ToolchainInventoryTest.the recorded closure carries its suite, date, generator and architecture` |
+| A-262 | a bundle must carry `sourceSha256` (the phone export's digest); `make_bundle.py` refuses without it, `prepare_corpus.py` hashes the file's raw bytes (a text read normalizes CRLF), `CorpusExport` streams the digest, and `GpuImport` compares it with the exports on the phone before promotion | `GpuImportTest` mismatch/missing cases, `GpuIntakeTest.a_bundle_trained_on_an_export_this_phone_does_not_have_is_refused`, `CorpusExportTest` one-line and 2 MiB fingerprint cases, `test_prepare_corpus` CRLF case; Python 27 tests |
 
 ## Still true
 
@@ -95,10 +95,11 @@ remains is listed below in full.
 
 - Static reading for the verdicts; the test runs below are the evidence for the
   fixes. No on-device run took place.
-- A-254 was verified by running the script on a copy of the payload in this
-  workspace and reading the result with `readelf`. The payload is git-ignored
-  and rebuilt by `fetch-runtime.sh` in CI, where the script runs again. Whether
-  `$ORIGIN` resolves the JVM's libraries on Android is a device check.
+- A-254 now runs on every build (`patchPayloadRunpaths`), and
+  `tools/forge/test_fix_proot_deps.py` pins the script on synthetic ELFs. The
+  real payload was also patched and read with `readelf` here. Whether `$ORIGIN`
+  resolves the JVM's libraries on Android is still a device check; the phone
+  plan's Java step is that check.
 - A-262's comparison is proven by unit tests. A GPU run must pass
   `--source-sha256`; `make_bundle.py` refuses to write a bundle without it, so
   the old bundle shape cannot reach the phone silently.
@@ -115,6 +116,6 @@ remains is listed below in full.
   staging/swap protocol, not a real SAF provider's rename rules or a device
   crash.
 - Full suite after the last change:
-  `./gradlew :app:testDebugUnitTest` ran **1640 tests, 0 failures, 0 errors,
-  2 skipped**. Python: `test_make_bundle` + `test_prepare_corpus` ran 26 tests,
-  OK.
+  `./gradlew :app:testDebugUnitTest` ran **1641 tests, 0 failures, 0 errors,
+  2 skipped**. Python: `test_make_bundle` + `test_prepare_corpus` ran 27 tests
+  OK; `test_fix_proot_deps` ran 1, OK.

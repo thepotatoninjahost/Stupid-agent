@@ -136,7 +136,9 @@ def build(source: Path, out_dir: Path) -> dict:
     (out_dir / "val.jsonl").write_text(val_text, encoding="utf-8")
     manifest = {
         "source": source.name,
-        "sourceSha256": sha256_text(source.read_text(encoding="utf-8")),
+        # A-262: hash the bytes on disk. read_text() turns CRLF into LF, while
+        # the phone hashes the export file's bytes; the two would disagree.
+        "sourceSha256": hashlib.sha256(source.read_bytes()).hexdigest(),
         "rowsIn": len(examples),
         "rowsAnswerable": len(usable),
         "train": len(train),
