@@ -1,3 +1,34 @@
+## 2026-12-09 — the version pin becomes exact, and 0.9.37 installs over the installed app
+
+**What was wrong.** The sideload gate and `UpdateKeyTest` pinned the certificate
+but treated the versionCode as a floor (`>=`). A build could ship as code 85
+while the file still said 84, and a later build could match that stale 84 and
+be a downgrade on the phone — the exact case Android refuses, and the one that
+forces an uninstall and deletes app data.
+
+**What changed.** `f0694e1` makes both sides require equality: the gate refuses
+`version_code != pinned_code`, and `UpdateKeyTest` asserts
+`BuildConfig.VERSION_CODE == pin`. A build whose versionCode does not match the
+pin now fails in the Python suite and in the gate, so no mismatched APK can be
+published. `app/vorv-debug.pin`, `DEVELOPMENT.md` and the workflow comment now
+say "exact", not "floor". The cost is one rule: change `versionCode` and the pin
+in the same commit.
+
+**Checked.** Python gate suite: 7 tests OK; the new 85 fixture fails with
+"pins 84", and the 83 downgrade fails too. `UpdateKeyTest` passes at 84; with
+the pin forced to 83 it fails (`versionCode 84 does not match the pinned 83`),
+then passes again at 84. CI runs
+[48226139101](https://github.com/thepotatoninjahost/Stupid-agent/actions/runs/48226139101)
+and 48226139098 completed success, and the `v0.9.37` asset rebuilt at 04:20Z
+(373,403,520 bytes, versionCode 84). The owner then installed
+`Vorv-0.9.37.apk` on the Galaxy S25 over the app already there; the install
+succeeded and the data stayed, which is what an in-place update does. Not
+checked from here: the phone itself — only the owner can run it. The rule is
+the official one: "The version code of the update must be higher or equal to
+the version code of the installed app"
+(https://developer.android.com/google/play/app-updates); the exact pin is
+stricter than Android, so it cannot conflict with it.
+
 ## 2026-11-28 — the mirror becomes the build's job, and AgentViewModel is cut in two
 
 **What was wrong.** `app/src/main/assets/source` was a committed copy of
