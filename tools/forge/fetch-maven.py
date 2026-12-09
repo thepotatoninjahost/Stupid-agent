@@ -43,8 +43,11 @@ def main(argv):
             part = cached + ".part"
             # #227: urlretrieve has no timeout. A mirror that accepts the
             # connection and then stalls must fail this build, not hang it.
-            with urllib.request.urlopen(f["url"], timeout=120) as response, open(part, "wb") as out:
-                shutil.copyfileobj(response, out)
+            # The file handle must not be named `out`: that is the output
+            # directory, and shadowing it made every download fail with
+            # "expected str, bytes or os.PathLike object, not BufferedWriter".
+            with urllib.request.urlopen(f["url"], timeout=120) as response, open(part, "wb") as part_file:
+                shutil.copyfileobj(response, part_file)
             got = digest(part)
             if got != f["sha256"]:
                 os.remove(part)

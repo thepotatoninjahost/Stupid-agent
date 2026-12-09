@@ -518,9 +518,10 @@ hashes the export's bytes, not the line-ending-normalized text, and
 `CorpusExport.fingerprints` streams the digest; a CRLF case and a 2 MiB case
 pin those.
 
-Final full suite: **1641 tests, 0 failures, 0 errors, 2 skipped**. The Python
-`test_make_bundle` + `test_prepare_corpus` tests pass (27); `test_fix_proot_deps`
-passes (1). No on-device run was possible.
+Final full suite: **1641 tests, 0 failures, 0 errors, 2 skipped** in each of
+debug and release. The Python `test_make_bundle` + `test_prepare_corpus` tests
+pass (27); `test_fix_proot_deps` passes (1); `test_fetch_maven` passes (2). No
+on-device run was possible.
 
 
 
