@@ -15,7 +15,13 @@ moves to 85 in the same commit.
 **Checked.** `:app:compileDebugKotlin` and `:app:assembleDebug` BUILD
 SUCCESSFUL. `UpdateKeyTest` with `--rerun`: 2 tests, 0 failures. The gate
 accepted `app-debug.apk`: "versionCode 85, signed with the pinned update key
-e2:8f:…:46:4f". Not checked: the phone. Nobody has opened the new list on a
+e2:8f:…:46:4f". `:app:testDebugUnitTest` ran 1,643 tests with 0 failures and
+2 skipped, and `:app:testReleaseUnitTest` passed too. The update-key self-test
+first failed on CI (`61c3036`) because three fixtures hardcoded 84; `98b1e75`
+makes them read the pin and the suite is 7 tests OK. CI run
+[48393358317](https://github.com/thepotatoninjahost/Stupid-agent/actions/runs/48393358317)
+ended success and published `v0.9.38` (373,455,648 bytes). Not checked: the
+phone. Nobody has opened the new list on a
 device, and no APK has installed over 0.9.37 yet — 0.9.38 is the build that can
 test that.
 
