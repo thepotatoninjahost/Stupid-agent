@@ -26,6 +26,11 @@ assert _spec and _spec.loader
 gate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gate)
 
+# The fixtures must follow the pin, not a number typed here: a hardcoded 84
+# made three tests fail on the commit that moved the pin to 85, which would
+# have looked like a defect in the gate instead of a stale test.
+PINNED = int(gate.read_pin(gate.PIN)["version-code"])
+
 MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="{package}"
@@ -56,7 +61,7 @@ def build_apk(
     alias: str,
     password: str,
     *,
-    version_code: int = 84,
+    version_code: int = PINNED,
     package: str = "host.vorv",
 ) -> Path:
     manifest = tmp / f"{name}.xml"
@@ -180,12 +185,12 @@ class UpdateKeyGateTest(unittest.TestCase):
             apk = build_apk(
                 Path(tmp), "downgrade",
                 REPO / "app" / "vorv-debug.keystore", "vorvdebug", "android",
-                version_code=83,
+                version_code=PINNED - 1,
             )
             result = run_gate(apk)
             self.assertEqual(1, result.returncode, result.stdout)
-            self.assertIn("has versionCode 83", result.stderr)
-            self.assertIn("pins 84", result.stderr)
+            self.assertIn(f"has versionCode {PINNED - 1}", result.stderr)
+            self.assertIn(f"pins {PINNED}", result.stderr)
 
     def test_a_version_above_the_pin_is_refused(self) -> None:
         # The pin is exact, not a floor. A higher build would ship while the
@@ -195,12 +200,12 @@ class UpdateKeyGateTest(unittest.TestCase):
             apk = build_apk(
                 Path(tmp), "above-pin",
                 REPO / "app" / "vorv-debug.keystore", "vorvdebug", "android",
-                version_code=85,
+                version_code=PINNED + 1,
             )
             result = run_gate(apk)
             self.assertEqual(1, result.returncode, result.stdout)
-            self.assertIn("has versionCode 85", result.stderr)
-            self.assertIn("pins 84", result.stderr)
+            self.assertIn(f"has versionCode {PINNED + 1}", result.stderr)
+            self.assertIn(f"pins {PINNED}", result.stderr)
 
     def test_another_package_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
