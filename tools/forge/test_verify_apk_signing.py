@@ -102,6 +102,33 @@ def run_gate(apk: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
+class SignerDigestParserTest(unittest.TestCase):
+    """No SDK needed: this pins the two output shapes apksigner has used."""
+
+    def test_both_apksigner_formats_are_read(self) -> None:
+        # Build-tools 37 renamed the line to the signing scheme. The CI runner
+        # picked 37 while the local SDK still had 36, so the old parser said
+        # "printed no signer digest" on every APK.
+        digest = "e2" * 32
+        old_form = f"Signer #1 certificate SHA-256 digest: {digest}"
+        scheme_form = (
+            f"V2 Signer: certificate SHA-256 digest: {digest}\n"
+            f"V3.0 Signer: certificate SHA-256 digest: {digest}"
+        )
+        self.assertEqual(digest, gate.parse_signer_digest(old_form))
+        self.assertEqual(digest, gate.parse_signer_digest(scheme_form))
+        with self.assertRaises(gate.Refused):
+            gate.parse_signer_digest("Signer #1 certificate DN: CN=Android Debug")
+
+    def test_a_rotated_key_is_refused_rather_than_guessed(self) -> None:
+        text = (
+            "V2 Signer: certificate SHA-256 digest: " + "aa" * 32 + "\n"
+            "V3.0 Signer: certificate SHA-256 digest: " + "bb" * 32
+        )
+        with self.assertRaises(gate.Refused):
+            gate.parse_signer_digest(text)
+
+
 @unittest.skipUnless(
     gate.find_android_tool("aapt2")
     and gate.find_android_tool("apksigner")

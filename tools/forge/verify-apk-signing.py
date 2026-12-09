@@ -101,6 +101,38 @@ def keystore_digest(keytool: str, keystore: Path) -> str:
     return normalise_digest(match.group(1))
 
 
+def parse_signer_digest(output: str) -> str:
+    """Read the signer's SHA-256 digest from apksigner --print-certs output.
+
+    Build-tools 36 and earlier print `Signer #1 certificate SHA-256 digest:`.
+    Build-tools 37 names the scheme instead: `V2 Signer: certificate SHA-256
+    digest:` and `V3.0 Signer: certificate SHA-256 digest:`. Both forms are
+    accepted. A rotated key reports two different certificates; that is
+    refused here rather than guessed, because the pin is one identity.
+    """
+    digests = {
+        normalise_digest(match)
+        for match in re.findall(
+            r"certificate SHA-256 digest:\s*([0-9a-fA-F]+)",
+            output,
+            re.IGNORECASE,
+        )
+    }
+    if not digests:
+        detail = output.strip().splitlines()
+        raise Refused(
+            "apksigner printed no signer digest"
+            + (f": {detail[0]}" if detail else "")
+        )
+    if len(digests) > 1:
+        raise Refused(
+            "apksigner reported more than one signer certificate "
+            f"({', '.join(sorted(digests))}); this is not the single-key "
+            "sideload build"
+        )
+    return digests.pop()
+
+
 def apk_digest(apksigner: str, apk: Path) -> str:
     result = subprocess.run(
         [apksigner, "verify", "--print-certs", str(apk)],
@@ -113,13 +145,10 @@ def apk_digest(apksigner: str, apk: Path) -> str:
             f"apksigner refused {apk.name}: "
             + (detail[0] if detail else "no verification detail")
         )
-    match = re.search(
-        r"Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F]+)",
-        result.stdout,
-    )
-    if not match:
-        raise Refused(f"apksigner printed no signer digest for {apk.name}")
-    return normalise_digest(match.group(1))
+    try:
+        return parse_signer_digest(result.stdout + "\n" + result.stderr)
+    except Refused as refusal:
+        raise Refused(f"{apk.name}: {refusal}") from None
 
 
 def apk_identity(aapt2: str, apk: Path) -> tuple[str, int]:

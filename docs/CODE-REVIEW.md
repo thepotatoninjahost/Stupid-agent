@@ -521,7 +521,7 @@ pin those.
 Final full suite: **1643 tests, 0 failures, 0 errors, 2 skipped** in each of
 debug and release. The Python `test_make_bundle` + `test_prepare_corpus` tests
 pass (27); `test_fix_proot_deps` passes (1); `test_fetch_maven` passes (2);
-`test_verify_apk_signing` passes (4). No
+`test_verify_apk_signing` passes (6). No
 on-device run was possible.
 
 
