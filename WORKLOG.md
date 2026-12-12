@@ -1,3 +1,60 @@
+## 2026-12-12 — the rules, plan consent, recall by meaning, notices, the folder reader, the computer and the pool; 0.9.40 ships code 87
+
+**What was shipped.** Everything the owner decided and ordered in this round:
+
+- `docs/RULES.md` (his own words, the page that outranks the others) and
+  `docs/RULES-AUDIT.md` (each rule checked against the code).
+- `agent/ConsentPlan.kt`: a change now arrives as a plan in plain words — what
+  it does, why, what it touches, what can go wrong, how it proves it worked —
+  not a raw command with yes/no.
+- `knowledge/MeaningRecall.kt`, `MemoryMeaningIndex.kt`, `CloudEmbedder.kt`:
+  memory is found by meaning, not by shared words, and an exact name or error
+  code still matches directly.
+- `service/FinishNotice.kt`, `FinishBootReceiver.kt`, `AppVisibility.kt`: a
+  finished or stuck task reaches him even when the app is closed.
+- `project/ComputerFiles.kt`, `tools/ComputerFileTools.kt`: the project reader
+  reads his picked folder AND Vorv's own computer folder.
+- `linux/LinuxSystem.kt`: start, stop and one honest status line for the Debian
+  system inside the app.
+- `llm/provider/ProviderPool.kt`, `ProviderChainLlm.kt`, `ProviderRouter.kt`:
+  the free providers in his order (NVIDIA first), each with its own resting
+  time; a refusal moves to the next door in the same run without losing the
+  message or the plan, and a door that refuses forever stays visible.
+
+**Why the first CI run went red, and what fixed it.** Both jobs failed at the
+Gradle step with only "Process completed with exit code 1." A clean checkout
+reproduced it: `tools/forge/fetch-linux.sh` asked for
+`proot_5.1.107.104_aarch64.deb` and both Termux mirrors answered 404, so
+`provisionPayload` could not put the computer in the tree. Earlier runs never
+saw this because the Actions payload cache served the files; that cache missed
+this time. Termux's own index
+(https://packages.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages.gz)
+now lists proot 5.1.107.105, sha256
+da329490a50b9708d3be17357013cb3cd1c20b84c1849b51d437cb19ea2b1439; the pin moved
+to it, and the unpacked package still carries `bin/proot`, its loader and
+`loader32`. Unit tests that read the payload now depend on `checkPayload`, so a
+fresh clone fetches and verifies it before the tests instead of failing on a
+missing file.
+
+**Checked.** On a clean checkout with no payload, `ensure-sdk.sh`,
+`fetch-runtime.sh` and `fetch-linux.sh` all returned 0 and the rootfs matched
+its pinned sha256. `:app:testDebugUnitTest` for `LinuxPayloadInTreeTest`,
+`UpdateKeyTest`, `ProviderPoolFailoverTest` and `ProviderPoolStatusTest`:
+17 tests, 0 failures, BUILD SUCCESSFUL in 2m 47s. CI run
+[48945548245](https://github.com/thepotatoninjahost/Stupid-agent/actions/runs/48945548245)
+ended success and published `v0.9.40`. The published file itself was downloaded
+and checked: 374,237,021 bytes, sha256
+4f01be3faa37f0599b031cda9c6d45bb25796fb4cd375c6c44abd5a9bad83b9e, `host.vorv`
+versionCode 87, signed with the pinned update key, and the payload gate found all
+27 required entries — `assets/forge/linux/rootfs.tar` (28,203,999 bytes),
+`libforge-proot.so` (295,928), `libforge-proot-loader.so` (18,136),
+`libtalloc.so` (33,592).
+
+**Not checked.** The phone. No command has run inside the guest on a device, no
+live provider call has been made with a real key, and the notices are unseen on
+Android. The owner must install `Vorv-0.9.40.apk` over 0.9.39 without an
+uninstall.
+
 ## 2026-12-09 (evening) — three screenshot defects, and 0.9.39 ships code 86
 
 **What was wrong.** Three things the owner saw on the phone.
