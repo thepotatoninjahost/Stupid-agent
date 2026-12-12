@@ -1,7 +1,10 @@
 package host.vorv.tools
 
+import com.google.gson.JsonObject
 import host.vorv.AgentViewModel
+import host.vorv.data.DEFAULT_SEARCH_PAGE
 import host.vorv.watchdog.PatchRegistry
+import kotlinx.coroutines.flow.first
 
 /**
  * Which tools Vorv has.
@@ -26,9 +29,69 @@ internal fun AgentViewModel.buildToolRoster(): List<Tool> {
     // one, so a patch of that class runs on both paths and both share the same
     // consent/mutex state.
     val python = patched("host.vorv.tools.PythonExecTool", appContext) { PythonExecTool(appContext) }
+    // ONE browser for both tools: web_search reads its results page in it,
+    // and browser_automate is the same instance the ViewModel destroys.
+    val browserTool = patched("host.vorv.tools.BrowserAutomateTool", appContext) {
+        BrowserAutomateTool(appContext)
+    }
+    val searchBrowser = SearchBrowser { url, ctx ->
+        val load = browserTool.run(
+            JsonObject().apply {
+                addProperty("action", "load")
+                addProperty("url", url)
+            },
+            ctx,
+        )
+        if (!load.ok) throw IllegalStateException(load.error ?: "the search page did not load")
+        val read = browserTool.run(
+            JsonObject().apply {
+                addProperty("action", "run")
+                addProperty("js", SEARCH_RESULTS_JS)
+            },
+            ctx,
+        )
+        if (!read.ok) throw IllegalStateException(read.error ?: "the results could not be read")
+        read.output
+    }
+    val searchPage = object : SearchPageSource {
+        override suspend fun url(): String = prefs.searchPageUrl.first().ifBlank { DEFAULT_SEARCH_PAGE }
+    }
+    // docs/RULES.md: notes are found by meaning, not only by words. The number
+    // lists come from the owner's EXISTING cloud key (same provider as chat)
+    // and are stored on the phone, so a lookup sends only the question.
+    val embeddings = host.vorv.knowledge.CloudEmbedder(
+        resolve = {
+        val id = prefs.cloudProviderId.first()
+            .ifBlank { host.vorv.llm.provider.ProviderRegistry.DEFAULT_ID }
+        val provider = host.vorv.llm.provider.ProviderRegistry.byIdOrCustom(
+            id,
+            prefs.cloudBaseUrl.first(),
+        )
+        val key = secrets.keyFor(provider.id)
+        if (key.isBlank()) {
+            null
+        } else {
+            host.vorv.knowledge.CloudEmbedder.Route(
+                apiKey = key,
+                baseUrl = host.vorv.llm.provider.BrainTarget.baseFor(
+                    prefs.cloudBaseUrl.first(),
+                    provider.id,
+                ),
+                provider = provider,
+                model = host.vorv.knowledge.embeddingModelFor(provider.id),
+            )
+        }
+        },
+    )
+    val meaning = host.vorv.knowledge.MemoryMeaningIndex(db, embeddings)
+    val meaningOn: suspend () -> Boolean = { prefs.meaningRecall.first() }
     return listOf(
-    patched("host.vorv.tools.MemoryWriteTool", db) { MemoryWriteTool(db) },
-    patched("host.vorv.tools.MemoryRecallTool", db) { MemoryRecallTool(db) },
+    patched("host.vorv.tools.MemoryWriteTool", db, meaning, meaningOn) {
+        MemoryWriteTool(db, meaning, meaningOn)
+    },
+    patched("host.vorv.tools.MemoryRecallTool", db, meaning, meaningOn) {
+        MemoryRecallTool(db, meaning, meaningOn)
+    },
     MemoryWebTool(db.knowledgeGraphDao()),
     patched("host.vorv.tools.JsExecTool") { JsExecTool() },
     ComputerTool(appContext, python),
@@ -42,7 +105,9 @@ internal fun AgentViewModel.buildToolRoster(): List<Tool> {
     patched("host.vorv.tools.FileListTool", appContext) { FileListTool(appContext) },
     patched("host.vorv.tools.CrashLogsTool", appContext) { CrashLogsTool(appContext) },
     python,
-    patched("host.vorv.tools.WebSearchTool", secrets) { WebSearchTool(secrets) },
+    patched("host.vorv.tools.WebSearchTool", searchBrowser, searchPage) {
+        WebSearchTool(searchBrowser, searchPage)
+    },
     patched("host.vorv.tools.WebFetchTool") { WebFetchTool() },
     patched("host.vorv.tools.AppIntentTool", appContext) { AppIntentTool(appContext) },
     patched("host.vorv.tools.ShellTool", linuxSystem, appContext) { ShellTool(linuxSystem, appContext) },
@@ -53,7 +118,7 @@ internal fun AgentViewModel.buildToolRoster(): List<Tool> {
     patched("host.vorv.tools.ScheduleCancelTool", appContext, reminderRegistry) {
         ScheduleCancelTool(appContext, reminderRegistry)
     },
-    patched("host.vorv.tools.BrowserAutomateTool", appContext) { BrowserAutomateTool(appContext) },
+    browserTool,
     patched("host.vorv.tools.SelfFixTool", appContext, prefs) { SelfFixTool(appContext, prefs) },
     patched("host.vorv.tools.SelfUpdateTool", appContext, secrets) { SelfUpdateTool(appContext, secrets) },
     )

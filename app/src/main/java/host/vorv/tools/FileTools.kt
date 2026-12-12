@@ -5,6 +5,9 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import com.google.gson.JsonObject
+import host.vorv.agent.ConsentDecision
+import host.vorv.agent.ConsentPlan
+import host.vorv.project.ComputerFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -57,6 +60,22 @@ internal fun requireWorkspaceReachable(context: Context, folder: DocumentFile) {
 }
 
 /**
+ * The `place` field shared by the three file tools: which of the two places
+ * the call is about. One field, one label in every answer, so the owner always
+ * knows which side he is looking at.
+ */
+private fun placeProperty(): JsonObject = JsonObject().apply {
+    addProperty("type", "string")
+    addProperty(
+        "description",
+        "Where to work: \"phone\" (the folder picked in the Files tab) or " +
+            "\"computer\" (Vorv's own Linux system, paths like /root or /etc). " +
+            "Defaults to phone.",
+    )
+    add("enum", com.google.gson.JsonArray().apply { add(PLACE_PHONE); add(PLACE_COMPUTER) })
+}
+
+/**
  * file_list — recursive list of files in the SAF-granted workspace.
  */
 class FileListTool(private val appContext: Context) : Tool {
@@ -68,14 +87,18 @@ class FileListTool(private val appContext: Context) : Tool {
         add("properties", JsonObject().apply {
             add("path", JsonObject().apply {
                 addProperty("type", "string")
-                addProperty("description", "Subdirectory to list, or empty for root. e.g. '' or 'src/'")
+                addProperty("description", "Subdirectory to list, or empty for root. e.g. '' or 'src/'. For place=computer this is an absolute path like /root or /etc.")
             })
+            add("place", placeProperty())
         })
         add("required", com.google.gson.JsonArray().apply { add("path") })
     }
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
+        // docs/RULES.md: the reader reaches TWO places — the phone folder and
+        // Vorv's own computer — and the answer always says which one it read.
+        if (computerPlace(input)) return@withContext computerListResult(appContext, input, t0)
         workspaceCall(t0) {
             if (ctx.workspaceUri.isNullOrBlank()) {
                 return@withContext ToolResult(ok = false, output = "", error = "No workspace granted. Ask user to open Files tab and pick a folder.", durationMs = System.currentTimeMillis() - t0)
@@ -129,14 +152,16 @@ class FileReadTool(private val appContext: Context) : Tool {
         add("properties", JsonObject().apply {
             add("path", JsonObject().apply {
                 addProperty("type", "string")
-                addProperty("description", "Relative path inside workspace, e.g. 'src/index.ts'")
+                addProperty("description", "Relative path inside workspace, e.g. 'src/index.ts'. For place=computer this is an absolute path like /root/notes.md.")
             })
+            add("place", placeProperty())
         })
         add("required", com.google.gson.JsonArray().apply { add("path") })
     }
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
+        if (computerPlace(input)) return@withContext computerReadResult(appContext, input, t0)
         workspaceCall(t0) {
             if (ctx.workspaceUri.isNullOrBlank()) {
                 return@withContext ToolResult(ok = false, output = "", error = "No workspace granted.", durationMs = System.currentTimeMillis() - t0)
@@ -346,12 +371,19 @@ class FileWriteTool(private val appContext: Context) : Tool {
                     "overwriting it. Default false. Use for content too long for one reply: " +
                     "first call append=false, then append=true until the file is complete.")
             })
+            add("place", placeProperty())
+            // A write into Vorv's own computer is a change to it: the same
+            // five-line plan every risky action carries.
+            add(ConsentPlan.FIELD, ConsentPlan.schema())
         })
         add("required", com.google.gson.JsonArray().apply { add("path"); add("content") })
     }
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
+        if (computerPlace(input)) {
+            return@withContext computerWriteResult(appContext, input, ctx, t0)
+        }
         workspaceCall(t0) {
             if (ctx.workspaceUri.isNullOrBlank()) {
                 return@withContext ToolResult(ok = false, output = "", error = "No workspace granted.", durationMs = System.currentTimeMillis() - t0)

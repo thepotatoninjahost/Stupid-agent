@@ -17,4 +17,4 @@
 # Set version-code in the same commit that changes versionCode in
 # app/build.gradle.kts.
 cert-sha256=e28f673fd5aefabc531c78f9bcdff56e06a7b8d2fc0d1c8f29f6723a9be4464f
-version-code=86
+version-code=87

@@ -53,15 +53,15 @@ class BrainChoiceTest {
     fun `no credit is a hard failure, not a usable cloud`() {
         val facts = BrainFacts(
             llmMode = "cloud",
-            providerId = "z.ai",
-            providerLabel = "Z.ai",
-            baseUrl = "https://api.z.ai/api/paas/v4",
-            modelId = "glm-4.7-flash",
+            providerId = "openrouter",
+            providerLabel = "OpenRouter",
+            baseUrl = "https://openrouter.ai/api/v1",
+            modelId = "openrouter/free",
             keyPresent = true,
             localDownloaded = false,
             lastExchange = BrainFacts.Exchange(
-                url = "https://api.z.ai/api/paas/v4/chat/completions",
-                model = "glm-4.7-flash",
+                url = "https://openrouter.ai/api/v1/chat/completions",
+                model = "openrouter/free",
                 authorizationSent = true,
                 code = 402,
                 body = """{"error":"insufficient balance"}""",

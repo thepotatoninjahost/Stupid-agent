@@ -137,7 +137,7 @@ class NonRetryableLlmException(message: String) : RuntimeException(message)
 open class ModelReplyException(message: String) : RuntimeException(message)
 
 /**
- * A failure that came back from Z.ai with an HTTP status, so callers can tell
+ * A failure that came back from the provider with an HTTP status, so callers can tell
  * "the servers are busy" (429, 5xx — worth trying another model) from "this
  * key or request is wrong" (401/403/400 — trying another model is pointless).
  * The message keeps the historical "LLM HTTP <code>: ..." shape because
@@ -633,7 +633,7 @@ class CloudLlm(
          * v0.7.0 — a REAL one-round-trip verification of key + model, fired
          * when a key is saved or a cloud model is picked. Verifiable
          * execution, applied to configuration: the Setup screen shows the
-         * model's actual reply (or the actual error string from Z.ai), never
+         * model's actual reply (or the actual error string from the provider), never
          * a guess. One attempt — a probe failing IS the answer, except that a
          * model cut off at its own output ceiling gets one retry with real
          * room before it is judged.

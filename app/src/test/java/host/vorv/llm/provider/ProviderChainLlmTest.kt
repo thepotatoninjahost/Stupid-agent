@@ -204,13 +204,16 @@ class ProviderChainLlmTest {
             chosen = ProviderRegistry.byId(ProviderRegistry.DEFAULT_ID)!!,
             chosenBaseUrl = "https://openrouter.ai/api/v1",
             chosenModelId = "openai/gpt-oss-20b",
-            keyFor = { "" },
+            keyFor = { if (it.id == ProviderRegistry.DEFAULT_ID) "k" else "" },
         )
+        // The pool order now decides which door is first, so the saved model
+        // is checked on the door it belongs to.
+        val chosen = routes.first { it.providerId == ProviderRegistry.DEFAULT_ID }
         assertFalse(
-            "a removed model must not be the first request: ${routes.first().modelId}",
-            ProviderRegistry.isRemovedModelId(routes.first().modelId),
+            "a removed model must never be sent: ${chosen.modelId}",
+            ProviderRegistry.isRemovedModelId(chosen.modelId),
         )
-        assertEquals("openrouter/free", routes.first().modelId)
+        assertEquals("openrouter/free", chosen.modelId)
     }
 
     @Test
@@ -221,13 +224,13 @@ class ProviderChainLlmTest {
             chosenBaseUrl = "https://openrouter.ai/api/v1",
             chosenModelId = "qwen/qwen3-coder",
             keyFor = { keys[it.id] ?: "" },
-            modelFor = { "z-ai/glm-4.6" },
+            modelFor = { "glm-4.6" },
         )
         assertTrue("a removed model is not a route", routes.none { ProviderRegistry.isRemovedModelId(it.modelId) })
         assertEquals(
             "the fallback keeps the provider's own live suggestion",
             "deepseek-ai/DeepSeek-V4.1-Flash:fastest",
-            routes[1].modelId,
+            routes.first { it.providerId == "huggingface" }.modelId,
         )
     }
 

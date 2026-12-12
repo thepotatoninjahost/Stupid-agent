@@ -22,12 +22,12 @@ class BrainChoiceResolveTest {
         probe: BrainFacts.Exchange? = null,
         exchange: BrainFacts.Exchange? = null,
         keyError: String? = null,
-        baseUrl: String = "https://api.z.ai/api/paas/v4",
+        baseUrl: String = "https://openrouter.ai/api/v1",
         unit: String? = null,
     ) = BrainFacts(
         llmMode = mode,
-        providerId = "z.ai",
-        providerLabel = "Z.ai",
+        providerId = "openrouter",
+        providerLabel = "OpenRouter",
         baseUrl = baseUrl,
         modelId = model,
         keyPresent = key,
@@ -123,7 +123,7 @@ class BrainChoiceResolveTest {
         // underneath must name the exact missing thing.
         assertTrue(r.label.contains("No brain"))
         assertTrue(r.notice!!.contains("no key"))
-        assertTrue(r.reason!!.contains("no key saved for Z.ai"))
+        assertTrue(r.reason!!.contains("no key saved for OpenRouter"))
     }
 
     @Test

@@ -43,7 +43,16 @@ class PythonExecStartRetryTest {
             taskId = "pyretry", iteration = 1, workspaceUri = null,
             confirm = { asked++; true },
         )
-        val code = JsonObject().apply { addProperty("code", "print(1)") }
+        val code = JsonObject().apply {
+            addProperty("code", "print(1)")
+            add("plan", JsonObject().apply {
+                addProperty("what", "Print one number.")
+                addProperty("why", "Prove the interpreter starts.")
+                addProperty("touches", "Only the app's Python process.")
+                addProperty("can_go_wrong", "Nothing: it only prints.")
+                addProperty("proof", "The number comes back as output.")
+            })
+        }
 
         val first = tool.run(code, ctx)
         assertFalse(first.ok)

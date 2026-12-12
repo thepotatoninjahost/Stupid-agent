@@ -34,12 +34,12 @@ class SecretsStoreCommitTest {
         val prefs = RecordingPrefs()
         val store = SecretsStore(context, prefsOverride = prefs)
 
-        assertTrue(store.setZaiApiKey("sk-committed"))
+        assertTrue(store.setProviderKey("openrouter", "sk-committed"))
 
         assertEquals(1, prefs.commits)
         assertEquals(0, prefs.applies)
-        assertEquals("sk-committed", prefs.values[SecretsStore.prefNameFor("z.ai")])
-        assertEquals("sk-committed", store.zaiApiKey.value)
+        assertEquals("sk-committed", prefs.values[SecretsStore.prefNameFor("openrouter")])
+        assertEquals("sk-committed", store.keyFor("openrouter"))
     }
 
     /**
@@ -51,8 +51,8 @@ class SecretsStoreCommitTest {
     fun `a key store that cannot be opened is reported, not thrown`() = runTest {
         val store = SecretsStore(context, prefsOverride = BrokenEditorPrefs())
 
-        assertFalse(store.setZaiApiKey("sk-unwritable"))
-        assertEquals("", store.zaiApiKey.value)
+        assertFalse(store.setProviderKey("openrouter", "sk-unwritable"))
+        assertEquals("", store.keyFor("openrouter"))
         assertNotNull(store.readError.value)
         assertTrue(store.readError.value!!.contains("could not be opened"))
     }
@@ -62,9 +62,9 @@ class SecretsStoreCommitTest {
         val prefs = RecordingPrefs(failCommit = true)
         val store = SecretsStore(context, prefsOverride = prefs)
 
-        assertFalse(store.setZaiApiKey("sk-lost"))
+        assertFalse(store.setProviderKey("openrouter", "sk-lost"))
 
-        assertEquals("", store.zaiApiKey.value)
+        assertEquals("", store.keyFor("openrouter"))
         assertNotNull(store.readError.value)
     }
 }

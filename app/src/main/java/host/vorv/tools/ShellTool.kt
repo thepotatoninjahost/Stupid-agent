@@ -67,8 +67,10 @@ class ShellTool(
                     "default 60000. Builds and package installs can legitimately need more — say so " +
                     "with a higher value instead of letting the command die at the default.")
             })
+            // The owner reads these five lines before he allows the command.
+            add(host.vorv.agent.ConsentPlan.FIELD, host.vorv.agent.ConsentPlan.schema())
         })
-        add("required", JsonArray().apply { add("command") })
+        add("required", JsonArray().apply { add("command"); add(host.vorv.agent.ConsentPlan.FIELD) })
     }
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.IO) {
@@ -108,15 +110,25 @@ class ShellTool(
         if (SessionGrants.shellAllCommands) {
             SessionGrants.auditAutoRun(command)
         } else {
-            if (ctx.confirm == null && ctx.decide == null) {
+            if (ctx.confirm == null && ctx.decide == null && ctx.decidePlan == null) {
                 return@withContext fail(
                     "User confirmation bridge unavailable — refusing to run shell commands (fail closed).",
                 )
             }
-            when (val decision = ctx.askConsent("$CONSENT_PREFIX\n\n$command\n\nAllow?")) {
+            val plan = host.vorv.agent.ConsentPlan.parse(input.get(host.vorv.agent.ConsentPlan.FIELD))
+            when (
+                val decision = ctx.askConsent(
+                    plan = plan,
+                    rawLabel = "the exact command",
+                    rawDetail = command,
+                    offerSessionGrant = true,
+                )
+            ) {
                 host.vorv.agent.ConsentDecision.ALLOWED -> Unit
+                host.vorv.agent.ConsentDecision.UNEXPLAINED ->
+                    return@withContext fail(noPlanText("the shell command"))
                 host.vorv.agent.ConsentDecision.DENIED ->
-                    return@withContext fail("User DENIED the shell command. Do not claim it ran.")
+                    return@withContext fail("User DENIED the shell command. Nothing ran. Do not claim it did.")
                 host.vorv.agent.ConsentDecision.NO_ANSWER ->
                     return@withContext fail(noAnswerText("the shell command"))
                 is host.vorv.agent.ConsentDecision.FAILED ->
@@ -191,12 +203,6 @@ class ShellTool(
         const val GUEST_WORKSPACE = "/workspace"
 
         const val MAX_OUTPUT_CHARS = 100_000
-
-        /**
-         * Heading of the consent dialog. AgentViewModel offers its "allow all
-         * this session" button on messages that start with this exact string.
-         */
-        const val CONSENT_PREFIX = "Vorv wants to run a SHELL COMMAND in its own Linux system:"
 
         /** The wall when the guest never returns at all. Names the one real fix. */
         internal fun blockedShellMessage(reason: String): String =

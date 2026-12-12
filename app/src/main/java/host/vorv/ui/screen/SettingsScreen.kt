@@ -32,6 +32,8 @@ fun SettingsScreen(
     onClearSetupError: () -> Unit = {},
     onClearAllData: () -> Unit = {},
     onTestLinuxSystem: () -> Unit = {},
+    onStartLinuxSystem: () -> Unit = {},
+    onStopLinuxSystem: () -> Unit = {},
     onInstallLinuxToolchain: () -> Unit = {},
     onRefreshLinuxStatus: () -> Unit = {},
     onRevokeShellSessionGrant: () -> Unit = {},
@@ -41,11 +43,15 @@ fun SettingsScreen(
     onRefreshModels: () -> Unit = {},
     onTestProvider: () -> Unit = {},
     onSaveGitHubToken: (String) -> Unit = {},
-    onSaveZaiKey: (String) -> Unit = {},
+    onSaveSearchPage: (String) -> Unit = {},
+    onSetMeaningRecall: (Boolean) -> Unit = {},
+    onSetFinishNotify: (Boolean) -> Unit = {},
 ) {
     var key by remember { mutableStateOf("") }
-    var zaiKey by remember { mutableStateOf("") }
-    var zaiSaved by remember { mutableStateOf(false) }
+    var searchPage by remember { mutableStateOf(state.searchPageUrl) }
+    LaunchedEffect(state.searchPageUrl) {
+        if (state.searchPageUrl.isNotBlank()) searchPage = state.searchPageUrl
+    }
     var saved by remember { mutableStateOf(false) }
     var providerUrl by remember { mutableStateOf(state.cloudBaseUrl) }
     var providerModel by remember { mutableStateOf(state.cloudCustomModel) }
@@ -233,12 +239,64 @@ fun SettingsScreen(
             fontSize = 11.sp,
         )
 
+        // ------------------------------------------------ memory by meaning
+        // docs/RULES.md: found by meaning, not by matching words.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Find my notes by meaning",
+                    color = OnBackground, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "Ask about \u201cmy vehicle\u201d and Vorv finds \u201cthe car\u201d. Uses your saved " +
+                        "cloud key: one short request when a note is saved, one per lookup. " +
+                        "Off: notes are found by words only.",
+                    color = OnSurfaceVariant, fontSize = 10.sp,
+                )
+            }
+            Switch(checked = state.meaningRecall, onCheckedChange = onSetMeaningRecall)
+        }
+
+        // ------------------------------------------------ tell me when it ends
+        // docs/RULES.md: notify when a task is done or needs him, even closed.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Tell me when Vorv finishes",
+                    color = OnBackground, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "One message when a task ends, fails or waits for your answer. " +
+                        "Works with the app closed.",
+                    color = OnSurfaceVariant, fontSize = 10.sp,
+                )
+            }
+            Switch(checked = state.finishNotify, onCheckedChange = onSetFinishNotify)
+        }
+        if (state.finishNotify) {
+            // Android decides whether a message can arrive. Say so here, in the
+            // app, instead of letting him believe he was told.
+            val warning = host.vorv.service.FinishNotifier.deliveryWarning(
+                androidx.compose.ui.platform.LocalContext.current,
+            )
+            if (warning != null) {
+                Text("⚠ $warning", color = Error, fontSize = 10.sp)
+            }
+        }
+
         // ------------------------------------------------ provider + key
         Text("Cloud coder", color = OnBackground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Text(
-            "Pick who runs the cloud brain. OpenRouter is the default, and GLM models are not offered. " +
-                "Each provider keeps its own key, encrypted at rest (Android Keystore). " +
-                "Nothing is ever uploaded, committed, or logged — and saving always runs one real call.",
+            "Vorv keeps a pool of free doors and tries them in this order: NVIDIA, SambaNova, " +
+                "Cloudflare, Groq, Google, OpenRouter, Lightning, then the model on this phone. " +
+                "When one says no, Vorv moves to the next one itself. Each door keeps its own key, " +
+                "encrypted at rest (Android Keystore). GLM models are not offered.",
             color = OnSurfaceVariant, fontSize = 11.sp,
         )
         Row(
@@ -253,6 +311,32 @@ fun SettingsScreen(
                 )
             }
         }
+        // The plain line the owner reads: which door is in use, which are
+        // resting and until when, and how often Vorv had to move.
+        if (state.cloudStatus.isNotBlank()) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Primary.copy(alpha = 0.10f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    state.cloudStatus,
+                    color = OnBackground,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(10.dp),
+                )
+            }
+        }
+        host.vorv.llm.provider.ProviderRegistry.byId(state.providerId)
+            ?.takeIf { it.baseUrl.contains("{account_id}") }
+            ?.let {
+                Text(
+                    "This door needs your account id in its address: paste " +
+                        "…/accounts/<your account id>/ai/v1 in the address box below. " +
+                        "Until then Vorv skips it.",
+                    color = OnSurfaceVariant, fontSize = 10.sp,
+                )
+            }
         Text(
             if (state.keyReadError != null) {
                 "⚠ ${state.keyReadError}"
@@ -356,36 +440,36 @@ fun SettingsScreen(
             }
         }
 
-        // A-4: web_search calls Z.ai's own API. The chat provider's key only
-        // works here when that provider is Z.ai, so this slot is separate and
-        // the screen states whether a search key exists instead of implying it.
-        Text("Web search key (Z.ai)", color = OnBackground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        // web_search opens this page in Vorv's own browser. It is a normal
+        // setting, not a secret: no key and no account are involved.
+        Text("Web search page", color = OnBackground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Text(
-            "web_search asks Z.ai's Web Search API. A key from z.ai works here whatever " +
-                "coder runs the chat; it is stored encrypted like the others. " +
-                (if (state.hasZaiKey) "A search key is saved." else "No search key is saved yet."),
+            "web_search opens this results page in Vorv's own browser and reads the links. " +
+                "The query is added as ?q=. Use any http(s) search page; no key is needed.",
             color = OnSurfaceVariant, fontSize = 11.sp,
         )
         OutlinedTextField(
-            value = zaiKey,
-            onValueChange = { zaiKey = it; zaiSaved = false },
-            placeholder = { Text("Paste a Z.ai API key for web_search…") },
+            value = searchPage,
+            onValueChange = { searchPage = it },
+            placeholder = { Text(host.vorv.data.DEFAULT_SEARCH_PAGE) },
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
             singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = Primary,
                 unfocusedBorderColor = Border,
             ),
         )
         Button(
-            onClick = { if (zaiKey.isNotBlank()) { onSaveZaiKey(zaiKey); zaiKey = ""; zaiSaved = true } },
-            enabled = zaiKey.isNotBlank(),
+            onClick = { onSaveSearchPage(searchPage) },
+            enabled = searchPage.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(50),
         ) {
-            Text(if (zaiSaved) "Search key saved ✓" else "Save Z.ai search key")
+            Text("Save search page")
+        }
+        state.searchPageError?.let { msg ->
+            Text("✗ $msg", color = Error, fontSize = 11.sp)
         }
 
         // ------------------------------------------ a coder you choose
@@ -540,7 +624,7 @@ fun SettingsScreen(
                 "Filesystem unpacked",
                 if (state.linuxProvisioned) "✓" else "?",
                 if (state.linuxProvisioned) "the Debian 12 tree is extracted and stamped"
-                else "unpacks once on the first command (about 9 MB, a few seconds)",
+                else "unpacks once on the first start (about 103 MB on disk; measured, not guessed)",
             ),
             Triple(
                 "A real command answered",
@@ -603,6 +687,40 @@ fun SettingsScreen(
                         modifier = Modifier.padding(top = 2.dp),
                     )
                 }
+
+                // The owner's one plain line: running or stopped, and the
+                // real home path on this phone.
+                Text(
+                    when {
+                        state.linuxStarting -> "Linux system: starting… (the first start unpacks it)"
+                        state.linuxRunning -> "Linux system: running — home " + (state.linuxHome ?: "unknown")
+                        state.linuxProvisioned -> "Linux system: stopped — home " + (state.linuxHome ?: "unknown")
+                        else -> "Linux system: stopped — not set up yet. The first start unpacks it (103 MB)."
+                    },
+                    color = if (state.linuxRunning) Success else OnSurfaceVariant,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+
+                OutlinedButton(
+                    onClick = onStartLinuxSystem,
+                    enabled = !state.linuxStarting,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(50),
+                ) {
+                    Text(
+                        if (state.linuxStarting) "Starting… (unpacking on first use)"
+                        else "Start the Linux system",
+                        fontSize = 11.sp,
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onStopLinuxSystem,
+                    enabled = state.linuxRunning && !state.linuxStarting,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(50),
+                ) { Text("Stop the Linux system", fontSize = 11.sp) }
 
                 if (state.workspaceUri.isBlank()) {
                     Button(

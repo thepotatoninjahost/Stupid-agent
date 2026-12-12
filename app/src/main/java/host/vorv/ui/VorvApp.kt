@@ -12,6 +12,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +66,8 @@ fun VorvApp(
                         vm::clearSetupError,
                         vm::clearAllData,
                         onTestLinuxSystem = vm::testLinuxSystem,
+                        onStartLinuxSystem = vm::startLinuxSystem,
+                        onStopLinuxSystem = vm::stopLinuxSystem,
                         onInstallLinuxToolchain = vm::installLinuxToolchain,
                         onRefreshLinuxStatus = vm::refreshLinuxStatus,
                         onRevokeShellSessionGrant = vm::revokeShellSessionGrant,
@@ -74,7 +79,9 @@ fun VorvApp(
                         onRefreshModels = vm::refreshProviderModels,
                         onTestProvider = vm::testProvider,
                         onSaveGitHubToken = vm::setGitHubToken,
-                        onSaveZaiKey = vm::setZaiKey,
+                        onSaveSearchPage = vm::setSearchPageUrl,
+                        onSetMeaningRecall = vm::setMeaningRecall,
+                        onSetFinishNotify = vm::setFinishNotify,
                     )
                 }
             }
@@ -90,23 +97,53 @@ fun VorvApp(
         AlertDialog(
             onDismissRequest = { vm.respondConfirmation(pending.id, false) },
             title = { Text("Allow this action?", fontWeight = FontWeight.Bold) },
-            // N-I4: the complete message is always shown. It scrolls, however
-            // long, so nothing the user is asked to approve is ever cut off.
+            // The owner's rule: he is shown a PLAN in plain words, never a raw
+            // command with yes/no. The raw command is here, but folded shut
+            // under "the exact command" and NOT the thing he agrees to.
             text = {
                 Column {
-                    // v0.6.18 (field finding #7): consent messages are
-                    // SELECTABLE — the shell consent carries the exact
-                    // command, and the user must be able to copy it out
-                    // instead of hand-typing it into a shell.
-                    SelectionContainer {
-                        Text(
-                            pending.message,
-                            fontSize = 12.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 420.dp)
-                                .verticalScroll(rememberScrollState()),
-                        )
+                    val plan = pending.plan
+                    if (plan != null) {
+                        ConsentPlanBlock(plan)
+                    } else {
+                        // A question the owner started himself (data wipe).
+                        SelectionContainer {
+                            Text(
+                                pending.message,
+                                fontSize = 12.sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 420.dp)
+                                    .verticalScroll(rememberScrollState()),
+                            )
+                        }
+                    }
+                    val rawDetail = pending.rawDetail
+                    val rawLabel = pending.rawLabel
+                    if (rawDetail != null && rawLabel != null) {
+                        var open by remember(pending.id) { mutableStateOf(false) }
+                        TextButton(
+                            onClick = { open = !open },
+                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                (if (open) "▾ " else "▸ ") + rawLabel,
+                                fontSize = 11.sp,
+                                color = OnSurfaceVariant,
+                            )
+                        }
+                        if (open) {
+                            SelectionContainer {
+                                Text(
+                                    rawDetail,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 260.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                )
+                            }
+                        }
                     }
                     // v0.6.15: shell consents offer the session grant. The
                     // scope of what is being granted is stated IN the dialog —
@@ -121,6 +158,8 @@ fun VorvApp(
                             color = OnSurfaceVariant,
                         )
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Text("Deny does nothing: no command runs and no file changes.", fontSize = 10.sp, color = OnSurfaceVariant)
                 }
             },
             confirmButton = {
@@ -167,6 +206,29 @@ fun VorvApp(
                 TextButton(onClick = { vm.dismissFullOutput() }) { Text("Close") }
             },
         )
+    }
+}
+
+@Composable
+private fun ConsentPlanBlock(plan: host.vorv.agent.ConsentPlan) {
+    val lines = listOf(
+        "What I want to do" to plan.what,
+        "Why I want to do it" to plan.why,
+        "What it touches" to plan.touches,
+        "What can go wrong" to plan.canGoWrong,
+        "How I will prove it worked" to plan.proof,
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 380.dp)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        lines.forEach { (label, value) ->
+            Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = OnSurfaceVariant)
+            Text(value, fontSize = 13.sp, color = OnBackground)
+            Spacer(Modifier.height(6.dp))
+        }
     }
 }
 

@@ -7,11 +7,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The bug this pins (0.9.18): the owner picks OpenRouter, leaves the model box
- * empty, and the request still goes to Z.ai with a Z.ai model id — a 401/404
- * that looks like a bad key.
+ * The bug this pins (0.9.18): the owner picks one provider, leaves the model
+ * box empty, and the request still goes to another provider's address with
+ * its model id — a 401/404 that looks like a bad key.
  *
- * 0.9.30: there is no chain and no Z.ai fallback model any more. A blank
+ * 0.9.30: there is no chain and no hidden fallback model any more. A blank
  * address means the owner's default; an address with no model is refused.
  */
 class BrainTargetTest {
@@ -43,8 +43,8 @@ class BrainTargetTest {
 
     @Test
     fun `a chosen address keeps its model, and trailing slashes are normalised`() {
-        val t = BrainTarget.resolve("https://api.z.ai/api/paas/v4/", "some-model")
-        assertEquals("https://api.z.ai/api/paas/v4", t.baseUrl)
+        val t = BrainTarget.resolve("https://api.example.com/v1/", "some-model")
+        assertEquals("https://api.example.com/v1", t.baseUrl)
         assertEquals("some-model", t.modelId)
     }
 
@@ -65,9 +65,9 @@ class BrainTargetTest {
     }
     @Test
     fun `the selected provider supplies its own address and default model`() {
-        // The 0.9.30 bug this pins: the provider chip said Z.ai (or any
-        // provider), the key belonged to it, and a blank address silently
-        // sent that key to OpenRouter with a model it never chose.
+        // The 0.9.30 bug this pins: the provider chip named one provider,
+        // the key belonged to it, and a blank address silently sent that key
+        // to another provider with a model it never chose.
         val t = BrainTarget.resolveFor("", "", ProviderRegistry.DEFAULT_ID)
         assertEquals("https://openrouter.ai/api/v1", t.baseUrl)
         // Free on purpose: the owner never pays for a model.

@@ -124,6 +124,26 @@ interface KnowledgeDao {
     suspend fun count(): Int
 }
 
+/**
+ * The stored meaning of each note. Room's own table, so a lookup reads the
+ * phone first and sends only the question to the cloud.
+ */
+@Dao
+interface MemoryVectorDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(vector: MemoryVectorEntity)
+
+    /** Vectors of one model only: two vector spaces are never compared. */
+    @Query("SELECT * FROM memory_vectors WHERE model = :model")
+    suspend fun byModel(model: String): List<MemoryVectorEntity>
+
+    @Query("SELECT * FROM memory_vectors WHERE memoryId = :id LIMIT 1")
+    suspend fun get(id: String): MemoryVectorEntity?
+
+    @Query("DELETE FROM memory_vectors WHERE memoryId = :id")
+    suspend fun delete(id: String)
+}
+
 @Dao
 interface SkillDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)

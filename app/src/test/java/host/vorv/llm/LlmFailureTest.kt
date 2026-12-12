@@ -55,7 +55,7 @@ class LlmFailureTest {
 
     /**
      * #90: the 429 sentence hardcoded OpenRouter's free-tier numbers, so the
-     * owner of a Z.ai (or any other) key was told a quota that does not apply.
+     * owner of a key from any other provider was told a quota that does not apply.
      */
     @Test
     fun `rate limiting names no other provider's quota`() {

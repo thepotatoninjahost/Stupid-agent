@@ -132,13 +132,17 @@ class SelfFixTool(
                 addProperty("description", "Optional supporting evidence: exact error " +
                     "text, stack trace, tool output, or the behavior observed.")
             })
+            // The owner reads these five lines before he allows the change.
+            add(host.vorv.agent.ConsentPlan.FIELD, host.vorv.agent.ConsentPlan.schema())
         })
-        add("required", JsonArray().apply { add("problem") })
+        add("required", JsonArray().apply {
+            add("problem"); add(host.vorv.agent.ConsentPlan.FIELD)
+        })
     }
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult {
         val t0 = System.currentTimeMillis()
-        if (ctx.confirm == null && ctx.decide == null) {
+        if (ctx.confirm == null && ctx.decide == null && ctx.decidePlan == null) {
             return ToolResult(
                 ok = false, output = "", durationMs = elapsed(t0),
                 error = "user-consent bridge unavailable — self_fix refuses to run " +
@@ -165,6 +169,18 @@ class SelfFixTool(
         val steps = parsed.first.orEmpty()
         val diagnostics = input.get("diagnostics")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
             .take(4000)
+
+        // docs/RULES.md: he is shown a plan in plain words before anything that
+        // changes his app. No plan means no generation, no compile, no patch.
+        val ownerPlan = host.vorv.agent.ConsentPlan.parse(
+            input.get(host.vorv.agent.ConsentPlan.FIELD),
+        )
+        if (ownerPlan == null) {
+            return ToolResult(
+                ok = false, output = "", durationMs = elapsed(t0),
+                error = noPlanText("the self-fix"),
+            )
+        }
 
         // Workspace first (cheapest check): the compile round-trips through it.
         val workspaceUri = ctx.workspaceUri?.takeIf { it.isNotBlank() }
@@ -265,12 +281,22 @@ class SelfFixTool(
             }
 
             // ONE question, about the whole plan.
-            val planDecision = ctx.askConsent(planMessage(plan))
+            val planDecision = ctx.askConsent(
+                plan = ownerPlan,
+                rawLabel = "the full plan detail",
+                rawDetail = planMessage(plan),
+            )
             if (planDecision != host.vorv.agent.ConsentDecision.ALLOWED) {
                 if (planDecision is host.vorv.agent.ConsentDecision.FAILED) {
                     return ToolResult(
                         ok = false, output = "", durationMs = elapsed(t0),
                         error = consentFailureText(planDecision.reason, "the self-fix plan"),
+                    )
+                }
+                if (planDecision == host.vorv.agent.ConsentDecision.UNEXPLAINED) {
+                    return ToolResult(
+                        ok = false, output = "", durationMs = elapsed(t0),
+                        error = noPlanText("the self-fix"),
                     )
                 }
                 if (planDecision == host.vorv.agent.ConsentDecision.NO_ANSWER) {
@@ -318,8 +344,11 @@ class SelfFixTool(
                     // The plan was approved, but the device still signs this
                     // exact patch: an in-app "yes" is app code and can be
                     // skipped, so it is not a token the healer accepts.
-                    if (ctx.askConsent(approvalMessage(proposal)) !=
-                        host.vorv.agent.ConsentDecision.ALLOWED
+                    if (ctx.askConsent(
+                            plan = ownerPlan,
+                            rawLabel = "the exact patch",
+                            rawDetail = approvalMessage(proposal),
+                        ) != host.vorv.agent.ConsentDecision.ALLOWED
                     ) {
                         null
                     } else {

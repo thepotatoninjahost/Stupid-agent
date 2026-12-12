@@ -148,8 +148,12 @@ class AppIntentTool(private val appContext: Context) : Tool {
                 addProperty("type", "string")
                 addProperty("description", "Action-specific data. view=http(s) URL, dial=phone number, open_app=package name, share=text to share.")
             })
+            // The owner reads these five lines before he allows the intent.
+            add(host.vorv.agent.ConsentPlan.FIELD, host.vorv.agent.ConsentPlan.schema())
         })
-        add("required", com.google.gson.JsonArray().apply { add("action"); add("data") })
+        add("required", com.google.gson.JsonArray().apply {
+            add("action"); add("data"); add(host.vorv.agent.ConsentPlan.FIELD)
+        })
     }
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.IO) {
@@ -161,7 +165,7 @@ class AppIntentTool(private val appContext: Context) : Tool {
             ?: return@withContext ToolResult(ok = false, output = "", error = "missing data",
                 durationMs = System.currentTimeMillis() - t0)
 
-        if (ctx.confirm == null && ctx.decide == null) {
+        if (ctx.confirm == null && ctx.decide == null && ctx.decidePlan == null) {
             return@withContext ToolResult(ok = false, output = "",
                 error = "User confirmation bridge unavailable — refusing to send intent (fail closed).",
                 durationMs = System.currentTimeMillis() - t0)
@@ -210,11 +214,22 @@ class AppIntentTool(private val appContext: Context) : Tool {
                 "share" -> shareConsentText(data)
                 else -> "launch the app '$data'"
             }
-            when (val decision = ctx.askConsent("Vorv wants to $summary")) {
+            val plan = host.vorv.agent.ConsentPlan.parse(input.get(host.vorv.agent.ConsentPlan.FIELD))
+            when (
+                val decision = ctx.askConsent(
+                    plan = plan,
+                    rawLabel = "the exact action",
+                    rawDetail = summary,
+                )
+            ) {
                 host.vorv.agent.ConsentDecision.ALLOWED -> Unit
+                host.vorv.agent.ConsentDecision.UNEXPLAINED ->
+                    return@withContext ToolResult(ok = false, output = "",
+                        error = noPlanText("the intent"),
+                        durationMs = System.currentTimeMillis() - t0)
                 host.vorv.agent.ConsentDecision.DENIED ->
                     return@withContext ToolResult(ok = false, output = "",
-                        error = "User DENIED the confirmation to $summary. Do not claim it happened.",
+                        error = "User DENIED the confirmation to $summary. Nothing was done.",
                         durationMs = System.currentTimeMillis() - t0)
                 host.vorv.agent.ConsentDecision.NO_ANSWER ->
                     return@withContext ToolResult(ok = false, output = "",
@@ -301,6 +316,10 @@ class NotifyTool(private val appContext: Context) : Tool {
             host.vorv.agent.ConsentDecision.NO_ANSWER ->
                 return@withContext ToolResult(ok = false, output = "",
                     error = noAnswerText("the notification"),
+                    durationMs = System.currentTimeMillis() - t0)
+            host.vorv.agent.ConsentDecision.UNEXPLAINED ->
+                return@withContext ToolResult(ok = false, output = "",
+                    error = noPlanText("the notification"),
                     durationMs = System.currentTimeMillis() - t0)
             is host.vorv.agent.ConsentDecision.FAILED ->
                 return@withContext ToolResult(ok = false, output = "",

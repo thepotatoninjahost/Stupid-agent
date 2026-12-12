@@ -68,8 +68,12 @@ class NativeTestTool(private val appContext: Context) : Tool {
                 })
             })
             add("uninstall_after", JsonObject().apply { addProperty("type", "boolean") })
+            // The owner reads these five lines before the app is installed.
+            add(host.vorv.agent.ConsentPlan.FIELD, host.vorv.agent.ConsentPlan.schema())
         })
-        add("required", JsonArray().apply { add("project"); add("apk"); add("steps") })
+        add("required", JsonArray().apply {
+            add("project"); add("apk"); add("steps"); add(host.vorv.agent.ConsentPlan.FIELD)
+        })
     }
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult =
@@ -111,7 +115,13 @@ class NativeTestTool(private val appContext: Context) : Tool {
                 ?: return@withContext fail("not a valid APK — Android could not read a package name from ${apk.name}")
             // #141: installing an app on the owner's phone is a visible side
             // effect, so it asks first and refuses when no bridge is available.
-            val refusal = installConsentRefusal(ctx.confirm, apkPkg, apkRel, apk.length())
+            val refusal = installConsentRefusal(
+                ctx,
+                host.vorv.agent.ConsentPlan.parse(input.get(host.vorv.agent.ConsentPlan.FIELD)),
+                apkPkg,
+                apkRel,
+                apk.length(),
+            )
             if (refusal != null) return@withContext fail(refusal)
             val install = installer.install(apk)
             if (!install.ok) return@withContext fail("install failed: ${install.detail}")
@@ -347,19 +357,31 @@ internal suspend fun absentForWholeBudget(
  * from [NativeTestTool.run] so the fail-closed path is pinned by a plain test.
  */
 internal suspend fun installConsentRefusal(
-    confirm: (suspend (String) -> Boolean)?,
+    ctx: ToolContext,
+    plan: host.vorv.agent.ConsentPlan?,
     pkg: String,
     apkRel: String,
     bytes: Long,
 ): String? {
-    if (confirm == null) {
+    if (ctx.confirm == null && ctx.decide == null && ctx.decidePlan == null) {
         return "No consent bridge is available, so installing $pkg would happen without asking — refusing (fail closed)."
     }
     val size = if (bytes >= 1024) "${bytes / 1024} KB" else "$bytes bytes"
-    val approved = confirm(
-        "Install $pkg from $apkRel ($size) on this phone? It will appear in your app list and run " +
-            "with the permissions its manifest declares. Vorv will open it and tap through the " +
-            "native_test steps, then optionally uninstall it.",
+    val decision = ctx.askConsent(
+        plan = plan,
+        rawLabel = "the exact app",
+        rawDetail = "Install $pkg from $apkRel ($size) on this phone? It will appear in your app list " +
+            "and run with the permissions its manifest declares. Vorv will open it and tap through " +
+            "the native_test steps, then optionally uninstall it.",
     )
-    return if (approved) null else "You did not approve installing $pkg, so nothing was installed or opened."
+    return when (decision) {
+        host.vorv.agent.ConsentDecision.ALLOWED -> null
+        host.vorv.agent.ConsentDecision.UNEXPLAINED -> noPlanText("the install")
+        host.vorv.agent.ConsentDecision.NO_ANSWER ->
+            noAnswerText("the install") + " Nothing was installed or opened."
+        is host.vorv.agent.ConsentDecision.FAILED ->
+            consentFailureText(decision.reason, "the install", "Nothing was installed or opened.")
+        host.vorv.agent.ConsentDecision.DENIED ->
+            "You did not approve installing $pkg, so nothing was installed or opened."
+    }
 }

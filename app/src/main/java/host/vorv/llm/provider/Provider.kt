@@ -32,6 +32,14 @@ data class Provider(
     val notes: String = "",
     /** How this provider wants the key presented. Sent only when it is not BEARER. */
     val authStyle: AuthStyle = AuthStyle.BEARER,
+    /**
+     * Minutes this provider rests after it says "too many requests". Each
+     * door has its own pace (NVIDIA allows 40 a minute, SambaNova 20 a day),
+     * so the rest is a property of the door, not one number for all of them.
+     */
+    val rateRestMinutes: Long = 1L,
+    /** Minutes it rests after a daily quota is used up. */
+    val dailyRestMinutes: Long = 6 * 60L,
 ) {
     enum class Capability { CODE, REASONING, GENERAL }
 
@@ -66,7 +74,11 @@ data class Provider(
  */
 object ProviderRegistry {
 
-    /** The owner's route: OpenRouter's own alias for whichever free model is up. */
+    /**
+     * The route an install starts on, and where an unknown saved id lands.
+     * It stays OpenRouter because the owner's own key lives there; the try
+     * ORDER is [ProviderPool.order], which is a different question.
+     */
     const val DEFAULT_ID = "openrouter"
 
     /**
@@ -105,7 +117,91 @@ object ProviderRegistry {
     /** The count Setup reports as hidden, so the list never lies by omission. */
     fun hiddenModelCount(ids: List<String>): Int = ids.count { isRemovedModelId(it) }
 
+    /**
+     * Every free door Vorv ships with, in the order he asked for: best
+     * quality first, all free, none needing a card. The addresses, models and
+     * limits were read from each vendor's own pages (2026-12-11).
+     *
+     * Reordering is one line: [ProviderPool.order].
+     */
     val presets: List<Provider> = listOf(
+        Provider(
+            id = "nvidia",
+            label = "NVIDIA build",
+            baseUrl = "https://integrate.api.nvidia.com/v1",
+            freeTier = true,
+            capability = Provider.Capability.CODE,
+            defaultModel = "nvidia/nemotron-3.5-bolt-e4b",
+            suggestions = listOf(
+                "nvidia/nemotron-3.5-bolt-e4b",
+                "nvidia/llama-3.3-nemotron-super-49b-v1",
+            ),
+            // Their own site: a free trial tier, no credit card, rate limited.
+            notes = "Free to try, no card. Big models, about 40 requests a minute and no " +
+                "published monthly cap.",
+            rateRestMinutes = 1L,
+            dailyRestMinutes = 6 * 60L,
+        ),
+        Provider(
+            id = "sambanova",
+            label = "SambaNova",
+            baseUrl = "https://api.sambanova.ai/v1",
+            freeTier = true,
+            capability = Provider.Capability.CODE,
+            defaultModel = "DeepSeek-V3.1",
+            suggestions = listOf("DeepSeek-V3.1", "Meta-Llama-3.3-70B-Instruct"),
+            // Their rate-limits page: 20 requests a minute, 20 a day, 200k
+            // tokens a day while no payment method is linked.
+            notes = "Free with no card: 20 requests a minute and 20 a day, so it runs out early.",
+            rateRestMinutes = 1L,
+            dailyRestMinutes = 6 * 60L,
+        ),
+        Provider(
+            id = "cloudflare",
+            label = "Cloudflare Workers AI",
+            baseUrl = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1",
+            freeTier = true,
+            capability = Provider.Capability.GENERAL,
+            defaultModel = "@cf/meta/llama-3.1-8b-instruct",
+            suggestions = listOf(
+                "@cf/meta/llama-3.1-8b-instruct",
+                "@cf/qwen/qwen2.5-coder-32b-instruct",
+            ),
+            // Their pricing page: a free daily allowance, no card to start.
+            notes = "Free daily allowance, no card. The address holds your account id: " +
+                "paste …/accounts/<your account id>/ai/v1 in the address box.",
+            rateRestMinutes = 1L,
+            dailyRestMinutes = 6 * 60L,
+        ),
+        Provider(
+            id = "groq",
+            label = "Groq",
+            baseUrl = "https://api.groq.com/openai/v1",
+            freeTier = true,
+            capability = Provider.Capability.CODE,
+            defaultModel = "qwen/qwen3.8-27b",
+            suggestions = listOf("qwen/qwen3.8-27b"),
+            // Their rate-limit page: 30 a minute and 1,000 a day on the free plan.
+            notes = "Free plan, no card: 30 requests a minute and 1,000 a day — the widest " +
+                "free daily door here.",
+            rateRestMinutes = 1L,
+            dailyRestMinutes = 6 * 60L,
+        ),
+        Provider(
+            id = "gemini",
+            label = "Google Gemini",
+            baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+            freeTier = true,
+            capability = Provider.Capability.GENERAL,
+            defaultModel = "gemini-3.8-flash",
+            suggestions = listOf("gemini-3.8-flash"),
+            // Their pricing page: the Flash tier is free of charge; the daily
+            // numbers are per project and shown in AI Studio.
+            notes = "Free tier, no card. The daily numbers are per project and shown in " +
+                "AI Studio; free-tier prompts may be used to improve their products.",
+            rateRestMinutes = 1L,
+            dailyRestMinutes = 6 * 60L,
+        ),
         Provider(
             id = DEFAULT_ID,
             label = "OpenRouter",
@@ -125,6 +221,23 @@ object ProviderRegistry {
             notes = "One key, many vendors. Model ids are vendor/model. Free models are capped at " +
                 "20 requests a minute and 50 a day until $10 of credit has been bought once, so a long " +
                 "run will hit the cap.",
+            rateRestMinutes = 1L,
+            dailyRestMinutes = 6 * 60L,
+        ),
+        Provider(
+            id = "lightning",
+            label = "Lightning AI",
+            baseUrl = "https://lightning.ai/api/v1",
+            freeTier = true,
+            capability = Provider.Capability.CODE,
+            defaultModel = "lightning-ai/deepseek-v4.1-flash",
+            suggestions = listOf("lightning-ai/deepseek-v4.1-flash"),
+            // Their inference page: a free starting allowance, no card, and a
+            // free-tier pace of 15 requests a minute.
+            notes = "Free starting tokens, no card: 15 requests a minute. It is a token " +
+                "grant, not an endless free tier.",
+            rateRestMinutes = 1L,
+            dailyRestMinutes = 6 * 60L,
         ),
         Provider(
             id = "huggingface",
@@ -176,6 +289,15 @@ object ProviderRegistry {
         val base = baseUrl.trim().trimEnd('/')
         // The owner may paste the full endpoint; never double the path.
         return if (base.endsWith("/chat/completions")) base else base + "/chat/completions"
+    }
+
+    /**
+     * Where meaning vectors are requested. Same base as chat, `/embeddings`
+     * path — the OpenAI-compatible shape OpenRouter and Hugging Face serve.
+     */
+    fun embeddingsUrl(baseUrl: String): String {
+        val base = baseUrl.trim().trimEnd('/')
+        return if (base.endsWith("/embeddings")) base else base + "/embeddings"
     }
 
     fun modelsUrl(baseUrl: String, modelsPath: String = "/models"): String {

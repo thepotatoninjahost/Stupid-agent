@@ -19,8 +19,8 @@ fun explainLlmFailure(e: Throwable): String {
         http.code == 402 ->
             "this account has no credit for that model (HTTP 402). Pick a free one, or use the local " +
                 "model, which needs no account and has no quota."
-        // #90: the numbers belong to one provider's free tier. A Z.ai (or any
-        // other) key was told a limit that does not apply to it, so the
+        // #90: the numbers belong to one provider's free tier. A key from any
+        // other provider was told a limit that does not apply to it, so the
         // sentence names no provider-specific quota at all.
         http.code == 429 ->
             "the provider's rate limit is used up (HTTP 429), and it is not your key: the account's " +

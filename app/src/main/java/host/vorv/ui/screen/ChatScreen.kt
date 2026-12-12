@@ -147,6 +147,7 @@ private fun TraceCard(steps: List<TraceStep>) {
                     is TraceStep.Error -> "✗ ${s.message}"
                     is TraceStep.Done -> "🏁 ${s.summary}"
                     is TraceStep.Telemetry -> "⚡ ${"%.2f".format(s.tokensPerSecond)} tok/s · ${s.generateMs}ms · ${s.engine}"
+                    is TraceStep.Progress -> "⏳ ${s.rounds} rounds · ${s.requests} requests · ${s.elapsedMs / 60_000} min"
                 }
                 Text(label, color = OnBackground, fontSize = 11.sp, modifier = Modifier.padding(vertical = 2.dp))
             }

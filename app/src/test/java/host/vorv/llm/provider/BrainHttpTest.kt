@@ -70,8 +70,8 @@ class BrainHttpTest {
 
     @Test
     fun `a retired model points at Refresh list`() {
-        assertTrue(BrainHttp.explain(404, "not found", "Z.ai", "no-such-model").contains("Refresh list"))
-        assertTrue(BrainHttp.explain(400, "{\"message\":\"model not found\"}", "Z.ai", "no-such-model").contains("Refresh list"))
+        assertTrue(BrainHttp.explain(404, "not found", "OpenRouter", "no-such-model").contains("Refresh list"))
+        assertTrue(BrainHttp.explain(400, "{\"message\":\"model not found\"}", "OpenRouter", "no-such-model").contains("Refresh list"))
     }
 
     @Test

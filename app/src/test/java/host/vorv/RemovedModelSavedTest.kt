@@ -14,7 +14,7 @@ class RemovedModelSavedTest {
     @Test
     fun `a removed id becomes blank`() {
         assertEquals("", usableSavedModel("openai/gpt-oss-20b"))
-        assertEquals("", usableSavedModel("z-ai/glm-4.6"))
+        assertEquals("", usableSavedModel("glm-4.6"))
         assertEquals("", usableSavedModel("  openai/gpt-oss-20b  "))
     }
 

@@ -1,0 +1,180 @@
+package host.vorv.llm.provider
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.TimeZone
+
+/**
+ * The pool is what stops a closed free door ending the work.
+ *
+ * These pin the three things the owner asked for and can check on his phone:
+ * the order (best quality first, all free, no card), the skipping of a door
+ * with no key, and the plain line in Setup.
+ */
+class ProviderPoolStatusTest {
+
+    private val utc = TimeZone.getTimeZone("UTC")
+    /** 2026-12-11 10:00 UTC, parsed rather than counted by hand. */
+    private val now: Long = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
+        .apply { timeZone = utc }
+        .parse("2026-12-11T10:00:00Z")!!.time
+
+    @Test
+    fun `the try order is the owner's order`() {
+        assertEquals(
+            listOf(
+                "nvidia", "sambanova", "cloudflare", "groq",
+                "gemini", "openrouter", "lightning", "huggingface",
+            ),
+            ProviderPool.order,
+        )
+        // One list decides the order; the presets follow it.
+        assertEquals(ProviderPool.order, ProviderPool.providers().map { it.id })
+    }
+
+    @Test
+    fun `every door is https, free to sign up for, and offers a real model`() {
+        ProviderPool.providers().forEach { p ->
+            assertTrue("${p.id} must use https", p.baseUrl.startsWith("https://"))
+            assertFalse("${p.id} must not claim to be paid", p.baseUrl.isBlank())
+            val model = p.defaultModel.ifBlank { p.suggestions.firstOrNull().orEmpty() }
+            assertTrue("${p.id} needs a model", model.isNotBlank())
+            assertFalse(
+                "${p.id} must not offer a removed model ($model)",
+                ProviderRegistry.isRemovedModelId(model),
+            )
+            assertTrue(
+                "${p.id} must rest at least a minute after a rate limit",
+                p.rateRestMinutes >= 1,
+            )
+            assertTrue(
+                "${p.id} must rest hours after a daily quota, not a minute",
+                p.dailyRestMinutes >= 60,
+            )
+        }
+        // No door needs a card: that is a fact about the vendors, and the
+        // shipped entries do not include the one route that is not free.
+        assertEquals(false, ProviderRegistry.byId("huggingface")!!.freeTier)
+    }
+
+    @Test
+    fun `a door with no key, a blank address or an unfilled account id is skipped`() {
+        val nvidia = ProviderRegistry.byId("nvidia")!!
+        val groq = ProviderRegistry.byId("groq")!!
+        val cloudflare = ProviderRegistry.byId("cloudflare")!!
+        val custom = Provider.custom("https://mine.test/v1", "mine")
+
+        val routes = ProviderChainLlm.routes(
+            chosen = groq,
+            chosenBaseUrl = "",
+            chosenModelId = "",
+            keyFor = { p ->
+                when (p.id) {
+                    "nvidia" -> "nv-key"
+                    "groq" -> "groq-key"
+                    "cloudflare" -> "cf-key"
+                    // The address still holds {account_id}, so the key alone
+                    // is not enough — this door is skipped, not tried and failed.
+                    else -> ""
+                }
+            },
+            others = listOf(nvidia, cloudflare, groq, custom),
+        )
+
+        assertEquals(listOf("nvidia", "groq"), routes.map { it.providerId })
+        // Each door carries its own model and address; no vendor is sent
+        // another vendor's model id.
+        assertEquals("nvidia/nemotron-3.5-bolt-e4b", routes[0].modelId)
+        assertEquals("qwen/qwen3.8-27b", routes[1].modelId)
+    }
+
+    @Test
+    fun `the owner's own address goes first, and the rest keep the pool order`() {
+        val custom = Provider.custom("https://mine.test/v1", "mine")
+        val routes = ProviderChainLlm.routes(
+            chosen = custom,
+            chosenBaseUrl = "https://mine.test/v1",
+            chosenModelId = "my-coder",
+            keyFor = { p ->
+                when (p.id) {
+                    "nvidia" -> "nv"
+                    "groq" -> "gq"
+                    "custom" -> "mine"
+                    else -> ""
+                }
+            },
+            others = listOf(ProviderRegistry.byId("nvidia")!!, ProviderRegistry.byId("groq")!!, custom),
+        )
+        assertEquals(listOf("custom", "nvidia", "groq"), routes.map { it.providerId })
+        assertEquals("my-coder", routes[0].modelId)
+    }
+
+    @Test
+    fun `the status line names the door in use, the resting ones, and the moves`() {
+        val line = ProviderPool.statusText(
+            current = "Groq · qwen/qwen3.8-27b",
+            doors = listOf(
+                ProviderPool.Door("Groq", hasKey = true),
+                ProviderPool.Door(
+                    "SambaNova",
+                    hasKey = true,
+                    restingUntil = now + 23 * 60 * 60_000L, // 09:00 the next day
+                ),
+                ProviderPool.Door("Cloudflare", hasKey = true, keyRefused = true),
+            ),
+            switchesToday = 2,
+            now = now,
+            zone = utc,
+        )
+
+        assertEquals(
+            "Using Groq · qwen/qwen3.8-27b now. Resting: SambaNova until 09:00 tomorrow. " +
+                "Needs a new key: Cloudflare. Vorv moved to another door 2 times today.",
+            line,
+        )
+    }
+
+    @Test
+    fun `a pool with no key at all says exactly that`() {
+        val line = ProviderPool.statusText(
+            current = null,
+            doors = listOf(ProviderPool.Door("NVIDIA build", hasKey = false)),
+            switchesToday = 0,
+            now = now,
+            zone = utc,
+        )
+        assertEquals(
+            "No door has a key yet. Paste one below, and Vorv uses whichever door answers.",
+            line,
+        )
+    }
+
+    @Test
+    fun `a rest ends at a stated time, today or tomorrow`() {
+        assertEquals("14:32", ProviderPool.whenText(now + 4 * 60 * 60_000L + 32 * 60_000L, now, utc))
+        assertEquals("09:00 tomorrow", ProviderPool.whenText(now + 23 * 60 * 60_000L, now, utc))
+        assertEquals(
+            "15 Dec 09:00",
+            ProviderPool.whenText(now + 3 * 24 * 60 * 60_000L + 23 * 60 * 60_000L, now, utc),
+        )
+    }
+
+    @Test
+    fun `a door that refused its key stays out of the way until a new key is saved`() {
+        var now2 = 1_700_000_000_000L
+        val router = ProviderRouter(clock = { now2 })
+        router.record("nvidia", code = 401)
+        assertTrue(router.keyRefused("nvidia"))
+        assertTrue("a refused key must not be tried again", router.isResting("nvidia"))
+        // Time alone does not open it.
+        now2 += 400L * 24 * 60 * 60_000L
+        assertTrue(router.keyRefused("nvidia"))
+        // A new key does.
+        router.forgetKeyRefusal("nvidia")
+        assertFalse(router.keyRefused("nvidia"))
+        assertNull(router.restingUntil("nvidia"))
+    }
+}

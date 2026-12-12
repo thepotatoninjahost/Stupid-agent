@@ -64,6 +64,14 @@ class SelfFixToolTest {
                         addProperty("change", "Guard the title against empty strings.")
                     })
                 })
+                // The owner's five lines: required before anything else runs.
+                add("plan", JsonObject().apply {
+                    addProperty("what", "Stop the notification tool crashing on an empty title.")
+                    addProperty("why", "A crash loses the reminder the owner asked for.")
+                    addProperty("touches", "Only host.vorv.tools.NotifyTool.")
+                    addProperty("can_go_wrong", "The patch may not keep the public API and is then rejected.")
+                    addProperty("proof", "The app starts and a notification with no title is posted.")
+                })
             },
             ctx(confirm = { true }, workspaceUri = null),
         )

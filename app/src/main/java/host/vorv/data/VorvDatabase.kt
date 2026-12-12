@@ -22,8 +22,9 @@ import host.vorv.data.entity.*
         OperatorProfileEntity::class,
         LearningRowEntity::class,
         TrainingRunEntity::class,
+        MemoryVectorEntity::class,
     ],
-    version = 8,
+    version = 9,
     // Schema JSON export is deliberately OFF: it's tooling sugar, and the
     // KSP arg-based export path is flaky across variants in clean CI
     // environments (Room 2.6.1 "Empty schema file" in kspReleaseKotlin).
@@ -43,6 +44,7 @@ abstract class VorvDatabase : RoomDatabase() {
     abstract fun knowledgeGraphDao(): KnowledgeGraphDao
     abstract fun learningDao(): LearningDao
     abstract fun trainingRunDao(): TrainingRunDao
+    abstract fun memoryVectorDao(): MemoryVectorDao
 
     companion object {
         /**
@@ -236,9 +238,34 @@ abstract class VorvDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v8 → v9: the meaning index. A fresh table beside the notes; nothing
+         * existing moves, and an empty index is filled on the next lookup.
+         * Every vector is keyed by its note and its model, so an upgrade never
+         * mixes number lists from two models.
+         */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """CREATE TABLE IF NOT EXISTS `memory_vectors` (
+                        `memoryId` TEXT NOT NULL,
+                        `model` TEXT NOT NULL,
+                        `contentHash` TEXT NOT NULL,
+                        `dim` INTEGER NOT NULL,
+                        `vector` BLOB NOT NULL,
+                        `ts` INTEGER NOT NULL,
+                        PRIMARY KEY(`memoryId`)
+                    )""".trimIndent()
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_memory_vectors_model` ON `memory_vectors` (`model`)"
+                )
+            }
+        }
+
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
-            MIGRATION_7_8,
+            MIGRATION_7_8, MIGRATION_8_9,
         )
     }
 }

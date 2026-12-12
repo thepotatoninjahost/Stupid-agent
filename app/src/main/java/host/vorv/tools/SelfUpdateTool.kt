@@ -114,8 +114,10 @@ class SelfUpdateTool(
                 addProperty("description", "check/install: the commit the build must come from " +
                     "(the id push returned). Blank means 'whatever the newest build is'.")
             })
+            // The owner reads these five lines before a push or an install.
+            add(host.vorv.agent.ConsentPlan.FIELD, host.vorv.agent.ConsentPlan.schema())
         })
-        add("required", JsonArray().apply { add("action") })
+        add("required", JsonArray().apply { add("action"); add(host.vorv.agent.ConsentPlan.FIELD) })
     }
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult =
@@ -258,7 +260,7 @@ class SelfUpdateTool(
                     "Self-modification. Nothing was sent.",
             )
         }
-        if (ctx.confirm == null && ctx.decide == null) return failure(
+        if (ctx.confirm == null && ctx.decide == null && ctx.decidePlan == null) return failure(
             "user-consent bridge unavailable — a push changes Vorv's own code, so it refuses " +
                 "to run without the owner's approval (fail closed).",
         )
@@ -300,8 +302,17 @@ class SelfUpdateTool(
         }
 
         val listed = files.joinToString("\n") { "  • ${it.first}" }
-        when (val decision = ctx.askConsent(selfChangeConsent(message, listed))) {
+        val plan = host.vorv.agent.ConsentPlan.parse(input.get(host.vorv.agent.ConsentPlan.FIELD))
+        when (
+            val decision = ctx.askConsent(
+                plan = plan,
+                rawLabel = "the exact files",
+                rawDetail = selfChangeConsent(message, listed),
+            )
+        ) {
             host.vorv.agent.ConsentDecision.ALLOWED -> Unit
+            host.vorv.agent.ConsentDecision.UNEXPLAINED ->
+                return failure(noPlanText("the push"))
             host.vorv.agent.ConsentDecision.DENIED ->
                 return failure("The user DENIED the push — nothing was sent to GitHub.")
             host.vorv.agent.ConsentDecision.NO_ANSWER ->
@@ -486,7 +497,7 @@ class SelfUpdateTool(
         input: JsonObject,
         ctx: ToolContext,
     ): ToolResult {
-        if (ctx.confirm == null && ctx.decide == null) return failure(
+        if (ctx.confirm == null && ctx.decide == null && ctx.decidePlan == null) return failure(
             "user-consent bridge unavailable — installing an update needs the owner's approval (fail closed).",
         )
         val commit = input.get("commit")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
@@ -519,7 +530,9 @@ class SelfUpdateTool(
 
         val installed = AppInstaller(appContext).installedVersion(appContext.packageName)
         val installDecision = ctx.askConsent(
-            "Install the new Vorv over this one?\n\nBuild: ${release.title}\n" +
+            plan = host.vorv.agent.ConsentPlan.parse(input.get(host.vorv.agent.ConsentPlan.FIELD)),
+            rawLabel = "the exact build",
+            rawDetail = "Install the new Vorv over this one?\n\nBuild: ${release.title}\n" +
                 "Version code: ${installed ?: 0} → ${readVersionCode(apk) ?: "?"}\n\n" +
                 "Android will show its own install prompt. Vorv closes and reopens on the new build.",
         )
@@ -530,6 +543,8 @@ class SelfUpdateTool(
                     is host.vorv.agent.ConsentDecision.FAILED ->
                         consentFailureText(installDecision.reason, "the install") +
                             " The downloaded build was deleted."
+                    host.vorv.agent.ConsentDecision.UNEXPLAINED ->
+                        noPlanText("the install") + " The downloaded build was deleted."
                     host.vorv.agent.ConsentDecision.NO_ANSWER ->
                         noAnswerText("the install") + " The downloaded build was deleted."
                     else ->

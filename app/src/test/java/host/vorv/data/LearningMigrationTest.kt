@@ -180,9 +180,12 @@ class LearningMigrationTest {
         assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_4_5))
         // A-110: membership of one object says nothing about the path. The
         // database is at version 8, so all seven steps must be present.
-        assertEquals(7, VorvDatabase.ALL_MIGRATIONS.size)
+        // One entry per version step: 1→2 … 8→9. The meaning index (8→9) is
+        // the newest, and forgetting it here would wipe a step silently.
+        assertEquals(8, VorvDatabase.ALL_MIGRATIONS.size)
         assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_5_6))
         assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_6_7))
         assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_7_8))
+        assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_8_9))
     }
 }

@@ -1,18 +1,21 @@
 package host.vorv.llm.provider
 
 /**
- * Remembers which provider answered, and how recently — so a task does not
- * re-walk a wall it already hit.
+ * Remembers which door answered, and for how long a closed one stays shut.
  *
- * This is deliberately small and deterministic: the router is a health table,
- * not a scheduler. It never invents a provider, never retries a request whose
- * *content* was refused (400/401/403), and always leaves the final choice with
- * the owner.
+ * This is a health table, not a scheduler. It never invents a provider and
+ * never retries a request whose CONTENT was refused (400/422 that is not about
+ * a quota or a model id).
+ *
+ * The owner's rule: a used-up daily door must not be hammered on every
+ * request. So the rest is a property of the DOOR ([ProviderPool.restMinutes]):
+ * NVIDIA allows 40 a minute, SambaNova 20 a day, and a daily quota that is gone
+ * is gone until tomorrow. A door that refuses its key is out of the way until
+ * the owner saves a new one.
  */
 class ProviderRouter(
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val cooldownMs: Long = 60_000L,
-    private val noCreditCooldownMs: Long = 30 * 60_000L,
 ) {
     enum class Health { UNKNOWN, OK, BUSY, NO_CREDIT, BROKEN_KEY, NOT_FOUND, DEAD_ADDRESS }
 
@@ -29,22 +32,67 @@ class ProviderRouter(
 
     private val states = LinkedHashMap<String, State>()
 
+    /** Today's moves from one door to the next, kept for the plain status line. */
+    private var switchDay = -1L
+    private var switchCount = 0
+
     fun state(id: String): State = states[id] ?: State()
 
-    /** True while the router says this provider should not be tried first. */
+    /** The time this router judges rests by (its own clock, not the wall). */
+    fun now(): Long = clock()
+
+    /** True while the router says this provider should not be tried. */
     fun cooling(id: String): Boolean = state(id).until > clock()
+
+    /** Same question, in the words the chain uses. */
+    fun isResting(id: String): Boolean = cooling(id)
+
+    /** When its rest ends, or null when it is not resting. */
+    fun restingUntil(id: String): Long? = state(id).until.takeIf { it > clock() }
+
+    /** It refused the key it was given; only a new key clears this. */
+    fun keyRefused(id: String): Boolean = state(id).health == Health.BROKEN_KEY
+
+    /** A saved key is a new fact, so a refusal from the old one is forgotten. */
+    fun forgetKeyRefusal(id: String) {
+        if (keyRefused(id)) states.remove(id)
+    }
 
     fun all(): Map<String, State> = states.toMap()
 
+    /** How many times Vorv moved to another door today. */
+    fun switchesToday(): Int {
+        val day = clock() / DAY_MS
+        return if (day == switchDay) switchCount else 0
+    }
+
+    /** One move, counted once per request that had to change doors. */
+    fun noteSwitch() {
+        val day = clock() / DAY_MS
+        if (day != switchDay) {
+            switchDay = day
+            switchCount = 0
+        }
+        switchCount++
+    }
+
     /**
      * Records the outcome of one real call. `code` is the HTTP status, or null
-     * for a transport failure. Returns the state after recording, so callers
-     * can report the same truth they store.
+     * for a transport failure or a timeout. Returns the state after recording,
+     * so callers can report the same truth they store.
      */
-    fun record(id: String, code: Int?, errorText: String = ""): State {
+    fun record(id: String, code: Int?, errorText: String = "", timedOut: Boolean = false): State {
         val now = clock()
         val prev = states[id] ?: State()
+        val daily = looksDaily(errorText)
         val next = when {
+            code == null && timedOut -> prev.copy(
+                health = Health.BUSY,
+                detail = "it did not answer in time",
+                until = now + cooldownMs,
+                losses = prev.losses + 1,
+                code = null,
+            )
             code == null -> prev.copy(
                 health = Health.DEAD_ADDRESS,
                 detail = errorText.ifBlank { "the address did not answer" },
@@ -53,10 +101,27 @@ class ProviderRouter(
                 code = null,
             )
             code in 200..299 -> prev.copy(health = Health.OK, detail = "", until = 0L, wins = prev.wins + 1, code = code)
+            // A used-up daily allowance arrives as 429 or 402, and the body
+            // says which. Those two need the long rest; a plain burst is a
+            // short one.
+            code == 429 && daily -> prev.copy(
+                health = Health.NO_CREDIT,
+                detail = "it used up its free allowance for today",
+                until = now + restMs(id, daily = true),
+                losses = prev.losses + 1,
+                code = code,
+            )
             code == 429 -> prev.copy(
                 health = Health.BUSY,
                 detail = "the provider is rate-limiting this key",
-                until = now + cooldownMs,
+                until = now + restMs(id, daily = false),
+                losses = prev.losses + 1,
+                code = code,
+            )
+            code == 402 -> prev.copy(
+                health = Health.NO_CREDIT,
+                detail = "it is out of free credit for that model",
+                until = now + restMs(id, daily = true),
                 losses = prev.losses + 1,
                 code = code,
             )
@@ -70,21 +135,23 @@ class ProviderRouter(
             code == 401 || code == 403 -> prev.copy(
                 health = Health.BROKEN_KEY,
                 detail = "this provider refused the key (HTTP $code)",
-                until = 0L,
+                // Out of the way until he saves a new key — never retried.
+                until = now + FOREVER_MS,
                 losses = prev.losses + 1,
                 code = code,
             )
             code == 404 -> prev.copy(
                 health = Health.NOT_FOUND,
                 detail = "no such model at this provider (HTTP 404)",
-                until = now + noCreditCooldownMs,
+                until = now + restMs(id, daily = true),
                 losses = prev.losses + 1,
                 code = code,
             )
-            code == 402 -> prev.copy(
+            // A 400 that blames the account's quota is a closed door too.
+            code in 400..499 && daily -> prev.copy(
                 health = Health.NO_CREDIT,
-                detail = "this account has no credit for that model (HTTP 402)",
-                until = now + noCreditCooldownMs,
+                detail = "it used up its free allowance for today",
+                until = now + restMs(id, daily = true),
                 losses = prev.losses + 1,
                 code = code,
             )
@@ -100,11 +167,27 @@ class ProviderRouter(
         return next
     }
 
+    /** Whether a refusal's words say "today's allowance", not "slow down". */
+    internal fun looksDaily(errorText: String): Boolean {
+        val b = errorText.lowercase()
+        return listOf(
+            "per day", "a day", "/day", "daily", "today", "rpd", "quota",
+            "out of credit", "insufficient", "balance", "billing", "allowance",
+        ).any { b.contains(it) }
+    }
+
+    private fun restMs(id: String, daily: Boolean): Long =
+        ProviderPool.restMinutes(id, daily) * 60_000L
+
     fun forget(id: String) {
         states.remove(id)
     }
 
-    fun clear() = states.clear()
+    fun clear() {
+        states.clear()
+        switchDay = -1L
+        switchCount = 0
+    }
 
     /**
      * Providers in the order worth trying: the chosen one first, then others
@@ -120,5 +203,11 @@ class ProviderRouter(
         val (ready, cooling) = rest.partition { !(states[it.id]?.until ?: 0L).let { u -> u > now } }
         return first + ready.filter { states[it.id]?.health != Health.BROKEN_KEY } +
             ready.filter { states[it.id]?.health == Health.BROKEN_KEY } + cooling
+    }
+
+    private companion object {
+        const val DAY_MS = 24 * 60 * 60_000L
+        /** Long enough to mean "until he saves a new key" without overflowing. */
+        const val FOREVER_MS = 100L * 365 * DAY_MS
     }
 }

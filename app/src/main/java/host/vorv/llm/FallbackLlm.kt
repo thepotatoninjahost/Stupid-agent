@@ -72,7 +72,7 @@ class FallbackLlm(
          * hide a broken key behind working offline answers and the user would
          * never learn the cloud side is dead. CloudLlm reports non-retryable
          * HTTP errors as "LLM HTTP <code>: <body>"; these signatures cover
-         * Z.ai's 401/403 and its "invalid api key" body strings.
+         * the provider's 401/403 and its "invalid api key" body strings.
          */
         internal fun isAuthError(e: Throwable): Boolean {
             val m = e.message?.lowercase() ?: return false

@@ -28,7 +28,7 @@ android {
         applicationId = "host.vorv"
         minSdk = 31
         targetSdk = 35
-        versionCode = 86
+        versionCode = 87
         // The build names itself: "0.9.30+<git sha>". A screenshot of the app
         // is then evidence of which code is running, instead of a guess.
         val gitSha = runCatching {
@@ -38,7 +38,7 @@ android {
                 .start()
             p.inputStream.bufferedReader().readText().trim().ifEmpty { "nogit" }
         }.getOrDefault("nogit")
-        versionName = "0.9.39"
+        versionName = "0.9.40"
         buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -335,6 +335,19 @@ tasks.matching { it.name.startsWith("merge") && it.name.endsWith("NativeLibs") }
 }
 
 tasks.named("preBuild") { dependsOn("checkPayload") }
+
+/**
+ * A unit test that reads the payload needs the payload.
+ *
+ * `LinuxPayloadInTreeTest` unpacks `assets/forge/linux/rootfs.tar` and reads
+ * proot, and the payload is git-ignored, so a fresh clone — the CI runner
+ * included — has none of it. Without this edge the test job would fail on a
+ * missing file while the build job fetched it, and the owner would read that as
+ * "the build has no computer". The same fetch the build uses therefore runs
+ * before the test tasks too: one mechanism, and `./gradlew test` proves the
+ * computer is in the tree instead of reporting an absent file.
+ */
+tasks.matching { it.name.startsWith("test") }.configureEach { dependsOn("checkPayload") }
 
 /**
  * The forge's inventory is generated from the payload that is actually in

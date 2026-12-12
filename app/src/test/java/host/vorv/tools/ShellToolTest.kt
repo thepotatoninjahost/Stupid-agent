@@ -63,8 +63,20 @@ class ShellToolTest {
         assertFalse(description.contains("workspace folder is visible at /workspace"))
     }
 
+    /** The model's five lines; every consent-gated call must carry them. */
+    private fun plan() = JsonObject().apply {
+        addProperty("what", "Read the Linux system's version.")
+        addProperty("why", "Check the toolchain before a build.")
+        addProperty("touches", "Only the Linux system; no file is changed.")
+        addProperty("can_go_wrong", "Nothing: it reads one string.")
+        addProperty("proof", "The command's real output is returned.")
+    }
+
     private fun input(command: String = "apk --version") =
-        JsonObject().apply { addProperty("command", command) }
+        JsonObject().apply {
+            addProperty("command", command)
+            add(host.vorv.agent.ConsentPlan.FIELD, plan())
+        }
 
     private fun ctx(confirm: (suspend (String) -> Boolean)? = null, workspaceUri: String? = null) =
         ToolContext(taskId = "t1", iteration = 1, workspaceUri = workspaceUri, confirm = confirm)
@@ -114,7 +126,8 @@ class ShellToolTest {
         assertFalse(r.ok)
         assertTrue(r.error!!.contains("DENIED"))
         assertTrue(guest.calls.isEmpty())
-        assertTrue(seen.single().contains("rm -rf /root"))
+        assertTrue("the dialog shows the plan", seen.single().contains("What I want to do:"))
+        assertFalse("the raw command stays folded away", seen.single().contains("rm -rf /root"))
     }
 
     @Test

@@ -70,6 +70,28 @@ data class KnowledgeEdgeEntity(
 )
 
 /**
+ * One note's meaning, as numbers, stored on the phone.
+ *
+ * The owner's rule (docs/RULES.md): recall must work by meaning, not by shared
+ * words. The numbers come from his cloud key, but they are kept HERE so a
+ * lookup sends the question only — never the whole memory again.
+ *
+ * [model] names the vector space: vectors from two models are never compared,
+ * because 0.8 for one pair means nothing in the other's space. [contentHash]
+ * says whether the note changed since it was embedded; a mismatch is re-done on
+ * the next lookup.
+ */
+@Entity(tableName = "memory_vectors", indices = [Index("model")])
+data class MemoryVectorEntity(
+    @PrimaryKey val memoryId: String,
+    val model: String,
+    val contentHash: String,
+    val dim: Int,
+    val vector: ByteArray,
+    val ts: Long = System.currentTimeMillis(),
+)
+
+/**
  * The operator profile — exactly one row (id = "operator").
  *
  * "100% loyal to me and me only" is implemented as: the agent has exactly

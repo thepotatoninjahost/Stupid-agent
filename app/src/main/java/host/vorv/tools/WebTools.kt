@@ -3,41 +3,59 @@ package host.vorv.tools
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import host.vorv.BuildConfig
-import host.vorv.data.SecretsStore
+import host.vorv.data.DEFAULT_SEARCH_PAGE
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.jsoup.Jsoup
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * web_search — real web search via Z.ai's documented Web Search API
- * (audit finding I-3: the old code called an undocumented /functions
- * endpoint that does not exist in Z.ai's public API).
+ * One result read from a search results page by the in-app browser.
+ */
+internal data class SearchHit(
+    val title: String,
+    val url: String,
+    val snippet: String,
+)
+
+/** The results page address. A blank value means [DEFAULT_SEARCH_PAGE]. */
+fun interface SearchPageSource {
+    suspend fun url(): String
+}
+
+/**
+ * Loads a search page in Vorv's own browser and returns the JSON string its
+ * scraper produced. An interface so the tool can be tested without a WebView.
+ */
+fun interface SearchBrowser {
+    suspend fun results(url: String, ctx: ToolContext): String
+}
+
+/**
+ * web_search — search the web through Vorv's own browser.
  *
- * Documented contract (docs.z.ai → API reference → Web Search):
- *   POST https://api.z.ai/api/paas/v4/web_search
- *   {"search_engine": "search-prime", "search_query": "...", "count": N}
- *   → {"search_result": [{"title","content","link","media","publish_date",...}]}
+ * It opens the search page the owner set in Setup, adds the query as `?q=`,
+ * and reads the result links from the rendered page. No key, no account and
+ * no third-party search API are involved. The model then uses web_fetch to
+ * read any result. If the page shows a bot check or no links, the tool says
+ * so instead of inventing results.
  */
 class WebSearchTool(
-    private val secrets: SecretsStore,
-    private val baseUrl: String = "https://api.z.ai/api/paas/v4",
-    client: OkHttpClient? = null,
+    private val browser: SearchBrowser,
+    private val page: SearchPageSource,
 ) : Tool {
     override val name = "web_search"
     override val description =
-        "Search the live web via Z.ai's Web Search API. Returns results with URL, " +
-        "title, and a content snippet. Requires a Z.ai API key (Setup tab) and internet. " +
-        "Use to answer questions about current events or facts you don't know."
+        "Search the web through Vorv's own browser using the search page set in Setup. " +
+        "Returns result titles, URLs and snippets; no key or account is needed. " +
+        "Use web_fetch to read a result."
 
-    override val timeoutMs: Long get() = 30_000L
+    override val timeoutMs: Long get() = 60_000L
     override val maxCallsPerTask: Int get() = 10
 
     override fun schema() = JsonObject().apply {
@@ -55,8 +73,6 @@ class WebSearchTool(
         add("required", com.google.gson.JsonArray().apply { add("query") })
     }
 
-    private val client: OkHttpClient = client ?: defaultClient()
-
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
         // A-7: an explicit JSON null is not an absent member; JsonNull.asString
@@ -64,100 +80,123 @@ class WebSearchTool(
         val query = input.get("query")?.takeIf { !it.isJsonNull }?.asString
             ?: return@withContext ToolResult(ok = false, output = "", error = "missing query",
                 durationMs = System.currentTimeMillis() - t0)
-        val num = (input.get("num")?.takeIf { !it.isJsonNull }?.asInt ?: 5).coerceIn(1, 20)
+        val num = (input.get("num")?.takeIf { !it.isJsonNull }?.asInt ?: 5).coerceIn(1, 10)
 
-        val apiKey = secrets.zaiApiKey.first()
-        if (apiKey.isBlank()) {
-            return@withContext ToolResult(
+        val configured = page.url().trim().ifBlank { DEFAULT_SEARCH_PAGE }
+        val url = buildSearchUrl(configured, query)
+            ?: return@withContext ToolResult(
                 ok = false,
                 output = "",
-                error = "No Z.ai API key set. Add one in Setup tab to use web search.",
+                error = "The search page address in Setup is not a valid http(s) URL: $configured",
+                durationMs = System.currentTimeMillis() - t0,
+            )
+
+        val raw = try {
+            browser.results(url, ctx)
+        } catch (e: Exception) {
+            return@withContext ToolResult(
+                ok = false, output = "", error = "web_search failed: ${e.message}",
                 durationMs = System.currentTimeMillis() - t0,
             )
         }
-
-        val body = JsonObject().apply {
-            addProperty("search_engine", "search-prime")
-            addProperty("search_query", query)
-            addProperty("count", num)
-        }.toString()
-
-        try {
-            val req = Request.Builder()
-                .url("$baseUrl/web_search")
-                .addHeader("Authorization", "Bearer $apiKey")
-                .addHeader("Accept-Language", "en-US,en")
-                .addHeader("Content-Type", "application/json")
-                .post(body.toRequestBody("application/json".toMediaType()))
-                .build()
-
-            client.newCall(req).execute().use { res ->
-                // A-5: the search response used to be buffered whole with no
-                // bound, unlike web_fetch and CloudLlm. A chunked or endless
-                // body could exhaust memory before parsing.
-                val responseBody = readBodyCapped(res.body, MAX_SEARCH_BYTES)
-                    ?: return@withContext ToolResult(
-                        ok = false,
-                        output = "",
-                        error = "web_search response was larger than $MAX_SEARCH_BYTES bytes — refusing it.",
-                        durationMs = System.currentTimeMillis() - t0,
-                    )
-                if (!res.isSuccessful) {
-                    return@withContext ToolResult(
-                        ok = false,
-                        output = "",
-                        error = "web_search HTTP ${res.code}: ${responseBody.take(200)}",
-                        durationMs = System.currentTimeMillis() - t0,
-                    )
-                }
-                val json = JsonParser.parseString(responseBody).asJsonObject
-                val results = json.getAsJsonArray("search_result")
-                if (results == null || results.size() == 0) {
-                    return@withContext ToolResult(
-                        ok = true,
-                        output = "No results for '$query'.",
-                        durationMs = System.currentTimeMillis() - t0,
-                    )
-                }
-
-                val sb = StringBuilder()
-                var firstUrl = ""
-                results.forEach { r ->
-                    val obj = r.asJsonObject
-                    val link = obj.get("link")?.takeIf { !it.isJsonNull }?.asString ?: ""
-                    val title = obj.get("title")?.takeIf { !it.isJsonNull }?.asString ?: ""
-                    val content = obj.get("content")?.takeIf { !it.isJsonNull }?.asString ?: ""
-                    val media = obj.get("media")?.takeIf { !it.isJsonNull }?.asString ?: ""
-                    val date = obj.get("publish_date")?.takeIf { !it.isJsonNull }?.asString ?: ""
-                    if (firstUrl.isBlank()) firstUrl = link
-                    val meta = listOfNotNull(
-                        media.takeIf { it.isNotBlank() },
-                        date.takeIf { it.isNotBlank() },
-                    ).joinToString(" · ")
-                    sb.appendLine("• $title" + if (meta.isNotBlank()) " — $meta" else "")
-                    sb.appendLine("  URL: $link")
-                    if (content.isNotBlank()) sb.appendLine("  ${content.take(400)}")
-                }
-                ToolResult(
-                    ok = true,
-                    output = sb.toString().trim(),
-                    durationMs = System.currentTimeMillis() - t0,
-                    citation = if (firstUrl.isNotBlank()) Citation("web", firstUrl, "web") else null,
-                )
-            }
-        } catch (e: Exception) {
-            ToolResult(ok = false, output = "", error = "web_search failed: ${e.message}",
-                durationMs = System.currentTimeMillis() - t0)
+        val hits = parseSearchResults(raw).distinctBy { it.url }.take(num)
+        if (hits.isEmpty()) {
+            return@withContext ToolResult(
+                ok = true,
+                output = "No results for '$query' on $configured. The page may be a bot check or may show no links.",
+                durationMs = System.currentTimeMillis() - t0,
+            )
         }
-    }
-
-    private fun defaultClient(): OkHttpClient = webSearchClient()
-
-    private companion object {
-        /** A-5: a search answer is JSON snippets; anything past this is hostile. */
-        const val MAX_SEARCH_BYTES = 2_000_000L
+        val sb = StringBuilder("Searched $url")
+        hits.forEach { hit ->
+            sb.appendLine()
+            sb.appendLine("• ${hit.title}")
+            sb.appendLine("  URL: ${hit.url}")
+            if (hit.snippet.isNotBlank()) sb.appendLine("  ${hit.snippet.take(300)}")
+        }
+        ToolResult(
+            ok = true,
+            output = sb.toString().trim(),
+            durationMs = System.currentTimeMillis() - t0,
+            citation = Citation("web", hits.first().url, "web"),
+        )
     }
 }
+
+/**
+ * Builds the results URL. `q` is the query parameter normal results pages
+ * accept; an address without a scheme is treated as https.
+ */
+internal fun buildSearchUrl(page: String, query: String): String? {
+    val raw = page.trim().ifBlank { DEFAULT_SEARCH_PAGE }
+    val withScheme = if ("://" in raw) raw else "https://$raw"
+    val parsed = withScheme.toHttpUrlOrNull() ?: return null
+    return parsed.newBuilder().addQueryParameter("q", query).build().toString()
+}
+
+/**
+ * Reads the JSON the in-page scraper returns. `evaluateJavascript` returns a
+ * quoted string when the script returns a string, so both forms are accepted.
+ * Bad entries are dropped; the caller sees only real http(s) links.
+ */
+internal fun parseSearchResults(raw: String): List<SearchHit> {
+    val text = raw.trim()
+    if (text.isEmpty() || text == "null") return emptyList()
+    val json = try {
+        val e = JsonParser.parseString(text)
+        if (e.isJsonPrimitive && e.asJsonPrimitive.isString) e.asString else text
+    } catch (e: Exception) {
+        Attempt.note("read the search page result", e)
+        text
+    }
+    val arr = try {
+        JsonParser.parseString(json).asJsonArray
+    } catch (e: Exception) {
+        Attempt.note("read the search page result", e)
+        return emptyList()
+    }
+    return arr.mapNotNull { el ->
+        val o = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
+        val u = o.get("u")?.takeIf { !it.isJsonNull }?.asString ?: return@mapNotNull null
+        if (!u.startsWith("http://") && !u.startsWith("https://")) return@mapNotNull null
+        SearchHit(
+            title = o.get("t")?.takeIf { !it.isJsonNull }?.asString.orEmpty().ifBlank { u },
+            url = u,
+            snippet = o.get("s")?.takeIf { !it.isJsonNull }?.asString.orEmpty(),
+        )
+    }
+}
+
+/**
+ * Runs inside the loaded results page. Result containers of common engines
+ * come first; otherwise every link is considered. Only http(s) links with
+ * readable text survive, and the list is capped so the tool output stays
+ * under the browser's 6 000-character ceiling.
+ */
+internal val SEARCH_RESULTS_JS = """
+(function(){
+  function clean(s){return (s||'').replace(/\s+/g,' ').trim()}
+  var out=[], seen={};
+  var strong=document.querySelectorAll('.result__a, .result__title a, .b_algo h2 a, #search a[href], .g a[href]');
+  var anchors=strong.length?strong:document.querySelectorAll('a[href]');
+  for(var i=0;i<anchors.length&&out.length<10;i++){
+    var a=anchors[i], u=a.href||'';
+    if(!/^https?:\/\//i.test(u)) continue;
+    // DuckDuckGo wraps results as //duckduckgo.com/l/?uddg=<target>; unwrap it
+    // so the model fetches the result itself, not the redirect.
+    if(u.indexOf('uddg=')>0){try{var target=new URL(u).searchParams.get('uddg');if(target)u=target;}catch(e){}}
+    if(seen[u]) continue;
+    var t=clean(a.innerText);
+    if(t.length<3) continue;
+    var box=a.closest('.result, .b_algo, .g, li')||a.parentElement;
+    var s=box?clean(box.innerText):'';
+    if(s.length>300) s=s.slice(0,300);
+    seen[u]=1;
+    out.push({t:t.slice(0,200),u:u,s:s});
+  }
+  return JSON.stringify(out);
+})()
+""".trimIndent()
 
 /**
  * A-5: read a response body with a hard byte budget. Returns null when the body
@@ -179,26 +218,6 @@ internal fun readBodyCapped(body: okhttp3.ResponseBody?, cap: Long): String? {
     }
     return out.toString("UTF-8")
 }
-
-/**
- * A-6: web_search talks to one fixed API host and has no reason to follow a
- * redirect; a 3xx is reported as an HTTP failure instead of being replayed
- * against a host nothing checked. OkHttp follows redirects inside
- * RetryAndFollowUpInterceptor, below every check this tool could make, so the
- * client itself must say no. The application interceptor checks the one
- * request before a socket is opened.
- */
-internal fun webSearchClient(): OkHttpClient = OkHttpClient.Builder()
-    .connectTimeout(15, TimeUnit.SECONDS)
-    .readTimeout(30, TimeUnit.SECONDS)
-    .dns(NetworkGuard.PublicDns)
-    .followRedirects(false)
-    .followSslRedirects(false)
-    .addInterceptor { chain ->
-        NetworkGuard.checkHostAllowed(chain.request().url.host)
-        chain.proceed(chain.request())
-    }
-    .build()
 
 /**
  * web_fetch — fetch a URL and return clean text content.

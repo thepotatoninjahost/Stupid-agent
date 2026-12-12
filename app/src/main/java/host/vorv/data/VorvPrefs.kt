@@ -73,6 +73,24 @@ class VorvPrefs(
     /** JSON array of pending scheduled reminders: [{"name":..,"title":..,"etaMs":..}] */
     val scheduledReminders: Flow<String> = store.data.map { it[SCHEDULED] ?: "[]" }
 
+    /**
+     * The results page web_search opens in Vorv's own browser. A normal
+     * setting: the query is added as `?q=`, and no key or account is used.
+     */
+    val searchPageUrl: Flow<String> = store.data.map { it[SEARCH_PAGE] ?: DEFAULT_SEARCH_PAGE }
+
+    /**
+     * docs/RULES.md: find notes by MEANING. On by default. Off gives the old
+     * word matching, and no request is made.
+     */
+    val meaningRecall: Flow<Boolean> = store.data.map { it[MEANING_RECALL] ?: true }
+
+    /**
+     * docs/RULES.md: tell him when a task finishes or waits for him, even with
+     * the app closed. On by default; off means no finish notice is posted.
+     */
+    val finishNotify: Flow<Boolean> = store.data.map { it[FINISH_NOTIFY] ?: true }
+
     suspend fun setWorkspaceUri(uri: String) {
         store.edit { it[WORKSPACE_URI] = uri }
     }
@@ -106,15 +124,19 @@ class VorvPrefs(
         store.edit { it[SCHEDULED] = json }
     }
 
-    // ------------------------------------------------------------ legacy migration
+    /** Saves the search page address. Blank restores the default. */
+    suspend fun setSearchPageUrl(url: String) {
+        store.edit { it[SEARCH_PAGE] = url.trim().ifBlank { DEFAULT_SEARCH_PAGE } }
+    }
 
-    /** Reads the pre-0.6.0 plaintext API key (for one-shot move to SecretsStore). */
-    suspend fun readLegacyApiKeyOnce(): String =
-        store.data.first()[LEGACY_ZAI_KEY] ?: ""
+    /** docs/RULES.md: notes found by meaning (on) or by words only (off). */
+    suspend fun setMeaningRecall(enabled: Boolean) {
+        store.edit { it[MEANING_RECALL] = enabled }
+    }
 
-    /** Erases the pre-0.6.0 plaintext API key. */
-    suspend fun eraseLegacyApiKey() {
-        store.edit { it.remove(LEGACY_ZAI_KEY) }
+    /** docs/RULES.md: tell him when a task ends, even with the app closed. */
+    suspend fun setFinishNotify(enabled: Boolean) {
+        store.edit { it[FINISH_NOTIFY] = enabled }
     }
 
     /** Last observed brain facts, so Setup → Brain health survives a restart. */
@@ -148,6 +170,11 @@ class VorvPrefs(
         private val LOCAL_MODEL_ID = stringPreferencesKey("local_model_id")
         private val NOTIF_ASKED = booleanPreferencesKey("notif_permission_asked")
         private val SCHEDULED = stringPreferencesKey("scheduled_reminders")
-        private val LEGACY_ZAI_KEY = stringPreferencesKey("zai_api_key")
+        private val SEARCH_PAGE = stringPreferencesKey("search_page_url")
+        private val MEANING_RECALL = booleanPreferencesKey("meaning_recall")
+        private val FINISH_NOTIFY = booleanPreferencesKey("finish_notify")
     }
 }
+
+/** The default results page: static HTML, readable without a script or a key. */
+const val DEFAULT_SEARCH_PAGE = "https://html.duckduckgo.com/html/"

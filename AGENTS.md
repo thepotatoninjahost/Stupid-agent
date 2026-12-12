@@ -1,3 +1,13 @@
+# THE OWNER'S RULES COME FIRST
+
+Before any change to this app, read `docs/RULES.md`.
+
+- `docs/RULES.md` is the owner's own words and outranks every other document in this repository.
+- A change that breaks a rule in `docs/RULES.md` must not be made.
+- If a rule in `docs/RULES.md` and a request disagree, stop and ask the owner.
+
+---
+
 # Working rules for this repository
 
 How to work on Vorv, written down after four and a half years of builds that

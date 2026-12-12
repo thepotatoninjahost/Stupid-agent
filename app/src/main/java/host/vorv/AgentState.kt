@@ -42,15 +42,26 @@ data class ChatMessage(
 /** A pending user-consent dialog raised by a tool (audit H-1/L-2/L-3). */
 data class PendingConfirmation(
     val id: String,
+    /**
+     * The question. For a tool action this is ONLY the model's five plan lines
+     * ([host.vorv.agent.ConsentPlan.block]); for a question the owner started
+     * himself (data wipe) it is the plain question. The raw command is never
+     * in here — it travels in [rawDetail].
+     */
     val message: String,
     val response: CompletableDeferred<Boolean>,
     /**
      * v0.6.15: true only for SHELL consents — the dialog then offers the
-     * third button "Allow all this session" (SessionGrants). Set by
-     * [AgentViewModel.requestConfirmation] from ShellTool.CONSENT_PREFIX,
-     * the single source of truth — no other tool's dialog ever gets it.
+     * third button "Allow all this session" (SessionGrants). Only ShellTool
+     * and LinuxRunTool pass it; no other tool's dialog ever gets it.
      */
     val offerSessionGrant: Boolean = false,
+    /** The model's five lines, when this question is about a tool action. */
+    val plan: host.vorv.agent.ConsentPlan? = null,
+    /** Label above the folded raw detail, e.g. "the exact command". */
+    val rawLabel: String? = null,
+    /** The raw command, code or file list — folded away by default. */
+    val rawDetail: String? = null,
 )
 
 /** Full-output viewer state (audit M-7). */
@@ -94,8 +105,14 @@ data class AgentState(
     val episodes: List<Episode> = emptyList(),
     val llmMode: String = "cloud",       // "local" | "cloud"
     val hasApiKey: Boolean = false,
-    /** A-4: a separate Z.ai key is saved, so web_search can run. */
-    val hasZaiKey: Boolean = false,
+    /** The results page web_search opens; a normal setting, no key. */
+    val searchPageUrl: String = host.vorv.data.DEFAULT_SEARCH_PAGE,
+    /** docs/RULES.md: notes found by meaning (on) or by words only (off). */
+    val meaningRecall: Boolean = true,
+    /** docs/RULES.md: a message when a task ends, even with the app closed. */
+    val finishNotify: Boolean = true,
+    /** Why the last search-page save was refused, in plain words. */
+    val searchPageError: String? = null,
     /** 0.9.37 — a GitHub key is saved, so Vorv can push a change to its own code. */
     val hasGitHubToken: Boolean = false,
     /** 0.9.13 — a different provider's address; blank means the owner's default. */
@@ -127,6 +144,12 @@ data class AgentState(
     val catalogError: String? = null,
     /** 0.9.18 — the encrypted key store itself failed; distinct from "no key". */
     val keyReadError: String? = null,
+    /**
+     * The plain line Setup shows about the pool: which door is in use, which
+     * are resting and until when, and how many times Vorv moved doors today.
+     * Built by [host.vorv.llm.provider.ProviderPool.statusText] — no jargon.
+     */
+    val cloudStatus: String = "",
     /** 0.9.18 — the same facts the send gate uses, shown in Setup → Brain health. */
     val brainChecks: List<BrainDoctor.Check> = emptyList(),
     /** 0.9.18 — the Copy-button text for Brain health. */
@@ -170,6 +193,12 @@ data class AgentState(
     val toolchainResult: String? = null,
     /** The APK carries proot even if Android has not unpacked it (two different facts). */
     val linuxPayloadInApk: Boolean = false,
+    /** The guest answered a command or was started in this app session. */
+    val linuxRunning: Boolean = false,
+    /** The guest's home on the phone, shown in Setup beside running/stopped. */
+    val linuxHome: String? = null,
+    /** A start is in flight: unpacking can take a few seconds on first use. */
+    val linuxStarting: Boolean = false,
     /** A real command completed inside the guest this session (knowledge). */
     val shellVerifiedThisSession: Boolean = false,
     /** v0.6.17: the dead-shell circuit breaker is active (live in Setup). */

@@ -34,7 +34,16 @@ class PythonExecRunawayTest {
         workspaceUri = "content://tree/primary::Vorv", confirm = { true },
     )
 
-    private val code = JsonObject().apply { addProperty("code", "print('hi')") }
+    private val code = JsonObject().apply {
+        addProperty("code", "print('hi')")
+        add("plan", JsonObject().apply {
+            addProperty("what", "Print one test line.")
+            addProperty("why", "Prove the Python sandbox runs.")
+            addProperty("touches", "Only the app's Python process.")
+            addProperty("can_go_wrong", "Nothing: it only prints.")
+            addProperty("proof", "The printed line comes back.")
+        })
+    }
 
     @Test
     fun `a leaked interpreter refuses further runs instead of starting a second script`() =

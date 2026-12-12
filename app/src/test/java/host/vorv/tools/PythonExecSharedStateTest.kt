@@ -29,7 +29,16 @@ import org.robolectric.annotation.Config
 class PythonExecSharedStateTest {
 
     private val context: Context = ApplicationProvider.getApplicationContext()
-    private val code = JsonObject().apply { addProperty("code", "print(1)") }
+    private val code = JsonObject().apply {
+        addProperty("code", "print(1)")
+        add("plan", JsonObject().apply {
+            addProperty("what", "Print one number.")
+            addProperty("why", "Prove the one interpreter answers.")
+            addProperty("touches", "Only the app's Python process.")
+            addProperty("can_go_wrong", "Nothing: it only prints.")
+            addProperty("proof", "The number comes back as output.")
+        })
+    }
 
     private fun ctx(taskId: String, confirm: suspend (String) -> Boolean) = ToolContext(
         taskId = taskId, iteration = 1, workspaceUri = null, confirm = confirm,

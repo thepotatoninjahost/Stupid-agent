@@ -55,7 +55,6 @@ import host.vorv.tools.WebFetchTool
 import host.vorv.tools.WebSearchTool
 import host.vorv.tools.buildToolRoster
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -63,7 +62,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import java.io.File
 
 
@@ -362,11 +360,11 @@ class AgentViewModel(
         }
 
     init {
-        // A-4: the Z.ai search key is a separate secret. Publish its presence
-        // from the store, so Settings never guesses whether web_search can run.
+        // The search page is a normal setting, not a secret: publish it so
+        // Settings shows the saved address and never a stale field.
         viewModelScope.launch {
-            secrets.zaiApiKey.collect { k ->
-                _state.update { it.copy(hasZaiKey = k.isNotBlank()) }
+            prefs.searchPageUrl.collect { url ->
+                _state.update { it.copy(searchPageUrl = url) }
             }
         }
         // Step 7: the Brain numbers are read from the table at boot, not
@@ -432,7 +430,7 @@ class AgentViewModel(
         }
         viewModelScope.launch {
             // 0.9.18 — "has a key" means the SELECTED provider has one. The
-            // old collector watched the single Z.ai slot, so choosing another
+            // old collector watched one single slot, so choosing another
             // provider reported "no key" while its key sat in the same file.
             secrets.keys.collect {
                 val id = _state.value.providerId.let(::normalizeProviderId)
@@ -453,9 +451,9 @@ class AgentViewModel(
         }
         viewModelScope.launch {
             prefs.cloudProviderId.collect { id ->
-                // A provider id that no longer exists (the removed Z.ai/GLM
-                // preset) must land on the default, not keep an orphan key
-                // that would be sent to a different vendor's address.
+                // A provider id that no longer exists must land on the default,
+                // not keep an orphan key that would be sent to a different
+                // vendor's address.
                 val real = if (host.vorv.llm.provider.ProviderRegistry.byId(id) == null) {
                     host.vorv.llm.provider.ProviderRegistry.DEFAULT_ID
                 } else id
@@ -503,6 +501,18 @@ class AgentViewModel(
                     val next = prev.copy(autoFallback = enabled)
                     refresh(next)
                 }
+            }
+        }
+        viewModelScope.launch {
+            // docs/RULES.md: notes found by meaning. On by default.
+            prefs.meaningRecall.collect { enabled ->
+                _state.update { it.copy(meaningRecall = enabled) }
+            }
+        }
+        viewModelScope.launch {
+            // docs/RULES.md: a message when a task ends. On by default.
+            prefs.finishNotify.collect { enabled ->
+                _state.update { it.copy(finishNotify = enabled) }
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -592,8 +602,27 @@ class AgentViewModel(
                     recordToolOutcome(step)
                     checkpointToolStep(step)
                 }
+                if (step is TraceStep.Progress) reportProgress(step)
             }
         }
+    }
+
+    /**
+     * The owner's rule: a long task must say what the work is costing. The
+     * kernel emits measured numbers; this turns them into one plain chat line
+     * so the cost is visible without opening the Tasks tab.
+     */
+    private fun reportProgress(step: TraceStep.Progress) {
+        val minutes = step.elapsedMs / 60_000
+        val seconds = (step.elapsedMs / 1000) % 60
+        val msg = ChatMessage(
+            role = "assistant",
+            content = "Still working — ${step.rounds} rounds done, ${step.requests} requests used, " +
+                "${step.toolCalls} tool calls, $minutes min $seconds s so far.",
+            learnable = false,
+        )
+        _state.update { it.copy(messages = it.messages + msg) }
+        persistChat(msg)
     }
 
     /** Per-tool skill rows, checked individually so upgrades add new tools (audit M-8). */
@@ -781,35 +810,28 @@ class AgentViewModel(
     }
 
     /**
-     * v0.7.0: saving a key now VERIFIES it with a real round-trip against
-     * the selected cloud model ([CloudLlm.probe]) before trusting it. Setup
-     * shows the model's actual reply — or Z.ai's actual error — never a
-     * guess. On success the engine switches to cloud automatically: pasting
-     * a key is an unambiguous instruction to use cloud.
+     * Saves the results page web_search opens. No key and no account: the
+     * page is read in Vorv's own browser, and the query is added as `?q=`.
      */
-    /**
-     * A-4: web_search talks to Z.ai, and the chat provider's key is not a Z.ai
-     * key unless that provider IS Z.ai. Setup used to mirror the chat key into
-     * the search slot and offer no field of its own, so on OpenRouter/OpenAI
-     * every search failed while the screen said a key was saved.
-     */
-    fun setZaiKey(key: String) {
+    fun setSearchPageUrl(url: String) {
+        val trimmed = url.trim()
+        val withScheme = if ("://" in trimmed) trimmed else "https://$trimmed"
+        if (trimmed.isBlank() || !(withScheme.startsWith("http://") || withScheme.startsWith("https://"))) {
+            _state.update {
+                it.copy(searchPageError = "The search page must start with http:// or https://.")
+            }
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            val one = try {
-                host.vorv.llm.provider.ApiKey.normalize(key)
-            } catch (e: IllegalArgumentException) {
-                _state.update { it.copy(keyTestResult = "✗ Z.ai search key: ${e.message}") }
-                return@launch
-            }
-            if (one.isBlank()) {
-                _state.update { it.copy(keyTestResult = "✗ No Z.ai search key was typed, so nothing was saved.") }
-                return@launch
-            }
-            secrets.setZaiApiKey(one)
-            _state.update { it.copy(hasZaiKey = true) }
+            prefs.setSearchPageUrl(withScheme)
+            _state.update { it.copy(searchPageUrl = withScheme, searchPageError = null) }
         }
     }
 
+    /**
+     * v0.7.0: saving a key now VERIFIES it with a real round-trip against
+     * the selected cloud model ([CloudLlm.probe]) before trusting it.
+     */
     fun setApiKey(key: String) {
         viewModelScope.launch(Dispatchers.IO) {
             // One key, or a refusal that says what is wrong. The field is a
@@ -826,10 +848,6 @@ class AgentViewModel(
                 _state.update { it.copy(keyTesting = false, keyTestResult = "✗ No key was typed, so nothing was saved.") }
                 return@launch
             }
-            // A-4: only Z.ai's own key doubles as the search key. Mirroring an
-            // OpenRouter/OpenAI key here overwrote a separately saved search
-            // key and made web_search fail with a key that was never Z.ai's.
-            if (_state.value.providerId == "z.ai") secrets.setZaiApiKey(one)
             // B-1 (code review, 2026-11): publish key presence IMMEDIATELY.
             // The hot SecretsStore flow also carries this update now, but
             // send()'s engineAvailable gate reads AgentState.hasApiKey —
@@ -944,7 +962,7 @@ class AgentViewModel(
             host.vorv.llm.BrainState.forgetFailures()
             val p = host.vorv.llm.provider.ProviderRegistry.byId(id)
             // The previous provider's model id does not exist here, so it is
-            // replaced (never kept) — a Z.ai id sent to OpenRouter is a 404.
+            // replaced (never kept) — another vendor's id is a 404.
             // #240: never save a removed suggestion as the next route.
             val nextModel = if (p != null && p.baseUrl.isNotBlank()) {
                 p.suggestions.firstOrNull { !host.vorv.llm.provider.ProviderRegistry.isRemovedModelId(it) }.orEmpty()
@@ -984,6 +1002,9 @@ class AgentViewModel(
             }
             val id = _state.value.providerId.let(::normalizeProviderId)
             secrets.setProviderKey(id, normalized)
+            // A new key is a new fact: a refusal from the old one must not
+            // keep this door out of the way.
+            router.forgetKeyRefusal(id)
             _state.update { s ->
                 refresh(s.copy(hasApiKey = normalized.isNotBlank(), keyTestResult = null))
             }
@@ -1178,7 +1199,10 @@ class AgentViewModel(
     private fun recordProviderFailover(answeredBy: String, reason: String) {
         val label = failoverNotice(answeredBy)
         _state.update {
-            it.copy(currentLlmLabel = label, failoverLabel = label)
+            // The Setup line is rebuilt here too: a switch must show on the
+            // line the owner reads, not only in the chat header.
+            val next = it.copy(currentLlmLabel = label, failoverLabel = label)
+            next.copy(cloudStatus = cloudStatusFor(next))
         }
         viewModelScope.launch(Dispatchers.IO) {
             host.vorv.tools.Attempt.of("record in the episode log which provider answered") {
@@ -1209,6 +1233,135 @@ class AgentViewModel(
     /** v0.7.0 — arm/disarm the cloud→offline fallback (cloud mode only). */
     fun setAutoFallback(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) { prefs.setAutoFallback(enabled) }
+    }
+
+    /** docs/RULES.md: notes found by meaning (on) or by words only (off). */
+    fun setMeaningRecall(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { prefs.setMeaningRecall(enabled) }
+    }
+
+    /** docs/RULES.md: a message when a task ends, even with the app closed. */
+    fun setFinishNotify(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { prefs.setFinishNotify(enabled) }
+    }
+
+    // ------------------------------------------------ telling him a task ended
+    //
+    // docs/RULES.md: "it must reach him on his phone when a task finishes AND
+    // when it is stuck and needs an answer from him, even if the app is
+    // closed." The notice is posted from here, with no Activity involved, so
+    // it works off-screen. When Android will not show it (permission, battery
+    // saver) one line in the chat says so — the app never claims he was told.
+
+    /** Posts the finish/failed notice, and says so plainly when it may not arrive. */
+    private suspend fun tellHim(taskId: String, prompt: String, ok: Boolean, answer: String) {
+        val line = answer.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+            ?: if (ok) "Done." else "It stopped without a message."
+        postNotice(
+            host.vorv.service.FinishNotice(
+                taskId = taskId,
+                taskName = prompt,
+                outcome = if (ok) host.vorv.service.FinishOutcome.FINISHED
+                else host.vorv.service.FinishOutcome.FAILED,
+                line = line,
+            )
+        )
+    }
+
+    /** A task that threw: the notice carries the reason, one line. */
+    private suspend fun tellHimFailed(taskId: String, prompt: String, reason: String?) {
+        postNotice(
+            host.vorv.service.FinishNotice(
+                taskId = taskId,
+                taskName = prompt,
+                outcome = host.vorv.service.FinishOutcome.FAILED,
+                line = "It stopped: ${reason ?: "no reason given"}",
+            )
+        )
+    }
+
+    /** A task is waiting for his answer, so the notice says it needs him. */
+    private suspend fun tellHimNeedsYou(taskId: String, prompt: String, question: String) {
+        val first = question.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: question
+        postNotice(
+            host.vorv.service.FinishNotice(
+                taskId = taskId,
+                taskName = prompt,
+                outcome = host.vorv.service.FinishOutcome.NEEDS_YOU,
+                line = first,
+            )
+        )
+    }
+
+    private suspend fun postNotice(notice: host.vorv.service.FinishNotice) {
+        val enabled = finishNotifyOn()
+        val result = host.vorv.service.FinishNotifier.post(
+            appContext, notice, enabled, host.vorv.service.AppVisibility.visible,
+        )
+        when (result) {
+            host.vorv.service.PostResult.MAY_BE_HELD -> noteToHim(
+                "Battery saver is on, so Android may pause Vorv while the phone is " +
+                    "asleep. I posted the message, but if it is late, the result is " +
+                    "here in the chat."
+            )
+            host.vorv.service.PostResult.NOT_ALLOWED -> noteToHim(
+                "I could not tell you with a notification: Android has not allowed Vorv " +
+                    "to send notifications. This result is here in the chat."
+            )
+            host.vorv.service.PostResult.FAILED -> noteToHim(
+                "I could not post the notification. This result is here in the chat."
+            )
+            else -> Unit
+        }
+    }
+
+    /** One line from Vorv itself, not the model: no lesson is learnt from it. */
+    private fun noteToHim(text: String) {
+        val msg = ChatMessage(role = "assistant", content = text, learnable = false)
+        _state.update { it.copy(messages = it.messages + msg) }
+        persistChat(msg)
+    }
+
+    /** Ask the owner, and tell him first that he is needed — off-screen too. */
+    private suspend fun needsHimThen(
+        taskId: String,
+        prompt: String,
+        question: String,
+        answer: suspend () -> host.vorv.agent.ConsentDecision,
+    ): host.vorv.agent.ConsentDecision {
+        tellHimNeedsYouQuietly(taskId, prompt, question)
+        return answer()
+    }
+
+    private suspend fun needsHimThenAllowed(
+        taskId: String,
+        prompt: String,
+        question: String,
+        answer: suspend () -> Boolean,
+    ): Boolean {
+        tellHimNeedsYouQuietly(taskId, prompt, question)
+        return answer()
+    }
+
+    /** The setting, or on when it cannot be read: a missed message is worse. */
+    private suspend fun finishNotifyOn(): Boolean = try {
+        prefs.finishNotify.first()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        host.vorv.tools.Attempt.note("reading the finish-notify setting", e)
+        true
+    }
+
+    /** A notice that cannot be posted must never stop the question being asked. */
+    private suspend fun tellHimNeedsYouQuietly(taskId: String, prompt: String, question: String) {
+        try {
+            tellHimNeedsYou(taskId, prompt, question)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            host.vorv.tools.Attempt.note("telling him a task needs him", e)
+        }
     }
 
     fun setLlmMode(mode: String) {
@@ -1405,6 +1558,8 @@ class AgentViewModel(
                     linuxProvisioned = status.provisioned,
                     linuxDiagnostics = status.diagnostics,
                     toolchainInstalled = status.toolchainInstalled,
+                    linuxRunning = linuxSystem.running,
+                    linuxHome = linuxSystem.home.absolutePath,
                 )
             }
         }
@@ -1464,6 +1619,57 @@ class AgentViewModel(
                 )
             }
         }
+    }
+
+    /**
+     * Setup → Linux system → START. Unpacks it on first use, then runs one real
+     * command. Nothing is claimed unless the guest answers.
+     */
+    fun startLinuxSystem() {
+        if (_state.value.linuxStarting) return
+        _state.update { it.copy(linuxStarting = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val guest = linuxSystem
+            val started = try {
+                guest.start()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure<host.vorv.linux.LinuxSystem.Shell>(
+                    IllegalStateException(e.message ?: e.javaClass.simpleName),
+                )
+            }
+            val text = started.fold(
+                onSuccess = { shell ->
+                    "STARTED — a real command ran inside Vorv's Linux system:\n" +
+                        shell.output.trim().takeLast(2_000)
+                },
+                onFailure = { e ->
+                    "DID NOT START — " + (e.message ?: e.javaClass.simpleName) + loaderTail(guest)
+                },
+            )
+            if (started.isSuccess) SessionGrants.markShellVerified()
+            _state.update {
+                it.copy(
+                    linuxStarting = false,
+                    linuxRunning = guest.running,
+                    linuxHome = guest.home.absolutePath,
+                    linuxProvisioned = guest.isProvisioned(),
+                    linuxTestResult = text,
+                    shellVerifiedThisSession = SessionGrants.shellVerified,
+                    shellBlockedThisSession = SessionGrants.shellBlocked,
+                )
+            }
+        }
+    }
+
+    /**
+     * Setup → Linux system → STOP. Ends a running guest and marks it stopped.
+     * Nothing is deleted; the next command starts it again.
+     */
+    fun stopLinuxSystem() {
+        linuxSystem.stop()
+        _state.update { it.copy(linuxRunning = false, linuxStarting = false) }
     }
 
     /** Setup → manual fallback: open Vorv's own Android settings page. */
@@ -1655,6 +1861,7 @@ class AgentViewModel(
                     mode, key, choice, autoFallback, cloudBaseUrl, customModel,
                     providerFallbacks = providerFallbacks(cloudBaseUrl, customModel),
                     onFailover = ::recordProviderFailover,
+                    router = router,
                 )
 
                 // v0.7.0: every cloud→offline takeover is recorded with its
@@ -1676,42 +1883,28 @@ class AgentViewModel(
                     }
                 }
 
-                val timeoutMs = if (mode == "local") LOCAL_TASK_TIMEOUT_MS else CLOUD_TASK_TIMEOUT_MS
                 // Night session 2026-11-08 — conversation continuity: the
                 // model used to receive ONLY this message (kernel.run starts
                 // a fresh [system, user(prompt)] every task), so "try again"
                 // arrived as two words in a void. Recent turns now ride
                 // along, budget-aware per engine — see buildPromptWithContext.
                 val promptWithContext = buildPromptWithContext(trimmed, localEngine = mode == "local")
-                val result = try {
-                    withTimeout(timeoutMs) {
-                        kernel.run(
-                            task.id, promptWithContext, llm, wsUri,
-                            confirm = ::requestConfirmation,
-                            decide = { consent.requestDecision(it) },
-                        )
-                    }
-                } catch (e: TimeoutCancellationException) {
-                    // Screen recording 20:32: the bare timeout notice left the
-                    // model with nothing to retry — "try again" got "I don't
-                    // have context for what you'd like me to try again". The
-                    // notice now carries the original task and the real
-                    // progress, so a retry request has full context.
-                    val steps = _state.value.liveTrace
-                        .filterIsInstance<TraceStep.ToolEnd>()
-                        .takeLast(5)
-                        .joinToString("; ") { step ->
-                            "${step.tool}(${if (step.result.ok) "ok" else "failed"})"
+                // The owner's rule: once a task is accepted it runs until it is
+                // done, it fails, or he presses STOP. No wall clock cuts it off.
+                // A timed-out model request is reported and retried inside the
+                // kernel, with a stuck breaker after repeated timeouts.
+                val result = kernel.run(
+                    task.id, promptWithContext, llm, wsUri,
+                    confirm = { q -> needsHimThenAllowed(task.id, trimmed, q) { requestConfirmation(q) } },
+                    decide = { q -> needsHimThen(task.id, trimmed, q) { consent.requestDecision(q) } },
+                    decidePlan = { req ->
+                        if (req.plan.complete) {
+                            needsHimThen(task.id, trimmed, req.message) { consent.request(req) }
+                        } else {
+                            consent.request(req)
                         }
-                        .ifBlank { "no tool calls completed" }
-                    host.vorv.kernel.KernelApi.TaskResult(
-                        false,
-                        "Task timed out after ${timeoutMs / 60000} minutes and was stopped. " +
-                            "Original task: \"${trimmed.take(200)}\". Progress before timeout: $steps. " +
-                            "Full history: Tasks tab. If asked to retry, rerun the original task.",
-                        0, emptyList(), 0, error = "timeout",
-                    )
-                }
+                    },
+                )
 
                 val assistantMsg = ChatMessage(
                     role = "assistant",
@@ -1730,6 +1923,8 @@ class AgentViewModel(
                 }
                 persistChat(assistantMsg)   // M1
                 db.taskDao().complete(task.id, result.answer.take(500), if (result.ok) "completed" else "failed")
+                // docs/RULES.md: tell him it ended, if he is not looking.
+                tellHim(task.id, trimmed, result.ok, result.answer)
                 // Success retires the checkpoint; a failed attempt stays as the
                 // resume point so "try again" starts from real progress.
                 val finished = activeTaskState
@@ -1813,6 +2008,7 @@ class AgentViewModel(
                     }
                 }
                 runCatching { db.taskDao().fail(task.id, e.message ?: "unknown") }
+                tellHimFailed(task.id, trimmed, e.message)
             } finally {
                 // Only the OWNER of currentTaskJob may clear it. A second task
                 // started while this one wrote its result would otherwise lose
@@ -1883,8 +2079,11 @@ class AgentViewModel(
      */
     private suspend fun projectSection(message: String): String {
         val uri = _state.value.workspaceUri
+        // The two places are independent: with no phone folder the computer
+        // side is still read, and with no computer the phone side still is.
+        val computer = host.vorv.project.ComputerFiles.forApp(appContext.filesDir).summary()
         if (uri.isBlank()) {
-            return host.vorv.project.ProjectContext.build(null, message)
+            return host.vorv.project.ProjectContext.build(null, message, computer = computer)
         }
         val section = host.vorv.tools.Attempt.of("index the open project for this prompt") {
             host.vorv.project.ProjectIndexCache.section(appContext, uri, message)
@@ -2076,25 +2275,21 @@ class AgentViewModel(
                     mode, key, choice, autoFallback, cloudBaseUrl, customModel,
                     providerFallbacks = providerFallbacks(cloudBaseUrl, customModel),
                     onFailover = ::recordProviderFailover,
+                    router = router,
                 )
 
-                val timeoutMs = if (mode == "local") LOCAL_TASK_TIMEOUT_MS else CLOUD_TASK_TIMEOUT_MS
-                val result = try {
-                    withTimeout(timeoutMs) {
-                        kernel.run(
-                            task.id, prompt, llm, wsUri,
-                            confirm = ::requestConfirmation,
-                            decide = { consent.requestDecision(it) },
-                        )
-                    }
-                } catch (e: TimeoutCancellationException) {
-                    host.vorv.kernel.KernelApi.TaskResult(
-                        false,
-                        "Boot self-diagnosis timed out after ${timeoutMs / 60000} minutes and was stopped. " +
-                            "The crash reports are still on disk — send \"diagnose the crash\" and I'll go again.",
-                        0, emptyList(), 0, error = "timeout",
-                    )
-                }
+                val result = kernel.run(
+                    task.id, prompt, llm, wsUri,
+                    confirm = { q -> needsHimThenAllowed(task.id, task.prompt, q) { requestConfirmation(q) } },
+                    decide = { q -> needsHimThen(task.id, task.prompt, q) { consent.requestDecision(q) } },
+                    decidePlan = { req ->
+                        if (req.plan.complete) {
+                            needsHimThen(task.id, task.prompt, req.message) { consent.request(req) }
+                        } else {
+                            consent.request(req)
+                        }
+                    },
+                )
 
                 val assistantMsg = ChatMessage(
                     role = "assistant",
@@ -2111,6 +2306,7 @@ class AgentViewModel(
                 }
                 persistChat(assistantMsg)
                 db.taskDao().complete(task.id, result.answer.take(500), if (result.ok) "completed" else "failed")
+                tellHim(task.id, task.prompt, result.ok, result.answer)
                 val bootFinished = activeTaskState
                 if (result.ok) {
                     runCatching { taskStateStore.clearCurrent() }
@@ -2186,6 +2382,7 @@ class AgentViewModel(
                     }
                 }
                 runCatching { db.taskDao().fail(task.id, e.message ?: "unknown") }
+                tellHimFailed(task.id, task.prompt, e.message)
             } finally {
                 if (currentTaskJob === self) {
                     currentTaskJob = null
@@ -2448,10 +2645,42 @@ class AgentViewModel(
         val r = BrainChoice.resolve(facts)
         // A-267: the facts emission that follows a failover must not put the
         // chosen provider's name back over the notice; only a new turn does.
-        return s.withResolvedLlmLabel(r.label).copy(
+        val resolved = s.withResolvedLlmLabel(r.label)
+        return resolved.copy(
             brainChecks = BrainDoctor.diagnose(facts),
             brainReport = BrainDoctor.report(facts),
+            cloudStatus = cloudStatusFor(resolved),
         )
+    }
+
+    /**
+     * The plain pool line for Setup, built from the same health table the send
+     * path uses — so the line cannot claim a door is free while a request is
+     * being sent to another one.
+     */
+    internal fun cloudStatusFor(s: AgentState): String {
+        val doors = host.vorv.llm.provider.ProviderRegistry.presets.map { p ->
+            host.vorv.llm.provider.ProviderPool.Door(
+                label = p.label,
+                hasKey = secrets.keyFor(p.id).isNotBlank(),
+                keyRefused = router.keyRefused(p.id),
+                restingUntil = router.restingUntil(p.id),
+            )
+        }
+        return host.vorv.llm.provider.ProviderPool.statusText(
+            current = inUseLabel(s),
+            doors = doors,
+            switchesToday = router.switchesToday(),
+            now = System.currentTimeMillis(),
+        )
+    }
+
+    /** "Groq · qwen/qwen3.8-27b", or the door that actually answered. */
+    private fun inUseLabel(s: AgentState): String? {
+        s.failoverLabel?.let { return it.removeSuffix(" (cloud)") }
+        val p = host.vorv.llm.provider.ProviderRegistry.byId(s.providerId) ?: return null
+        val model = s.cloudCustomModel.ifBlank { p.defaultModel }
+        return if (model.isBlank()) p.label else "${p.label} · $model"
     }
 
     /**
@@ -2525,8 +2754,6 @@ class AgentViewModel(
     }
 
     companion object {
-        private const val CLOUD_TASK_TIMEOUT_MS = 5 * 60_000L
-        private const val LOCAL_TASK_TIMEOUT_MS = 15 * 60_000L
         private const val RETENTION_DAYS = 30
         /**
          * Setup → TEST runs exactly this inside the guest: it answers whether
@@ -2553,9 +2780,9 @@ class AgentViewModel(
 }
 
 /**
- * A stored provider id that no longer exists (the removed Z.ai/GLM preset)
- * lands on the default. Keeping "z.ai" would send that orphan key to
- * OpenRouter's address, which is the 401 the owner saw as "no key".
+ * A stored provider id that no longer exists lands on the default. Keeping
+ * that orphan id would send its key to a different vendor's address, which
+ * is the 401 the owner saw as "no key".
  */
 private fun normalizeProviderId(raw: String): String =
     if (host.vorv.llm.provider.ProviderRegistry.byId(raw) == null) {

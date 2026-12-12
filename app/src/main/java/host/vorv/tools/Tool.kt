@@ -45,7 +45,47 @@ data class ToolContext(
      * for both. When the app supplies this, [askConsent] reports NO_ANSWER.
      */
     val decide: (suspend (message: String) -> host.vorv.agent.ConsentDecision)? = null,
+    /**
+     * The plan-aware bridge. Preferred over [decide]: it carries the model's
+     * five plain-English lines AND the raw command separately, so the dialog
+     * can fold the raw part away (docs/RULES.md, consent).
+     */
+    val decidePlan: (suspend (request: host.vorv.agent.ConsentRequest) -> host.vorv.agent.ConsentDecision)? = null,
 ) {
+    /**
+     * Asks about a tool action that needs the owner's permission.
+     *
+     * The five lines must come from the MODEL's own input. If [plan] is null or
+     * incomplete this returns [host.vorv.agent.ConsentDecision.UNEXPLAINED]
+     * WITHOUT opening a dialog: an action the model cannot explain must not run,
+     * and the owner must not be asked to approve something unexplained.
+     *
+     * The raw detail is passed beside the plan, never inside it.
+     */
+    suspend fun askConsent(
+        plan: host.vorv.agent.ConsentPlan?,
+        rawLabel: String,
+        rawDetail: String,
+        offerSessionGrant: Boolean = false,
+    ): host.vorv.agent.ConsentDecision {
+        if (plan == null || !plan.complete) return host.vorv.agent.ConsentDecision.UNEXPLAINED
+        val request = host.vorv.agent.ConsentRequest(plan, rawLabel, rawDetail, offerSessionGrant)
+        return try {
+            decidePlan?.let { return it(request) }
+            decide?.let { return it(request.message) }
+            // Legacy/test bridge: a Boolean can only mean allowed or denied.
+            if (confirm?.invoke(request.message) == true) {
+                host.vorv.agent.ConsentDecision.ALLOWED
+            } else {
+                host.vorv.agent.ConsentDecision.DENIED
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            host.vorv.agent.ConsentDecision.FAILED(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
     /**
      * Asks for consent, distinguishing allowed, denied and nobody answered.
      *
@@ -86,6 +126,18 @@ internal fun consentFailureText(
 internal fun noAnswerText(what: String): String =
     "No answer: the consent dialog timed out, so $what did not run. " +
         "This is NOT a refusal by the user — ask again if it is still wanted."
+
+/**
+ * The owner's rule: he is shown a plan, not a raw command. A tool call with no
+ * plan gets this answer and nothing runs. The five fields are named so the
+ * model can fix its next call instead of repeating the same mistake.
+ */
+internal fun noPlanText(what: String): String =
+    "Vorv could not explain what it was about to do, so $what did not run. " +
+        "Nothing was done. The permission request carried no plan: the 'plan' object needs " +
+        "all five lines — what (what you want to do), why, touches (the folder, file, app or " +
+        "setting, by name), can_go_wrong, and proof (how you will show it worked). " +
+        "Write them in plain English and call the tool again."
 
 
 /**

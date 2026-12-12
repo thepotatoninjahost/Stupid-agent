@@ -164,13 +164,40 @@ class ConsentGateTest {
         SessionGrants.resetForTest()
         val (gate, state) = gate()
         val answer = async {
-            gate.request("${ShellTool.CONSENT_PREFIX}\n\nls -la\n\nAllow?")
+            gate.request(
+                ConsentRequest(
+                    plan = ConsentPlan("List a folder.", "See what is there.", "/root only.", "Nothing.", "The listing."),
+                    rawLabel = "the exact command",
+                    rawDetail = "ls -la",
+                    offerSessionGrant = true,
+                ),
+            )
         }
         runCurrent()
-        assertTrue(state.value.pendingConfirmation!!.offerSessionGrant)
+        val pending = state.value.pendingConfirmation!!
+        assertTrue(pending.offerSessionGrant)
+        assertTrue("the question is the plan", pending.message.startsWith("What I want to do:"))
+        assertFalse("the raw command is folded away", pending.message.contains("ls -la"))
+        assertEquals("the exact command", pending.rawLabel)
+        assertEquals("ls -la", pending.rawDetail)
 
-        gate.respond(state.value.pendingConfirmation!!.id, false)
+        gate.respond(pending.id, false)
         runCurrent()
-        assertFalse(answer.await())
+        assertEquals(ConsentDecision.DENIED, answer.await())
+    }
+
+    /** docs/RULES.md: no plan means no dialog and no action. */
+    @Test
+    fun `a question without a plan is refused before it is shown`() = runTest {
+        val (gate, state) = gate()
+        val decision = gate.request(
+            ConsentRequest(
+                plan = ConsentPlan("", "why", "touches", "risk", "proof"),
+                rawLabel = "the exact command",
+                rawDetail = "rm -rf /root",
+            ),
+        )
+        assertEquals(ConsentDecision.UNEXPLAINED, decision)
+        assertNull("nothing may be shown", state.value.pendingConfirmation)
     }
 }

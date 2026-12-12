@@ -39,8 +39,8 @@ class ModelRepositoryChainKeyTest {
             apiKey = "", // the chosen provider has no key
             choice = ModelChoice.OMNICODER9B,
             autoFallback = false,
-            baseUrl = "https://api.z.ai/api/paas/v4",
-            customModel = "glm-4.7-flash",
+            baseUrl = "https://openrouter.ai/api/v1",
+            customModel = "openrouter/free",
             providerFallbacks = listOf(route("chosen", ""), route("fallback", "fallback-key")),
         )
 
@@ -57,8 +57,8 @@ class ModelRepositoryChainKeyTest {
                 apiKey = "",
                 choice = ModelChoice.OMNICODER9B,
                 autoFallback = false,
-                baseUrl = "https://api.z.ai/api/paas/v4",
-                customModel = "glm-4.7-flash",
+                baseUrl = "https://openrouter.ai/api/v1",
+                customModel = "openrouter/free",
                 providerFallbacks = listOf(route("chosen", ""), route("fallback", "")),
             )
             fail("with no key anywhere the send path must refuse")

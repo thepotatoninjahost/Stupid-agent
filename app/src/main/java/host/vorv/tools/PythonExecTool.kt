@@ -57,8 +57,12 @@ class PythonExecTool(private val appContext: android.content.Context) : Tool {
                 addProperty("type", "integer")
                 addProperty("description", "Optional timeout in milliseconds. Default 10000, max 30000.")
             })
+            // The owner reads these five lines before the first run.
+            add(host.vorv.agent.ConsentPlan.FIELD, host.vorv.agent.ConsentPlan.schema())
         })
-        add("required", com.google.gson.JsonArray().apply { add("code") })
+        add("required", com.google.gson.JsonArray().apply {
+            add("code"); add(host.vorv.agent.ConsentPlan.FIELD)
+        })
     }
 
     /**
@@ -130,7 +134,7 @@ class PythonExecTool(private val appContext: android.content.Context) : Tool {
         when (consentedTasks.putIfAbsent(ctx.taskId, false)) {
             null -> {
                 // First call for this task: we own the ask.
-                if (ctx.confirm == null && ctx.decide == null) {
+                if (ctx.confirm == null && ctx.decide == null && ctx.decidePlan == null) {
                     consentedTasks.remove(ctx.taskId)
                     return@withContext ToolResult(
                         ok = false, output = "", durationMs = System.currentTimeMillis() - t0,
@@ -142,10 +146,12 @@ class PythonExecTool(private val appContext: android.content.Context) : Tool {
                 // matter how long. The user approves exactly what they see.
                 val decision = try {
                     ctx.askConsent(
-                        "Vorv wants to run PYTHON CODE in-app (first run for this task; later " +
-                            "runs in the same task won't re-prompt). The sandbox blocks files, " +
-                            "network and processes — but an in-process sandbox is hardening, " +
-                            "not a security barrier.\n\n$code\n\nAllow?")
+                        plan = host.vorv.agent.ConsentPlan.parse(
+                            input.get(host.vorv.agent.ConsentPlan.FIELD),
+                        ),
+                        rawLabel = "the exact code",
+                        rawDetail = code,
+                    )
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     // User STOP or tool timeout mid-dialog: clean the pending
                     // entry so a retry re-asks, then propagate the cancellation.
@@ -169,10 +175,12 @@ class PythonExecTool(private val appContext: android.content.Context) : Tool {
                     consentedTasks.remove(ctx.taskId)
                     return@withContext ToolResult(
                         ok = false, output = "", durationMs = System.currentTimeMillis() - t0,
-                        error = if (decision == host.vorv.agent.ConsentDecision.NO_ANSWER) {
-                            noAnswerText("the Python code")
-                        } else {
-                            "User DENIED python execution. Do not claim it ran."
+                        error = when (decision) {
+                            host.vorv.agent.ConsentDecision.NO_ANSWER ->
+                                noAnswerText("the Python code")
+                            host.vorv.agent.ConsentDecision.UNEXPLAINED ->
+                                noPlanText("the Python code")
+                            else -> "User DENIED python execution. Nothing ran. Do not claim it did."
                         },
                     )
                 }

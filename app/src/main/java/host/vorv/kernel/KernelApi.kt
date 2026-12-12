@@ -56,6 +56,12 @@ interface KernelApi {
         confirm: (suspend (String) -> Boolean)? = null,
         /** A-41: three-state consent; null keeps the legacy Boolean bridge. */
         decide: (suspend (String) -> host.vorv.agent.ConsentDecision)? = null,
+        /**
+         * The plan-aware bridge (docs/RULES.md, consent): it carries the
+         * model's five lines and the raw command separately. Preferred over
+         * [decide]; null falls back to it.
+         */
+        decidePlan: (suspend (host.vorv.agent.ConsentRequest) -> host.vorv.agent.ConsentDecision)? = null,
     ): TaskResult
 }
 
@@ -73,6 +79,18 @@ sealed class TraceStep {
      * never fabricated.
      */
     data class Telemetry(val tokensPerSecond: Float, val generateMs: Long, val engine: String) : TraceStep()
+
+    /**
+     * What a long task has cost so far, measured, never estimated: rounds
+     * done, model requests used (including retries), tool calls made, and
+     * wall-clock time. The owner asked to be told the cost while it works.
+     */
+    data class Progress(
+        val rounds: Int,
+        val requests: Int,
+        val toolCalls: Int,
+        val elapsedMs: Long,
+    ) : TraceStep()
 }
 
 /** The tool list stays a plain List<Tool> — tools are dispatchable directly. */

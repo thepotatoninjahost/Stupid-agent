@@ -4,7 +4,7 @@ package host.vorv.llm.provider
  * Which engine a cloud request actually uses, decided in one place.
  *
  * Owner decision (2026-11): the default cloud route is the owner's Qwen3
- * Coder, and a blank address means that default. There is no Z.ai model
+ * Coder, and a blank address means that default. There is no hidden model
  * chain any more — one request goes to exactly one address and one model,
  * so a provider that answers "no such model" says so instead of being
  * silently replaced by a different family's id.

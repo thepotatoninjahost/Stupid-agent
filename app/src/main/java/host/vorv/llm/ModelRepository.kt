@@ -49,6 +49,10 @@ class ModelRepository(private val appContext: Context) {
         customModel: String = "",
         providerFallbacks: List<host.vorv.llm.provider.ProviderChainLlm.Route> = emptyList(),
         onFailover: ((answeredBy: String, reason: String) -> Unit)? = null,
+        // The pool's health table. ONE instance, owned by the ViewModel: a
+        // fresh one per task forgot every rest time, so a used-up daily door
+        // was knocked on again on the next send.
+        router: host.vorv.llm.provider.ProviderRouter? = null,
     ): Llm = mutex.withLock {
         if (mode != "local") {
             // #106: the chosen provider's key was required before the provider
@@ -65,17 +69,20 @@ class ModelRepository(private val appContext: Context) {
             // One address, one model. A blank address is the owner's default;
             // an address with no model is refused before a request is built.
             val target = host.vorv.llm.provider.BrainTarget.resolve(baseUrl, customModel)
-            host.vorv.llm.provider.BrainTarget.refusal(baseUrl, customModel)?.let {
-                throw IllegalStateException(it)
-            }
-            val cloud: Llm = CloudLlm(apiKey, target.baseUrl, target.modelId)
-            // Gate 0: the chosen provider first, then every other provider the
-            // owner holds a key for. One broken provider is a detour.
-            val reachable: Llm = if (providerFallbacks.size > 1) {
-                host.vorv.llm.provider.ProviderChainLlm(providerFallbacks)
-                    .also { it.onFailover = onFailover }
+            // Gate 0: every door in the pool this phone has a key for, in try
+            // order. One closed door is a detour, and a single keyed door still
+            // goes through the chain so its rest time and its plain sentence
+            // are the same as everywhere else.
+            val reachable: Llm = if (providerFallbacks.isNotEmpty()) {
+                host.vorv.llm.provider.ProviderChainLlm(
+                    routes = providerFallbacks,
+                    router = router ?: host.vorv.llm.provider.ProviderRouter(),
+                ).also { it.onFailover = onFailover }
             } else {
-                cloud
+                host.vorv.llm.provider.BrainTarget.refusal(baseUrl, customModel)?.let {
+                    throw IllegalStateException(it)
+                }
+                CloudLlm(apiKey, target.baseUrl, target.modelId)
             }
             if (!autoFallback || !ModelManager.isDownloaded(choice)) {
                 return@withLock reachable

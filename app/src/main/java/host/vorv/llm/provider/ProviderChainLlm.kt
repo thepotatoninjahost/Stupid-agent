@@ -3,29 +3,36 @@ package host.vorv.llm.provider
 import host.vorv.llm.CloudLlm
 import host.vorv.llm.Llm
 import host.vorv.llm.LlmHttpException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * Gate 0: two independent providers, one of them broken, chat still answers.
+ * Gate 0: many free doors, one of them closed, the task still answers.
  *
- * This walks the providers themselves, in the order [ProviderRouter] says is
- * worth trying, so a dead address, a refused key or an outage at the chosen
- * provider is a detour instead of the end of the task. One route is one
- * address and one model — there is no model walk any more.
+ * This walks the pool in [ProviderPool.order], so a dead key, an outage, a
+ * used-up daily quota or a door that never answers is a detour — not the end
+ * of the owner's work. The messages are handed to each door unchanged: the
+ * request that provider one refused is the same request provider four answers.
  *
  * What it refuses to hide:
- *  - A request the provider says is malformed (400/422 that is not about the
- *    model id) is rethrown: every provider would say the same, and hopping
- *    would turn the owner's bug into silence.
+ *  - A request the provider says is malformed (400/422 that is not about a
+ *    model id or a quota) is rethrown: every provider would say the same, and
+ *    hopping would turn the owner's bug into silence.
+ *  - A door with no key is never called. It is skipped, not tried and failed.
+ *  - A door that is resting is not knocked on. When every door is resting the
+ *    error says so, with the time each one is free again.
  *  - Every failure is recorded in the router with its HTTP code and sentence,
  *    and [lastFailure] keeps the reason for the header and the episode log.
  *  - When a later provider answers, [answeredBy] names it, so the label the
  *    header shows is the provider that actually spoke, never the chosen one.
- *  - When every provider fails, the error names each one and why. "Nothing
- *    answered" is never reported as "something went wrong".
  */
 class ProviderChainLlm(
     routes: List<Route>,
-    private val router: ProviderRouter = ProviderRouter(),
+    internal val router: ProviderRouter = ProviderRouter(),
+    /** How long one door may take before the next one is asked. */
+    private val perRouteBudgetMs: Long = DEFAULT_PER_ROUTE_BUDGET_MS,
     private val engineFor: (Route) -> Llm = { route ->
         CloudLlm(apiKey = route.apiKey, baseUrl = route.baseUrl, modelName = route.modelId)
     },
@@ -42,7 +49,6 @@ class ProviderChainLlm(
         val apiKey: String,
         val modelId: String,
     ) {
-        /** The chosen route, or the first one when the chosen has no key. */
         val keyless: Boolean get() = apiKey.isBlank() || baseUrl.isBlank() || modelId.isBlank()
     }
 
@@ -50,7 +56,12 @@ class ProviderChainLlm(
         require(routes.isNotEmpty()) { "A provider chain needs at least one provider." }
     }
 
-    private val ordered: List<Route> = routes.filter { !it.keyless }.ifEmpty { routes }
+    /**
+     * Only doors this phone can actually use. A4-183: the old chain fell back
+     * to the KEYLESS routes when none had a key, so it sent requests that could
+     * only end in 401 and then blamed the providers for it.
+     */
+    private val ordered: List<Route> = routes.filter { !it.keyless }
 
     private val engines: Map<Route, Llm> by lazy { ordered.associateWith(engineFor) }
 
@@ -73,54 +84,71 @@ class ProviderChainLlm(
         private set
 
     override val label: String
-        get() = answeredBy?.let { "$it (cloud)" } ?: "${ordered.first().label} (cloud)"
+        get() = answeredBy?.let { "$it (cloud)" } ?: "${ordered.firstOrNull()?.label ?: "no provider"} (cloud)"
 
     /** The routes in the order they will be tried, for the header and the tests. */
     fun routeLabels(): List<String> = ordered.map { it.label }
 
     /**
-     * The routes in the order worth trying NOW. A provider that just refused
-     * its key, ran out of credit or timed out is moved behind the healthy
-     * ones; the old code recorded that health and then walked the same fixed
-     * list on every step, so a dead provider was retried first forever.
+     * The doors worth asking NOW: the pool order minus the ones that refused
+     * their key and the ones that are resting. This is read on every step,
+     * because a door can close halfway through a task.
      */
     internal fun routesForThisStep(): List<Route> =
-        ordered.sortedBy {
-            when {
-                // Cooling (429/5xx/no credit/bad model/transport) and a key the
-                // provider has refused both go behind providers that may work.
-                router.cooling(it.providerId) -> 2
-                router.state(it.providerId).health == ProviderRouter.Health.BROKEN_KEY -> 1
-                else -> 0
-            }
-        }
+        ordered.filter { !router.isResting(it.providerId) && !router.keyRefused(it.providerId) }
 
     override suspend fun step(messages: List<Llm.Message>, tools: List<Llm.ToolSpec>): Llm.LlmResponse {
-        // A-183: with no keyed route the old chain walked the keyless routes
-        // and reported their 401s, blaming providers for a missing key.
         if (ordered.isEmpty()) {
             throw host.vorv.llm.NonRetryableLlmException(
-                "No provider route has a key. Paste one in Setup before sending.",
+                "No door in the pool has a key. Paste one in Setup before sending.",
             )
         }
+        val available = routesForThisStep()
+        if (available.isEmpty()) {
+            answeredBy = null
+            lastFailure = restingDetail(ordered)
+            throw AllProvidersRestingException(
+                "Every free door is resting right now: ${restingDetail(ordered)}. " +
+                    "Vorv will not knock on a used-up door again and again. Send this again after " +
+                    "that time, or paste another key in Setup — the work so far is kept in the Tasks list.",
+            )
+        }
+
         val failures = ArrayList<String>()
         var lastCode: Int? = null
 
-        for (route in routesForThisStep()) {
+        for (route in available) {
             try {
-                val response = engines.getValue(route).step(messages, tools)
+                // One door may not eat the whole step: a door that does not
+                // answer in time is a detour, not a dead task.
+                val response = withTimeoutOrNull(perRouteBudgetMs) {
+                    engines.getValue(route).step(messages, tools)
+                }
+                if (response == null) {
+                    router.record(route.providerId, null, "no answer within ${perRouteBudgetMs / 1000}s", timedOut = true)
+                    failures += "${route.label}: did not answer in time"
+                    continue
+                }
                 router.record(route.providerId, 200)
                 answeredBy = route.label
                 lastFailure = if (failures.isEmpty()) null else failures.joinToString("; ")
                 if (failures.isNotEmpty()) {
+                    router.noteSwitch()
                     val reason = failures.joinToString("; ")
                     host.vorv.tools.Attempt.of("tell the owner which provider answered") {
                         onFailover?.invoke(route.label, reason)
                     }
                 }
                 return response
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
+            } catch (e: CancellationException) {
+                // The owner pressed STOP, or the kernel's own wall ended this
+                // step: that is not a provider failure, so it is rethrown. An
+                // engine's OWN deadline also arrives here as a cancellation;
+                // when this coroutine is still active it was the engine's
+                // timeout, and the next door is the right answer.
+                currentCoroutineContext().ensureActive()
+                router.record(route.providerId, null, e.message ?: "it did not answer in time", timedOut = true)
+                failures += "${route.label}: did not answer in time"
             } catch (e: LlmHttpException) {
                 router.record(route.providerId, e.code, e.message ?: "")
                 lastCode = e.code
@@ -131,7 +159,6 @@ class ProviderChainLlm(
                 failures += "${route.label}: ${reasonFor(e)}"
             } catch (e: Exception) {
                 router.record(route.providerId, null, e.message ?: "")
-                lastCode = null
                 failures += "${route.label}: ${e.message ?: e.javaClass.simpleName}"
             }
         }
@@ -139,14 +166,30 @@ class ProviderChainLlm(
         val detail = failures.joinToString("; ")
         lastFailure = detail
         answeredBy = null
+        // The doors not asked because they are resting are named too: otherwise
+        // the sentence reads as if Vorv ran out of providers instead of as if
+        // it is waiting for a used-up one to be free again.
+        val waiting = ordered.filter { router.isResting(it.providerId) || router.keyRefused(it.providerId) }
+        val resting = if (waiting.isEmpty()) "" else " Resting: ${restingDetail(waiting)}."
         throw RuntimeException(
             "No provider could answer just now${
                 lastCode?.let { " (last status HTTP $it)" } ?: ""
-            }: $detail. " +
-                "That is the providers being unreachable, busy or out of credit — not your workspace. " +
-                "Every provider and its reason is named above.",
+            }: $detail.$resting " +
+                "Every door was asked once, and each one's reason is named above. The work so far " +
+                "is kept in the Tasks list — send the same message again to carry on.",
         )
     }
+
+    /** Each resting or refused door, in plain words, with the time it is free. */
+    private fun restingDetail(routes: List<Route>): String =
+        routes.joinToString("; ") { route ->
+            when {
+                router.keyRefused(route.providerId) -> "${route.label} needs a new key"
+                router.restingUntil(route.providerId) != null ->
+                    "${route.label} until ${ProviderPool.whenText(router.restingUntil(route.providerId)!!, router.now())}"
+                else -> route.label
+            }
+        }
 
     /**
      * Whether the same request sent to a different company is a genuine second
@@ -159,68 +202,49 @@ class ProviderChainLlm(
         e.code == 404 -> true // this provider has no such model id
         e.unknownModel -> true // 400 naming a model: another provider may have it
         e.overloaded -> true // 429 or 5xx
+        // A 400 that blames a quota or an allowance is a closed door, not a
+        // bad request: the next door can still answer it.
+        router.looksDaily(e.message ?: "") -> true
         else -> false
     }
 
     companion object {
+        /** One door's share of a step. Two doors fit inside the kernel's wall. */
+        const val DEFAULT_PER_ROUTE_BUDGET_MS = 45_000L
+
         /**
-         * The chosen provider first, then every other provider the owner holds
-         * a key for. Only real keys are used — the chain cannot invent a
-         * credential — and the order after the first is the ship list, which is
-         * strongest-coder-first.
+         * The chosen provider's own address and model, then every other door
+         * in the pool that has a key. Order and skipping live in
+         * [ProviderPool.routes], so there is one place to change them.
          */
         fun routes(
             chosen: Provider,
             chosenBaseUrl: String,
             chosenModelId: String,
             keyFor: (Provider) -> String,
-            modelFor: (Provider) -> String = { it.suggestions.firstOrNull() ?: "" },
+            modelFor: (Provider) -> String = { it.defaultModel.ifBlank { it.suggestions.firstOrNull() ?: "" } },
             others: List<Provider> = ProviderRegistry.presets,
-        ): List<Route> {
-            // #240: a removed model id was still sent first on every task, so
-            // every run began with a guaranteed 404. Replace it with the
-            // chosen provider's own default before the request is built.
-            val firstModel = if (ProviderRegistry.isRemovedModelId(chosenModelId)) {
-                chosen.defaultModel
-            } else {
-                chosenModelId
-            }
-            val first = Route(
-                providerId = chosen.id,
-                label = if (firstModel.isBlank()) chosen.label else "${chosen.label} · $firstModel",
-                baseUrl = chosenBaseUrl,
-                apiKey = keyFor(chosen),
-                modelId = firstModel,
-            )
-            val rest = others
-                .filter { it.id != chosen.id }
-                .mapNotNull { p ->
-                    val key = keyFor(p)
-                    // A removed id is never a fallback target either; use the
-                    // provider's own suggestion instead of a hard-coded dead one.
-                    val offered = modelFor(p)
-                    val model = if (ProviderRegistry.isRemovedModelId(offered)) {
-                        p.suggestions.firstOrNull { !ProviderRegistry.isRemovedModelId(it) }.orEmpty()
-                    } else {
-                        offered
-                    }
-                    if (key.isBlank() || model.isBlank() || p.baseUrl.isBlank()) return@mapNotNull null
-                    Route(
-                        providerId = p.id,
-                        label = "${p.label} · $model",
-                        baseUrl = p.baseUrl,
-                        apiKey = key,
-                        modelId = model,
-                    )
-                }
-            return listOf(first) + rest
+        ): List<Route> = ProviderPool.routes(
+            chosen = chosen,
+            chosenBaseUrl = chosenBaseUrl,
+            chosenModelId = chosenModelId,
+            keyFor = keyFor,
+            modelFor = modelFor,
+            others = others,
+        )
+
+        private fun reasonFor(e: LlmHttpException): String = when {
+            e.code == 401 || e.code == 403 -> "refused the key (HTTP ${e.code})"
+            e.code == 402 -> "no credit for this model (HTTP 402)"
+            e.code == 404 || e.unknownModel -> "does not serve that model id (HTTP ${e.code})"
+            e.code == 429 -> "said too many requests (HTTP 429)"
+            else -> "failed (HTTP ${e.code})"
         }
     }
-
-    private fun reasonFor(e: LlmHttpException): String = when {
-        e.code == 401 || e.code == 403 -> "refused the key (HTTP ${e.code})"
-        e.code == 402 -> "no credit for this model (HTTP 402)"
-        e.code == 404 || e.unknownModel -> "does not serve that model id (HTTP ${e.code})"
-        else -> "failed (HTTP ${e.code})"
-    }
 }
+
+/**
+ * Every free door is shut by its own rest time, not by a fault. The sentence
+ * says when each one is free, so the owner can wait or paste another key.
+ */
+class AllProvidersRestingException(message: String) : RuntimeException(message)

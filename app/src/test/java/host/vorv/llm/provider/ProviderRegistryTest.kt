@@ -49,19 +49,22 @@ class ProviderRegistryTest {
         // Neighbours are not swept up with them.
         assertFalse(ProviderRegistry.isRemovedModelId("openai/gpt-oss-20b-vision"))
         assertFalse(ProviderRegistry.isRemovedModelId("google/gemma-4-31b-it:free"))
-        assertEquals(8, ProviderRegistry.hiddenModelCount(blocked + listOf("z-ai/glm-5")))
+        assertEquals(8, ProviderRegistry.hiddenModelCount(blocked + listOf("glm-5")))
     }
 
     @Test
-    fun `the shipped list is three routes, and nothing else grows back`() {
+    fun `the shipped list is the free pool, in the owner's order, and nothing else grows back`() {
         assertEquals(
-            listOf("openrouter", "huggingface", "custom"),
+            listOf(
+                "nvidia", "sambanova", "cloudflare", "groq",
+                "gemini", "openrouter", "lightning", "huggingface", "custom",
+            ),
             ProviderRegistry.presets.map { it.id },
         )
         // A provider that was removed keeps its key in storage but never the
         // selection: the app lands on the default route instead of a dead id.
         assertEquals("openrouter", ProviderRegistry.orDefault("deepseek").id)
-        assertEquals("openrouter", ProviderRegistry.orDefault("groq").id)
+        assertEquals("openrouter", ProviderRegistry.orDefault("a-provider-that-was-removed").id)
         assertNull(ProviderRegistry.byId("google"))
         assertNull(ProviderRegistry.byId("openai"))
         assertNull(ProviderRegistry.byId("anthropic"))
@@ -87,13 +90,12 @@ class ProviderRegistryTest {
         val d = ProviderRegistry.byId(ProviderRegistry.DEFAULT_ID)!!
         assertEquals("https://openrouter.ai/api/v1", d.baseUrl)
         assertEquals("openrouter/free", d.defaultModel)
-        // An install that still holds "z.ai" (or nothing) must land on the
-        // default route rather than on a provider that no longer exists.
+        // An install that still holds a removed provider id (or nothing) must
+        // land on the default route rather than on a provider that no longer
+        // exists.
         assertEquals(ProviderRegistry.DEFAULT_ID, ProviderRegistry.orDefault("").id)
-        assertEquals(ProviderRegistry.DEFAULT_ID, ProviderRegistry.orDefault("z.ai").id)
+        assertEquals(ProviderRegistry.DEFAULT_ID, ProviderRegistry.orDefault("removed-provider").id)
         assertEquals("key.openrouter", host.vorv.data.SecretsStore.prefNameFor("openrouter"))
-        // The legacy slot is still readable, so an old key is never lost.
-        assertEquals("zai_api_key", host.vorv.data.SecretsStore.prefNameFor("z.ai"))
     }
 
     @Test
@@ -146,13 +148,13 @@ class ProviderRegistryTest {
     fun `the owner's provider with no key is never ordered first`() {
         val router = ProviderRouter()
         val custom = Provider.custom("https://llm.example.test/v1")
-        val zai = ProviderRegistry.byId(ProviderRegistry.DEFAULT_ID)!!
+        val real = ProviderRegistry.byId(ProviderRegistry.DEFAULT_ID)!!
         val order = router.order(
             chosen = custom.id,
-            candidates = listOf(custom, zai),
-            hasKey = { it.id == zai.id },
+            candidates = listOf(custom, real),
+            hasKey = { it.id == real.id },
         )
-        assertEquals(listOf(zai.id), order.map { it.id })
+        assertEquals(listOf(real.id), order.map { it.id })
     }
 
     @Test
@@ -199,7 +201,7 @@ class ProviderRegistryTest {
      */
     @Test
     fun `the removed family needs a whole id segment`() {
-        assertTrue(ProviderRegistry.isRemovedModelId("z-ai/glm-4.7"))
+        assertTrue(ProviderRegistry.isRemovedModelId("glm-4.7"))
         assertTrue(ProviderRegistry.isRemovedModelId("glm"))
         assertTrue(ProviderRegistry.isRemovedModelId("vendor:glm:latest"))
         assertFalse(
@@ -214,9 +216,9 @@ class ProviderRegistryTest {
         val offered = ProviderRegistry.presets.flatMap { it.suggestions + it.defaultModel }
         assertTrue("no compiled GLM id may survive: $offered", offered.none { ProviderRegistry.isRemovedModelId(it) })
         assertTrue(ProviderRegistry.isRemovedModelId("glm-4.7-flash"))
-        assertTrue(ProviderRegistry.isRemovedModelId("z-ai/glm-4.7"))
+        assertTrue(ProviderRegistry.isRemovedModelId("glm-4.7"))
         assertTrue(ProviderRegistry.isRemovedModelId("GLM-5.3-Flash"))
         assertTrue(!ProviderRegistry.isRemovedModelId("qwen/qwen3-coder"))
-        assertEquals(null, ProviderRegistry.byId("z.ai"))
+        assertEquals(null, ProviderRegistry.byId("removed-provider"))
     }
 }

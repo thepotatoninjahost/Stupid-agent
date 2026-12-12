@@ -64,7 +64,7 @@ class TransportPolicyTest {
         val check = BrainDoctor.diagnose(
             BrainFacts(
                 llmMode = "cloud",
-                providerLabel = "Z.ai",
+                providerLabel = "OpenRouter",
                 baseUrl = "http://api.example/v4",
                 modelId = "some-model",
                 keyPresent = true,

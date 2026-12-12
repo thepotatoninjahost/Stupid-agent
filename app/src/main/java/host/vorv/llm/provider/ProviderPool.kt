@@ -1,0 +1,183 @@
+package host.vorv.llm.provider
+
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+/**
+ * The pool: every free door Vorv can use, and the order to try them in.
+ *
+ * The owner said Vorv was built as a pool of providers and must never stop
+ * because one free door closed. So the order lives here, once, as a list of
+ * ids. Nothing else in the app decides it. To change the order, change
+ * [order]; to add a door, add a [Provider] preset and its id here.
+ *
+ * Two rules this file exists to keep:
+ *  - a door with no key is skipped, never called and failed;
+ *  - each door rests for its own time after a refusal, so a used-up daily
+ *    quota is not hammered on every request.
+ */
+object ProviderPool {
+
+    /**
+     * Best quality first, all free, none needing a card, exactly as the owner
+     * listed them. Anything after this list (his own address) goes last, and
+     * his own address goes first when he picked it.
+     */
+    val order: List<String> = listOf(
+        "nvidia",
+        "sambanova",
+        "cloudflare",
+        "groq",
+        "gemini",
+        "openrouter",
+        "lightning",
+        "huggingface",
+    )
+
+    /** Rest after "too many requests" for a door with no preset of its own. */
+    const val DEFAULT_RATE_REST_MINUTES = 1L
+
+    /** Rest after a used-up daily quota for a door with no preset of its own. */
+    const val DEFAULT_DAILY_REST_MINUTES = 6 * 60L
+
+    /** The doors in try order. Every preset appears once; unknown ids are ignored. */
+    fun providers(): List<Provider> = order.mapNotNull { ProviderRegistry.byId(it) }
+
+    /**
+     * Whether a door's address can be used as it stands. Cloudflare's address
+     * holds `{account_id}` until the owner pastes his own, so a door with a
+     * placeholder is not tried — it would only be a 404 at his expense.
+     */
+    fun addressUsable(provider: Provider): Boolean =
+        provider.baseUrl.isNotBlank() && !provider.baseUrl.contains("{account_id}")
+
+    /** The rest, in minutes, this door gets after [daily] (or a short rate limit). */
+    fun restMinutes(providerId: String, daily: Boolean): Long =
+        ProviderRegistry.byId(providerId)?.let {
+            if (daily) it.dailyRestMinutes else it.rateRestMinutes
+        } ?: if (daily) DEFAULT_DAILY_REST_MINUTES else DEFAULT_RATE_REST_MINUTES
+
+    /**
+     * The routes for one step, in the order worth trying.
+     *
+     * The chosen provider's saved address and model are used for the chosen
+     * provider itself; every other door uses its own address, its own model
+     * and its own key. A door with no key, no model, a blank address or an
+     * unfilled account id is left out — never sent a request that can only
+     * fail.
+     */
+    fun routes(
+        chosen: Provider,
+        chosenBaseUrl: String,
+        chosenModelId: String,
+        keyFor: (Provider) -> String,
+        modelFor: (Provider) -> String = { it.defaultModel.ifBlank { it.suggestions.firstOrNull() ?: "" } },
+        others: List<Provider> = ProviderRegistry.presets,
+    ): List<ProviderChainLlm.Route> {
+        /**
+         * The chosen door keeps its own place in the pool order. A door the
+         * pool does not list — the owner's own address — goes first, because
+         * he set it up himself and it costs nothing to reach.
+         */
+        val ordered: List<Provider> = (if (chosen.id in order) {
+            val at = others.indexOfFirst { it.id == chosen.id }
+            if (at >= 0) others.toMutableList().also { it[at] = chosen } else listOf(chosen) + others
+        } else {
+            listOf(chosen) + others
+        }).distinctBy { it.id }
+
+        return ordered.mapNotNull { p ->
+            val saved = p.id == chosen.id
+            val base = (if (saved) chosenBaseUrl else "").ifBlank { p.baseUrl }.trim().trimEnd('/')
+            var model = (if (saved) chosenModelId else "").ifBlank {
+                if (p.id == chosen.id) modelFor(chosen) else modelFor(p)
+            }.trim()
+            if (ProviderRegistry.isRemovedModelId(model)) {
+                // #240: a removed id is never sent. The chosen door falls back
+                // to its own default; another door to its own first suggestion.
+                model = if (p.id == chosen.id) {
+                    p.defaultModel.trim()
+                } else {
+                    p.suggestions.firstOrNull { !ProviderRegistry.isRemovedModelId(it) }.orEmpty()
+                }
+            }
+            val key = keyFor(p).trim()
+            if (key.isBlank() || model.isBlank() || base.isBlank()) return@mapNotNull null
+            // A placeholder account id is not an address yet.
+            if (base.contains("{account_id}")) return@mapNotNull null
+            ProviderChainLlm.Route(
+                providerId = p.id,
+                label = "${p.label} · $model",
+                baseUrl = base,
+                apiKey = key,
+                modelId = model,
+            )
+        }
+    }
+
+    // ------------------------------------------------------------ the status line
+
+    /** One door as Setup shows it. */
+    data class Door(
+        val label: String,
+        /** It has a saved key, so Vorv can use it. */
+        val hasKey: Boolean,
+        /** It refused its key, so it stays out of the way until a new one is saved. */
+        val keyRefused: Boolean = false,
+        /** When its rest ends; null when it is not resting. */
+        val restingUntil: Long? = null,
+    )
+
+    /**
+     * The line Setup shows, in the owner's words and nothing else.
+     *
+     * No jargon: no "429", no "cooldown", no "provider". Which door is in use,
+     * which are resting and until when, which needs a new key, and how many
+     * times Vorv had to move to another door today.
+     */
+    fun statusText(
+        current: String?,
+        doors: List<Door>,
+        switchesToday: Int,
+        now: Long,
+        zone: TimeZone = TimeZone.getDefault(),
+    ): String {
+        val usable = doors.filter { it.hasKey }
+        if (usable.isEmpty()) {
+            return "No door has a key yet. Paste one below, and Vorv uses whichever door answers."
+        }
+        val parts = ArrayList<String>()
+        parts += current?.takeIf { it.isNotBlank() }?.let { "Using $it now." } ?: "Ready to use ${usable.first().label}."
+        val resting = usable.filter { (it.restingUntil ?: 0L) > now }
+        if (resting.isNotEmpty()) {
+            val named = resting.take(4).joinToString("; ") { "${it.label} until ${whenText(it.restingUntil!!, now, zone)}" }
+            val more = if (resting.size > 4) " and ${resting.size - 4} more" else ""
+            parts += "Resting: $named$more."
+        }
+        val refused = usable.filter { it.keyRefused }
+        if (refused.isNotEmpty()) {
+            parts += "Needs a new key: ${refused.joinToString(", ") { it.label }}."
+        }
+        parts += when (switchesToday) {
+            0 -> "Vorv has not had to move to another door today."
+            1 -> "Vorv moved to another door 1 time today."
+            else -> "Vorv moved to another door $switchesToday times today."
+        }
+        return parts.joinToString(" ")
+    }
+
+    /** "14:32", "09:00 tomorrow", or "12 Dec 09:00" when it is further off. */
+    internal fun whenText(until: Long, now: Long, zone: TimeZone = TimeZone.getDefault()): String {
+        val time = SimpleDateFormat("HH:mm", Locale.US).apply { timeZone = zone }
+        val day = SimpleDateFormat("yyyyMMdd", Locale.US).apply { timeZone = zone }
+        val at = Date(until)
+        val today = day.format(Date(now))
+        return when (day.format(at)) {
+            today -> time.format(at)
+            day.format(Date(now + 24 * 60 * 60_000L)) -> "${time.format(at)} tomorrow"
+            else -> SimpleDateFormat("d MMM HH:mm", Locale.US).apply { timeZone = zone }.format(at)
+        }
+    }
+}

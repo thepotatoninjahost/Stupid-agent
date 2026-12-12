@@ -2,8 +2,8 @@ package host.vorv.data
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -11,7 +11,6 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import java.io.File
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -20,18 +19,17 @@ import org.robolectric.annotation.Config
 /**
  * B-1 regression tests (code review, 2026-11).
  *
- * THE BUG: SecretsStore.zaiApiKey used to be a cold Flow that emitted the
- * stored key exactly once and completed. AgentViewModel collects it once at
- * init to drive `hasApiKey`, so a key the user saved in Setup never reached
- * that state until the process restarted — and send() rejected every
- * cloud-mode message with "Cloud mode needs a Z.ai API key" even though the
- * probe had just proven the key works. The DEFAULT first-run path was dead
- * on arrival.
+ * THE BUG: the key store exposed a cold Flow that emitted the stored key
+ * exactly once and completed. AgentViewModel collected it once at init to
+ * drive `hasApiKey`, so a key the user saved in Setup never reached that
+ * state until the process restarted — and send() rejected every cloud-mode
+ * message with "Cloud mode needs an API key" even though the probe had just
+ * proven the key works. The DEFAULT first-run path was dead on arrival.
  *
  * THE CONTRACT THESE TESTS PIN:
  *  1. a collector that is ALREADY running sees a save without
  *     re-subscribing (this is the exact step that used to fail),
- *  2. the current value is readable at any time via first(),
+ *  2. the current value is readable at any time via keyFor()/first(),
  *  3. a fresh instance (the restart path) still seeds from disk,
  *  4. saving an empty key clears the state just as loudly.
  *
@@ -49,17 +47,19 @@ class SecretsStoreKeyStateTest {
     /** Real SharedPreferences (XML-backed under Robolectric) — no Keystore. */
     private fun newPrefs() = context.getSharedPreferences("vorv_secrets_test", Context.MODE_PRIVATE)
 
+    private fun keyOf(store: SecretsStore) = store.keys.map { it["openrouter"] ?: "" }
+
     @Test
     fun `a live collector sees the saved key without resubscribing - the B-1 loop`() = runTest {
         val store = SecretsStore(context, prefsOverride = newPrefs())
-        assertEquals("", store.zaiApiKey.value) // seeded empty on a fresh install
+        assertEquals("", store.keyFor("openrouter")) // seeded empty on a fresh install
 
         val seen = mutableListOf<String>()
-        val collector = launch { store.zaiApiKey.take(2).toList(seen) }
+        val collector = launch { keyOf(store).take(2).toList(seen) }
         advanceUntilIdle()
         assertEquals("collector must receive the initial (empty) state", listOf(""), seen)
 
-        store.setZaiApiKey("sk-live-collector-proof")
+        store.setProviderKey("openrouter", "sk-live-collector-proof")
         advanceUntilIdle()
         collector.join()
 
@@ -76,34 +76,34 @@ class SecretsStoreKeyStateTest {
     @Test
     fun `current value is readable immediately after save`() = runTest {
         val store = SecretsStore(context, prefsOverride = newPrefs())
-        store.setZaiApiKey("sk-now")
+        store.setProviderKey("openrouter", "sk-now")
         advanceUntilIdle()
-        assertEquals("sk-now", store.zaiApiKey.first())
-        assertEquals("sk-now", store.zaiApiKey.value)
+        assertEquals("sk-now", store.keyFor("openrouter"))
+        assertEquals("sk-now", store.keys.first()["openrouter"])
     }
 
     @Test
     fun `a fresh instance - the restart path - seeds from disk`() = runTest {
         val store = SecretsStore(context, prefsOverride = newPrefs())
-        store.setZaiApiKey("sk-persisted")
+        store.setProviderKey("openrouter", "sk-persisted")
         advanceUntilIdle()
 
         // Simulates the next process: a NEW store over the SAME prefs file.
         val restarted = SecretsStore(context, prefsOverride = newPrefs())
-        assertEquals("sk-persisted", restarted.zaiApiKey.first())
+        assertEquals("sk-persisted", restarted.keyFor("openrouter"))
     }
 
     @Test
     fun `saving an empty key clears the observable state`() = runTest {
         val store = SecretsStore(context, prefsOverride = newPrefs())
-        store.setZaiApiKey("sk-clear-me")
+        store.setProviderKey("openrouter", "sk-clear-me")
         advanceUntilIdle()
 
         val seen = mutableListOf<String>()
-        val collector = launch { store.zaiApiKey.take(2).toList(seen) }
+        val collector = launch { keyOf(store).take(2).toList(seen) }
         advanceUntilIdle()
 
-        store.setZaiApiKey("   ") // whitespace-only: saved trimmed to ""
+        store.setProviderKey("openrouter", "   ") // whitespace-only: saved trimmed to ""
         advanceUntilIdle()
         collector.join()
 
@@ -112,7 +112,7 @@ class SecretsStoreKeyStateTest {
             listOf("sk-clear-me", ""),
             seen,
         )
-        assertTrue("trimmed empty key must read as no-key", store.zaiApiKey.value.isBlank())
+        assertTrue("trimmed empty key must read as no-key", store.keyFor("openrouter").isBlank())
     }
 
     /**
@@ -127,7 +127,7 @@ class SecretsStoreKeyStateTest {
         val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
         val store = SecretsStore(context, prefsOverride = prefs)
 
-        store.setZaiApiKey("sk-on-disk")
+        store.setProviderKey("openrouter", "sk-on-disk")
         advanceUntilIdle()
 
         val xml = java.io.File(context.applicationInfo.dataDir, "shared_prefs/$name.xml")
@@ -142,8 +142,8 @@ class SecretsStoreKeyStateTest {
     @Test
     fun `value is whitespace-trimmed on save`() = runTest {
         val store = SecretsStore(context, prefsOverride = newPrefs())
-        store.setZaiApiKey("  sk-padded  \n")
+        store.setProviderKey("openrouter", "  sk-padded  \n")
         advanceUntilIdle()
-        assertEquals("sk-padded", store.zaiApiKey.value)
+        assertEquals("sk-padded", store.keyFor("openrouter"))
     }
 }

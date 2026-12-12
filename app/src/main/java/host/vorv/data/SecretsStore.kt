@@ -15,28 +15,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * At-rest-encrypted storage for the Z.ai API key (audit finding C-5).
+ * At-rest-encrypted storage for the provider API keys (audit finding C-5).
  *
- * The key is written to an EncryptedSharedPreferences file whose master key
+ * The keys are written to an EncryptedSharedPreferences file whose master key
  * lives in the Android Keystore (hardware-backed on the S25's StrongBox).
  * The file on disk is AES-256-GCM ciphertext; reading it with `adb pull`
- * or from a forensic image yields encrypted bytes, not the key.
+ * or from a forensic image yields encrypted bytes, not a key.
  *
- * The previous storage (plain DataStore protobuf) is migrated once, on
- * first launch of the fixed build: [migrateFromLegacy] moves the value and
- * erases the plaintext copy.
+ * One key per provider id, all in the same encrypted file, under `key.<id>`.
+ * An install from before that scheme may hold one old single-provider entry.
+ * The seed reads every `key.*` entry, then deletes any entry whose name is
+ * not a provider key, so the other saved keys survive and the old key does
+ * not stay on disk. A non-provider entry is never read as a key.
  *
- * B-1 (code review, 2026-11): the stored key is now ALSO observable. The
- * original API exposed a cold Flow that emitted once and completed, so the
- * UI's `hasApiKey` state was frozen at whatever the process started with:
- * after the user pasted and SAVED a working key, `send()` kept refusing
- * every cloud-mode message with "Cloud mode needs a Z.ai API key" until
- * the app was killed and reopened. The first run of the DEFAULT engine was
- * therefore broken. [zaiApiKey] is now a hot [StateFlow], seeded from disk
- * at construction and updated by every writer ([setZaiApiKey],
- * [migrateFromLegacy]) after its disk write lands. Existing collectors
- * (AgentViewModel init) see saves immediately; `.first()` readers
- * (WebTools, saveProviderKey, send) get the live value.
+ * B-1 (code review, 2026-11): the keys are observable. [keys] is a hot
+ * [StateFlow], seeded from disk at construction and updated by every writer
+ * after its disk write lands. The UI and send() see a saved key immediately.
  *
  * Instance model: the app constructs exactly ONE SecretsStore
  * (VorvApplication) and shares it, so the in-memory flow cannot go stale
@@ -100,8 +94,6 @@ class SecretsStore(context: Context, prefsOverride: SharedPreferences? = null) {
         synchronized(seedLock) { writes++ }
     }
 
-    private val _zaiApiKey = kotlinx.coroutines.flow.MutableStateFlow("")
-
     /** 0.9.18 — one key per provider id, all in the same encrypted file. */
     private val _keys = kotlinx.coroutines.flow.MutableStateFlow<Map<String, String>>(emptyMap())
 
@@ -115,34 +107,58 @@ class SecretsStore(context: Context, prefsOverride: SharedPreferences? = null) {
     /** Test hook: the thread that ran the production seed; null on the test path. */
     @Volatile internal var seedThreadForTest: String? = null
 
+    /** Test hook: lets a test wait for the production seed to finish. */
+    private val seedDone = java.util.concurrent.CountDownLatch(1)
+
+    /**
+     * Waits for the production seed. A test that starts a real seed must call
+     * this before it returns, so no background coroutine outlives the sandbox.
+     * The test path never starts a seed and returns true immediately.
+     */
+    internal fun awaitSeedForTest(timeoutMs: Long = 10_000): Boolean =
+        seedDone.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+
     init {
         if (overridePrefs != null) {
-            // Test path — synchronous, no Keystore, B-1 contract visible at
-            // construction.
-            _zaiApiKey.value = overridePrefs.getString(KEY_ZAI, "") ?: ""
+            // Test path — synchronous, no Keystore, the B-1 contract visible at
+            // construction. An entry from an older key store is removed here too.
             _keys.value = readAllKeys(overridePrefs)
+            pruneForeignEntries(overridePrefs)
         } else {
             // M5: production — read the encrypted file OFF the main thread.
             // First access builds EncryptedSharedPreferences here too.
             seedScope.launch {
-                // M5 witness: the seed must run on the IO pool, not on the
-                // thread that constructed the store (the app's main thread).
-                seedThreadForTest = Thread.currentThread().name
-                val generation = writes
-                val stored = runCatching { prefs.getString(KEY_ZAI, "") ?: "" }
-                    .onFailure { e ->
+                try {
+                    // M5 witness: the seed must run on the IO pool, not on the
+                    // thread that constructed the store (the app's main thread).
+                    seedThreadForTest = Thread.currentThread().name
+                    val generation = writes
+                    val all = try {
+                        readAllKeys(prefs)
+                    } catch (e: Exception) {
                         _readError.value = "the encrypted key store could not be opened: " +
                             (e.message ?: e.javaClass.simpleName)
+                        emptyMap()
                     }
-                    .getOrDefault("")
-                val all = runCatching { readAllKeys(prefs) }.getOrDefault(emptyMap())
-                synchronized(seedLock) {
-                    if (writes == generation) {
-                        _zaiApiKey.value = stored
-                        _keys.value = all
+                    synchronized(seedLock) {
+                        if (writes == generation) {
+                            _keys.value = all
+                        }
                     }
+                    // Upgrade safety: an entry from an older key store must
+                    // not stay on disk. A failed removal never blocks the keys
+                    // that loaded.
+                    pruneForeignEntries(prefs)
+                } catch (t: Throwable) {
+                    // A background seed must never kill the process or leak an
+                    // uncaught exception into a later task. The screen still
+                    // learns that the store could not be opened.
+                    _readError.value = "the encrypted key store could not be opened: " +
+                        (t.message ?: t.javaClass.simpleName)
+                } finally {
+                    seedDone.countDown()
+                    seedScope.cancel()
                 }
-                seedScope.cancel()
             }
         }
     }
@@ -158,8 +174,7 @@ class SecretsStore(context: Context, prefsOverride: SharedPreferences? = null) {
      * "" means this provider has no key — not that the store failed; check
      * [readError] for that distinction.
      */
-    fun keyFor(providerId: String): String =
-        _keys.value[providerId] ?: if (providerId == "z.ai") _zaiApiKey.value else ""
+    fun keyFor(providerId: String): String = _keys.value[providerId] ?: ""
 
     /**
      * Saves one provider key. Returns false when the encrypted file did not
@@ -195,7 +210,6 @@ class SecretsStore(context: Context, prefsOverride: SharedPreferences? = null) {
         // so the later one could drop the other's key from memory. update()
         // is the atomic compare-and-set.
         _keys.update { it + (providerId to trimmed) }
-        if (providerId == "z.ai") _zaiApiKey.value = trimmed
         _readError.value = null
         return true
     }
@@ -218,7 +232,6 @@ class SecretsStore(context: Context, prefsOverride: SharedPreferences? = null) {
         }
         noteWrite()
         _keys.update { it - providerId }
-        if (providerId == "z.ai") _zaiApiKey.value = ""
         return true
     }
 
@@ -231,80 +244,39 @@ class SecretsStore(context: Context, prefsOverride: SharedPreferences? = null) {
 
     private fun readAllKeys(p: SharedPreferences): Map<String, String> =
         p.all.mapNotNull { (k, v) ->
-            when {
-                k.startsWith(PREFIX) -> k.removePrefix(PREFIX) to (v as? String ?: "")
-                k == KEY_ZAI -> "z.ai" to (v as? String ?: "")
-                else -> null
-            }
+            if (k.startsWith(PREFIX)) k.removePrefix(PREFIX) to (v as? String ?: "") else null
         }.filter { it.second.isNotBlank() }.toMap()
 
-    /** z.ai keeps its 0.6.0 slot so existing installs need no migration. */
-    internal fun prefName(providerId: String) = prefNameFor(providerId)
-
     /**
-     * The stored API key ("" when none). Hot state: the CURRENT value is
-     * always available without suspension, every save is published to
-     * live collectors, and the value survives process restarts because it
-     * is seeded from the encrypted file (B-1 fix; M5: on the production
-     * path the seed read runs on Dispatchers.IO instead of the caller's
-     * — i.e. the app's main — thread).
+     * Removes any leftover entry from an older key store that is not a provider
+     * key. A provider key is named `key.<id>`, so the check is by shape alone
+     * and no old slot name is needed. Every `key.*` entry is untouched, and a
+     * non-provider entry is deleted, never read as a key.
      */
-    val zaiApiKey: StateFlow<String> = _zaiApiKey.asStateFlow()
-
-    suspend fun setZaiApiKey(key: String) = setProviderKey("z.ai", key)
-
-    /**
-     * One-shot migration from the pre-0.6.0 plaintext DataStore key.
-     * Idempotent: once the legacy key is erased it reads as "" and this
-     * becomes a no-op.
-     */
-    suspend fun migrateFromLegacy(legacy: VorvPrefs) {
-        val legacyKey = legacy.readLegacyApiKeyOnce()
-        if (legacyKey.isBlank()) return
-        val current = try {
-            withContext(Dispatchers.IO) { prefs.getString(KEY_ZAI, "") ?: "" }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
+    private fun pruneForeignEntries(p: SharedPreferences) {
+        try {
+            val foreign = p.all.keys.filter { !it.startsWith(PREFIX) }
+            if (foreign.isEmpty()) return
+            val editor = p.edit()
+            for (name in foreign) editor.remove(name)
+            editor.commit()
         } catch (e: Exception) {
-            storeFailure(e)
-            return
+            // The leftover is removed on a later open; the keys that loaded
+            // are still usable, and the failure is not hidden. `all` is inside
+            // this catch on purpose: opening the encrypted file can throw here
+            // too, and a dead seed coroutine would surface as an uncaught
+            // exception in a later test.
+            host.vorv.tools.Attempt.note("remove a leftover entry from an older key store", e)
         }
-        if (current.isBlank()) {
-            noteWrite()
-            val written = try {
-                withContext(Dispatchers.IO) {
-                    prefs.edit().putString(KEY_ZAI, legacyKey).commit()
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                storeFailure(e)
-                return
-            }
-            // The plaintext key is only erased once the encrypted copy has
-            // landed; otherwise a failed migration would delete the only copy.
-            if (!written) {
-                _readError.value =
-                    "the encrypted key store could not be written; the legacy key was kept"
-                return
-            }
-            noteWrite()
-            // B-1: a migrated key must reach collectors too, not only the
-            // next process launch.
-            _zaiApiKey.value = legacyKey
-            _keys.update { it + ("z.ai" to legacyKey) }
-        }
-        // Either way the plaintext copy must go.
-        legacy.eraseLegacyApiKey()
     }
+
+    internal fun prefName(providerId: String) = prefNameFor(providerId)
 
     companion object {
         private const val FILE_NAME = "vorv_secrets"
-        private const val KEY_ZAI = "zai_api_key"
         private const val PREFIX = "key."
 
         /** The one place a provider id becomes a preference name. */
-        internal fun prefNameFor(providerId: String) =
-            if (providerId == "z.ai") KEY_ZAI else PREFIX + providerId
+        internal fun prefNameFor(providerId: String) = PREFIX + providerId
     }
 }

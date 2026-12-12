@@ -12,8 +12,8 @@ class BrainDoctorTest {
     private fun facts(
         key: Boolean = true,
         keyError: String? = null,
-        base: String = "https://api.z.ai/api/paas/v4",
-        model: String = "glm-4.7-flash",
+        base: String = "https://openrouter.ai/api/v1",
+        model: String = "openrouter/free",
         probe: BrainFacts.Exchange? = null,
         exchange: BrainFacts.Exchange? = null,
         downloaded: Boolean = true,
@@ -30,8 +30,8 @@ class BrainDoctorTest {
         lastPromptTokens: Int = 0,
     ) = BrainFacts(
         llmMode = "cloud",
-        providerId = "z.ai",
-        providerLabel = "Z.ai",
+        providerId = "openrouter",
+        providerLabel = "OpenRouter",
         baseUrl = base,
         modelId = model,
         keyPresent = key,
@@ -163,8 +163,8 @@ class BrainDoctorTest {
         val checks = BrainDoctor.diagnose(
             facts(
                 probe = BrainFacts.Exchange(
-                    url = "https://api.z.ai/api/paas/v4/chat/completions",
-                    model = "glm-4.7-flash",
+                    url = "https://openrouter.ai/api/v1/chat/completions",
+                    model = "openrouter/free",
                     authorizationSent = true,
                     code = 200,
                     body = """{"choices":[{"message":{"content":"VORV_KEY_OK"}}]}""",
@@ -232,8 +232,8 @@ class BrainDoctorTest {
         val c = check(
             facts(
                 exchange = BrainFacts.Exchange(
-                    url = "https://api.z.ai/api/paas/v4/chat/completions",
-                    model = "glm-4.7-flash",
+                    url = "https://openrouter.ai/api/v1/chat/completions",
+                    model = "openrouter/free",
                     authorizationSent = false,
                     code = 401,
                     body = "Missing Authentication header",

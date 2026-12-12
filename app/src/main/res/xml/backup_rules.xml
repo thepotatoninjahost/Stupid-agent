@@ -7,7 +7,7 @@
   a restore does not return the owner to a blank setup.
 
   M-9 (code review, 2026-11): the ENCRYPTED secrets file
-  (shared_prefs/vorv_secrets.xml — the Z.ai API key at rest) is excluded
+  (shared_prefs/vorv_secrets.xml — the provider API keys at rest) is excluded
   too. README/SECURITY.md already claimed "excluded from cloud backups";
   the rules never actually excluded it. The file is ciphertext, but the
   Android-Keystore master key does NOT participate in backup/transfer — a

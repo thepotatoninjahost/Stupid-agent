@@ -32,7 +32,10 @@ class SecretsStoreMainThreadTest {
         // Construction returns immediately; the async seed degrades honestly
         // to "" instead of crashing startup.
         val store = SecretsStore(context)
-        assertEquals("initial state is empty until the async seed lands", "", store.zaiApiKey.value)
+        assertEquals("initial state is empty until the async seed lands", "", store.keyFor("openrouter"))
+        // Let the real seed finish inside this test: a live IO coroutine must
+        // not outlive the Robolectric sandbox and surface in a later test.
+        store.awaitSeedForTest()
     }
 
     /**
@@ -57,7 +60,7 @@ class SecretsStoreMainThreadTest {
             "the error must say the store could not be opened: ${store.readError.value}",
             store.readError.value!!.contains("could not be opened"),
         )
-        assertEquals("no key is the honest value when the store is unreadable", "", store.zaiApiKey.value)
+        assertEquals("no key is the honest value when the store is unreadable", "", store.keyFor("openrouter"))
 
         val seedThread = store.seedThreadForTest
         assertNotNull("the production seed must have run", seedThread)
@@ -70,5 +73,6 @@ class SecretsStoreMainThreadTest {
             "the seed belongs to the IO pool, was $seedThread",
             seedThread!!.startsWith("DefaultDispatcher"),
         )
+        assertTrue("the seed must finish before the test returns", store.awaitSeedForTest())
     }
 }

@@ -33,6 +33,12 @@ class LinuxSystem(private val context: Context) : GuestShell {
 
     val root: File get() = File(context.filesDir, "linux")
     val rootfs: File get() = File(root, "rootfs")
+
+    /**
+     * The guest's home. proot binds it over `/root`, so a program inside writes
+     * here, and the folder reader reads `/root` from this same folder.
+     */
+    val home: File get() = File(root, HOME_DIR)
     private val loaderDir: File get() = File(root, "loader")
     private val stamp: File get() = File(root, "provisioned")
 
@@ -82,6 +88,43 @@ class LinuxSystem(private val context: Context) : GuestShell {
     override fun isAvailable(): Boolean = payload.executable() != null
 
     fun isProvisioned(): Boolean = provisioner.isProvisioned(rootfs, stamp)
+
+    /** True once the system has answered a command or been started this session. */
+    @Volatile
+    var running: Boolean = false
+        private set
+
+    /** The one guest process a stop must end, when one is alive. */
+    @Volatile
+    private var live: Process? = null
+
+    /** The one plain line Setup shows: running or stopped, and the real home. */
+    fun statusLine(): String = statusText(isProvisioned(), running, home.absolutePath)
+
+    /**
+     * Starts the system: unpacks it on first use, then runs one real command and
+     * keeps what it said. A failure says why and leaves [running] false.
+     */
+    suspend fun start(): Result<Shell> {
+        val shell = run("cat /etc/debian_version; uname -m", 120_000, emptyList(), "/root")
+        return if (shell.ok) {
+            running = true
+            Result.success(shell)
+        } else {
+            Result.failure(
+                IllegalStateException(shell.error ?: "the Linux system did not answer"),
+            )
+        }
+    }
+
+    /**
+     * Stops the guest: ends a command that is still running and marks the
+     * system stopped. Nothing is deleted; the next command starts a new proot.
+     */
+    fun stop() {
+        running = false
+        live?.let { process -> Attempt.of("SIGTERM the guest on stop") { process.destroy() } }
+    }
 
     /**
      * Why the system is or is not usable on this phone, in words the owner can
@@ -210,7 +253,7 @@ class LinuxSystem(private val context: Context) : GuestShell {
                     (if (payload.inspect().payloadInApk) " (lib/…/libforge-proot.so)" else "") +
                     " — the unpack happens at install time, so uninstall Vorv and install the APK again.",
             )
-        val home = File(root, "home").apply { mkdirs() }
+        val home = home.apply { mkdirs() }
         val tmp = File(root, "tmp").apply { mkdirs() }
         val loader = resolveLoader()
             ?: return@withContext missingPiece(missingLoaderMessage())
@@ -304,7 +347,9 @@ class LinuxSystem(private val context: Context) : GuestShell {
         // Nothing is ever written to proot's stdin, and every pipe this leaves
         // open costs the app two file descriptors for the life of the process.
         runCatching { process.outputStream.close() }
+        live = process
 
+        try {
         val out = StringBuilder()
         val err = StringBuilder()
         fun drain(name: String, ins: java.io.InputStream, into: StringBuilder) = Thread {
@@ -362,12 +407,18 @@ class LinuxSystem(private val context: Context) : GuestShell {
         drainOut.join(2_000)
         drainErr.join(2_000)
         closeQuietly(process.inputStream, process.errorStream)
+        val code = process.exitValue()
+        // A guest that answered really did start; Setup can say "running".
+        if (code == 0) running = true
         Shell(
-            process.exitValue(),
+            code,
             synchronized(out) { out.toString() },
             synchronized(err) { err.toString() },
             false,
         )
+        } finally {
+            live = null
+        }
     }
 
     /**
@@ -529,6 +580,21 @@ class LinuxSystem(private val context: Context) : GuestShell {
          * nothing had run at all.
          */
         internal fun missingPiece(why: String): Shell = Shell(-1, "", why, timedOut = false)
+
+        /** The guest home under filesDir/linux; proot binds it over /root. */
+        const val HOME_DIR = "home"
+
+        /**
+         * The plain status line the owner reads in Setup: running or stopped,
+         * and the real home path. Pure, so its wording is pinned by a test.
+         */
+        internal fun statusText(provisioned: Boolean, running: Boolean, homePath: String): String = when {
+            !provisioned ->
+                "Linux system: stopped — not set up yet. Home will be $homePath. " +
+                    "The first start unpacks Debian 12 (103 MB)."
+            running -> "Linux system: running — home $homePath"
+            else -> "Linux system: stopped — home $homePath. The next command starts it again."
+        }
 
         /** Bumped when the payload layout changes, so provision() re-extracts. */
         internal const val STAMP = "debian-12-bookworm-arm64-proot-5.1.107"

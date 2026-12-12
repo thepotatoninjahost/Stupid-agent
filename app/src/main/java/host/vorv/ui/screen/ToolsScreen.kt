@@ -43,7 +43,7 @@ fun ToolsScreen(state: AgentState) {
         "file_list" to "Recursive list of workspace files (SAF)",
         "crash_logs" to "Read the agent's own crash evidence: Java crash reports, watchdog detections, boot traces",
         "python_exec" to "Hardened Python 3.11 sandbox: audit hooks, import whitelist, no file/network",
-        "web_search" to "Z.ai Web Search API (documented /web_search endpoint)",
+        "web_search" to "Search through Vorv's own browser using your search page (no key); read a result with web_fetch",
         "web_fetch" to "OkHttp fetch, 2MB cap, private-network blocked, jsoup extraction",
         "app_intent" to "Android intents (view/share/dial/open_app) — every action needs your confirmation",
         "shell" to "A real shell in Vorv's own Linux system with REAL stdout/stderr/exit-code capture (no root, nothing to install; your confirmation first)",

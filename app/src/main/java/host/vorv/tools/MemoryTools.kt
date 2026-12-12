@@ -14,7 +14,13 @@ import kotlinx.coroutines.CancellationException
  * search, which is what we actually use today anyway — the vector path
  * was an optimization that never shipped end-to-end.
  */
-class MemoryWriteTool(private val db: VorvDatabase) : Tool {
+class MemoryWriteTool(
+    private val db: VorvDatabase,
+    /** Meaning index: the note is added as it is written. Null = words only. */
+    private val meaning: host.vorv.knowledge.MeaningRecall? = null,
+    /** The "Find my notes by meaning" setting. */
+    private val meaningEnabled: suspend () -> Boolean = { meaning != null },
+) : Tool {
     override val name = "memory_write"
     override val description = "Persist a fact or lesson to long-term memory. Use when you learn something the user said, or you discovered something worth keeping."
 
@@ -65,6 +71,19 @@ class MemoryWriteTool(private val db: VorvDatabase) : Tool {
                 ?.takeIf { it.isNotBlank() },
         )
         db.knowledgeDao().upsert(entry)
+        // docs/RULES.md: a note must be findable by meaning, so it joins the
+        // meaning index when it is written (one request). A cloud failure is
+        // NOT a write failure: the note is stored, and the next lookup catches
+        // it up in one batch. Cancellation still propagates.
+        if (meaning != null && Attempt.of("reading the meaning setting") { meaningEnabled() } == true) {
+            try {
+                meaning.index(listOf(entry))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Stored; the lookup's catch-up retries it.
+            }
+        }
         return ToolResult(
             ok = true,
             output = "Stored memory: '$topic' (id=$id)",
@@ -113,6 +132,20 @@ internal fun ftsOrQuery(raw: String, maxTerms: Int = 8): String? =
 
 internal const val MAX_RECALL_RESULTS = 50
 
+/**
+ * The one plain line the owner reads when meaning search could not run
+ * (docs/RULES.md: recall must fall back to words and SAY so).
+ */
+internal const val WORD_ONLY_NO_KEY =
+    "(word matching: no cloud key is saved, so your notes were searched by words only)"
+
+// In the app the embedder is always present, so a missing key arrives here as
+// an unavailability. The line names both causes rather than guessing which one,
+// and is true either way.
+internal const val WORD_ONLY_UNAVAILABLE =
+    "(word matching: the meaning search could not run — no cloud key, or the " +
+        "cloud is out of reach — so your notes were searched by words only)"
+
 /** #85: one clamp for the model-supplied recall limit. */
 internal fun recallLimit(requested: Int?): Int =
     (requested ?: 5).coerceIn(1, MAX_RECALL_RESULTS)
@@ -124,7 +157,13 @@ internal fun recallLimit(requested: Int?): Int =
  * LlmWrapper). Keyword search is what's used — and it's plenty good for
  * a coding agent's small knowledge base.
  */
-class MemoryRecallTool(private val db: VorvDatabase) : Tool {
+class MemoryRecallTool(
+    private val db: VorvDatabase,
+    /** Meaning index. Null means there is no cloud key to build one. */
+    private val meaning: host.vorv.knowledge.MeaningRecall? = null,
+    /** The "Find my notes by meaning" setting. Tests default to words only. */
+    private val meaningEnabled: suspend () -> Boolean = { meaning != null },
+) : Tool {
     /** The most rows one recall may put into the prompt. */
     internal val maxResults: Int get() = MAX_RECALL_RESULTS
 
@@ -253,6 +292,32 @@ class MemoryRecallTool(private val db: VorvDatabase) : Tool {
         )
         val results = ranked.map { it.entry }
 
+        // ---- meaning (docs/RULES.md: found by meaning, not only by words) ----
+        // The question is compared with the STORED number lists; only the
+        // question is sent. No key or no network is not an empty answer: the
+        // word matches above are kept and one plain line says why.
+        val meaningOn = Attempt.of("reading the meaning setting") { meaningEnabled() } == true
+        var meaningHits: List<Pair<KnowledgeEntry, Float>> = emptyList()
+        var wordOnlyLine: String? = null
+        if (meaningOn) {
+            if (meaning == null) {
+                wordOnlyLine = WORD_ONLY_NO_KEY
+            } else {
+                try {
+                    meaningHits = meaning.search(query, limit)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    wordOnlyLine = WORD_ONLY_UNAVAILABLE
+                }
+            }
+        }
+        val wordIds = results.mapTo(mutableSetOf()) { it.id }
+        val meaningExtra = meaningHits
+            .filter { it.first.id !in wordIds }
+            .distinctBy { it.first.id }
+            .take((limit - results.size).coerceAtLeast(0))
+
         // A multi-hop question has no row that answers it: "where is the key"
         // with "the key is in the bag" and "the bag is in the car" stored.
         // When the question is one of the shapes the walk reads, follow the
@@ -292,10 +357,17 @@ class MemoryRecallTool(private val db: VorvDatabase) : Tool {
             } else m.content
 
         results.forEach { db.knowledgeDao().markRecalled(it.id) }
+        meaningExtra.forEach { db.knowledgeDao().markRecalled(it.first.id) }
         chainExtra.forEach { db.knowledgeDao().markRecalled(it.entry.id) }
 
-        val output = if (ranked.isEmpty() && chainExtra.isEmpty() && chain?.conclusion == null) {
-            "No memories matched '$query'."
+        val output = if (
+            ranked.isEmpty() && meaningExtra.isEmpty() &&
+            chainExtra.isEmpty() && chain?.conclusion == null
+        ) {
+            buildString {
+                append("No memories matched '$query'.")
+                wordOnlyLine?.let { append('\n'); append(it) }
+            }
         } else {
             buildString {
                 if (loose && ranked.isNotEmpty()) {
@@ -307,6 +379,16 @@ class MemoryRecallTool(private val db: VorvDatabase) : Tool {
                         "[id=${m.id.take(8)} · score ${String.format(java.util.Locale.US, "%.2f", r.score)}] ${m.topic}: ${preview(m)}",
                     )
                 }
+                if (meaningExtra.isNotEmpty()) {
+                    if (ranked.isNotEmpty()) {
+                        appendLine("(also found by meaning, not by matching words)")
+                    }
+                    meaningExtra.forEach { (m, closeness) ->
+                        appendLine(
+                            "[id=${m.id.take(8)} · meaning ${String.format(java.util.Locale.US, "%.2f", closeness)}] ${m.topic}: ${preview(m)}",
+                        )
+                    }
+                }
                 if (chainExtra.isNotEmpty()) {
                     appendLine("Chained evidence for '$query':")
                     chainSteps.forEachIndexed { i, s ->
@@ -317,6 +399,7 @@ class MemoryRecallTool(private val db: VorvDatabase) : Tool {
                     }
                 }
                 chain?.conclusion?.let { appendLine("Chain conclusion: $it") }
+                wordOnlyLine?.let { appendLine(it) }
             }.trimEnd()
         }
         return ToolResult(
@@ -325,6 +408,11 @@ class MemoryRecallTool(private val db: VorvDatabase) : Tool {
             durationMs = System.currentTimeMillis() - t0,
             citation = when {
                 results.isNotEmpty() -> Citation("memory", results.first().id, "memory #${results.first().id.take(8)}")
+                meaningExtra.isNotEmpty() -> Citation(
+                    "memory",
+                    meaningExtra.first().first.id,
+                    "memory #${meaningExtra.first().first.id.take(8)}",
+                )
                 chainSteps.isNotEmpty() -> Citation(
                     "memory",
                     chainSteps.first().entry.id,

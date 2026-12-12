@@ -41,7 +41,18 @@ class PythonExecConsentTest {
         workspaceUri = "content://tree/primary::Vorv", confirm = confirm,
     )
 
-    private val code = JsonObject().apply { addProperty("code", "print('hi')") }
+    private fun plan() = JsonObject().apply {
+        addProperty("what", "Print a test line.")
+        addProperty("why", "Prove the Python sandbox runs.")
+        addProperty("touches", "Only the app's Python process; no file or network.")
+        addProperty("can_go_wrong", "Nothing: the script only prints.")
+        addProperty("proof", "The printed line comes back as output.")
+    }
+
+    private val code = JsonObject().apply {
+        addProperty("code", "print('hi')")
+        add(host.vorv.agent.ConsentPlan.FIELD, plan())
+    }
 
     // The consent map is process-global (#132), so each test starts clean.
     @Before

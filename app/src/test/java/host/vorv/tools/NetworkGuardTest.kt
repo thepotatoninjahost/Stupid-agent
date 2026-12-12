@@ -29,7 +29,7 @@ class NetworkGuardTest {
 
     @Test fun `public hosts allowed`() {
         assertFalse(NetworkGuard.isBlockedHost("example.com"))
-        assertFalse(NetworkGuard.isBlockedHost("api.z.ai"))
+        assertFalse(NetworkGuard.isBlockedHost("api.example.com"))
         assertFalse(NetworkGuard.isBlockedHost("github.com"))
     }
 

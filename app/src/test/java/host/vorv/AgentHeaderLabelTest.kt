@@ -48,8 +48,8 @@ class AgentHeaderLabelTest {
         val nextTurn = AgentState()
             .copy(currentLlmLabel = notice, failoverLabel = notice)
             .copy(failoverLabel = null) // send() and the boot kickoff do this
-            .withResolvedLlmLabel("z.ai (cloud)")
-        assertEquals("z.ai (cloud)", nextTurn.currentLlmLabel)
+            .withResolvedLlmLabel("OpenRouter (cloud)")
+        assertEquals("OpenRouter (cloud)", nextTurn.currentLlmLabel)
     }
 
     @Test

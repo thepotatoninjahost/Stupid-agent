@@ -60,8 +60,10 @@ class LinuxRunTool(private val guest: GuestShell) : Tool {
                     "Hard limit in milliseconds (default $DEFAULT_TIMEOUT_MS, max $MAX_TIMEOUT_MS).",
                 )
             })
+            // The owner reads these five lines before he allows the command.
+            add(host.vorv.agent.ConsentPlan.FIELD, host.vorv.agent.ConsentPlan.schema())
         })
-        add("required", JsonArray().apply { add("command") })
+        add("required", JsonArray().apply { add("command"); add(host.vorv.agent.ConsentPlan.FIELD) })
     }
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult =
@@ -88,15 +90,25 @@ class LinuxRunTool(private val guest: GuestShell) : Tool {
             if (SessionGrants.shellAllCommands) {
                 SessionGrants.auditAutoRun(command)
             } else {
-                if (ctx.confirm == null && ctx.decide == null) {
+                if (ctx.confirm == null && ctx.decide == null && ctx.decidePlan == null) {
                     return@withContext fail(
                         "User confirmation bridge unavailable — refusing to run linux_run (fail closed).",
                     )
                 }
-                when (val decision = ctx.askConsent("${ShellTool.CONSENT_PREFIX}\n\n$command\n\nAllow?")) {
+                val plan = host.vorv.agent.ConsentPlan.parse(input.get(host.vorv.agent.ConsentPlan.FIELD))
+                when (
+                    val decision = ctx.askConsent(
+                        plan = plan,
+                        rawLabel = "the exact command",
+                        rawDetail = command,
+                        offerSessionGrant = true,
+                    )
+                ) {
                     host.vorv.agent.ConsentDecision.ALLOWED -> Unit
+                    host.vorv.agent.ConsentDecision.UNEXPLAINED ->
+                        return@withContext fail(noPlanText("the linux_run command"))
                     host.vorv.agent.ConsentDecision.DENIED ->
-                        return@withContext fail("User DENIED the linux_run command. Do not claim it ran.")
+                        return@withContext fail("User DENIED the linux_run command. Nothing ran. Do not claim it did.")
                     host.vorv.agent.ConsentDecision.NO_ANSWER ->
                         return@withContext fail(noAnswerText("the linux_run command"))
                     is host.vorv.agent.ConsentDecision.FAILED ->

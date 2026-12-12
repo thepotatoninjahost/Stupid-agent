@@ -358,6 +358,20 @@ class MainActivity : ComponentActivity() {
         BootTracer.completeOnFirstFrame(window.decorView)
     }
 
+    /**
+     * docs/RULES.md: a finish notice is for when he is NOT looking. MainActivity
+     * is the only screen, so its start/stop is the whole answer.
+     */
+    override fun onStart() {
+        super.onStart()
+        host.vorv.service.AppVisibility.visible = true
+    }
+
+    override fun onStop() {
+        host.vorv.service.AppVisibility.visible = false
+        super.onStop()
+    }
+
     override fun onDestroy() {
         PatchApprovalBroker.detach()
         runCatching { unbindService(watchdogConnection) }

@@ -148,13 +148,21 @@ class CognitiveKernelTest {
      * is exercised without waiting for it.
      */
     @Test
-    fun `a model that never answers is cut off by the call budget`() = runTest {
+    fun `a model that never answers stops and asks after three timeouts`() = runTest {
         val sink = FakeSink()
         val result = kernel(sink, emptyList()).run("t1", "q", SilentLlm(), null)
-        assertFalse(result.ok)
+
+        assertFalse("a dead model must not leave a spinner", result.ok)
+        assertEquals("model_timeout", result.error)
         assertTrue(
-            "expected the timeout to be reported, got: ${result.error}",
-            result.error?.contains("did not answer within") == true,
+            "the stop must say what happened: ${result.answer}",
+            result.answer.contains("did not answer 3 requests in a row"),
+        )
+        assertTrue("it must ask the owner", result.answer.contains("Do you want me to continue?"))
+        assertEquals(
+            "every timed-out request must be recorded",
+            3,
+            sink.episodes.count { it.first == "llm_timeout" },
         )
     }
 
@@ -521,20 +529,6 @@ class CognitiveKernelTest {
         val contents = paths.map { File(it).readText() }
         assertTrue("first file holds call A output", contents.any { it.startsWith("A") })
         assertTrue("second file holds call B output", contents.any { it.startsWith("B") })
-    }
-
-    @Test
-    fun `max iterations produces a stuck result`() = runTest {
-        val sink = FakeSink()
-        val tool = FakeTool("loop")
-        // 25 valid tool calls, cap is 20 iterations.
-        val script = (0 until 25).map { toolUse("loop", """{"x":"v"}""") }
-        val llm = FakeLlm(script)
-        val result = kernel(sink, listOf(tool)).run("t1", "q", llm, null)
-
-        assertFalse(result.ok)
-        assertEquals("max_iterations", result.error)
-        assertEquals(20, result.iterations)
     }
 
     @Test

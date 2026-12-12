@@ -324,23 +324,23 @@ no text", which blamed a model that exists.
 
 The owner's decision, now the code's default: the cloud brain is
 `qwen/qwen3-coder` (OpenRouter's "Qwen: Qwen3 Coder 480B A35B") at
-`https://openrouter.ai/api/v1`. Z.ai is still a selectable provider, but it is
-no longer the default and it suggests no model ids.
+`https://openrouter.ai/api/v1`. The provider later forbidden was still
+selectable then, but it was no longer the default and it suggested no model ids.
 
-- **Old:** `ProviderRegistry.ZAI_ID` was the provider a fresh install (and a
-  stored blank) landed on, so the model box was filled from the Z.ai preset and
-  a Z.ai/GLM id could be sent to whichever address was set. "Refresh model
+- **Old:** that provider's constant was the route a fresh install (and a
+  stored blank) landed on, so the model box was filled from its preset and
+  its model id could be sent to whichever address was set. "Refresh model
   list" showed whatever the chosen provider served, GLM ids included.
 - **New:** `ProviderRegistry.DEFAULT_ID = "openrouter"`; `Provider.defaultModel`
   and `BrainTarget.baseFor/modelFor/resolveFor` resolve a chosen provider's own
   address and model when the owner left them blank; `ProviderRegistry.orDefault`
   maps an unknown or removed id to the default, and `AgentViewModel` normalises
-  a stored `z.ai` the same way; `ProviderRegistry.isRemovedModelId` keeps any
+  a stored id from it the same way; `ProviderRegistry.isRemovedModelId` keeps any
   `glm` id out of the live catalogue and `catalogNote` says how many were hidden.
   Setup's Active line names the model that will really be used, marked
   "(the default)".
-- **Kept on purpose:** every `qwen3` cloud suggestion, and the legacy `z.ai`
-  key slot so an old key is not lost.
+- **Kept on purpose:** every `qwen3` cloud suggestion, and that provider's
+  legacy key slot so an old key was not lost.
 - **Not in the app:** there is no trainer-model setting and no teacher pipeline.
   `tools/train` fine-tunes the 9B base (`Tesslate/OmniCoder-9B-GGUF`) from the
   phone's ledger export; nothing in it calls a cloud model.
@@ -505,12 +505,12 @@ model."
 ## Cloud
 - **Removed:** `enum class CloudModel`, the whole GLM catalogue, `CloudChainLlm`
   and the model chain, `cloudModelId` in prefs/state, the Cloud Model picker,
-  `cloudModel` arguments, the Z.ai GLM suggestions and `z-ai/glm-4.7`.
+  `cloudModel` arguments, that provider's model suggestions and one removed model id.
 - **Default route:** `https://openrouter.ai/api/v1` + `qwen/qwen3-coder`
   (`BrainTarget.DEFAULT_BASE` / `DEFAULT_MODEL`). A blank address means that
   default; an address with no model name is refused with "Setup → Refresh
   list". A fresh install therefore needs only an OpenRouter key; an install
-  holding only a Z.ai key must pick Z.ai in Setup, and the Setup copy says so.
+  holding only that provider's key had to pick it in Setup, and the Setup copy said so.
 - **Kept:** every Qwen3-Coder cloud suggestion (`qwen/qwen3-coder` on
   OpenRouter, `qwen-3-coder-480b` on Cerebras,
   `Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8` on Together and the Fireworks
@@ -1235,13 +1235,13 @@ the smart brain free and the switch automatic.
 
 ## Free by default — GLM-4.7-Flash, $0/token
 
-- Cloud model becomes a choice in Setup, and the DEFAULT is Z.ai's free tier
+- Cloud model becomes a choice in Setup, and the DEFAULT was that provider's free tier
   (GLM-4.7-Flash): 128K context, native function calling, no credit card, no
   subscription. The paid models (GLM-5.3-Flash, GLM-5.3 flagship, GLM-4.6)
   are listed with their prices and are strictly opt-in.
 - Saving an API key now runs a REAL probe — one actual round-trip against the
   selected model (~8 tokens, $0 on the free tier). Setup shows the model's
-  literal reply or Z.ai's literal error, never a guess, and on success
+  literal reply or the provider's literal error, never a guess, and on success
   switches the engine to cloud automatically: pasting a key is an
   unambiguous instruction to use cloud.
 - Picking a different model with a key saved re-probes immediately — a
@@ -2053,7 +2053,7 @@ Tool-captured and inline citations are now tracked in separate lists; the answer
 | L-10 | `stopForeground(Service.STOP_FOREGROUND_REMOVE)` qualified |
 | I-1 | All CI actions pinned to full commit SHAs (checkout v4.4.0, setup-java v4.9.1, setup-python v5.6.0, setup-gradle v3.5.0, upload-artifact v4.6.2, download-artifact v4.3.0, gh-release v2.6.2); job-level minimal permissions; concurrency cancellation |
 | I-2 | `parallel=false` kept (upstream Chaquopy+KSP lock) — documented in DEVELOPMENT.md as a known quirk with a tracking note |
-| I-3 | `WebSearchTool` rewritten against the **documented** Z.ai Web Search API (`POST /api/paas/v4/web_search`, `search_query`/`count`, `search_result[]`) — the old `/functions` endpoint does not exist in the public API |
+| I-3 | `WebSearchTool` rewritten against the **documented** web-search API of the provider then in use (`POST /api/paas/v4/web_search`, `search_query`/`count`, `search_result[]`) — the old `/functions` endpoint does not exist in the public API |
 | I-4 | User-Agent is versioned from `BuildConfig.VERSION_NAME` |
 | I-5 | Legacy store names kept deliberately (renaming breaks existing installs); convention documented |
 | I-6 | ToolsScreen copy is honest (sandbox mechanisms, shell requirements, confirmation gates) |

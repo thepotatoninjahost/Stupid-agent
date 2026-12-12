@@ -300,12 +300,6 @@ class VorvApplication : Application() {
         // that this process is alive and which step it's on. Fast (5 s)
         // while the UI is visible, backed off (60 s) otherwise.
         startHeartbeatWriter()
-
-        // One-shot migration: plaintext DataStore API key → encrypted storage (C-5).
-        appScope.launch {
-            runCatching { secrets.migrateFromLegacy(prefs) }
-                .onFailure { Log.e(TAG, "legacy key migration failed: ${it.message}", it) }
-        }
     }
 
     /**
