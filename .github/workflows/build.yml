@@ -268,15 +268,21 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           ASSET="Vorv-$VERSION.apk"
           cp "$APK" "$ASSET"
-          NOTES=$(cat <<'EOF'
-          PRERELEASE — built from a tag, not from `main`.\n\n          - `Vorv-__VERSION__.apk`: debug-signed sideload build, the same signing certificate as the installed app, so Android accepts it as an update. It is debuggable and is not a full release.\n          - Contains Vorv's own computer (proot, Debian rootfs, JVM, build tools), checked before upload.\n\n          Install: Settings → Apps → Special access → Install unknown apps → allow the browser, then tap the APK.\n          EOF
-          )
-          NOTES=${NOTES//__VERSION__/$VERSION}
+          # No heredoc: an indented EOF inside a YAML run block never closes,
+          # and the whole script then becomes the release notes.
+          {
+            echo "PRERELEASE - built from tag $GITHUB_REF_NAME, not from main."
+            echo
+            echo "- $ASSET: debug-signed sideload build. Same signing certificate as the installed app, so Android accepts it as an update. It is debuggable and is not a full release."
+            echo "- It contains Vorv's own computer (proot, Debian rootfs, JVM, build tools), checked before upload."
+            echo
+            echo "Install: Settings > Apps > Special access > Install unknown apps > allow the browser, then tap the APK."
+          } > release-notes.md
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "$ASSET" --clobber
           else
             gh release create "$GITHUB_REF_NAME" "$ASSET" --verify-tag \
-              --prerelease --title "Vorv $VERSION (prerelease)" --notes "$NOTES"
+              --prerelease --title "Vorv $VERSION (prerelease)" --notes-file release-notes.md
           fi
           gh release view "$GITHUB_REF_NAME" --json assets -q '.assets[].name' \
             | grep -Fx "$ASSET" || { echo "MISSING on $GITHUB_REF_NAME: $ASSET"; exit 1; }
