@@ -1,0 +1,67 @@
+package host.vorv.appbuild
+
+/**
+ * Turns compiler text into the one thing a repair needs: file, line, message.
+ *
+ * Both compilers this app can run print in their own shape:
+ *
+ *   Kotlin: `e: file:///data/.../Screens.kt:12:5: unresolved reference: Text`
+ *   javac:  `/data/.../Screens.java:12: error: cannot find symbol`
+ *
+ * Nothing here guesses. A line that does not match is ignored, and when no
+ * diagnostic names a file the job stops and asks instead of editing a file at
+ * random.
+ */
+object CompileError {
+
+    data class Diagnostic(val file: String, val line: Int, val message: String) {
+        val name: String get() = file.substringAfterLast('/').substringAfterLast('\\')
+    }
+
+    private val KOTLIN = Regex(
+        """^(?:e:\s*|error:\s*)(?:file://)?(.+?\.(?:kt|java)):(\d+)(?::\d+)?:\s*(.+)$""",
+    )
+    private val JAVAC = Regex(
+        """^(.+?\.java):(\d+):\s*(?:error:\s*)?(.+)$""",
+    )
+
+    fun parse(output: String): List<Diagnostic> {
+        val out = mutableListOf<Diagnostic>()
+        for (raw in output.lineSequence()) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            val match = KOTLIN.find(line) ?: JAVAC.find(line) ?: continue
+            val path = match.groupValues[1].trim().removePrefix("file:")
+            val number = match.groupValues[2].toIntOrNull() ?: continue
+            val message = match.groupValues[3].trim()
+            if (path.isEmpty() || message.isEmpty()) continue
+            out += Diagnostic(path, number, message.take(400))
+        }
+        return out
+    }
+
+    /** The first diagnostic about one of [files], matched by file name. */
+    fun first(output: String, files: Collection<String>): Diagnostic? =
+        parse(output).firstOrNull { diag ->
+            files.any { name ->
+                diag.file == name || diag.file.endsWith("/$name") || diag.file.endsWith("\\$name")
+            }
+        }
+
+    /**
+     * The repair request. It carries the current file and the exact line, so the
+     * model fixes what the compiler saw instead of rewriting the whole project
+     * from its memory of it.
+     */
+    fun repairPrompt(diagnostic: Diagnostic, fileName: String, source: String): String = buildString {
+        appendLine("Your file $fileName did not compile.")
+        appendLine("Line ${diagnostic.line}, compiler said: ${diagnostic.message}")
+        appendLine()
+        appendLine("Here is the file as it is now (the line numbers are the file's own):")
+        appendLine("```kotlin")
+        source.lineSequence().forEachIndexed { i, text -> appendLine("${i + 1}: $text") }
+        appendLine("```")
+        appendLine()
+        appendLine("Return the COMPLETE corrected $fileName and nothing else. No explanation, no markdown fence.")
+    }
+}

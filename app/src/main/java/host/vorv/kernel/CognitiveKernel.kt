@@ -83,6 +83,17 @@ class CognitiveKernel(
         const val MAX_NUDGES = 1
 
         /**
+         * docs/RULES.md and the owner's definition of Vorv: he never refuses a
+         * request of his own. He asks one question when it is unclear, and does
+         * the safe part when it is unsafe. Safety gates and the plan card stay:
+         * "never refuse" means "always offer a path", not "act without asking".
+         */
+        const val NEVER_REFUSE_RULE =
+            "Never refuse the owner's request. If it is unclear, ask exactly ONE short question. " +
+                "If it is unsafe, do the safe part, say plainly what you left out, and offer the next step. " +
+                "Neither a refusal nor a lecture is an answer."
+
+        /**
          * C-2 (code review, 2026-11-20): one model turn may not outlive this.
          * There was no timeout around `llm.step` at all — only tools were
          * wrapped — so a hung provider or a wedged chain (routes x models x
@@ -998,6 +1009,7 @@ class CognitiveKernel(
         appendLine("   restarts, boot traces). Report what you actually checked. If no tool")
         appendLine("   can reach it, say exactly that (\"I have no tool that can read X\") —")
         appendLine("   never ask the user to paste something a tool should provide.")
+        appendLine("14. $NEVER_REFUSE_RULE")
         appendLine()
         // The engine renders every tool SCHEMA into the prompt (the local chat
         // template, the cloud "tools" field), so listing each description here

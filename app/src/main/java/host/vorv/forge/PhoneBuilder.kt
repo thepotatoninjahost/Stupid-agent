@@ -39,9 +39,24 @@ class PhoneBuilder(
         val apk: File?,
         val steps: List<String>,
         val error: String?,
+        /** The id and label the manifest now carries, when a build got that far. */
+        val packageName: String? = null,
+        val label: String? = null,
+        val sha256: String? = null,
+        val bytes: Long = 0L,
     )
 
-    suspend fun build(project: File, outputName: String = "app"): Build = withContext(Dispatchers.IO) {
+    /**
+     * Builds a project. Kotlin sources compile with the payload's own compiler
+     * ([ForgeCompiler]); Java sources keep the original javac path. The app's
+     * package and label come from [appIdentity], so app two cannot replace app
+     * one; when it is null they are derived from the project folder.
+     */
+    suspend fun build(
+        project: File,
+        outputName: String = "app",
+        appIdentity: host.vorv.appbuild.AppIdentity.Identity? = null,
+    ): Build = withContext(Dispatchers.IO) {
         val steps = mutableListOf<String>()
         fun fail(step: String, detail: String): Build {
             steps += "FAIL $step: $detail"
@@ -72,49 +87,115 @@ class PhoneBuilder(
         }
         steps += "toolchain: 4 executable payload file(s) match the pinned sha256"
 
-        val sources = project.walkTopDown().filter { it.isFile && it.extension == "java" }.toList()
-        if (sources.isEmpty()) return@withContext fail("sources", "no .java files in ${project.name}")
-        val entry = sources.firstOrNull { it.name == "Main.java" }
-            ?: return@withContext fail("sources", "no Main.java: a built app starts at host.vorv.app.Main")
+        val allSources = project.walkTopDown()
+            .filter { it.isFile && (it.extension == "java" || it.extension == "kt") }
+            .toList()
+        if (allSources.isEmpty()) return@withContext fail("sources", "no .kt or .java files in ${project.name}")
+        val kotlinSources = allSources.filter { it.extension == "kt" }
+        val javaSources = allSources.filter { it.extension == "java" }
+        if (kotlinSources.isNotEmpty() && javaSources.isNotEmpty()) {
+            return@withContext fail("sources", "this project mixes .kt and .java; one language per project")
+        }
+
+        // The template's manifest names the package and the label. Both are
+        // rewritten in its string pool, by index, so the launcher class keeps
+        // its name while the app gets its own identity.
+        val identity = appIdentity ?: host.vorv.appbuild.AppIdentity.derive(project.name)
+        val templateFile = File.createTempFile("template", ".apk", context.cacheDir)
+        val rewrittenManifest: ByteArray
+        try {
+            context.assets.open("forge/template.apk").use { input ->
+                templateFile.outputStream().use { input.copyTo(it) }
+            }
+            val manifest = java.util.zip.ZipFile(templateFile).use { zip ->
+                val entry = zip.getEntry("AndroidManifest.xml")
+                    ?: return@withContext fail("template", "the template APK has no AndroidManifest.xml")
+                zip.getInputStream(entry).use { it.readBytes() }
+            }
+            rewrittenManifest = try {
+                host.vorv.appbuild.Axml.rewrite(
+                    manifest,
+                    mapOf("host.vorv.app" to identity.packageName, "Vorv app" to identity.label),
+                )
+            } catch (e: Exception) {
+                return@withContext fail("manifest", e.message ?: "the manifest could not be rewritten")
+            }
+            steps += "identity: ${identity.packageName} (${identity.label})"
+        } finally {
+            templateFile.delete()
+        }
 
         val work = File(project.parentFile, "${project.name}-build").apply { deleteRecursively(); mkdirs() }
         val classes = File(work, "classes").apply { mkdirs() }
         val dex = File(work, "dex").apply { mkdirs() }
 
-        val javac = runtime.exec(
-            runtime.tool(
-                "javac",
-                "-source", "8", "-target", "8",
-                "-bootclasspath", runtime.androidJar.absolutePath,
-                "-classpath", runtime.androidJar.absolutePath,
-                "-encoding", "UTF-8",
-                "-nowarn",
-                "-d", classes.absolutePath,
-                *sources.map { it.absolutePath }.toTypedArray(),
-            ),
-        )
-        if (!javac.ok) return@withContext fail("javac", javac.tail())
-        entryPointProblem(classes)?.let { return@withContext fail("javac", it) }
-        steps += "javac: ${sources.size} file(s) → ${javac.ms}ms"
+        val dexFile: File
+        if (kotlinSources.isEmpty()) {
+            val entry = javaSources.firstOrNull { it.name == "Main.java" }
+                ?: return@withContext fail("sources", "no Main.java: a built app starts at host.vorv.app.Main")
+            val javac = runtime.exec(
+                runtime.tool(
+                    "javac",
+                    "-source", "8", "-target", "8",
+                    "-bootclasspath", runtime.androidJar.absolutePath,
+                    "-classpath", runtime.androidJar.absolutePath,
+                    "-encoding", "UTF-8",
+                    "-nowarn",
+                    "-d", classes.absolutePath,
+                    *javaSources.map { it.absolutePath }.toTypedArray(),
+                ),
+            )
+            if (!javac.ok) return@withContext fail("javac", javac.tail())
+            entryPointProblem(classes)?.let { return@withContext fail("javac", it) }
+            steps += "javac: ${javaSources.size} file(s) → ${javac.ms}ms"
 
-        val classFiles = classes.walkTopDown().filter { it.extension == "class" }.toList()
-        if (classFiles.isEmpty()) return@withContext fail("javac", "compiled nothing")
-        val dexed = runtime.exec(
-            runtime.tool(
-                "java",
-                "-cp", runtime.d8Jar.absolutePath,
-                "com.android.tools.r8.D8",
-                "--lib", runtime.androidJar.absolutePath,
-                "--min-api", "24",
-                "--release",
-                "--output", dex.absolutePath,
-                *classFiles.map { it.absolutePath }.toTypedArray(),
-            ),
-        )
-        if (!dexed.ok) return@withContext fail("d8", dexed.tail())
-        val dexFile = File(dex, "classes.dex")
-        if (!dexFile.isFile) return@withContext fail("d8", "no classes.dex produced")
-        steps += "d8: ${classFiles.size} class(es) → classes.dex ${dexFile.length()}b"
+            val classFiles = classes.walkTopDown().filter { it.extension == "class" }.toList()
+            if (classFiles.isEmpty()) return@withContext fail("javac", "compiled nothing")
+            val dexed = runtime.exec(
+                runtime.tool(
+                    "java",
+                    "-cp", runtime.d8Jar.absolutePath,
+                    "com.android.tools.r8.D8",
+                    "--lib", runtime.androidJar.absolutePath,
+                    "--min-api", "24",
+                    "--release",
+                    "--output", dex.absolutePath,
+                    *classFiles.map { it.absolutePath }.toTypedArray(),
+                ),
+            )
+            if (!dexed.ok) return@withContext fail("d8", dexed.tail())
+            dexFile = File(dex, "classes.dex")
+            if (!dexFile.isFile) return@withContext fail("d8", "no classes.dex produced")
+            steps += "d8: ${classFiles.size} class(es) → classes.dex ${dexFile.length()}b"
+        } else {
+            // Kotlin: the payload's own compiler, then d8 — both already carried
+            // in this APK. The Debian guest has no android.jar and no dexer, so
+            // it is deliberately not used here.
+            val compiler = ForgeCompiler(
+                javaExecutable = runtime.tool("java").first(),
+                toolchainLibDir = runtime.toolsDir,
+                androidJar = runtime.androidJar,
+                workRoot = work,
+                toolchainVerifier = { files -> runtime.verifyToolchain(files) },
+            )
+            val compiled = compiler.compileAndDex(
+                runId = "app",
+                sources = kotlinSources,
+                targetClasspath = listOf(runtime.androidJar),
+                minApi = 24,
+            )
+            when (compiled) {
+                is ForgeCompiler.Result.Failed ->
+                    return@withContext fail(compiled.stage.name.lowercase(), compiled.detail)
+                is ForgeCompiler.Result.Ok -> {
+                    dexFile = compiled.dex
+                    entryPointProblem(File(work, "app/classes"))?.let { return@withContext fail("kotlin", it) }
+                    steps += "kotlin: ${kotlinSources.size} file(s) → ${compiled.classCount} class(es) " +
+                        "in ${compiled.elapsedMs}ms"
+                    steps += "d8: classes.dex ${dexFile.length()}b"
+                }
+            }
+        }
 
         val unsigned = File(work, "$outputName-unsigned.apk")
         try {
@@ -123,7 +204,7 @@ class PhoneBuilder(
                 template.outputStream().use { input.copyTo(it) }
             }
             try {
-                packApkFrom(template, dexFile, unsigned)
+                packApkFrom(template, dexFile, unsigned, rewrittenManifest)
             } finally {
                 template.delete()
             }
@@ -167,9 +248,11 @@ class PhoneBuilder(
         // and the work dir is a sibling of it. The deliverable therefore lands
         // in the project; the work dir keeps the intermediate artifacts.
         deliverApk(signed, deliverable)?.let { return@withContext fail("deliver", it) }
-        steps += "deliver: ${deliverable.absolutePath} (${deliverable.length()}b)"
+        val bytes = deliverable.length()
+        val digest = sha256(deliverable)
+        steps += "deliver: ${deliverable.absolutePath} ($bytes bytes, sha256 ${digest.take(16)}…)"
 
-        Build(true, deliverable, steps, null)
+        Build(true, deliverable, steps, null, identity.packageName, identity.label, digest, bytes)
     }
 
     /**
@@ -232,9 +315,9 @@ internal fun clearPreviousApk(deliverable: File): String? {
  */
 internal fun entryPointProblem(classes: File): String? {
     if (File(classes, "host/vorv/app/Main.class").isFile) return null
-    return "Main.java did not compile to host.vorv.app.Main: the APK's launcher is " +
-        "host.vorv.app.Main, so the source must declare 'package host.vorv.app;' and " +
-        "'public class Main extends Activity'"
+    return "Main did not compile to host.vorv.app.Main: the APK's launcher is " +
+        "host.vorv.app.Main, so Main.kt (or Main.java) must declare 'package host.vorv.app' and " +
+        "a Main class that extends Activity"
 }
 
 /**
@@ -247,13 +330,25 @@ internal fun entryPointProblem(classes: File): String? {
  * their data begins on a 4-byte boundary. The result is parsed back by
  * [packagingProblems] before it may be signed.
  */
-internal fun packApkFrom(template: File, dex: File, out: File) {
+internal fun packApkFrom(template: File, dex: File, out: File, manifest: ByteArray? = null) {
     BufferedOutputStream(FileOutputStream(out)).use { file ->
         val counting = CountingOutputStream(file)
         ZipOutputStream(counting).use { writer ->
             ZipFile(template).use { zip ->
                 zip.entries().asSequence().forEach { entry ->
                     if (entry.name == "classes.dex") return@forEach
+                    if (manifest != null && entry.name == "AndroidManifest.xml") {
+                        // The one entry this build rewrites: same position, new
+                        // bytes. The id and label are in its string pool.
+                        val replacement = ZipEntry("AndroidManifest.xml").apply {
+                            method = ZipEntry.DEFLATED
+                            time = entry.time
+                        }
+                        writer.putNextEntry(replacement)
+                        writer.write(manifest)
+                        writer.closeEntry()
+                        return@forEach
+                    }
                     writer.putNextEntry(copyEntry(entry, counting.count))
                     zip.getInputStream(entry).use { it.copyTo(writer) }
                     writer.closeEntry()
@@ -475,6 +570,20 @@ private fun copyWithSync(from: File, to: File) {
             out.fd.sync()
         }
     }
+}
+
+/** The digest the card shows, read from the finished bytes. */
+internal fun sha256(file: File): String {
+    val md = java.security.MessageDigest.getInstance("SHA-256")
+    file.inputStream().buffered().use { input ->
+        val buf = ByteArray(1 shl 16)
+        while (true) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            md.update(buf, 0, n)
+        }
+    }
+    return md.digest().joinToString("") { "%02x".format(it) }
 }
 
 private fun writeAtomically(file: File, text: String): Boolean {

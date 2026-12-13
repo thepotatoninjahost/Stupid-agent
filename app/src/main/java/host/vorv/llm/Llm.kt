@@ -202,6 +202,15 @@ class CloudLlm(
      * blocking read happened to return.
      */
     private val requestBudgetMs: Long = REQUEST_BUDGET_MS,
+    /**
+     * The reply ceiling this route asks for. 8,192 tokens is the app-build size:
+     * a whole Kotlin screen file in one answer instead of four fragments. The
+     * owner's NVIDIA key serves a 1M-context model, and the free tier is not
+     * billed per token, so a larger reply costs nothing. A route that refuses
+     * 8,192 is reported by the HTTP error and the caller falls back to
+     * [SMALL_OUTPUT_TOKENS].
+     */
+    private val replyTokens: Int = MAX_OUTPUT_TOKENS,
 ) : Llm {
 
     init {
@@ -246,7 +255,7 @@ class CloudLlm(
             fun buildBody(withTools: Boolean): String = JsonObject().apply {
                 addProperty("model", model)
                 addProperty("temperature", 0.4)
-                addProperty("max_tokens", 2048)
+                addProperty("max_tokens", replyTokens)
                 add("messages", com.google.gson.JsonArray().apply {
                     messages.forEach { m ->
                         add(JsonObject().apply {
@@ -529,6 +538,12 @@ class CloudLlm(
      */
     companion object {
         private const val MAX_ATTEMPTS = 4
+
+        /** The build-size reply: one screen file in one answer. */
+        const val MAX_OUTPUT_TOKENS = 8_192
+
+        /** The old ceiling, kept for a route that refuses 8,192. */
+        const val SMALL_OUTPUT_TOKENS = 2_048
         /** C-2: wall-clock budget for one [step], retries and backoff included. */
         internal const val REQUEST_BUDGET_MS = 150_000L
         /** C-2: the Setup probe asks for 8 tokens; 30 s is generous for that. */

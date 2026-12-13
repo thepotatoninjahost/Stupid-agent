@@ -52,6 +52,7 @@ fun ChatScreen(state: AgentState, onSend: (String) -> Unit) {
                 item { TraceCard(state.liveTrace.takeLast(4)) }
             }
         }
+        state.appBuild?.let { card -> AppBuildCard(card) }
         Row(modifier = Modifier.padding(12.dp).fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             OutlinedTextField(
                 value = input,
@@ -79,6 +80,34 @@ fun ChatScreen(state: AgentState, onSend: (String) -> Unit) {
                 modifier = Modifier.size(48.dp),
                 shape = RoundedCornerShape(50),
             ) { Icon(Icons.Default.ArrowUpward, contentDescription = "Send") }
+        }
+    }
+}
+
+/**
+ * The one card: read, plan, wrote, built (real bytes and sha256), tested.
+ * A blank line is shown as "not yet"; nothing here is filled from a guess.
+ */
+@Composable
+private fun AppBuildCard(card: host.vorv.appbuild.AppBuildCard) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = SurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text("App build", color = Primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            card.lines().forEach { (label, value) ->
+                Row {
+                    Text("$label: ", color = OnSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(value, color = OnBackground, fontSize = 11.sp)
+                }
+            }
+            if (card.note.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(card.note, color = OnSurfaceVariant, fontSize = 10.sp)
+            }
         }
     }
 }

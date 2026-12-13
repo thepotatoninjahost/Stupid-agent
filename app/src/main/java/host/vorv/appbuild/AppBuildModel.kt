@@ -1,0 +1,96 @@
+package host.vorv.appbuild
+
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import host.vorv.llm.provider.ProviderPool
+import host.vorv.llm.provider.ProviderRegistry
+
+/**
+ * Which brain writes the app, in the order worth trying.
+ *
+ * The default is the free NVIDIA endpoint's 550B model: 550B total, 55B active,
+ * 1M context, and its page names tool calling. It is still only a candidate
+ * until it answers here, so [AppJob] proves the id with a `/models` read and one
+ * real tool call before using it, and falls back loudly when that proof fails.
+ *
+ * The owner pays nothing. Every route is a free door from [ProviderRegistry];
+ * when none has a key, the job stops and says so.
+ */
+object AppBuildModel {
+
+    const val PRIMARY = "nvidia/nemotron-3-ultra-550b-a55b"
+
+    val FALLBACKS = listOf(
+        "nvidia/nemotron-3.5-bolt-e4b",
+        "nvidia/llama-3.3-nemotron-super-49b-v1",
+    )
+
+    data class Route(val label: String, val baseUrl: String, val model: String, val key: String)
+
+    /** The routes with a key, best first; NVIDIA's two fallbacks before the pool. */
+    fun routes(keyFor: (String) -> String): List<Route> {
+        val out = mutableListOf<Route>()
+        val nvidia = ProviderRegistry.byId("nvidia")
+        val nvidiaKey = keyFor("nvidia").trim()
+        if (nvidia != null && nvidiaKey.isNotEmpty()) {
+            for (model in listOf(PRIMARY) + FALLBACKS) {
+                out += Route("${nvidia.label} · $model", nvidia.baseUrl, model, nvidiaKey)
+            }
+        }
+        for (provider in ProviderPool.providers()) {
+            if (provider.id == "nvidia") continue
+            if (!ProviderPool.addressUsable(provider)) continue
+            val key = keyFor(provider.id).trim()
+            if (key.isEmpty()) continue
+            val model = provider.defaultModel.ifBlank {
+                provider.suggestions.firstOrNull { !ProviderRegistry.isRemovedModelId(it) }.orEmpty()
+            }
+            if (model.isBlank()) continue
+            out += Route("${provider.label} · $model", provider.baseUrl, model, key)
+        }
+        return out.distinctBy { "${it.baseUrl}|${it.model}" }
+    }
+
+    /** The ids a provider lists, from the `/models` body. Empty when unreadable. */
+    fun idsInModels(body: String): Set<String> {
+        val parsed = try {
+            JsonParser.parseString(body)
+        } catch (e: Exception) {
+            // Unreadable is an honest empty answer; the caller then fails the
+            // proof and the next route is tried.
+            return emptySet()
+        }
+        val root = parsed as? JsonObject ?: return emptySet()
+        val data = root.getAsJsonArray("data") ?: return emptySet()
+        return data.mapNotNull { item ->
+            (item as? JsonObject)?.get("id")?.takeIf { it.isJsonPrimitive }?.asString
+        }.toSet()
+    }
+
+    /**
+     * True only when the reply carries a real tool call with a name. A model
+     * that writes the call as prose did not pass: the build loop needs the call.
+     */
+    fun provesToolCall(body: String): Boolean {
+        val parsed = try {
+            JsonParser.parseString(body)
+        } catch (e: Exception) {
+            return false
+        }
+        val root = parsed as? JsonObject ?: return false
+        val choices = root.getAsJsonArray("choices") ?: return false
+        val message = choices.firstOrNull()?.asJsonObject?.getAsJsonObject("message") ?: return false
+        val calls = message.getAsJsonArray("tool_calls") ?: return false
+        return calls.any { call ->
+            val function = (call as? JsonObject)?.getAsJsonObject("function") ?: return@any false
+            function.get("name")?.takeIf { it.isJsonPrimitive }?.asString?.isNotBlank() == true
+        }
+    }
+
+    /** The one-line result the card and the log show. */
+    fun proofLine(passed: Boolean, used: String, fellBackFrom: String? = null): String = when {
+        passed && fellBackFrom == null -> "model proved: $used"
+        passed -> "model proved: $used (fell back from $fellBackFrom)"
+        else -> "no model proved: $used"
+    }
+}

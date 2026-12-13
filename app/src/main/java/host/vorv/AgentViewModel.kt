@@ -1698,6 +1698,57 @@ class AgentViewModel(
     }
 
     /**
+     * Runs one app job from the owner's sentence. The job writes files, builds,
+     * repairs and installs; this method only wires it and keeps a wake lock while
+     * it runs. The lock is released in `finally`, whatever happens.
+     */
+    private fun startAppJob(sentence: String) {
+        currentTaskJob = viewModelScope.launch(Dispatchers.IO) {
+            _state.update {
+                it.copy(
+                    busy = true,
+                    liveTrace = emptyList(),
+                    appBuild = host.vorv.appbuild.AppBuildCard(),
+                )
+            }
+            host.vorv.service.AgentService.start(appContext, "Building an app…")
+            val power = appContext.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            val lock = power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "vorv:app-build")
+            lock.setReferenceCounted(false)
+            // A build is minutes, not seconds. The cap only stops a forgotten lock.
+            lock.acquire(30 * 60 * 1000L)
+            var text = ""
+            try {
+                val ctx = host.vorv.tools.ToolContext(
+                    taskId = "app-" + System.currentTimeMillis(),
+                    iteration = 0,
+                    workspaceUri = _state.value.workspaceUri,
+                    decidePlan = { request -> consent.request(request) },
+                )
+                val job = host.vorv.appbuild.AppJob(
+                    context = appContext,
+                    projectsRoot = host.vorv.appbuild.AppJob.projectsRoot(appContext),
+                    sentence = sentence,
+                    keyFor = { id -> secrets.keyFor(id) },
+                    ctx = ctx,
+                    onCard = { card -> _state.update { it.copy(appBuild = card) } },
+                )
+                text = job.run().summary()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                text = "App build stopped by you. Nothing more will run."
+            } catch (e: Exception) {
+                text = "App build failed: ${e.message ?: e.javaClass.simpleName}. " +
+                    "Nothing is claimed as working."
+            } finally {
+                if (lock.isHeld) lock.release()
+            }
+            val msg = ChatMessage(role = "assistant", content = text, learnable = false)
+            _state.update { it.copy(messages = it.messages + msg, busy = false) }
+            persistChat(msg)
+        }
+    }
+
+    /**
      * Send a chat message — kicks off the ReAct kernel.
      * Gating is honest: local mode needs the downloaded model; cloud mode needs an API key.
      * Overall task timeout is mode-aware (audit M-3).
@@ -1773,6 +1824,13 @@ class AgentViewModel(
         // taught facts. Learning failure must never break the task.
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { memoryLearner.ingestUserMessage(trimmed) }
+        }
+
+        // One sentence that asks for an app is a job of its own: app code owns
+        // the loop, the model writes one file per call. A question never starts it.
+        if (host.vorv.appbuild.AppRequest.isAppRequest(trimmed)) {
+            startAppJob(trimmed)
+            return
         }
 
         currentTaskJob = viewModelScope.launch(Dispatchers.IO) {

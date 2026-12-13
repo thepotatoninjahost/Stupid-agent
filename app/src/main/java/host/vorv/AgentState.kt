@@ -78,6 +78,8 @@ data class AgentState(
     val memoryCount: Int = 0,
     /** Step 9 — what the Brain screen shows: champion, generations, runs. */
     val brain: host.vorv.learn.BrainReport.View? = null,
+    /** The running or last app build, in the five lines the owner reads. */
+    val appBuild: host.vorv.appbuild.AppBuildCard? = null,
     /** A training run is going right now (read back from the run log). */
     val brainBusy: Boolean = false,
     /**
