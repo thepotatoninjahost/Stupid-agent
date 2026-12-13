@@ -26,6 +26,17 @@ class CompileErrorTest {
     }
 
     @Test
+    fun `the bare kotlinc shape with a column parses too`() {
+        // The shape kotlinc 2.4 prints in this app's invocation, seen in the
+        // real end-to-end build: no "e: " prefix, no "file://".
+        val out = "/tmp/projects/stuck/Screens.kt:4:14: error: expecting ')'"
+        val diag = CompileError.parse(out).single()
+        assertEquals("Screens.kt", diag.name)
+        assertEquals(4, diag.line)
+        assertTrue(diag.message.contains("expecting"))
+    }
+
+    @Test
     fun `a javac error parses too`() {
         val out = "/data/app/Main.java:31: error: cannot find symbol"
         val diag = CompileError.parse(out).single()

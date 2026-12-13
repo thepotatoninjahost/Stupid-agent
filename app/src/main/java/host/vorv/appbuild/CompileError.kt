@@ -18,8 +18,13 @@ object CompileError {
         val name: String get() = file.substringAfterLast('/').substringAfterLast('\\')
     }
 
+    // kotlinc prints two shapes for the same diagnostic, depending on the
+    // invocation: `e: file:///…/Screens.kt:4:5: error: …` and a bare
+    // `/…/Screens.kt:4:17: error: …`. The old pattern required the first (and
+    // its javac fallback accepted only .java), so every .kt error was invisible
+    // and the repair step had nothing to fix.
     private val KOTLIN = Regex(
-        """^(?:e:\s*|error:\s*)(?:file://)?(.+?\.(?:kt|java)):(\d+)(?::\d+)?:\s*(.+)$""",
+        """^(?:e:\s*|error:\s*)?(?:file://)?(.+?\.(?:kt|java)):(\d+)(?::\d+)?:\s*(.+)$""",
     )
     private val JAVAC = Regex(
         """^(.+?\.java):(\d+):\s*(?:error:\s*)?(.+)$""",

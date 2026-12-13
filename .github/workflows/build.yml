@@ -6,7 +6,11 @@ on:
     # branches named "dependabot/gradle/…" in THIS repo, which matched
     # neither feature/** nor fix/**: every dependency-bump PR used to get
     # ZERO CI (no tests, no compile) before being mergeable.
-    branches: [main, 'feature/**', 'fix/**', 'dependabot/**']
+    branches: [main, 'feature/**', 'fix/**', 'dependabot/**', 'freebuff/**']
+    # B: a tag push builds the same debug-signed sideload APK the owner already
+    # installs, and publishes it as a PRERELEASE with that tag. Nothing here
+    # publishes a full release, and `main` stays the only full-release ref.
+    tags: ['v*']
   # I-2: pull requests targeting main now run the FULL test + compile gate.
   # Fork PRs used to get nothing at all (their branches live in the fork,
   # where this workflow doesn't exist); same-repo PRs only got push CI by
@@ -246,6 +250,40 @@ jobs:
           fi
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
+
+      # --- Tagged prerelease (v*) ------------------------------------------
+      #
+      # The owner asked for something he can install while the change is still
+      # a branch. This publishes the DEBUG-signed APK, which is the artifact
+      # his phone already runs (its certificate is pinned in
+      # app/vorv-debug.pin; 0.9.40's APK carries the same certificate), so it
+      # installs over his app without losing keys, memory or chat. It is
+      # labelled a prerelease and is never called a full release.
+      - name: Publish tagged prerelease
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -f "$APK" || { echo "debug APK missing"; exit 1; }
+          VERSION="${GITHUB_REF_NAME#v}"
+          ASSET="Vorv-$VERSION.apk"
+          cp "$APK" "$ASSET"
+          NOTES=$(cat <<'EOF'
+          PRERELEASE — built from a tag, not from `main`.\n\n          - `Vorv-__VERSION__.apk`: debug-signed sideload build, the same signing certificate as the installed app, so Android accepts it as an update. It is debuggable and is not a full release.\n          - Contains Vorv's own computer (proot, Debian rootfs, JVM, build tools), checked before upload.\n\n          Install: Settings → Apps → Special access → Install unknown apps → allow the browser, then tap the APK.\n          EOF
+          )
+          NOTES=${NOTES//__VERSION__/$VERSION}
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$ASSET" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$ASSET" --verify-tag \
+              --prerelease --title "Vorv $VERSION (prerelease)" --notes "$NOTES"
+          fi
+          gh release view "$GITHUB_REF_NAME" --json assets -q '.assets[].name' \
+            | grep -Fx "$ASSET" || { echo "MISSING on $GITHUB_REF_NAME: $ASSET"; exit 1; }
+          echo "tagged prerelease verified: $GITHUB_REF_NAME carries $ASSET"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
 
       # --- Actions-storage quota hygiene -----------------------------------
       #

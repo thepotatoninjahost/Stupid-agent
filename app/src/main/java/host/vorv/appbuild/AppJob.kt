@@ -32,13 +32,23 @@ import java.io.File
  * APK and taps through it on the phone; the card's "Tested" line comes from that
  * run, never from the model's words.
  */
-class AppJob(
+class AppJob internal constructor(
     private val context: Context,
     private val projectsRoot: File,
     private val sentence: String,
     private val keyFor: (String) -> String,
     private val ctx: ToolContext,
     private val onCard: (AppBuildCard) -> Unit,
+    /**
+     * A fixed writer instead of the cloud. The end-to-end test uses it so the
+     * loop, the builder, the signer and the card can be proven with no key;
+     * production passes null and the real routes are proved first.
+     */
+    private val model: (suspend (String) -> String?)? = null,
+    /** A builder instead of [PhoneBuilder]'s phone payload; null in production. */
+    private val builder: (suspend (File, AppIdentity.Identity) -> PhoneBuilder.Build)? = null,
+    /** A phone test instead of native_test; null in production. */
+    private val tester: (suspend (AppPlan, PhoneBuilder.Build) -> Tested)? = null,
 ) {
 
     private val catalog = ModelCatalog()
@@ -54,13 +64,21 @@ class AppJob(
 
         projectsRoot.mkdirs()
 
-        val routes = AppBuildModel.routes(keyFor)
-        if (routes.isEmpty()) {
-            return@withContext stop("No free model key is saved, so no app can be written. Add one in Setup.")
+        val route: Route
+        if (model == null) {
+            val routes = AppBuildModel.routes(keyFor)
+            if (routes.isEmpty()) {
+                return@withContext stop("No free model key is saved, so no app can be written. Add one in Setup.")
+            }
+            val proven = firstProvenRoute(routes)
+            route = proven.route ?: return@withContext stop(
+                "No free model answered with a tool call, so I stopped. Nothing was written. " +
+                    "Refused: ${proven.refusals.ifEmpty { listOf("no route answered") }.joinToString("; ")}",
+            )
+            emit(card.copy(note = route.note))
+        } else {
+            route = Route(AppBuildModel.Route("test stub model", "stub", "stub", "stub"), "model: test stub")
         }
-        val route = firstProvenRoute(routes)
-            ?: return@withContext stop("No free model answered with a tool call, so I stopped. Nothing was written.")
-        emit(card.copy(note = route.note))
 
         // ---- plan: strict JSON, one retry, then one question to him.
         // The project folder does not exist yet: its name comes from the plan.
@@ -150,20 +168,25 @@ class AppJob(
         emit(card.copy(wrote = AppBuildCard.wroteLine(written, plan.files.size)))
 
         // ---- build, repair, repeat. Six builds, three rewrites per file.
-        val builder = PhoneBuilder(context, ForgeRuntime(context))
         val rewrites = mutableMapOf<String, Int>()
         var builds = 0
         var build: PhoneBuilder.Build
         while (true) {
             builds++
-            build = builder.build(project, outputName = "app", appIdentity = identity)
+            build = builder?.invoke(project, identity)
+                ?: PhoneBuilder(context, ForgeRuntime(context)).build(project, "app", identity)
             if (build.ok && build.apk != null) break
             val output = build.steps.joinToString("\n") + "\n" + (build.error ?: "")
-            val diagnostic = CompileError.first(output, plan.files + AppPlan.SCAFFOLD_FILES)
-            if (diagnostic != null && diagnostic.name in AppPlan.SCAFFOLD_FILES) {
+            // The scaffold calls the model's file, so one break in Screens.kt can
+            // also make Main.kt fail. The model file is the cause worth repairing;
+            // a scaffold error with no model error is app code's own fault and
+            // stops the job honestly.
+            val diagnostic = CompileError.first(output, plan.files)
+            val scaffoldError = CompileError.first(output, AppPlan.SCAFFOLD_FILES)
+            if (diagnostic == null && scaffoldError != null) {
                 return@withContext stop(
-                    "The app code I wrote failed to compile (${diagnostic.name}:${diagnostic.line}: " +
-                        "${diagnostic.message}). That is my fault, not the model's. I stopped.",
+                    "The app code I wrote failed to compile (${scaffoldError.name}:${scaffoldError.line}: " +
+                        "${scaffoldError.message}). That is my fault, not the model's. I stopped.",
                 )
             }
             val failing = diagnostic?.name
@@ -202,7 +225,7 @@ class AppJob(
         )
 
         // ---- install and tap through it, on the phone.
-        val tested = testOnPhone(plan, build, project)
+        val tested = tester?.invoke(plan, build) ?: testOnPhone(plan, build, project)
         val finished = emit(card.copy(tested = tested.line))
         if (tested.ok) {
             registryFile.parentFile?.mkdirs()
@@ -213,15 +236,29 @@ class AppJob(
 
     private data class Route(val route: AppBuildModel.Route, val note: String)
 
-    private suspend fun firstProvenRoute(routes: List<AppBuildModel.Route>): Route? {
+    private data class Proven(val route: Route?, val refusals: List<String>)
+
+    /**
+     * The first route whose id is listed AND which answers with a real tool
+     * call. Every refusal before it is kept and shown: a fallback that happens
+     * silently is a lie by another name.
+     */
+    private suspend fun firstProvenRoute(routes: List<AppBuildModel.Route>): Proven {
         val first = routes.first()
+        val refusals = mutableListOf<String>()
         for (route in routes) {
-            if (prove(route) == null) {
-                val fellBackFrom = if (route === first) null else first.label
-                return Route(route, AppBuildModel.proofLine(true, route.label, fellBackFrom))
+            val reason = prove(route)
+            if (reason == null) {
+                val note = if (refusals.isEmpty()) {
+                    AppBuildModel.proofLine(true, route.label)
+                } else {
+                    AppBuildModel.fallbackNote(route.label, first.label, refusals)
+                }
+                return Proven(Route(route, note), refusals)
             }
+            refusals += reason
         }
-        return null
+        return Proven(null, refusals)
     }
 
     /** null when the route lists the id AND answers with a real tool call. */
@@ -257,19 +294,38 @@ class AppJob(
                 "${route.model} answered without the tool call"
             }
         } catch (e: Exception) {
-            "${route.model}: ${e.message ?: e.javaClass.simpleName}"
+            refusalReason(route, e)
         }
     }
 
-    private suspend fun ask(route: AppBuildModel.Route, prompt: String): String? = try {
-        val llm = CloudLlm(apiKey = route.key, baseUrl = route.baseUrl, modelName = route.model)
-        val reply = llm.step(listOf(Llm.Message("user", prompt)), emptyList())
-        when (reply) {
-            is Llm.LlmResponse.Text -> stripCode(reply.content)
-            is Llm.LlmResponse.ToolUse -> null
+    /**
+     * Which refusal it was, in the card's words. A 8192-token cap that the
+     * endpoint rejects and a model id it does not list are different problems,
+     * and the owner is told which one happened.
+     */
+    private fun refusalReason(route: AppBuildModel.Route, e: Exception): String {
+        val message = (e.message ?: e.javaClass.simpleName).take(180)
+        val capRefused = Regex("(?i)(max_tokens|max tokens|maximum|8192|too large|context length)")
+            .containsMatchIn(message)
+        return if (capRefused) {
+            "${route.model} refused the 8192-token reply: $message"
+        } else {
+            "${route.model} refused: $message"
         }
-    } catch (e: Exception) {
-        null
+    }
+
+    private suspend fun ask(route: AppBuildModel.Route, prompt: String): String? {
+        model?.let { stub -> return stub(prompt) }
+        return try {
+            val llm = CloudLlm(apiKey = route.key, baseUrl = route.baseUrl, modelName = route.model)
+            val reply = llm.step(listOf(Llm.Message("user", prompt)), emptyList())
+            when (reply) {
+                is Llm.LlmResponse.Text -> stripCode(reply.content)
+                is Llm.LlmResponse.ToolUse -> null
+            }
+        } catch (e: Exception) {
+            null
+        }
     }
 
     private suspend fun askFile(
@@ -351,7 +407,7 @@ class AppJob(
         }
     }
 
-    private data class Tested(val ok: Boolean, val line: String)
+    internal data class Tested(val ok: Boolean, val line: String)
 
     private fun readSources(root: File): List<ProjectMap.Source> =
         root.walkTopDown()

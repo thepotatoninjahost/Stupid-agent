@@ -87,6 +87,15 @@ object AppBuildModel {
         }
     }
 
+    /**
+     * The card's line when a fallback answered: the model that answered, the
+     * one that was tried first, and every refusal in between. A fallback shown
+     * without the refusal would read as if the first model had worked.
+     */
+    fun fallbackNote(used: String, fellBackFrom: String, refusals: List<String>): String =
+        "model proved: $used (fell back from $fellBackFrom). Refused: " +
+            refusals.joinToString("; ")
+
     /** The one-line result the card and the log show. */
     fun proofLine(passed: Boolean, used: String, fellBackFrom: String? = null): String = when {
         passed && fellBackFrom == null -> "model proved: $used"

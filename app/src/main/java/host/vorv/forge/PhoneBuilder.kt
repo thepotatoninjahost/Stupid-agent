@@ -7,6 +7,7 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.nio.file.AtomicMoveNotSupportedException
@@ -29,10 +30,20 @@ import java.util.zip.ZipOutputStream
  * its manifest, label and launcher activity are already built. An app built
  * here therefore starts at `host.vorv.app.Main` and builds its screen in code.
  */
-class PhoneBuilder(
-    private val context: Context,
-    private val runtime: ForgeRuntime,
+class PhoneBuilder internal constructor(
+    private val runtime: ForgeToolchain,
+    private val openAsset: (String) -> InputStream,
+    private val cacheDir: File,
+    private val signingDir: File,
 ) {
+
+    /** The production builder: the app's own payload, through its launchers. */
+    constructor(context: Context, runtime: ForgeRuntime) : this(
+        runtime,
+        { path -> context.assets.open(path) },
+        context.cacheDir,
+        File(context.filesDir, "forge"),
+    )
 
     data class Build(
         val ok: Boolean,
@@ -80,7 +91,12 @@ class PhoneBuilder(
         // the payload this APK shipped. The files executed below live in
         // filesDir and are writable, so their bytes must match the inventory.
         val toolchainProblems = runtime.verifyToolchain(
-            listOf(runtime.androidJar, runtime.d8Jar, runtime.apksignerJar, File(runtime.home, "lib/modules")),
+            listOf(
+                runtime.androidJar,
+                runtime.d8Jar,
+                runtime.apksignerJar,
+                jvmModules(runtime.home) ?: File(runtime.home, "lib/modules"),
+            ),
         )
         if (toolchainProblems.isNotEmpty()) {
             return@withContext fail("toolchain", toolchainProblems.joinToString("; "))
@@ -101,10 +117,10 @@ class PhoneBuilder(
         // rewritten in its string pool, by index, so the launcher class keeps
         // its name while the app gets its own identity.
         val identity = appIdentity ?: host.vorv.appbuild.AppIdentity.derive(project.name)
-        val templateFile = File.createTempFile("template", ".apk", context.cacheDir)
+        val templateFile = File.createTempFile("template", ".apk", cacheDir)
         val rewrittenManifest: ByteArray
         try {
-            context.assets.open("forge/template.apk").use { input ->
+            openAsset("forge/template.apk").use { input ->
                 templateFile.outputStream().use { input.copyTo(it) }
             }
             val manifest = java.util.zip.ZipFile(templateFile).use { zip ->
@@ -199,8 +215,8 @@ class PhoneBuilder(
 
         val unsigned = File(work, "$outputName-unsigned.apk")
         try {
-            val template = File.createTempFile("template", ".apk", context.cacheDir)
-            context.assets.open("forge/template.apk").use { input ->
+            val template = File.createTempFile("template", ".apk", cacheDir)
+            openAsset("forge/template.apk").use { input ->
                 template.outputStream().use { input.copyTo(it) }
             }
             try {
@@ -261,7 +277,7 @@ class PhoneBuilder(
      * be regenerated under a name already in use — an update signed with a new
      * key is rejected, which is the correct, visible failure.
      */
-    private suspend fun ensureKeystore(): SigningKey? = ensureSigningKey(File(context.filesDir, "forge")) { dest, password ->
+    private suspend fun ensureKeystore(): SigningKey? = ensureSigningKey(signingDir) { dest, password ->
         runtime.exec(
             runtime.tool(
                 "keytool",

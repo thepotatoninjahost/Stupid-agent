@@ -23,16 +23,16 @@ import java.util.concurrent.TimeUnit
  * installer unpacks them into `nativeLibraryDir`, a read-only executable
  * location, and that is what gets started.
  */
-class ForgeRuntime(private val context: Context) {
+class ForgeRuntime(private val context: Context) : ForgeToolchain {
 
-    val home: File get() = File(context.filesDir, "forge/jvm")
+    override val home: File get() = File(context.filesDir, "forge/jvm")
 
     /** Jars shipped with the payload: the Android API, the dexer, the signer. */
-    val toolsDir: File get() = File(context.filesDir, "forge/tools")
+    override val toolsDir: File get() = File(context.filesDir, "forge/tools")
 
-    val androidJar: File get() = File(toolsDir, ForgeJars.ANDROID)
-    val d8Jar: File get() = File(toolsDir, ForgeJars.D8)
-    val apksignerJar: File get() = File(toolsDir, ForgeJars.APKSIGNER)
+    override val androidJar: File get() = File(toolsDir, ForgeJars.ANDROID)
+    override val d8Jar: File get() = File(toolsDir, ForgeJars.D8)
+    override val apksignerJar: File get() = File(toolsDir, ForgeJars.APKSIGNER)
 
     private val launcher: File
         get() = File(context.applicationInfo.nativeLibraryDir, "libforge-java.so")
@@ -43,11 +43,13 @@ class ForgeRuntime(private val context: Context) {
     val kotlinCompilerJar: File get() = File(toolsDir, ForgeJars.KOTLIN_COMPILER)
 
     fun isProvisioned(): Boolean =
-        androidJar.isFile && kotlinCompilerJar.isFile && File(home, "lib/modules").isFile
+        androidJar.isFile && kotlinCompilerJar.isFile && jvmModules(home) != null
 
     private val stamp: File get() = File(context.filesDir, "forge/payload")
 
-    suspend fun provision(payloadRevision: String? = null): Result<File> = withContext(Dispatchers.IO) {
+    override suspend fun provision(): Result<File> = provisionPayload(null)
+
+    suspend fun provisionPayload(payloadRevision: String? = null): Result<File> = withContext(Dispatchers.IO) {
         // #79: the revision used to be a hardcoded constant, so a repackaged
         // payload that forgot to bump it was never re-extracted and the old
         // jars kept running. The shipped inventory IS the payload's identity:
@@ -86,8 +88,8 @@ class ForgeRuntime(private val context: Context) {
                         }
                 },
                 verify = { dir ->
-                    if (File(dir, "lib/modules").isFile) null
-                    else "payload incomplete: lib/modules missing"
+                    if (jvmModules(dir) != null) null
+                    else "payload incomplete: the JVM image (modules) is missing"
                 },
             )
             staged.exceptionOrNull()?.let { return@withContext Result.failure(it) }
@@ -119,7 +121,7 @@ class ForgeRuntime(private val context: Context) {
      * `forge/toolchain.manifest`, and a build that ships no inventory fails
      * closed rather than trusting whatever is on disk.
      */
-    fun verifyToolchain(files: List<File>): List<String> {
+    override fun verifyToolchain(files: List<File>): List<String> {
         val text = try {
             context.assets.open("forge/toolchain.manifest").bufferedReader().use { it.readText() }
         } catch (e: java.io.IOException) {
@@ -139,7 +141,7 @@ class ForgeRuntime(private val context: Context) {
     }
 
     /** Argv for a payload tool (`java`, `javac`, `jar`, `keytool`). */
-    fun tool(name: String, vararg args: String): List<String> {
+    override fun tool(name: String, vararg args: String): List<String> {
         val exe = File(context.applicationInfo.nativeLibraryDir, "libforge-$name.so")
         require(exe.isFile) { "this build has no $name" }
         val tmp = File(context.filesDir, "forge/tmp").apply { mkdirs() }
@@ -163,7 +165,7 @@ class ForgeRuntime(private val context: Context) {
      * budgets summed to 1,320 s. It now waits in short slices and checks the
      * caller's job between them; a cancelled build kills the child process.
      */
-    suspend fun exec(argv: List<String>, timeoutMs: Long = 300_000): Exec = withContext(Dispatchers.IO) {
+    override suspend fun exec(argv: List<String>, timeoutMs: Long): Exec = withContext(Dispatchers.IO) {
         val started = System.currentTimeMillis()
         val process = ProcessBuilder(argv).redirectErrorStream(true).start()
         // L-12: the cap holds per CHARACTER, not per line — see CappedOutput.

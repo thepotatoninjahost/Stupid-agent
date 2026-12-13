@@ -104,7 +104,15 @@ class ForgeCompiler(
             return Result.Failed(Stage.COMPILE, "kotlinc exceeded ${compileTimeoutMs} ms")
         }
         if (compile.exitCode != 0) {
-            return Result.Failed(Stage.COMPILE, compile.stderr.ifBlank { "kotlinc exit ${compile.exitCode}" })
+            // kotlinc has printed its diagnostics on stdout as well as stderr
+            // across versions. Reading only stderr turned a real
+            // "e: …/Screens.kt:4: expecting ')'" into "kotlinc exit 1", so the
+            // repair step had no file to fix and stopped the job.
+            val diagnostics = (compile.stdout + "\n" + compile.stderr).trim()
+            return Result.Failed(
+                Stage.COMPILE,
+                diagnostics.ifBlank { "kotlinc exit ${compile.exitCode}" },
+            )
         }
 
         val classFiles = classesDir.walkTopDown().filter { it.isFile && it.extension == "class" }.toList()

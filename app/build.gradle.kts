@@ -28,7 +28,7 @@ android {
         applicationId = "host.vorv"
         minSdk = 31
         targetSdk = 35
-        versionCode = 87
+        versionCode = 88
         // The build names itself: "0.9.30+<git sha>". A screenshot of the app
         // is then evidence of which code is running, instead of a guess.
         val gitSha = runCatching {
@@ -38,7 +38,7 @@ android {
                 .start()
             p.inputStream.bufferedReader().readText().trim().ifEmpty { "nogit" }
         }.getOrDefault("nogit")
-        versionName = "0.9.40"
+        versionName = "0.9.41-beta"
         buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -347,7 +347,12 @@ tasks.named("preBuild") { dependsOn("checkPayload") }
  * before the test tasks too: one mechanism, and `./gradlew test` proves the
  * computer is in the tree instead of reporting an absent file.
  */
-tasks.matching { it.name.startsWith("test") }.configureEach { dependsOn("checkPayload") }
+tasks.matching { it.name.startsWith("test") }.configureEach {
+    dependsOn("checkPayload")
+    // The end-to-end build test verifies the payload against the inventory the
+    // build generates; without this edge the test would skip on a fresh clone.
+    dependsOn("syncToolchainManifest")
+}
 
 /**
  * The forge's inventory is generated from the payload that is actually in
