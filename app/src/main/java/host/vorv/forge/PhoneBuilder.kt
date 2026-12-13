@@ -55,6 +55,8 @@ class PhoneBuilder internal constructor(
         val label: String? = null,
         val sha256: String? = null,
         val bytes: Long = 0L,
+        /** The project file the failure names, when it is the model's to fix. */
+        val failureFile: String? = null,
     )
 
     /**
@@ -69,9 +71,9 @@ class PhoneBuilder internal constructor(
         appIdentity: host.vorv.appbuild.AppIdentity.Identity? = null,
     ): Build = withContext(Dispatchers.IO) {
         val steps = mutableListOf<String>()
-        fun fail(step: String, detail: String): Build {
+        fun fail(step: String, detail: String, file: String? = null): Build {
             steps += "FAIL $step: $detail"
-            return Build(false, null, steps, detail)
+            return Build(false, null, steps, detail, failureFile = file)
         }
 
         // A build that fails must not leave the previous APK in the project.
@@ -113,40 +115,41 @@ class PhoneBuilder internal constructor(
             return@withContext fail("sources", "this project mixes .kt and .java; one language per project")
         }
 
-        // The template's manifest names the package and the label. Both are
-        // rewritten in its string pool, by index, so the launcher class keeps
-        // its name while the app gets its own identity.
+        // The app writes its own text manifest, and the compiler turns it into
+        // Android's binary form along with every layout, drawable, icon and
+        // values entry. There is no template any more: what the model and the
+        // scaffold wrote IS the app.
         val identity = appIdentity ?: host.vorv.appbuild.AppIdentity.derive(project.name)
-        val templateFile = File.createTempFile("template", ".apk", cacheDir)
-        val rewrittenManifest: ByteArray
-        try {
-            openAsset("forge/template.apk").use { input ->
-                templateFile.outputStream().use { input.copyTo(it) }
-            }
-            val manifest = java.util.zip.ZipFile(templateFile).use { zip ->
-                val entry = zip.getEntry("AndroidManifest.xml")
-                    ?: return@withContext fail("template", "the template APK has no AndroidManifest.xml")
-                zip.getInputStream(entry).use { it.readBytes() }
-            }
-            rewrittenManifest = try {
-                host.vorv.appbuild.Axml.rewrite(
-                    manifest,
-                    mapOf("host.vorv.app" to identity.packageName, "Vorv app" to identity.label),
-                )
-            } catch (e: Exception) {
-                return@withContext fail("manifest", e.message ?: "the manifest could not be rewritten")
-            }
-            steps += "identity: ${identity.packageName} (${identity.label})"
-        } finally {
-            templateFile.delete()
+        val manifestFile = File(project, "AndroidManifest.xml")
+        if (!manifestFile.isFile) return@withContext fail("manifest", "the app has no AndroidManifest.xml")
+        val manifestText = try {
+            manifestFile.readText()
+        } catch (e: Exception) {
+            return@withContext fail("manifest", "could not read AndroidManifest.xml: ${e.message}")
         }
+        val compiledResources = try {
+            host.vorv.forge.res.ResCompiler(identity.packageName, identity.label)
+                .compile(File(project, "res"), manifestText)
+        } catch (e: host.vorv.forge.res.ResCompiler.ResException) {
+            return@withContext fail("resources", e.message ?: "the resources did not compile", e.file)
+        }
+        steps += "resources: ${compiledResources.resFiles.size} file(s), ${compiledResources.ids.size} resource id(s)"
+        steps += "identity: ${identity.packageName} (${identity.label})"
 
         val work = File(project.parentFile, "${project.name}-build").apply { deleteRecursively(); mkdirs() }
         val classes = File(work, "classes").apply { mkdirs() }
         val dex = File(work, "dex").apply { mkdirs() }
 
+        val gen = File(work, "gen").apply { mkdirs() }
+        val kotlinProject = kotlinSources.isNotEmpty()
+        val rClassFile = if (kotlinProject) {
+            File(gen, "R.kt").apply { writeText(compiledResources.rClass) }
+        } else {
+            File(gen, "R.java").apply { writeText(compiledResources.rClassJava) }
+        }
+
         val dexFile: File
-        if (kotlinSources.isEmpty()) {
+        if (!kotlinProject) {
             val entry = javaSources.firstOrNull { it.name == "Main.java" }
                 ?: return@withContext fail("sources", "no Main.java: a built app starts at host.vorv.app.Main")
             val javac = runtime.exec(
@@ -159,6 +162,7 @@ class PhoneBuilder internal constructor(
                     "-nowarn",
                     "-d", classes.absolutePath,
                     *javaSources.map { it.absolutePath }.toTypedArray(),
+                    rClassFile.absolutePath,
                 ),
             )
             if (!javac.ok) return@withContext fail("javac", javac.tail())
@@ -196,7 +200,7 @@ class PhoneBuilder internal constructor(
             )
             val compiled = compiler.compileAndDex(
                 runId = "app",
-                sources = kotlinSources,
+                sources = kotlinSources + rClassFile,
                 targetClasspath = listOf(runtime.androidJar),
                 minApi = 24,
             )
@@ -213,17 +217,30 @@ class PhoneBuilder internal constructor(
             }
         }
 
+        // The manifest declares screens; the compiler must have produced every
+        // one of them. A missing class is an install that crashes on tap.
+        val classesRoot = if (kotlinProject) File(work, "app/classes") else classes
+        for (activity in compiledResources.activities) {
+            val classFile = File(classesRoot, activity.replace('.', '/') + ".class")
+            if (!classFile.isFile) {
+                return@withContext fail(
+                    "manifest",
+                    "the manifest declares $activity but no such class compiled",
+                    "AndroidManifest.xml",
+                )
+            }
+        }
+        steps += "manifest: ${compiledResources.activities.size} activit(ies) have a class"
+
         val unsigned = File(work, "$outputName-unsigned.apk")
         try {
-            val template = File.createTempFile("template", ".apk", cacheDir)
-            openAsset("forge/template.apk").use { input ->
-                template.outputStream().use { input.copyTo(it) }
-            }
-            try {
-                packApkFrom(template, dexFile, unsigned, rewrittenManifest)
-            } finally {
-                template.delete()
-            }
+            packApk(
+                manifest = compiledResources.manifest,
+                resources = compiledResources.resFiles,
+                arsc = compiledResources.arsc,
+                dex = dexFile,
+                out = unsigned,
+            )
         } catch (e: Exception) {
             return@withContext fail("package", e.message ?: "could not write the apk")
         }
@@ -346,6 +363,66 @@ internal fun entryPointProblem(classes: File): String? {
  * their data begins on a 4-byte boundary. The result is parsed back by
  * [packagingProblems] before it may be signed.
  */
+/**
+ * Writes the APK from the compiled pieces: the binary manifest, the resource
+ * table, every compiled `res/` file and the dex.
+ *
+ * `resources.arsc` is the one entry Android is strict about: it must be stored
+ * (not deflated) and 4-byte aligned, or an Android 11+ device refuses the
+ * install with -124 while the signature still verifies. [packagingProblems]
+ * reads the finished bytes back and refuses to return an unusable APK.
+ */
+internal fun packApk(
+    manifest: ByteArray,
+    resources: Map<String, ByteArray>,
+    arsc: ByteArray,
+    dex: File,
+    out: File,
+) {
+    val entries = mutableListOf<Pair<String, ByteArray>>()
+    entries += "AndroidManifest.xml" to manifest
+    entries += "resources.arsc" to arsc
+    for ((path, bytes) in resources) entries += path to bytes
+    entries.sortBy { it.first }
+
+    BufferedOutputStream(FileOutputStream(out)).use { file ->
+        val counting = CountingOutputStream(file)
+        ZipOutputStream(counting).use { writer ->
+            for ((name, bytes) in entries) {
+                val entry = ZipEntry(name).apply { time = 315532800000L }
+                if (name == "resources.arsc") {
+                    entry.method = ZipEntry.STORED
+                    entry.size = bytes.size.toLong()
+                    entry.compressedSize = bytes.size.toLong()
+                    entry.crc = crc32(bytes)
+                    entry.extra = alignmentExtra(counting.count, name, 4)
+                } else {
+                    entry.method = ZipEntry.DEFLATED
+                }
+                writer.putNextEntry(entry)
+                writer.write(bytes)
+                writer.closeEntry()
+            }
+            val dexEntry = ZipEntry("classes.dex").apply {
+                size = dex.length()
+                time = 315532800000L
+            }
+            writer.putNextEntry(dexEntry)
+            dex.inputStream().use { it.copyTo(writer) }
+            writer.closeEntry()
+        }
+    }
+    packagingProblems(out).takeIf { it.isNotEmpty() }?.let { problems ->
+        throw IllegalStateException("the packaged APK is not installable: ${problems.joinToString("; ")}")
+    }
+}
+
+private fun crc32(bytes: ByteArray): Long {
+    val crc = java.util.zip.CRC32()
+    crc.update(bytes)
+    return crc.value
+}
+
 internal fun packApkFrom(template: File, dex: File, out: File, manifest: ByteArray? = null) {
     BufferedOutputStream(FileOutputStream(out)).use { file ->
         val counting = CountingOutputStream(file)

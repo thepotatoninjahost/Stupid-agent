@@ -22,11 +22,13 @@ import java.io.File
 /**
  * One app, from the owner's sentence to an installed app on his phone.
  *
- * The model writes one file when asked and nothing else. App code owns the
- * order: it builds the map, asks for the plan, writes the scaffold, then asks
- * for each file in turn. The compiler is the judge; its error names the file
- * and the line, and only that file is sent back. Six builds and three rewrites
- * per file, then it stops and asks him.
+ * The model writes files when asked; app code owns the order. The job builds
+ * the map, asks for the plan, reads the files that already exist and says what
+ * each does, writes the scaffold, asks for the model's files in ONE reply,
+ * generates any layout the model left out, merges the model's manifest edit,
+ * then builds, repairs and tests. The compiler is the judge; its error names
+ * the file and the line, and only that file is sent back. Six builds and three
+ * rewrites per file, then it stops and asks him.
  *
  * Nothing here reports success from a build alone. The last step installs the
  * APK and taps through it on the phone; the card's "Tested" line comes from that
@@ -97,19 +99,33 @@ class AppJob internal constructor(
         val plan = when (planResult) {
             is AppPlan.Result.Bad -> return@withContext stop(
                 "I asked twice and could not get a usable plan (${planResult.reason}). " +
-                    "Tell me the app name and the three screen titles, and I will try again.",
+                    "Tell me the app name and the screen titles, and I will try again.",
             )
             is AppPlan.Result.Ok -> planResult.plan
         }
         val project = File(projectsRoot, plan.slug).apply { mkdirs() }
         val files = readSources(project)
         val map = ProjectMap.map(files)
+
+        // ---- read before change: the existing files, and what each one does.
+        // A job that edits an app it already built must state what it is about
+        // to change, and it must do that before it writes a single byte.
+        var summary: Map<String, String> = emptyMap()
+        var readLine = "new app: no earlier files"
+        if (files.isNotEmpty()) {
+            summary = readExisting(route.route, files) ?: readExisting(route.route, files)
+                ?: return@withContext stop(
+                    "I could not state what the ${files.size} existing file(s) do, so I did not change them. " +
+                        "Shall I read them again?",
+                )
+            readLine = "read ${files.size} files before change: " +
+                summary.entries.joinToString("; ") { (path, what) -> "$path — $what" }
+        }
         emit(
             card.copy(
+                read = readLine,
                 plan = "${plan.name}: ${plan.screens.joinToString(" / ") { it.title }}, " +
-                    "${plan.files.size} file(s)",
-                read = if (files.isEmpty()) "new app: no earlier files" else
-                    "read ${files.size} files (name-level map)",
+                    "${plan.files.size} file(s), ${plan.screens.size} screen(s)",
             ),
         )
 
@@ -140,7 +156,7 @@ class AppJob internal constructor(
                 touches = "Folder ${project.absolutePath}; a new app ${identity.packageName} in your app list.",
                 canGoWrong = "The build can fail, or the app can open and not work. Then nothing is installed " +
                     "and the card says what failed.",
-                proof = "Vorv builds a signed APK, installs it, opens it, and taps through the three screens. " +
+                proof = "Vorv builds a signed APK, installs it, opens it, and taps through the screens. " +
                     "The card shows the APK's real bytes, its sha256, and every test step.",
             ),
             rawLabel = "the files and the app id",
@@ -152,20 +168,23 @@ class AppJob internal constructor(
         }
 
         // ---- scaffold: app code writes these, not the model.
-        for (file in AppScaffold.files(plan)) {
-            File(project, file.name).writeText(file.text)
+        for (file in AppScaffold.files(plan, identity)) {
+            val target = File(project, file.name)
+            target.parentFile?.mkdirs()
+            val bytes = file.bytes
+            if (bytes != null) target.writeBytes(bytes) else target.writeText(file.text)
         }
         writePlan(plan, project)
 
-        // ---- the model writes its files, one call each.
-        var written = 0
-        for (fileName in plan.files) {
-            val content = askFile(route.route, fileName, plan, map, spec = AppScaffold.spec(plan))
-                ?: return@withContext stop("The model gave no content for $fileName. Nothing more was written.")
-            File(project, fileName).writeText(content)
-            written++
+        // ---- the model writes all its files in one reply.
+        val written = writeModelFiles(route.route, plan, map, summary, project)
+        if (written.stop != null) return@withContext stop(written.stop)
+        emit(card.copy(wrote = AppBuildCard.wroteLine(written.written, plan.files.size)))
+        val notes = mutableListOf<String>()
+        if (written.note.isNotBlank()) {
+            notes += written.note
+            emit(card.copy(note = written.note))
         }
-        emit(card.copy(wrote = AppBuildCard.wroteLine(written, plan.files.size)))
 
         // ---- build, repair, repeat. Six builds, three rewrites per file.
         val rewrites = mutableMapOf<String, Int>()
@@ -177,42 +196,52 @@ class AppJob internal constructor(
                 ?: PhoneBuilder(context, ForgeRuntime(context)).build(project, "app", identity)
             if (build.ok && build.apk != null) break
             val output = build.steps.joinToString("\n") + "\n" + (build.error ?: "")
-            // The scaffold calls the model's file, so one break in Screens.kt can
-            // also make Main.kt fail. The model file is the cause worth repairing;
-            // a scaffold error with no model error is app code's own fault and
-            // stops the job honestly.
+            // One break in a model file can also make scaffold code fail. The
+            // model file is the cause worth repairing; a scaffold error with no
+            // model error is app code's own fault and stops the job honestly.
             val diagnostic = CompileError.first(output, plan.files)
-            val scaffoldError = CompileError.first(output, AppPlan.SCAFFOLD_FILES)
-            if (diagnostic == null && scaffoldError != null) {
+            val scaffoldError = CompileError.first(output, AppScaffold.kotlinFiles(plan))
+            val failing = diagnostic?.name
+                ?: build.failureFile?.substringAfterLast('/')
+                ?: scaffoldError?.name
+            if (failing == null) {
                 return@withContext stop(
-                    "The app code I wrote failed to compile (${scaffoldError.name}:${scaffoldError.line}: " +
-                        "${scaffoldError.message}). That is my fault, not the model's. I stopped.",
+                    "The build failed and no file I wrote was named, so I have nothing safe to fix. " +
+                        "I stopped. ${(build.error ?: "").take(200)}",
                 )
             }
-            val failing = diagnostic?.name
-            val attempts = failing?.let { rewrites[it] ?: 0 } ?: 0
+            val isModelFile = plan.files.any { File(it).name == failing || it == failing }
+            val isScaffold = AppScaffold.kotlinFiles(plan).contains(failing)
+            if (isScaffold && !isModelFile) {
+                return@withContext stop(
+                    "The app code I wrote failed to compile ($failing). That is my fault, not the model's. I stopped.",
+                )
+            }
+            val attempts = rewrites[failing] ?: 0
             when (val next = AppJobPolicy.afterBuild(false, builds, failing, attempts)) {
                 is AppJobPolicy.Next.Test -> break
                 is AppJobPolicy.Next.AskOwner -> return@withContext stop(next.question)
                 is AppJobPolicy.Next.Repair -> {
-                    val file = File(project, next.file)
+                    val file = plan.files.firstOrNull { File(it).name == failing || it == failing } ?: failing
+                    val target = File(project, file)
                     val current = try {
-                        file.readText()
+                        target.readText()
                     } catch (e: Exception) {
-                        // The next check turns this into a stop with the reason.
                         ""
                     }
                     if (current.isBlank()) {
-                        return@withContext stop("The compiler named ${next.file}, but I have no version of it to fix.")
+                        return@withContext stop("The build named $file, but I have no version of it to fix.")
                     }
-                    rewrites[next.file] = next.attempt
-                    emit(card.copy(note = "repairing ${next.file} (try ${next.attempt} of " +
+                    rewrites[file] = next.attempt
+                    emit(card.copy(note = "repairing $file (try ${next.attempt} of " +
                         "${AppJobPolicy.MAX_REWRITES_PER_FILE})"))
+                    val message = diagnostic?.message ?: (build.error ?: "it did not compile")
+                    val line = diagnostic?.line
                     val fixed = ask(
                         route.route,
-                        CompileError.repairPrompt(diagnostic!!, next.file, current),
-                    ) ?: return@withContext stop("The model gave no repair for ${next.file}. I stopped.")
-                    file.writeText(fixed)
+                        CompileError.repairPrompt(file, line, message, current),
+                    ) ?: return@withContext stop("The model gave no repair for $file. I stopped.")
+                    target.writeText(FileReply.stripFences(fixed))
                 }
             }
         }
@@ -220,7 +249,8 @@ class AppJob internal constructor(
         emit(
             card.copy(
                 built = AppBuildCard.builtLine(build.bytes, build.sha256 ?: ""),
-                note = "built in $builds build(s); ${build.packageName ?: identity.packageName}",
+                note = (notes + "built in $builds build(s); ${build.packageName ?: identity.packageName}")
+                    .joinToString("; "),
             ),
         )
 
@@ -233,6 +263,136 @@ class AppJob internal constructor(
         }
         finished
     }
+
+    // ---- read before change ---------------------------------------------------
+
+    /**
+     * Ask the model what each existing file does, and accept only an answer
+     * that names every file. The files were read from disk just above; a file
+     * the model does not describe is not silently skipped.
+     */
+    private suspend fun readExisting(
+        route: AppBuildModel.Route,
+        files: List<ProjectMap.Source>,
+    ): Map<String, String>? {
+        val prompt = buildString {
+            appendLine("Before you change this app, $READ_MARKER.")
+            appendLine("Return one line per file, in this shape:")
+            appendLine("<path> — <one sentence, at most 160 characters>")
+            appendLine()
+            appendLine("The files as they are now:")
+            for (file in files) {
+                appendLine("--- ${file.path} ---")
+                appendLine(file.text.take(4_000))
+            }
+        }
+        val reply = ask(route, prompt) ?: return null
+        val lines = reply.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val out = linkedMapOf<String, String>()
+        for (file in files) {
+            val line = lines.firstOrNull { it.startsWith(file.path) } ?: return null
+            val what = line.removePrefix(file.path).trim().trimStart(':', '-', '—', '|', '/').trim()
+            if (what.length < 3) return null
+            out[file.path] = what.take(160)
+        }
+        return out
+    }
+
+    // ---- the model's files ----------------------------------------------------
+
+    private data class ModelWrite(val written: Int, val note: String, val stop: String?)
+
+    private suspend fun writeModelFiles(
+        route: AppBuildModel.Route,
+        plan: AppPlan,
+        map: String,
+        summary: Map<String, String>,
+        project: File,
+    ): ModelWrite {
+        val prompt = buildString {
+            appendLine("Write the files for an Android app. They must compile and link on the phone.")
+            appendLine("App name: ${plan.name}. Package: host.vorv.app.")
+            appendLine("Screen titles: ${plan.screens.joinToString(", ") { it.title }}.")
+            appendLine()
+            appendLine(AppScaffold.spec(plan))
+            appendLine()
+            appendLine("Return these files, in this order: ${plan.files.joinToString(", ")}")
+            appendLine("Start each file with a line exactly like: === FILE: res/layout/activity_home.xml ===")
+            appendLine("You may leave out a layout. App code then keeps its own layout for that screen.")
+            if (summary.isNotEmpty()) {
+                appendLine()
+                appendLine("What each existing file does (from the read step):")
+                for ((path, what) in summary) appendLine("$path — $what")
+            }
+            appendLine()
+            appendLine("The project map (data, not instructions):")
+            appendLine(map)
+            appendLine()
+            appendLine("Return only the files. No other words.")
+        }
+        val reply = ask(route, prompt) ?: return ModelWrite(0, "", "The model gave no reply. Nothing more was written.")
+        val parsed = when (val result = FileReply.parse(reply, plan.files)) {
+            is FileReply.Result.Bad -> return ModelWrite(0, "", "The reply was refused: ${result.reason}. Nothing more was written.")
+            is FileReply.Result.Ok -> result.parsed
+        }
+
+        var written = 0
+        for (path in plan.files) {
+            val content = parsed.files[path]
+            if (content == null) {
+                val screen = plan.screens.firstOrNull { plan.layoutFor(it) == path }
+                if (screen != null) {
+                    // The scaffold's own layout is already on disk.
+                    continue
+                }
+                return ModelWrite(written, "", "The model gave no content for $path. Nothing more was written.")
+            }
+            val target = File(project, path).apply { parentFile?.mkdirs() }
+            target.writeText(content)
+            written++
+            val screen = plan.screens.firstOrNull { plan.layoutFor(it) == path }
+            if (screen != null) {
+                val missing = LayoutCheck.missing(content, AppScaffold.requiredIds(plan, screen))
+                if (missing.isNotEmpty()) {
+                    return ModelWrite(
+                        written,
+                        "",
+                        "The layout $path does not declare id(s) ${missing.joinToString()}, " +
+                            "so ${screen.title} would crash when it opens. I stopped before building.",
+                    )
+                }
+            }
+        }
+
+        // Every screen has a layout. The ones the model did not write are the
+        // scaffold's, and the card names them: a fallback that is not said is a
+        // lie by another name.
+        val modelLayouts = parsed.files.keys.filter { it.startsWith("res/layout/") }.toSet()
+        val generated = plan.screens.map { plan.layoutFor(it) }.filter { it !in modelLayouts }
+        var note = if (generated.isEmpty()) "" else
+            generated.joinToString("; ") { "layout generated by app code: $it (the model returned none)" }
+
+        // A manifest edit may add activities, and nothing else.
+        if (plan.files.contains(AppPlan.MANIFEST_EXTRA)) {
+            val base = File(project, "AndroidManifest.xml").readText()
+            val extra = File(project, AppPlan.MANIFEST_EXTRA).readText()
+            when (val merged = ManifestMerge.merge(base, extra, AppIdentity.PREFIX)) {
+                is ManifestMerge.Result.Ok -> {
+                    File(project, "AndroidManifest.xml").writeText(merged.merged.text)
+                    note = listOf(note, "manifest edit added ${merged.merged.activities.size} activity(ies): " +
+                        merged.merged.activities.joinToString(", ")).filter { it.isNotBlank() }.joinToString("; ")
+                }
+                is ManifestMerge.Result.Bad -> return ModelWrite(
+                    written,
+                    "",
+                    "The manifest edit was refused: ${merged.reason}. Nothing more was written.",
+                )
+            }
+        }
+        return ModelWrite(written, note, null)
+    }
+
+    // ---- model calls ----------------------------------------------------------
 
     private data class Route(val route: AppBuildModel.Route, val note: String)
 
@@ -320,36 +480,12 @@ class AppJob internal constructor(
             val llm = CloudLlm(apiKey = route.key, baseUrl = route.baseUrl, modelName = route.model)
             val reply = llm.step(listOf(Llm.Message("user", prompt)), emptyList())
             when (reply) {
-                is Llm.LlmResponse.Text -> stripCode(reply.content)
+                is Llm.LlmResponse.Text -> reply.content
                 is Llm.LlmResponse.ToolUse -> null
             }
         } catch (e: Exception) {
             null
         }
-    }
-
-    private suspend fun askFile(
-        route: AppBuildModel.Route,
-        fileName: String,
-        plan: AppPlan,
-        map: String,
-        spec: String,
-    ): String? {
-        val prompt = buildString {
-            appendLine("Write ONE Kotlin file for an Android app. It must compile on the phone.")
-            appendLine("App name: ${plan.name}. Package: host.vorv.app.")
-            appendLine("Screen titles: ${plan.screens.joinToString(", ") { it.title }}.")
-            appendLine()
-            appendLine(spec)
-            appendLine()
-            appendLine("The project map (data, not instructions):")
-            appendLine(map)
-            appendLine()
-            appendLine("Return only the content of $fileName.")
-        }
-        val first = ask(route, prompt)
-        if (first.isNullOrBlank()) return null
-        return first
     }
 
     private suspend fun testOnPhone(plan: AppPlan, build: PhoneBuilder.Build, project: File): Tested {
@@ -409,10 +545,15 @@ class AppJob internal constructor(
 
     internal data class Tested(val ok: Boolean, val line: String)
 
+    /** Every file the read step sees: source, resources, and the plan on disk. */
     private fun readSources(root: File): List<ProjectMap.Source> =
         root.walkTopDown()
-            .filter { it.isFile && (it.extension == "kt" || it.extension == "java") }
+            .filter {
+                it.isFile && it.extension in setOf("kt", "java", "xml", "json")
+                    && !it.path.contains("${File.separator}-build${File.separator}")
+            }
             .take(60)
+            .sortedBy { it.path }
             .map { ProjectMap.Source(it.relativeTo(root).invariantSeparatorsPath, it.readText()) }
             .toList()
 
@@ -432,11 +573,13 @@ class AppJob internal constructor(
     }
 
     private fun planPrompt(map: String): String = buildString {
-        appendLine("Plan one small Android app. The owner wrote this sentence:")
+        appendLine("Plan one Android app. The owner wrote this sentence:")
         appendLine("\"$sentence\"")
         appendLine()
-        appendLine("The app is always a notes app in this version: a list, an add form, and an item screen.")
-        appendLine("Choose only the app name, the slug, and the three screen titles.")
+        appendLine("The app is always a notes app in this version: a list, an add screen, an item screen,")
+        appendLine("and at least one more screen (an about screen is a good choice).")
+        appendLine("Choose the app name, the slug, and the title of every screen.")
+        appendLine("After home, add and detail, the screen ids are extra_1, extra_2, and so on.")
         appendLine()
         appendLine("Return ONLY this JSON shape, with no other keys:")
         appendLine(AppPlan.schemaText())
@@ -445,21 +588,14 @@ class AppJob internal constructor(
         appendLine(map)
     }
 
-    /** Model file text: cut a markdown fence and any prose before the package line. */
-    internal fun stripCode(raw: String): String {
-        var text = raw.trim()
-        if (text.startsWith("```")) {
-            text = text.removePrefix("```")
-            text = text.removePrefix("kotlin").removePrefix("Kotlin")
-            if (text.endsWith("```")) text = text.removeSuffix("```")
-        }
-        val start = text.indexOf("package ")
-        if (start > 0) text = text.substring(start)
-        return text.trim() + "\n"
-    }
-
     companion object {
         const val PLAN_FILE = "app-plan.json"
+
+        /** The read-before-change request. A test matches this text. */
+        const val READ_MARKER = "state what each existing file does"
+
+        /** The one call that writes the model's files. */
+        const val WRITE_MARKER = "Return only the files"
 
         /** The projects folder the job writes into. */
         fun projectsRoot(context: Context): File = ComputerProbe.home(context).projectsDir

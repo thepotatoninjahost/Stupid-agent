@@ -36,7 +36,8 @@ class AppJobStuckTest {
         {"name":"Notes","slug":"stuck_notes","screens":[
           {"id":"home","title":"My notes"},
           {"id":"add","title":"New note"},
-          {"id":"detail","title":"One note"}],
+          {"id":"detail","title":"One note"},
+          {"id":"extra_1","title":"About"}],
          "data_fields":["title","body"],"files":["Screens.kt"]}
     """.trimIndent()
 

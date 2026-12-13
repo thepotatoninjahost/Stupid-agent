@@ -6,16 +6,15 @@ import com.google.gson.JsonParser
 /**
  * The plan for one app, as the model must hand it over: strict JSON, fixed keys.
  *
- * The model is the untrusted part of the job. It may only choose a name, a slug,
- * three screen titles, two field names and which files it will write. Everything
- * else — the activity, the views, the store, the test steps — is app code
- * ([AppScaffold]) or fixed here. A plan that does not match this shape is
- * refused with one sentence, and the job asks the model once more.
+ * The model is the untrusted part of the job. It may choose a name, a slug, the
+ * screen titles and which files it will write. Everything else — the
+ * activities, the layouts, the store, the resources, the icon and the test
+ * steps — is app code ([AppScaffold]) or fixed here. A plan that does not match
+ * this shape is refused with one sentence, and the job asks the model once more.
  *
- * Slice 1 is deliberately narrow: a notes app with home / add / detail, the
- * data fields `title` and `body`, and one required model file `Screens.kt`.
- * A wider shape would need its own scaffold, and pretending otherwise would
- * let the model promise screens app code cannot render.
+ * Slice 2 widens slice 1's three screens to a launcher plus at least three more:
+ * `home` (the list), `add`, `detail`, then `extra_1` … as many as the app has,
+ * up to eight screens. Every screen is an activity with its own layout.
  */
 data class AppPlan(
     val name: String,
@@ -28,8 +27,14 @@ data class AppPlan(
     val addTitle: String get() = screens[1].title
     val detailTitle: String get() = screens[2].title
 
+    /** The model's extra screens, after detail. */
+    val extraScreens: List<AppScreen> get() = screens.drop(3)
+
+    /** The layout this screen's activity inflates. */
+    fun layoutFor(screen: AppScreen): String = "res/layout/activity_${screen.id}.xml"
+
     companion object {
-        /** The three screen ids, in the order the scaffold renders them. */
+        /** The three screens every app has, in the order the scaffold renders them. */
         val SCREEN_IDS = listOf("home", "add", "detail")
 
         /** The two data fields this slice's store writes. */
@@ -38,12 +43,24 @@ data class AppPlan(
         /** The one file the model must write. Extra files may follow it. */
         const val REQUIRED_FILE = "Screens.kt"
 
+        /** The model's values file: extra strings and colors, never a takeover. */
+        const val VALUES_FILE = "res/values/model.xml"
+
+        /** The model's manifest fragment: extra activities only. */
+        const val MANIFEST_EXTRA = "Manifest.extra.xml"
+
+        const val MIN_SCREENS = 4
+        const val MAX_SCREENS = 8
+
         /** Files app code writes; the model may not take them over. */
-        val SCAFFOLD_FILES = setOf("Main.kt", "Store.kt")
+        val SCAFFOLD_FILES = setOf(
+            "Main.kt", "Store.kt", "AddActivity.kt", "DetailActivity.kt", "AndroidManifest.xml",
+        )
 
         private val NAME = Regex("""^[A-Za-z][A-Za-z0-9 _-]{0,23}$""")
         private val SLUG = Regex("""^[a-z][a-z0-9_]{0,23}$""")
-        private val FILE = Regex("""^[A-Z][A-Za-z0-9_]{0,30}\.kt$""")
+        private val KOTLIN_FILE = Regex("""^[A-Z][A-Za-z0-9_]{0,24}\.kt$""")
+        private val RES_FILE = Regex("""^res/(layout/activity_[a-z0-9_]+\.xml|values/model\.xml)$""")
 
         /**
          * Strict: every key present, no others, every value the right type and
@@ -88,22 +105,28 @@ data class AppPlan(
 
             val screensElement = root.get("screens")
             if (screensElement == null || !screensElement.isJsonArray) {
-                return Result.Bad("screens must be a list of three screens")
+                return Result.Bad("screens must be a list of screens")
             }
             val screensJson = screensElement.asJsonArray
-            if (screensJson.size() != SCREEN_IDS.size) {
-                return Result.Bad("screens must hold exactly three screens: home, add, detail")
+            if (screensJson.size() < MIN_SCREENS) {
+                return Result.Bad(
+                    "screens must hold at least four screens: home, add, detail and one more",
+                )
+            }
+            if (screensJson.size() > MAX_SCREENS) {
+                return Result.Bad("screens must hold at most $MAX_SCREENS screens")
             }
             val screens = mutableListOf<AppScreen>()
-            for (i in SCREEN_IDS.indices) {
+            for (i in 0 until screensJson.size()) {
                 val item = screensJson.get(i).takeIf { it.isJsonObject }?.asJsonObject
                     ?: return Result.Bad("screen ${i + 1} is not an object")
                 if (item.keySet() != setOf("id", "title")) {
                     return Result.Bad("screen ${i + 1} must hold only id and title")
                 }
                 val id = text(item, "id") ?: return Result.Bad("screen ${i + 1} has no id")
-                if (id != SCREEN_IDS[i]) {
-                    return Result.Bad("screen ${i + 1} must have id \"${SCREEN_IDS[i]}\", not \"$id\"")
+                val want = if (i < SCREEN_IDS.size) SCREEN_IDS[i] else "extra_${i - SCREEN_IDS.size + 1}"
+                if (id != want) {
+                    return Result.Bad("screen ${i + 1} must have id \"$want\", not \"$id\"")
                 }
                 val title = text(item, "title") ?: return Result.Bad("screen ${i + 1} has no title")
                 if (!NAME.matches(title)) {
@@ -125,13 +148,13 @@ data class AppPlan(
 
             val filesElement = root.get("files")
             if (filesElement == null || !filesElement.isJsonArray) {
-                return Result.Bad("files must be a list of Kotlin file names")
+                return Result.Bad("files must be a list of file names")
             }
             val files = filesElement.asJsonArray.mapNotNull {
                 it.takeIf { e -> e.isJsonPrimitive && e.asJsonPrimitive.isString }?.asString
             }
-            if (files.isEmpty() || files.size > 4) {
-                return Result.Bad("files must name 1 to 4 files")
+            if (files.isEmpty() || files.size > 8) {
+                return Result.Bad("files must name 1 to 8 files")
             }
             if (files.first() != REQUIRED_FILE) {
                 return Result.Bad("files must start with $REQUIRED_FILE")
@@ -139,15 +162,30 @@ data class AppPlan(
             if (files.toSet().size != files.size) {
                 return Result.Bad("files repeats a name")
             }
+            val allowedLayouts = screens.map { "res/layout/activity_${it.id}.xml" }.toSet()
             for (file in files) {
-                if (!FILE.matches(file)) {
-                    return Result.Bad("file \"$file\" is not a Kotlin file name like Screens.kt")
-                }
-                if (file in SCAFFOLD_FILES) {
-                    return Result.Bad("$file is written by app code and cannot be planned")
+                val ok = file == REQUIRED_FILE ||
+                    file == VALUES_FILE ||
+                    file == MANIFEST_EXTRA ||
+                    (file in allowedLayouts) ||
+                    (KOTLIN_FILE.matches(file) && file !in scaffoldFiles(screens))
+                if (!ok) {
+                    return Result.Bad(
+                        "\"$file\" is not a file this plan allows: a layout for one of its screens, " +
+                            "$VALUES_FILE, $MANIFEST_EXTRA, or a Kotlin class file",
+                    )
                 }
             }
             return Result.Ok(AppPlan(name, slug, screens, fields, files))
+        }
+
+        /** The Kotlin files app code writes for these screens. */
+        fun scaffoldFiles(screens: List<AppScreen>): Set<String> {
+            val files = mutableSetOf("Main.kt", "Store.kt", "AddActivity.kt", "DetailActivity.kt")
+            for (screen in screens.drop(3)) {
+                files += "${screen.id.split('_').joinToString("") { it.replaceFirstChar { c -> c.uppercase() } }}Activity.kt"
+            }
+            return files
         }
 
         /** The exact JSON shape, inside the model's request. */
@@ -156,12 +194,13 @@ data class AppPlan(
               "name": "one to three word app name",
               "slug": "lower_case_name, 1-24 chars, starts with a letter",
               "screens": [
-                {"id": "home",   "title": "the words on the first screen"},
-                {"id": "add",    "title": "the words on the add screen"},
-                {"id": "detail", "title": "the words on the item screen"}
+                {"id": "home",    "title": "the words on the first screen"},
+                {"id": "add",     "title": "the words on the add screen"},
+                {"id": "detail",  "title": "the words on the item screen"},
+                {"id": "extra_1", "title": "the words on one more screen"}
               ],
               "data_fields": ["title", "body"],
-              "files": ["Screens.kt"]
+              "files": ["Screens.kt", "res/layout/activity_home.xml", "ExtraInfo.kt"]
             }
         """.trimIndent()
 

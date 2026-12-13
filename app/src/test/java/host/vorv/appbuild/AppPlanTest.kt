@@ -13,7 +13,8 @@ class AppPlanTest {
           "screens": [
             {"id": "home", "title": "My notes"},
             {"id": "add", "title": "New note"},
-            {"id": "detail", "title": "One note"}
+            {"id": "detail", "title": "One note"},
+            {"id": "extra_1", "title": "About"}
           ],
           "data_fields": ["title", "body"],
           "files": ["Screens.kt"]
@@ -27,7 +28,7 @@ class AppPlanTest {
         val plan = (result as AppPlan.Result.Ok).plan
         assertEquals("Notes", plan.name)
         assertEquals("notes", plan.slug)
-        assertEquals(listOf("My notes", "New note", "One note"), plan.screens.map { it.title })
+        assertEquals(listOf("My notes", "New note", "One note", "About"), plan.screens.map { it.title })
         assertEquals(listOf("title", "body"), plan.dataFields)
         assertEquals(listOf("Screens.kt"), plan.files)
     }
@@ -55,13 +56,16 @@ class AppPlanTest {
     }
 
     @Test
-    fun `two screens are refused`() {
-        val bad = good.replace(
-            """{"id": "detail", "title": "One note"}""",
-            "",
-        ).replace("},\n\n          ]", "}\n          ]")
+    fun `fewer than four screens are refused`() {
+        val bad = """
+            {"name":"Notes","slug":"notes","screens":[
+              {"id":"home","title":"My notes"},
+              {"id":"add","title":"New note"}],
+             "data_fields":["title","body"],"files":["Screens.kt"]}
+        """.trimIndent()
         val result = AppPlan.parse(bad)
         assertTrue(result is AppPlan.Result.Bad)
+        assertTrue((result as AppPlan.Result.Bad).reason.contains("at least four"))
     }
 
     @Test

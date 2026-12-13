@@ -58,12 +58,25 @@ object CompileError {
      * model fixes what the compiler saw instead of rewriting the whole project
      * from its memory of it.
      */
-    fun repairPrompt(diagnostic: Diagnostic, fileName: String, source: String): String = buildString {
+    fun repairPrompt(diagnostic: Diagnostic, fileName: String, source: String): String =
+        repairPrompt(fileName, diagnostic.line, diagnostic.message, source)
+
+    /**
+     * The repair request for any file, with or without a line number. A layout
+     * failure has no line (the XML parser reports an element, not a row), so
+     * the message alone is what the model gets.
+     */
+    fun repairPrompt(fileName: String, line: Int?, message: String, source: String): String = buildString {
         appendLine("Your file $fileName did not compile.")
-        appendLine("Line ${diagnostic.line}, compiler said: ${diagnostic.message}")
+        if (line != null && line > 0) {
+            appendLine("Line $line, compiler said: $message")
+        } else {
+            appendLine("The build said: $message")
+        }
         appendLine()
         appendLine("Here is the file as it is now (the line numbers are the file's own):")
-        appendLine("```kotlin")
+        val fence = if (fileName.endsWith(".xml")) "xml" else "kotlin"
+        appendLine("```$fence")
         source.lineSequence().forEachIndexed { i, text -> appendLine("${i + 1}: $text") }
         appendLine("```")
         appendLine()
