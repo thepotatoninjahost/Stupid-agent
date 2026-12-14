@@ -1,3 +1,6 @@
+# A warning on this project counts as a fault. The owner's sense: a warning
+# becomes a problem, a problem becomes an error, an error can ruin this
+# project. So fix a warning at its cause. Never hide it, never ignore it.
 name: Build Vorv APK
 
 on:
@@ -167,8 +170,11 @@ jobs:
       - name: Restore forge payload cache
         id: forge-cache
         continue-on-error: true
-        # actions/cache v4
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        # actions/cache v6.1.0 — the first line on node24. v4.3.0 declared
+        # node20, and that runtime is gone: every run that used it raised the
+        # "Node.js 20 is deprecated" annotation (forced onto node24, which the
+        # owner counts as a fault, not a notice).
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             app/src/main/assets/forge
@@ -197,8 +203,8 @@ jobs:
       - name: Save forge payload cache
         if: steps.forge-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         continue-on-error: true
-        # actions/cache v4
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        # actions/cache v6.1.0 — same reason as the restore step above.
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             app/src/main/assets/forge
