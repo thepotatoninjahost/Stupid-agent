@@ -40,6 +40,47 @@ class PatchConsentTest {
         assertNotEquals(a, c) // different patch id
     }
 
+    /**
+     * The approval the phone signs must BE a signature over the patch
+     * statement. The bug this pins: `encode` called `sign()` straight after
+     * `initSign`, so the phone signed an empty message while `verify` checked
+     * the patch text — the two could never match, and an approval proved
+     * nothing about what was approved.
+     *
+     * A plain JVM EC key stands in for the phone's Keystore key here; the
+     * encoding path under test is the app's own.
+     */
+    @Test
+    fun `the approval token is a signature over the patch statement`() {
+        val keys = java.security.KeyPairGenerator.getInstance("EC")
+            .apply { initialize(java.security.spec.ECGenParameterSpec("secp256r1")) }
+            .generateKeyPair()
+        val statement = PatchConsent.statement("heal_1", "host.vorv.tools.NotifyTool", "abcd")
+        val signing = java.security.Signature.getInstance("SHA256withECDSA")
+            .apply { initSign(keys.private) }
+
+        val token = requireNotNull(PatchConsent.encode(signing, statement)) { "no token was produced" }
+        val bytes = android.util.Base64.decode(token.removePrefix("EC:"), android.util.Base64.NO_WRAP)
+
+        fun verifiedAgainst(text: String): Boolean =
+            java.security.Signature.getInstance("SHA256withECDSA").apply {
+                initVerify(keys.public)
+                update(text.toByteArray(Charsets.UTF_8))
+            }.verify(bytes)
+
+        assertTrue(
+            "the token must be a signature over the patch statement; " +
+                "it signed an empty message instead",
+            verifiedAgainst(statement),
+        )
+        assertFalse(
+            "an approval for one patch must not verify for another",
+            verifiedAgainst(
+                PatchConsent.statement("heal_2", "host.vorv.tools.NotifyTool", "abcd"),
+            ),
+        )
+    }
+
     @Test
     fun `garbage tokens are refused, not trusted`() {
         val statement = PatchConsent.statement("fix_1", "host.vorv.tools.NotifyTool", "aaaa")

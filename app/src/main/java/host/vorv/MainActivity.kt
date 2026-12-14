@@ -526,7 +526,9 @@ class MainActivity : ComponentActivity() {
                             result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult,
                         ) {
                             val sig = result.cryptoObject?.signature
-                            val token = sig?.let { PatchConsent.encode(it) }
+                            // The patch text is what gets signed, so the
+                            // approval means this patch and no other.
+                            val token = sig?.let { PatchConsent.encode(it, statement) }
                             if (cont.isActive) cont.resume(token)
                         }
 
