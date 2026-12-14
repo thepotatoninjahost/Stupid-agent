@@ -18,10 +18,15 @@ import java.io.File
 import java.nio.file.Files
 
 /**
- * A file that never compiles: the repair path must name the file, send its
- * current text, stop after three rewrites (four builds), and ask the owner —
- * not spin. The compile is the real payload compiler, so this costs four real
- * kotlinc runs.
+ * A file that never compiles.
+ *
+ * The repair path must name the file, send its current text, and rewrite it
+ * three times. Slice 2 then asked the owner. Slice 3 does not: app code writes
+ * a known-good version of that file — the "different way" his rule asks for —
+ * says so on the card, and builds again. The compile is the real payload
+ * compiler, so this costs four real kotlinc runs.
+ *
+ * Not proved here: the takeover file on a phone.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -66,11 +71,11 @@ class AppJobStuckTest {
     }
 
     @Test
-    fun `a file that never compiles is repaired three times then the job asks`() = runBlocking {
+    fun `a file that never compiles is rewritten three times then app code writes it`() = runBlocking {
         var builds = 0
-        var lastBuild = ""
         val repairs = mutableListOf<String>()
         val cards = mutableListOf<AppBuildCard>()
+        val project = File(work, "projects/stuck_notes")
 
         val job = AppJob(
             context = context,
@@ -91,18 +96,14 @@ class AppJobStuckTest {
             },
             builder = { folder, id ->
                 builds++
-                builder.build(folder, "app", id).also { lastBuild = it.steps.joinToString(" | ") + " || " + it.error }
+                builder.build(folder, "app", id)
             },
-            tester = { _, _ -> error("an app that never compiled must not reach the phone test") },
+            tester = { _, _ -> AppJob.Tested(false, "not run on a phone by this test") },
         )
 
         val card = job.run()
 
-        assertEquals(
-            "one build plus three repairs must run, then stop. note='${card.note}' build='${lastBuild.take(700)}'",
-            4,
-            builds,
-        )
+        assertEquals("one build plus three repairs plus the takeover build", 5, builds)
         assertEquals("exactly three rewrites were allowed", 3, repairs.size)
         for (prompt in repairs) {
             assertTrue(
@@ -113,16 +114,18 @@ class AppJobStuckTest {
                 "the repair must carry the compiler's line and message",
                 prompt.contains("Line ") && prompt.contains("compiler said:"),
             )
-            assertTrue(
-                "the repair must carry the file's current text",
-                prompt.contains("fun home("),
-            )
+            assertTrue("the repair must carry the file's current text", prompt.contains("fun home("))
         }
+
+        val build = requireNotNull(card.steps.firstOrNull { it.id == "build" })
+        assertEquals("the build must end finished", StepStatus.DONE, build.status)
+        assertTrue("the card must say app code took the file over: '${card.note}'", card.note.contains("Screens.kt"))
+        assertTrue("the card must not claim the model fixed it: '${card.note}'", card.note.contains("app code"))
         assertTrue(
-            "the card must say it is stuck and ask: '${card.note}'",
-            card.note.contains("I rewrote Screens.kt 3 times") && card.note.contains("I stopped."),
+            "the file on disk must be app code's version",
+            File(project, "Screens.kt").readText().contains("object Screens"),
         )
-        assertEquals("nothing may be called built", "", card.built)
-        assertEquals("the planned file was written once", "1 of 1 files written", card.wrote)
+        assertTrue("the build must be recorded", card.built.isNotBlank())
+        assertEquals("the phone test was not run", "not run on a phone by this test", card.tested)
     }
 }

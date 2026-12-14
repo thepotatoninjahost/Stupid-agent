@@ -360,6 +360,20 @@ class AgentViewModel(
         }
 
     init {
+        // Slice 3: a job that a kill interrupted resumes by itself. The job
+        // state is on disk with every finished step marked, so the resumed job
+        // starts at the first unfinished step and never starts over. A job that
+        // stopped to ask him a question is not restarted here.
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val waiting = host.vorv.appbuild.JobStore
+                    .unfinished(host.vorv.appbuild.AppJob.projectsRoot(appContext))
+                    .firstOrNull()
+                if (waiting != null && !_state.value.busy) startAppJob(waiting.second.sentence)
+            } catch (t: Throwable) {
+                android.util.Log.w("Vorv/AppJob", "resume at start failed: ${t.message}", t)
+            }
+        }
         // The search page is a normal setting, not a secret: publish it so
         // Settings shows the saved address and never a stale field.
         viewModelScope.launch {

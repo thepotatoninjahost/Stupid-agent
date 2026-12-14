@@ -1,5 +1,6 @@
 package host.vorv.appbuild
 
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 
@@ -32,6 +33,19 @@ data class AppPlan(
 
     /** The layout this screen's activity inflates. */
     fun layoutFor(screen: AppScreen): String = "res/layout/activity_${screen.id}.xml"
+
+    /** The plan as the strict JSON it came in, so a killed job can read it back. */
+    fun json(): String = JsonObject().apply {
+        addProperty("name", name)
+        addProperty("slug", slug)
+        add("screens", JsonArray().apply {
+            screens.forEach { s ->
+                add(JsonObject().apply { addProperty("id", s.id); addProperty("title", s.title) })
+            }
+        })
+        add("data_fields", JsonArray().apply { dataFields.forEach { add(it) } })
+        add("files", JsonArray().apply { files.forEach { add(it) } })
+    }.toString()
 
     companion object {
         /** The three screens every app has, in the order the scaffold renders them. */
@@ -186,6 +200,39 @@ data class AppPlan(
                 files += "${screen.id.split('_').joinToString("") { it.replaceFirstChar { c -> c.uppercase() } }}Activity.kt"
             }
             return files
+        }
+
+        /**
+         * A plan app code makes when the model will not produce one twice.
+         *
+         * His rule: a job does not stop with a refusal. The name and the four
+         * screens are choices Vorv can make; the card says who made them.
+         */
+        fun fallback(sentence: String): AppPlan {
+            val words = Regex("[^A-Za-z0-9 ]+").replace(sentence, " ")
+                .split(' ').filter { it.isNotBlank() }
+            val skip = setOf(
+                "make", "me", "a", "an", "the", "build", "create", "write", "code", "develop",
+                "app", "application", "with", "and", "for", "please", "my", "that", "new",
+            )
+            val picked = words.filterNot { it.lowercase() in skip }.take(3)
+            val raw = (picked.ifEmpty { listOf("Notes") })
+                .joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
+                .take(24)
+            val name = if (NAME.matches(raw)) raw else "Notes"
+            val slug = name.lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.take(24).ifBlank { "app" }
+            return AppPlan(
+                name = name,
+                slug = slug,
+                screens = listOf(
+                    AppScreen("home", name),
+                    AppScreen("add", "New note"),
+                    AppScreen("detail", "One note"),
+                    AppScreen("extra_1", "About"),
+                ),
+                dataFields = DATA_FIELDS,
+                files = listOf(REQUIRED_FILE),
+            )
         }
 
         /** The exact JSON shape, inside the model's request. */

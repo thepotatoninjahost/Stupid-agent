@@ -17,6 +17,8 @@ data class AppBuildCard(
     val built: String = "",
     val tested: String = "",
     val note: String = "",
+    /** The job's steps, in order, with the one running now and what each did. */
+    val steps: List<JobStep> = emptyList(),
 ) {
     fun lines(): List<Pair<String, String>> = listOf(
         "Read" to (read.ifBlank { "not yet" }),
@@ -32,6 +34,10 @@ data class AppBuildCard(
     fun summary(): String = buildString {
         appendLine("App build")
         this@AppBuildCard.lines().forEach { (label, value) -> appendLine("$label: $value") }
+        if (steps.isNotEmpty()) {
+            appendLine("Steps:")
+            steps.forEach { appendLine("  " + it.line()) }
+        }
         if (note.isNotBlank()) appendLine(note)
     }.trimEnd()
 

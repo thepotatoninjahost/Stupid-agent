@@ -51,6 +51,79 @@ object AppScaffold {
     fun kotlinFiles(plan: AppPlan): Set<String> = AppPlan.scaffoldFiles(plan.screens)
 
     /**
+     * What app code writes when the model's version of one file cannot be used.
+     *
+     * His rule: a failed step tries a different way instead of stopping. This is
+     * that way, and the card says it happened; nothing here pretends the model
+     * wrote it.
+     */
+    fun fallbackFile(plan: AppPlan, path: String): String? = when {
+        plan.screens.any { plan.layoutFor(it) == path } -> {
+            val screen = plan.screens.first { plan.layoutFor(it) == path }
+            fallbackLayout(plan, screen)
+        }
+        path == AppPlan.REQUIRED_FILE -> fallbackScreens()
+        path == AppPlan.VALUES_FILE -> "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources/>\n"
+        path == AppPlan.MANIFEST_EXTRA -> "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+            "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"/>\n"
+        path.endsWith(".kt") -> fallbackClass(path)
+        else -> null
+    }
+
+    fun fallbackLayout(plan: AppPlan, screen: AppScreen): String = layout(screen, plan)
+
+    /** A real `Screens` object with the exact signature the launcher calls. */
+    fun fallbackScreens(): String = """
+        package host.vorv.app
+
+        import android.app.Activity
+        import android.widget.Button
+        import android.widget.LinearLayout
+        import android.widget.TextView
+
+        /** Written by app code after the model's file could not be used. */
+        object Screens {
+            fun home(activity: Activity, list: LinearLayout, notes: List<Note>, onAdd: () -> Unit, onOpen: (String) -> Unit) {
+                if (notes.isEmpty()) {
+                    val empty = TextView(activity)
+                    empty.text = "No notes yet"
+                    list.addView(empty)
+                }
+                for (note in notes) {
+                    val row = Button(activity)
+                    row.text = note.title
+                    row.setOnClickListener { onOpen(note.id) }
+                    list.addView(row)
+                }
+                val add = Button(activity)
+                add.text = "Add"
+                add.setOnClickListener { onAdd() }
+                list.addView(add)
+            }
+        }
+    """.trimIndent() + "\n"
+
+    /** A real activity class, named after the file, for a class the model botched. */
+    fun fallbackClass(path: String): String {
+        val cls = path.substringAfterLast('/').removeSuffix(".kt")
+        return """
+            package host.vorv.app
+
+            import android.app.Activity
+            import android.os.Bundle
+            import android.widget.TextView
+
+            /** Written by app code after the model's file could not be used. */
+            class $cls : Activity() {
+                override fun onCreate(savedInstanceState: Bundle?) {
+                    super.onCreate(savedInstanceState)
+                    setContentView(TextView(this))
+                }
+            }
+        """.trimIndent() + "\n"
+    }
+
+    /**
      * The ids each generated layout must declare for its activity to bind it.
      * A model layout is checked against this before the build, so a renamed id
      * is a loud build error instead of a blank screen on the owner's phone.

@@ -104,6 +104,13 @@ private fun AppBuildCard(card: host.vorv.appbuild.AppBuildCard) {
                     Text(value, color = OnBackground, fontSize = 11.sp)
                 }
             }
+            if (card.steps.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text("Steps", color = Primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                card.steps.forEach { step ->
+                    Text(step.line(), color = OnBackground, fontSize = 10.sp)
+                }
+            }
             if (card.note.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
                 Text(card.note, color = OnSurfaceVariant, fontSize = 10.sp)
