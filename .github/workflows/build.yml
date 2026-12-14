@@ -424,6 +424,77 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+      # --- The APK and its facts on the run page ---------------------------
+      #
+      # The owner reads the run page. A run that built an APK but showed no
+      # artifact read as "nothing was built" on v0.9.42-beta, because every
+      # upload-artifact step in this job was gated to refs/heads/main and the
+      # tag path had none. These two steps run on every run — branch, tag and
+      # pull request — so the file is where he looks. The Release upload stays
+      # as it is; he can find the file in both places.
+      #
+      # They sit AFTER the artifact cleanup above: that step deletes every
+      # artifact in the repo on main runs, and an upload before it would be
+      # deleted by it.
+      - name: Read the version this run ships
+        id: vorv-version
+        run: |
+          set -euo pipefail
+          NAME=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts | head -1)
+          CODE=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts | head -1)
+          test -n "$NAME"
+          test -n "$CODE"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+
+      # The facts file is for a reader with no computer and no tools: five
+      # lines, one fact each, readable in the GitHub file view. The values are
+      # read from the finished APK, not copied from the source tree, and the
+      # versionCode is checked against app/build.gradle.kts so the file cannot
+      # describe a different build than the one uploaded.
+      - name: Collect the installable APK and its facts
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -f "$APK" || { echo "debug APK missing"; exit 1; }
+          VERSION_NAME="${{ steps.vorv-version.outputs.name }}"
+          VERSION_CODE="${{ steps.vorv-version.outputs.code }}"
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          BADGING=$("$BT/aapt2" dump badging "$APK")
+          PKG=$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          CODE_IN_APK=$(printf '%s\n' "$BADGING" | sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p")
+          test "$CODE_IN_APK" = "$VERSION_CODE" || {
+            echo "APK versionCode $CODE_IN_APK does not match gradle $VERSION_CODE"
+            exit 1
+          }
+          BYTES=$(stat -c%s "$APK")
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          mkdir -p artifact
+          cp "$APK" "artifact/Vorv-$VERSION_NAME.apk"
+          {
+            echo "versionCode: $VERSION_CODE"
+            echo "versionName: $VERSION_NAME"
+            echo "package: $PKG"
+            echo "bytes: $BYTES"
+            echo "sha256: $SHA"
+          } > artifact/build-facts.txt
+          cat artifact/build-facts.txt
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+
+      - name: Keep the APK on the run page
+        # actions/upload-artifact v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Vorv-${{ steps.vorv-version.outputs.name }}-apk
+          path: artifact/
+          retention-days: 30
+          # An empty upload must be red, never a quiet warning: a green run
+          # with no artifact is the exact failure this step exists to end.
+          if-no-files-found: error
+          # The APK is already deflated; zipping it again only costs time.
+          compression-level: 0
+
       # --- Rolling CI release (main only) ----------------------------------
       #
       # H-7 discipline: the signed Release published by the `publish` job is
