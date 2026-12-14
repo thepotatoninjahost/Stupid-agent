@@ -83,6 +83,8 @@ class CloudLlmTimeoutTest {
         job.cancelAndJoin()
         val elapsed = System.currentTimeMillis() - started
 
-        assertTrue("cancellation waited ${elapsed}ms for the blocked read", elapsed < 2_000)
+        // A-260: the defect waits for the full 60 s read budget, so 5 s still
+        // catches it while a loaded runner can be slow without a false red.
+        assertTrue("cancellation waited ${elapsed}ms for the blocked read", elapsed < 5_000)
     }
 }

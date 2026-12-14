@@ -57,16 +57,15 @@ class BrainStateSaveTest {
             )
         }
 
-        assertTrue("a save must happen", firstSave.await(3, TimeUnit.SECONDS))
+        assertTrue("a save must happen", firstSave.await(10, TimeUnit.SECONDS))
 
-        // Let the executor settle, then read how many writes the burst cost.
-        var lastCount = -1
-        val deadline = System.currentTimeMillis() + 2_000
-        while (System.currentTimeMillis() < deadline) {
-            val count = saves.size
-            if (count == lastCount) break
-            lastCount = count
-            Thread.sleep(50)
+        // A-260: wait for the coalesced write that carries the NEWEST fact
+        // instead of stopping at 50 ms of quiet. A busy machine produces that
+        // quiet between two writes, and the old loop then read an older state
+        // and failed — once in a while, on a loaded runner.
+        val deadline = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < deadline && saves.none { it.contains("https://api.test/199") }) {
+            Thread.sleep(10)
         }
 
         assertTrue("every write must run on the facts thread, not $caller: $threads",

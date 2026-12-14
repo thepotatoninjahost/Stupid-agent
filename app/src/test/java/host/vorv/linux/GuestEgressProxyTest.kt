@@ -50,7 +50,19 @@ class GuestEgressProxyTest {
         val client = Socket("127.0.0.1", port)
         try {
             client.soTimeout = 5_000
-            Thread.sleep(150)   // let acceptLoop hand it to a handler
+            // A-260: wait for the handler to own the socket. A fixed 150 ms
+            // sleep was a guess at acceptLoop's speed, and a loaded machine can
+            // beat it — then stop() runs before the connection is handed over
+            // and the test blames the proxy for the test's own timing.
+            val handover = System.currentTimeMillis() + 5_000
+            while (guard.activeConnections() == 0 && System.currentTimeMillis() < handover) {
+                Thread.sleep(10)
+            }
+            assertEquals(
+                "the connection must reach a handler before stop()",
+                1,
+                guard.activeConnections(),
+            )
             guard.stop()
             val began = System.currentTimeMillis()
             val ended = try {
@@ -59,7 +71,10 @@ class GuestEgressProxyTest {
                 true
             }
             val waited = System.currentTimeMillis() - began
-            assertTrue("stop must close an idle connection (waited ${waited}ms)", ended && waited < 2_000)
+            // The client's own read timeout is 5 s, so a stop() that never
+            // closes it fails on `ended`; the bound only has to sit under that
+            // and above a loaded runner's delay.
+            assertTrue("stop must close an idle connection (waited ${waited}ms)", ended && waited < 4_000)
         } finally {
             runCatching { client.close() }
         }

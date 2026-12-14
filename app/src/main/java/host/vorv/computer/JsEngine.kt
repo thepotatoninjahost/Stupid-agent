@@ -16,7 +16,21 @@ import org.mozilla.javascript.ScriptableObject
  * `java.lang.System`, so the only surface a script sees is the standard
  * ECMAScript library plus [console].
  */
-class JsEngine(private val maxOutput: Int = 8_000) : Engine {
+class JsEngine(
+    private val maxOutput: Int = 8_000,
+    /** The clock the deadline is built from; a test pins it to prove the arithmetic. */
+    private val now: () -> Long = System::currentTimeMillis,
+) : Engine {
+
+    /**
+     * The absolute deadline this engine will enforce for a caller's budget.
+     *
+     * A-260: the test for "the caller's budget is the budget" used a stopwatch
+     * (<900 ms) and failed on a busy machine. The defect it guarded against
+     * was a 1 s floor (finding 17), so the test now checks this arithmetic on
+     * a pinned clock instead, where no scheduling delay can change the result.
+     */
+    internal fun deadlineFor(timeoutMs: Long): Long = now() + timeoutMs.coerceAtLeast(1L)
 
     override val id: String = "js"
 
@@ -50,7 +64,7 @@ class JsEngine(private val maxOutput: Int = 8_000) : Engine {
         // The caller's budget is the budget: the old floor of 1_000 ms
         // silently ran a 100 ms request for ten times as long (finding 17).
         val limit = timeoutMs.coerceAtLeast(1L)
-        val factory = DeadlineFactory(System.currentTimeMillis() + limit)
+        val factory = DeadlineFactory(deadlineFor(timeoutMs))
 
         val worker = Thread {
             var cx: Context? = null

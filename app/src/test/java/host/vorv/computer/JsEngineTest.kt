@@ -78,11 +78,19 @@ class JsEngineTest {
 
     @Test
     fun `the caller's budget is the budget that is enforced`() {
-        val started = System.currentTimeMillis()
-        val r = engine.run("while (true) { }", timeoutMs = 100)
-        val elapsed = System.currentTimeMillis() - started
-        assertTrue(r.timedOut)
-        assertTrue("a 100 ms budget took ${elapsed}ms", elapsed < 900)
+        // A-260: a stopwatch bound (<900 ms) failed on a loaded machine. The
+        // defect behind it was a 1 s floor, so the test asserts the deadline
+        // itself on a pinned clock — exact, and no machine speed can change it.
+        val pinned = JsEngine(now = { 10_000L })
+        assertEquals(
+            "a 100 ms budget must end 100 ms from now, not one second later",
+            10_100L,
+            pinned.deadlineFor(100),
+        )
+        assertEquals("a zero budget must still produce a deadline", 10_001L, pinned.deadlineFor(0))
+
+        // And a past deadline still stops the interpreter.
+        assertTrue(JsEngine(now = { 0L }).run("while (true) { }", timeoutMs = 1).timedOut)
     }
 
     @Test
