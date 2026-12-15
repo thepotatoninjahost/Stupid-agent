@@ -280,8 +280,12 @@ class NotifyTool(private val appContext: Context) : Tool {
         add("properties", JsonObject().apply {
             add("title", JsonObject().apply { addProperty("type", "string") })
             add("text", JsonObject().apply { addProperty("type", "string") })
+            // The owner reads these five lines before he allows the notification.
+            add(host.vorv.agent.ConsentPlan.FIELD, host.vorv.agent.ConsentPlan.schema())
         })
-        add("required", com.google.gson.JsonArray().apply { add("title"); add("text") })
+        add("required", com.google.gson.JsonArray().apply {
+            add("title"); add("text"); add(host.vorv.agent.ConsentPlan.FIELD)
+        })
     }
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.IO) {
@@ -304,12 +308,21 @@ class NotifyTool(private val appContext: Context) : Tool {
             }
         }
 
-        if (ctx.confirm == null && ctx.decide == null) {
+        if (ctx.confirm == null && ctx.decide == null && ctx.decidePlan == null) {
             return@withContext ToolResult(ok = false, output = "",
                 error = "User confirmation bridge unavailable — refusing to post notification (fail closed).",
                 durationMs = System.currentTimeMillis() - t0)
         }
-        when (val decision = ctx.askConsent("Vorv wants to post a system notification.\n\nTitle:\n$title\n\nText:\n$text\n\nAllow?")) {
+        val plan = host.vorv.agent.ConsentPlan.parse(
+            input.get(host.vorv.agent.ConsentPlan.FIELD),
+        )
+        when (
+            val decision = ctx.askConsent(
+                plan = plan,
+                rawLabel = "the exact notification",
+                rawDetail = "Title:\n$title\n\nText:\n$text",
+            )
+        ) {
             host.vorv.agent.ConsentDecision.ALLOWED -> Unit
             host.vorv.agent.ConsentDecision.DENIED ->
                 return@withContext ToolResult(ok = false, output = "",

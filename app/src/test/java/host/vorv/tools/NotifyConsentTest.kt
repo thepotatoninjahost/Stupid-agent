@@ -7,6 +7,9 @@ import android.app.NotificationManager
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.google.gson.JsonObject
+import host.vorv.agent.ConsentDecision
+import host.vorv.agent.ConsentPlan
+import host.vorv.agent.ConsentRequest
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,9 +28,18 @@ class NotifyConsentTest {
     private val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private val title = "Task complete\nSecond title line"
     private val text = (1..40).joinToString("\n") { "Notification line $it" }
+    private val plan get() = JsonObject().apply {
+        addProperty("what", "Post a phone notification")
+        addProperty("why", "Show the task result")
+        addProperty("touches", "The phone notification shade")
+        addProperty("can_go_wrong", "A notification you did not expect")
+        addProperty("proof", "The notification appears in the shade")
+    }
+
     private val input get() = JsonObject().apply {
         addProperty("title", title)
         addProperty("text", text)
+        add("plan", plan)
     }
 
     private suspend fun run(confirm: (suspend (String) -> Boolean)?): ToolResult {
@@ -50,13 +62,24 @@ class NotifyConsentTest {
     @Test
     fun `denial shows full content and prevents posting`() = runBlocking {
         var calls = 0
-        val result = run { message ->
-            calls++
-            assertTrue(message.contains("Title:\n$title\n\nText:\n$text"))
-            assertTrue(shadowOf(manager).allNotifications.isEmpty())
-            false
-        }
+        var shown: ConsentRequest? = null
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val result = NotifyTool(context).run(
+            input,
+            ToolContext(
+                taskId = "test", iteration = 1, workspaceUri = null,
+                decidePlan = { request ->
+                    calls++
+                    shown = request
+                    assertTrue(request.message.contains("What I want to do: Post a phone notification"))
+                    assertTrue(request.rawDetail.contains("Title:\n$title\n\nText:\n$text"))
+                    assertTrue(shadowOf(manager).allNotifications.isEmpty())
+                    ConsentDecision.DENIED
+                },
+            ),
+        )
         assertEquals(1, calls)
+        assertTrue(shown != null)
         assertFalse(result.ok)
         assertEquals("User DENIED the notification. It was not posted.", result.error)
         assertTrue(shadowOf(manager).allNotifications.isEmpty())
@@ -69,6 +92,7 @@ class NotifyConsentTest {
         val input = JsonObject().apply {
             addProperty("title", "T")
             add("text", com.google.gson.JsonNull.INSTANCE)
+            add("plan", plan)
         }
         shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val result = NotifyTool(context).run(input, ToolContext("test", 1, null, { true }))
@@ -82,6 +106,7 @@ class NotifyConsentTest {
         val input = JsonObject().apply {
             add("title", com.google.gson.JsonNull.INSTANCE)
             addProperty("text", "body")
+            add("plan", plan)
         }
         shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val result = NotifyTool(context).run(input, ToolContext("test", 1, null, { true }))
@@ -93,13 +118,20 @@ class NotifyConsentTest {
     @Test
     fun `approval posts the content that was shown`() = runBlocking {
         var calls = 0
-        val result = run { message ->
-            calls++
-            assertTrue(message.contains(title))
-            assertTrue(message.contains(text))
-            assertTrue(shadowOf(manager).allNotifications.isEmpty())
-            true
-        }
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val result = NotifyTool(context).run(
+            input,
+            ToolContext(
+                taskId = "test", iteration = 1, workspaceUri = null,
+                decidePlan = { request ->
+                    calls++
+                    assertTrue(request.message.contains("What I want to do: Post a phone notification"))
+                    assertTrue(request.rawDetail.contains("Title:\n$title\n\nText:\n$text"))
+                    assertTrue(shadowOf(manager).allNotifications.isEmpty())
+                    ConsentDecision.ALLOWED
+                },
+            ),
+        )
         assertTrue(result.ok)
         assertEquals(1, calls)
         val notification = shadowOf(manager).allNotifications.single()
