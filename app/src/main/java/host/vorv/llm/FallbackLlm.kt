@@ -27,12 +27,28 @@ package host.vorv.llm
 class FallbackLlm(
     private val primary: Llm,
     private val secondary: Llm,
+    /**
+     * Which primary failures take over on the secondary. The cloud→local
+     * wrapper accepts any non-auth failure; the local→online wrapper set by
+     * ModelRepository accepts only prompt-too-long, so an ordinary local
+     * error is never hidden by a silent engine swap.
+     */
+    private val fallbackWhen: (Throwable) -> Boolean = { true },
 ) : Llm {
 
     override val label: String = "${primary.label} → ${secondary.label}"
 
     /** The kernel compacts for the primary engine; the secondary self-compacts in [step]. */
     override val contextTokenBudget: Int get() = primary.contextTokenBudget
+
+    /** The primary engine's roster-aware budget is the one the kernel must compact to. */
+    override fun promptBudget(tools: List<Llm.ToolSpec>): Int = primary.promptBudget(tools)
+
+    override suspend fun prepare() { primary.prepare() }
+
+    override val maxOutputTokens: Int get() = primary.maxOutputTokens
+
+    override val callBudgetMs: Long get() = primary.callBudgetMs
 
     /** Invoked on every primary→secondary takeover (ViewModel wires it to the episode log). */
     @Volatile
@@ -50,7 +66,7 @@ class FallbackLlm(
             // STOP button / timeout: cancellation is never a fallback trigger.
             throw e
         } catch (e: Exception) {
-            if (isAuthError(e)) throw e
+            if (isAuthError(e) || !fallbackWhen(e)) throw e
             val reason = e.message ?: e.javaClass.simpleName
             // Tell the owner a switch happened BEFORE loading anything, so a
             // secondary that fails to start cannot hide the detour.

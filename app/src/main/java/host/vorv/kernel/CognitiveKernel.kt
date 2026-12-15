@@ -3,6 +3,7 @@ package host.vorv.kernel
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import host.vorv.llm.Llm
+import host.vorv.llm.isPromptTooLargeError
 import host.vorv.tools.Citation
 import host.vorv.tools.Tool
 import host.vorv.tools.ToolContext
@@ -211,6 +212,30 @@ class CognitiveKernel(
             "\\b(?:" + ACTION_REQUEST_VERBS.joinToString("|") { Regex.escape(it) } + ")\\b",
         )
 
+        /**
+         * Plain, actionable answer when the prompt cannot fit and no online
+         * provider took over. Keeps the engine's own words and the measured
+         * numbers, names the phone model when the engine is on-device, and
+         * says what to do instead of showing a bare "LLM error".
+         */
+        fun promptTooLargeAnswer(
+            iterations: Int,
+            promptBudget: Int,
+            toolCount: Int,
+            engineLabel: String,
+            engineSaid: String,
+        ): String {
+            val phone = listOf("on-device", "offline", "omnicoder", "npu", "phone")
+                .any { engineLabel.contains(it, ignoreCase = true) }
+            val subject = if (phone) "The phone model cannot fit this request"
+                else "The model cannot fit this request"
+            return "$subject on iteration $iterations: the prompt budget was $promptBudget tokens " +
+                "with $toolCount tools rendered, engine $engineLabel, and it said: $engineSaid. " +
+                "What to do: start a new chat or send a shorter message; free memory on the phone " +
+                "so the full window loads; or choose a cloud model in Setup if you have a key. " +
+                "Nothing was run or changed."
+        }
+
         /** chars ≈ 4 per token — a conservative estimate for compaction. */
         const val CHARS_PER_TOKEN = 4
 
@@ -404,6 +429,31 @@ class CognitiveKernel(
                             engineSaid
                         lastError = engineSaid
                         lastErrorDetail = honest
+                        // A prompt that does not fit will not fit on an identical
+                        // retry. LocalLlm already fitted/shortened it and the
+                        // online rescue (if any) already had its turn; stop now
+                        // and say plainly what the user can do.
+                        if (e.isPromptTooLargeError()) {
+                            val answer = promptTooLargeAnswer(
+                                iterations = iterations,
+                                promptBudget = promptBudget,
+                                toolCount = toolSpecs.size,
+                                engineLabel = llm.label,
+                                engineSaid = engineSaid,
+                            )
+                            lastError = "prompt_too_large"
+                            lastErrorDetail = answer
+                            _trace.emit(TraceStep.Error(answer))
+                            eventSink.logEpisode(
+                                "prompt_too_large", answer.take(200),
+                                "{\"iterations\":$iterations,\"promptBudget\":$promptBudget," +
+                                    "\"tools\":${toolSpecs.size},\"taskId\":\"$taskId\"}",
+                            )
+                            return KernelApi.TaskResult(
+                                false, answer, iterations, toolCitations, toolCallCount,
+                                error = "prompt_too_large",
+                            )
+                        }
                         if (errorAttempts < MAX_LLM_ERRORS) {
                             val waitMs = LLM_RETRY_BACKOFF_MS * (1L shl (errorAttempts - 1))
                             val status = "Model call failed (attempt $errorAttempts of " +

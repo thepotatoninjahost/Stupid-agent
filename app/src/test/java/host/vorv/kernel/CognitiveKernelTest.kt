@@ -206,6 +206,51 @@ class CognitiveKernelTest {
         assertTrue(result.answer.contains("iteration 1"))
     }
 
+    /** Screenshot field failure: 25 tools, "continue", prompt too long on iteration 1. */
+    private class PromptTooLongLlm : Llm {
+        override val label = "OmniCoder-9B (NPU, offline)"
+        var calls = 0
+            private set
+        override suspend fun step(
+            messages: List<Llm.Message>,
+            tools: List<Llm.ToolSpec>,
+        ): Llm.LlmResponse {
+            calls++
+            throw IllegalStateException("GenieX said: LLM generate failed: Input prompt too long")
+        }
+    }
+
+    @Test
+    fun `a phone prompt-too-long failure says plainly what to do instead of LLM error`() = runTest {
+        val sink = FakeSink()
+        val tools = (0 until 25).map { FakeTool("tool_$it") }
+        val llm = PromptTooLongLlm()
+
+        val result = kernel(sink, tools).run("t-continue", "continue", llm, null)
+
+        assertFalse(result.ok)
+        assertTrue(
+            "the phone model must be named plainly: ${result.answer}",
+            result.answer.contains("phone model cannot fit", ignoreCase = true),
+        )
+        assertTrue("it must say what to do: ${result.answer}", result.answer.contains("What to do"))
+        assertTrue(
+            "the engine's own words survive: ${result.answer}",
+            result.answer.contains("Input prompt too long"),
+        )
+        assertTrue("iteration 1 is named: ${result.answer}", result.answer.contains("iteration 1"))
+        assertFalse(
+            "not the old raw LLM error bubble: ${result.answer}",
+            result.answer.startsWith("LLM error"),
+        )
+        assertEquals("prompt_too_large", result.error)
+        assertEquals("prompt-too-long must not burn three identical retries", 1, llm.calls)
+        assertTrue(
+            "the plain failure is logged",
+            sink.episodes.any { it.first == "prompt_too_large" },
+        )
+    }
+
     @Test
     fun `answer with inline citation is not flagged uncited`() = runTest {
         val sink = FakeSink()

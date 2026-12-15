@@ -44,6 +44,14 @@ class LocalLlm(
     /** Window the engine actually built, or 0 when nothing is loaded. */
     @Volatile private var loadedCtx = 0
 
+    /** The usable window learned from a prompt-too-long refusal (0 = use loadedCtx). */
+    @Volatile private var usableCtx = 0
+
+    /** What GenieX cached last: prompt + generated text, for safe reset decisions. */
+    @Volatile private var lastFormatted = ""
+    @Volatile private var lastRawText = ""
+    @Volatile private var forceReset = true
+
     /** The file the engine was actually built from (trained generation or base). */
     @Volatile private var loadedModelPath = ""
 
@@ -61,7 +69,12 @@ class LocalLlm(
         get() {
             val silicon = if (cpuFallback) " (CPU fallback)" else ""
             val failed = championFailure
-            val window = if (loadedCtx in 1 until N_CTX) " — $loadedCtx-token window" else ""
+            val usable = usableCtx.takeIf { it > 0 && it < loadedCtx }
+            val window = when {
+                usable != null -> " — $usable-token usable window"
+                loadedCtx in 1 until N_CTX -> " — $loadedCtx-token window"
+                else -> ""
+            }
             return when {
                 failed != null -> "$displayLabel$silicon — trained generation did not load ($failed)"
                 servingGeneration > 0 -> "your trained model, generation $servingGeneration$silicon$window"
@@ -87,8 +100,13 @@ class LocalLlm(
      * template built once the tool schemas were rendered into it. The roster
      * is prompt, so it is paid for before the history gets its share.
      */
-    override fun promptBudget(tools: List<Llm.ToolSpec>): Int =
-        promptBudgetFor(windowOrFull(), MAX_OUTPUT_TOKENS, TEMPLATE_MARGIN, toolRosterTokens(tools))
+    override fun promptBudget(tools: List<Llm.ToolSpec>): Int {
+        val window = windowOrFull()
+        return promptBudgetFor(
+            window, MAX_OUTPUT_TOKENS, TEMPLATE_MARGIN,
+            toolRosterTokens(fitTools(tools, window)),
+        )
+    }
 
     /**
      * Loading the model, so [promptBudget] is answered from a real window.
@@ -105,7 +123,11 @@ class LocalLlm(
      * answer is the smallest window the next load may settle for, never the
      * biggest one it might have got.
      */
-    private fun windowOrFull(): Int = effectiveWindow(loadedCtx)
+    private fun windowOrFull(): Int {
+        val requested = effectiveWindow(loadedCtx)
+        val usable = usableCtx
+        return if (usable > 0) minOf(requested, usable) else requested
+    }
 
     /** The real ceiling: GenerationConfig.maxTokens below. */
     override val maxOutputTokens: Int get() = MAX_OUTPUT_TOKENS
@@ -156,6 +178,236 @@ class LocalLlm(
         const val CHARS_PER_TOKEN = 4.0
         /** Tokens kept clear so the estimate can never be exactly at the edge. */
         const val PROMPT_SAFETY = 64
+        /** A tool description shown to the phone model is cut to one short sentence. */
+        const val MAX_TOOL_DESCRIPTION_CHARS = 120
+        /** The roster may take at most this many prompt tokens... */
+        const val TOOL_ROSTER_MAX_TOKENS = 2_500
+        /** ...and no more than this fraction of the loaded window. */
+        const val TOOL_ROSTER_WINDOW_DIVISOR = 4
+        /** Fits tried per call: stated window, then 3/4 of it, until it fits. */
+        const val MAX_FIT_ATTEMPTS = 4
+
+        /** Order in which tools survive a fit: the ones a task needs first. */
+        private val LOCAL_TOOL_PRIORITY = listOf(
+            "file_list", "file_read", "file_write", "shell", "computer_run",
+            "python_exec", "memory_recall", "memory_write", "web_search", "web_fetch",
+            "crash_logs", "js_exec", "app_intent", "notify", "brain", "linux_run",
+            "native_test", "browser_automate", "schedule", "schedule_cancel",
+            "memory_web", "web_test", "build_app", "self_fix", "self_update",
+        )
+
+        /** One call fitted to the window: what to send, and the room left for the reply. */
+        data class CallFit(
+            val messages: List<Llm.Message>,
+            val tools: List<Llm.ToolSpec>,
+            val promptTokens: Int,
+            val replyTokens: Int,
+            val toolsKept: Int,
+            val toolsDropped: Int,
+            val messagesTrimmed: Int,
+        )
+
+        fun estimateTextTokens(text: String): Int =
+            if (text.isEmpty()) 0
+            else kotlin.math.ceil(text.length / CHARS_PER_TOKEN).toInt()
+
+        private fun messageChars(m: Llm.Message): Int =
+            m.content.length + m.toolCalls.sumOf { it.arguments.length + it.name.length }
+
+        fun messageTokens(messages: List<Llm.Message>): Int =
+            if (messages.isEmpty()) 0
+            else kotlin.math.ceil(messages.sumOf(::messageChars) / CHARS_PER_TOKEN).toInt()
+
+        /** One short sentence (<= maxChars) for a small phone model. */
+        fun shortenDescription(text: String, maxChars: Int = MAX_TOOL_DESCRIPTION_CHARS): String {
+            val clean = text.replace(Regex("\\s+"), " ").trim()
+            if (clean.isEmpty() || clean.length <= maxChars) return clean
+            val sentence = Regex("^.*?[.!?](?=\\s|$)").find(clean)?.value?.trim()
+            if (sentence != null && sentence.length <= maxChars) return sentence
+            val clipped = clean.take(maxChars)
+            val wordCut = clipped.substringBeforeLast(' ', clipped).trimEnd(' ', ',', ';', ':')
+            val base = if (wordCut.length >= maxChars / 2) wordCut else clipped.trimEnd()
+            return base + "…"
+        }
+
+        /**
+         * The tools a phone prompt can afford: descriptions shortened, priority
+         * tools kept in order until the roster cap is reached, the rest dropped.
+         */
+        fun fitTools(tools: List<Llm.ToolSpec>, window: Int = N_CTX): List<Llm.ToolSpec> {
+            if (tools.isEmpty()) return emptyList()
+            val cap = minOf(TOOL_ROSTER_MAX_TOKENS, window / TOOL_ROSTER_WINDOW_DIVISOR)
+            if (cap <= 0) return emptyList()
+            fun priority(name: String): Int =
+                LOCAL_TOOL_PRIORITY.indexOf(name).let { if (it < 0) LOCAL_TOOL_PRIORITY.size else it }
+            val ordered = tools.withIndex()
+                .sortedWith(compareBy({ priority(it.value.name) }, { it.index }))
+                .map { it.value }
+            val kept = ArrayList<Llm.ToolSpec>()
+            for (spec in ordered) {
+                val short = spec.copy(description = shortenDescription(spec.description))
+                if (toolRosterTokens(kept + short) <= cap) kept.add(short)
+            }
+            return kept
+        }
+
+        /**
+         * GenieX caches the prompt prefix across calls. A prompt that strictly
+         * extends the last prompt + generated text reuses it safely; anything
+         * else needs LlmWrapper.reset(), or stale KV/recurrent state makes
+         * prefill overflow even when the token arithmetic fits.
+         */
+        fun needsEngineReset(lastPrompt: String, lastGenerated: String, nextPrompt: String): Boolean {
+            if (lastPrompt.isEmpty()) return true
+            return !nextPrompt.startsWith(lastPrompt + lastGenerated)
+        }
+
+        private fun trimMessageToFit(m: Llm.Message, roomChars: Int): Llm.Message? {
+            val overhead = m.toolCalls.sumOf { it.arguments.length + it.name.length }
+            val room = roomChars - overhead
+            if (room <= 8) return null
+            if (m.content.length <= room) return m
+            val marker = "…(trimmed to fit)"
+            if (room <= marker.length) return m.copy(content = m.content.take(room))
+            return m.copy(content = m.content.take(room - marker.length) + marker)
+        }
+
+        /**
+         * Keep the system message and newest turns inside tokenBudget. Old
+         * history is dropped first; when trimNewest is true, the newest turn
+         * itself is trimmed so the current task is never silently dropped.
+         */
+        private fun fitMessages(
+            messages: List<Llm.Message>,
+            tokenBudget: Int,
+            trimNewest: Boolean,
+        ): List<Llm.Message>? {
+            val budgetChars = tokenBudget * CHARS_PER_TOKEN.toInt()
+            if (budgetChars <= 0) return null
+            val system = messages.firstOrNull { it.role == "system" }
+            val rest = if (system != null) messages.filter { it !== system } else messages
+            var used = system?.let(::messageChars) ?: 0
+            if (system != null && used > budgetChars) return null
+            val kept = ArrayDeque<Llm.Message>()
+            for (m in rest.asReversed()) {
+                val room = budgetChars - used
+                val s = messageChars(m)
+                if (s <= room) {
+                    kept.addFirst(m)
+                    used += s
+                    continue
+                }
+                if (kept.isEmpty() && trimNewest) {
+                    if (m.role == "tool") {
+                        val idx = rest.indexOfLast { it === m }
+                        val caller = if (idx > 0) {
+                            rest.subList(0, idx)
+                                .lastOrNull { it.role == "assistant" && it.toolCalls.isNotEmpty() }
+                        } else null
+                        val callerChars = caller?.let(::messageChars) ?: 0
+                        if (caller != null && room > callerChars + 16) {
+                            kept.addFirst(caller)
+                            used += callerChars
+                            trimMessageToFit(m, budgetChars - used)?.let {
+                                kept.addLast(it)
+                                used += messageChars(it)
+                            }
+                        } else {
+                            val newestNonTool = rest.asReversed().firstOrNull { it.role != "tool" }
+                            if (newestNonTool != null) {
+                                trimMessageToFit(newestNonTool, room)?.let {
+                                    kept.addFirst(it)
+                                    used += messageChars(it)
+                                }
+                            }
+                        }
+                    } else {
+                        trimMessageToFit(m, room)?.let {
+                            kept.addFirst(it)
+                            used += messageChars(it)
+                        }
+                    }
+                }
+                break
+            }
+            while (kept.isNotEmpty() && kept.first().role == "tool") kept.removeFirst()
+            return if (system != null) listOf(system) + kept.toList() else kept.toList()
+        }
+
+        /**
+         * Fit one call to [window]: shorten tool descriptions, keep only the
+         * tools that fit, trim old history, keep the full 2048 reply allowance
+         * when there is room, and otherwise cap the reply to the room left.
+         * Returns null only when even the system prompt cannot fit.
+         */
+        fun planCall(
+            window: Int,
+            messages: List<Llm.Message>,
+            tools: List<Llm.ToolSpec>,
+        ): CallFit? {
+            if (window <= 0 || messages.isEmpty()) return null
+            val maxPrompt = window - MIN_OUTPUT_TOKENS - PROMPT_SAFETY
+            if (maxPrompt <= 0) return null
+            var fittedTools = fitTools(tools, window)
+            var toolTokens = toolRosterTokens(fittedTools)
+            if (toolTokens + TEMPLATE_MARGIN > maxPrompt) {
+                fittedTools = emptyList()
+                toolTokens = 0
+            }
+            val fixed = toolTokens + TEMPLATE_MARGIN
+            val maxMessageTokens = maxPrompt - fixed
+            if (maxMessageTokens <= 0) return null
+            val newest = messages.lastOrNull { it.role != "system" }
+            val fullReplyBudget = window - fixed - MAX_OUTPUT_TOKENS - PROMPT_SAFETY
+            var fitted: List<Llm.Message>? = null
+            if (fullReplyBudget > 0) {
+                val candidate = fitMessages(messages, fullReplyBudget, trimNewest = false)
+                if (candidate != null &&
+                    (newest == null || candidate.any { it === newest }) &&
+                    messageTokens(candidate) <= fullReplyBudget
+                ) {
+                    fitted = candidate
+                }
+            }
+            if (fitted == null) {
+                fitted = fitMessages(messages, maxMessageTokens, trimNewest = true) ?: return null
+            }
+            if (newest != null && fitted.none { m ->
+                    m === newest ||
+                        (m.role == newest.role &&
+                            (newest.content.isEmpty() || m.content.startsWith(newest.content.take(16))))
+                }
+            ) return null
+            val promptTokens = messageTokens(fitted) + fixed
+            if (promptTokens > maxPrompt) return null
+            val reply = replyTokensFor(promptTokens, window) ?: return null
+            return CallFit(
+                messages = fitted,
+                tools = fittedTools,
+                promptTokens = promptTokens,
+                replyTokens = reply,
+                toolsKept = fittedTools.size,
+                toolsDropped = tools.size - fittedTools.size,
+                messagesTrimmed = (messages.size - fitted.size).coerceAtLeast(0),
+            )
+        }
+
+        /** Plain, actionable message when the phone model still cannot fit the call. */
+        fun tooBigMessage(
+            window: Int,
+            promptTokens: Int,
+            replyTokens: Int,
+            toolsKept: Int,
+            toolsDropped: Int,
+            engineSaid: String,
+        ): String =
+            "The phone model cannot fit this request even after shortening the tool descriptions, " +
+                "keeping only the tools that fit and trimming old history: the prompt needed " +
+                "~$promptTokens tokens with a $replyTokens-token reply allowance in a $window-token " +
+                "window ($toolsKept tools kept, $toolsDropped dropped). GenieX said: $engineSaid. " +
+                "What to do: start a new chat or send a shorter message, free memory on the phone " +
+                "so the full window loads, or choose a cloud model in Setup if you have a key. " +
+                "Nothing was run or changed."
 
         /**
          * Output allowance that fits the rest of the window, or null when the
@@ -352,6 +604,7 @@ class LocalLlm(
                 // this one — the label must say NPU again when the NPU answers.
                 cpuFallback = false
                 loadedCtx = ctx
+                usableCtx = ctx
                 return npu
             }
             failures.add("NPU $ctx: ${npu.exceptionOrNull()?.message}")
@@ -361,6 +614,7 @@ class LocalLlm(
             if (cpu.isSuccess) {
                 cpuFallback = true
                 loadedCtx = ctx
+                usableCtx = ctx
                 Log.w("Vorv/LocalLlm", "running on CPU at $ctx tokens of context")
                 return cpu
             }
@@ -403,136 +657,213 @@ class LocalLlm(
     /** The actual turn; only ever called with [engineLock] held. */
     private suspend fun generate(messages: List<Llm.Message>, tools: List<Llm.ToolSpec>): Llm.LlmResponse {
         val wrapper = ensureLoaded()
+        var fitWindow = windowOrFull()
+        var attemptsLeft = MAX_FIT_ATTEMPTS
 
-        val geniexMessages = messages.map { m ->
-            ChatMessage(
-                role = m.role,
-                content = m.content,
-                toolCalls = m.toolCalls.map { tc ->
-                    com.geniex.sdk.bean.ToolCall(
-                        id = tc.id,
-                        name = tc.name,
-                        arguments = tc.arguments,
-                    )
-                },
-                toolCallId = m.toolCallId ?: "",
-                toolName = "",
-            )
-        }.toTypedArray()
-
-        val toolsJson = if (tools.isEmpty()) "" else buildToolsJson(tools)
-
-        val templateResult = wrapper.applyChatTemplate(
-            messages = geniexMessages,
-            tools = toolsJson,
-            enableThinking = false,
-            // addGenerationPrompt defaults to true; parallelToolCalls defaults to true
-        )
-        val template = templateResult.getOrElse {
-            error("GenieX applyChatTemplate failed: ${it.message}")
-        }
-
-        // The window is finite and the prompt is not small: the system prompt
-        // with the tool schemas can be a few thousand tokens before the user
-        // has typed anything. Reserve the reply inside what is LEFT, instead of
-        // asking for 2048 on top of a prompt that already exceeds the window —
-        // that mismatch is what GenieX reported as "Input prompt too long" for
-        // a three-word message.
-        val promptTokens = estimateTokens(template.formattedText)
-        host.vorv.llm.BrainState.update { it.copy(lastPromptTokens = promptTokens) }
-        val replyTokens = replyTokensFor(promptTokens, loadedCtx)
-            ?: throw IllegalStateException(
-                "The prompt is about $promptTokens tokens and this model's window is $loadedCtx, " +
-                    "so there is no room to answer (needs at least $MIN_OUTPUT_TOKENS). " +
-                    "Start a new chat to drop the history, or free memory so the full $N_CTX-token window loads.",
-            )
-
-        val generationConfig = GenerationConfig().apply {
-            // Reserve the reply inside the window (replyTokens), not 2048 on
-            // top of a prompt that may already fill it. Raising the ceiling
-            // only moves the wall: a reply cut at it comes back from
-            // ToolCallParser with truncated = true and the kernel refuses to
-            // execute the incomplete call.
-            maxTokens = replyTokens
-            samplerConfig = SamplerConfig().apply {
-                temperature = 0.2f
-                topP = 0.9f
-                topK = 40
-                seed = -1
+        while (true) {
+            // Fit the prompt BEFORE GenieX sees it: shortened tool descriptions,
+            // only the tools that fit, old history trimmed, reply capped to the
+            // room left. The kernel's own compaction only knows message text;
+            // this is the last gate that knows the rendered prompt.
+            val fit = planCall(fitWindow, messages, tools)
+            if (fit == null) {
+                val promptTokens = messageTokens(messages) + toolRosterTokens(tools) + TEMPLATE_MARGIN
+                val message = tooBigMessage(
+                    window = fitWindow,
+                    promptTokens = promptTokens,
+                    replyTokens = MIN_OUTPUT_TOKENS,
+                    toolsKept = 0,
+                    toolsDropped = tools.size,
+                    engineSaid = "the fixed system prompt is larger than the window",
+                )
+                BrainState.update { it.copy(lastRuntimeError = message) }
+                throw PromptTooLargeException(message)
             }
-        }
 
-        val sb = StringBuilder()
-        var profile: com.geniex.sdk.bean.ProfilingData? = null
-        var streamError: Throwable? = null
-        var chunks = 0
+            val geniexMessages = fit.messages.map { m ->
+                ChatMessage(
+                    role = m.role,
+                    content = m.content,
+                    toolCalls = m.toolCalls.map { tc ->
+                        com.geniex.sdk.bean.ToolCall(
+                            id = tc.id,
+                            name = tc.name,
+                            arguments = tc.arguments,
+                        )
+                    },
+                    toolCallId = m.toolCallId ?: "",
+                    toolName = "",
+                )
+            }.toTypedArray()
 
-        wrapper.generateStreamFlow(
-            prompt = template.formattedText,
-            config = generationConfig,
-        ).collect { result ->
-            when (result) {
-                is LlmStreamResult.Token -> {
-                    chunks++
-                    sb.append(result.text)
+            val toolsJson = if (fit.tools.isEmpty()) "" else buildToolsJson(fit.tools)
+
+            val templateResult = wrapper.applyChatTemplate(
+                messages = geniexMessages,
+                tools = toolsJson,
+                enableThinking = false,
+                // addGenerationPrompt defaults to true; parallelToolCalls defaults to true
+            )
+            val template = templateResult.getOrElse {
+                error("GenieX applyChatTemplate failed: ${it.message}")
+            }
+            val formatted = template.formattedText
+            val promptTokens = estimateTextTokens(formatted)
+            BrainState.update { it.copy(lastPromptTokens = promptTokens) }
+
+            val replyRoom = replyTokensFor(promptTokens, fitWindow)
+            if (replyRoom == null) {
+                if (attemptsLeft > 1) {
+                    val next = fitWindow * 3 / 4
+                    if (next >= 1024) {
+                        fitWindow = next
+                        attemptsLeft--
+                        forceReset = true
+                        lastFormatted = ""
+                        lastRawText = ""
+                        continue
+                    }
                 }
-                is LlmStreamResult.Completed -> profile = result.profile
-                is LlmStreamResult.Error -> streamError = result.throwable
+                val message = tooBigMessage(
+                    window = fitWindow,
+                    promptTokens = promptTokens,
+                    replyTokens = MIN_OUTPUT_TOKENS,
+                    toolsKept = fit.toolsKept,
+                    toolsDropped = fit.toolsDropped,
+                    engineSaid = "the rendered prompt leaves no room to answer",
+                )
+                BrainState.update { it.copy(lastRuntimeError = message) }
+                throw PromptTooLargeException(message)
             }
+            val replyTokens = minOf(fit.replyTokens, replyRoom)
+
+            val generationConfig = GenerationConfig().apply {
+                maxTokens = replyTokens
+                samplerConfig = SamplerConfig().apply {
+                    temperature = 0.2f
+                    topP = 0.9f
+                    topK = 40
+                    seed = -1
+                }
+            }
+
+            // GenieX v0.10.0 caches the prompt prefix across calls. Qwen3.5's
+            // hybrid recurrent state cannot be rolled back safely, so a prompt
+            // that does not strictly extend the last prompt + generated text
+            // must start from a reset context or prefill can overflow even
+            // when the prompt token count itself fits.
+            if (forceReset || needsEngineReset(lastFormatted, lastRawText, formatted)) {
+                wrapper.reset()
+                forceReset = false
+            }
+
+            val sb = StringBuilder()
+            var profile: com.geniex.sdk.bean.ProfilingData? = null
+            var streamError: Throwable? = null
+            var chunks = 0
+
+            wrapper.generateStreamFlow(
+                prompt = formatted,
+                config = generationConfig,
+            ).collect { result ->
+                when (result) {
+                    is LlmStreamResult.Token -> {
+                        chunks++
+                        sb.append(result.text)
+                    }
+                    is LlmStreamResult.Completed -> profile = result.profile
+                    is LlmStreamResult.Error -> streamError = result.throwable
+                }
+            }
+
+            val cause = streamError
+            if (cause != null) {
+                forceReset = true
+                lastFormatted = ""
+                lastRawText = ""
+                // The engine refused a prompt the arithmetic said fits. Try a
+                // smaller fitted call (3/4 of the window, then smaller) before
+                // giving up — the true usable window may be less than stated.
+                if (cause.isPromptTooLargeError() && attemptsLeft > 1) {
+                    val next = fitWindow * 3 / 4
+                    if (next >= 1024) {
+                        fitWindow = next
+                        attemptsLeft--
+                        continue
+                    }
+                }
+                val message = if (cause.isPromptTooLargeError()) {
+                    tooBigMessage(
+                        window = fitWindow,
+                        promptTokens = promptTokens,
+                        replyTokens = replyTokens,
+                        toolsKept = fit.toolsKept,
+                        toolsDropped = fit.toolsDropped,
+                        engineSaid = cause.message ?: cause.javaClass.simpleName,
+                    )
+                } else {
+                    "the on-device model (${java.io.File(loadedModelPath).name}, " +
+                        "${if (cpuFallback) "CPU" else "NPU"}, window $fitWindow) could not take " +
+                        "~$promptTokens prompt tokens with a $replyTokens-token reply allowance. " +
+                        "GenieX said: ${cause.message}"
+                }
+                BrainState.update { it.copy(lastRuntimeError = message) }
+                if (cause.isPromptTooLargeError()) throw PromptTooLargeException(message)
+                throw IllegalStateException(message, cause)
+            }
+
+            profile?.let { p ->
+                onTelemetry?.invoke(p.decodingSpeed, p.decodeTimeMs)
+            }
+
+            // An empty generation is a fact, not an answer. Say what the engine did
+            // instead of showing a blank bubble or inventing a cause.
+            val text = sb.toString().trim()
+            if (text.isEmpty()) {
+                forceReset = true
+                lastFormatted = ""
+                lastRawText = ""
+                val report = profile?.let { p ->
+                    "the engine reports ${p.generatedTokens} generated tokens, stop reason " +
+                        "\"${p.stopReason}\" at %.1f tokens/s".format(p.decodingSpeed)
+                } ?: "the engine sent no completion report"
+                val message = "the on-device model (${java.io.File(loadedModelPath).name}, " +
+                    "${if (cpuFallback) "CPU" else "NPU"}, window $fitWindow) produced no text: " +
+                    "prompt ~$promptTokens tokens, reply allowance $replyTokens, $chunks stream chunks, " +
+                    "$report. Nothing was put in the bubble because nothing was generated."
+                BrainState.update { it.copy(lastRuntimeError = message) }
+                throw IllegalStateException(message)
+            }
+
+            // A smaller window succeeded after a refusal: remember the usable
+            // size so the next call fits to it directly instead of colliding
+            // with the same wall again.
+            if (fitWindow < loadedCtx) {
+                usableCtx = fitWindow
+                BrainState.update { it.copy(localWindowTokens = fitWindow) }
+            }
+            lastFormatted = formatted
+            lastRawText = sb.toString()
+            forceReset = false
+            BrainState.update { it.copy(lastRuntimeError = null) }
+
+            // #105: a reply cut off by the output ceiling used to be reported as a
+            // COMPLETE answer, so the kernel's "[answer truncated…]" marker could
+            // never appear for on-device output. The engine's own stop reason and
+            // the token count are the evidence; nothing is inferred from the text.
+            val stoppedAtCeiling = profile?.let { p ->
+                p.stopReason.contains("length", ignoreCase = true) ||
+                    p.stopReason.contains("max", ignoreCase = true) ||
+                    p.generatedTokens >= replyTokens
+            } == true
+
+            // H1b: the parser needs the real tool roster so JSON DATA carrying a
+            // "name" key on the bare/prose path is treated as an answer, not
+            // hijacked into a phantom tool call. Only the tools the model was
+            // actually shown can be called.
+            return ToolCallParser.parse(text, fit.tools.map { it.name }.toSet(), complete = !stoppedAtCeiling)
         }
-
-        // The engine's own words are kept, and the numbers that decide whether
-        // a prompt can fit are put next to them. Never a guessed cause: this
-        // text is what the chat bubble shows.
-        streamError?.let { cause ->
-            val message = "the on-device model (${java.io.File(loadedModelPath).name}, " +
-                "${if (cpuFallback) "CPU" else "NPU"}, window $loadedCtx) could not take " +
-                "~$promptTokens prompt tokens with a $replyTokens-token reply allowance. " +
-                "GenieX said: ${cause.message}"
-            BrainState.update { it.copy(lastRuntimeError = message) }
-            throw IllegalStateException(message, cause)
-        }
-
-        profile?.let { p ->
-            onTelemetry?.invoke(p.decodingSpeed, p.decodeTimeMs)
-        }
-
-        // An empty generation is a fact, not an answer. Say what the engine did
-        // instead of showing a blank bubble or inventing a cause.
-        val text = sb.toString().trim()
-        if (text.isEmpty()) {
-            val report = profile?.let { p ->
-                "the engine reports ${p.generatedTokens} generated tokens, stop reason " +
-                    "\"${p.stopReason}\" at %.1f tokens/s".format(p.decodingSpeed)
-            } ?: "the engine sent no completion report"
-            val message = "the on-device model (${java.io.File(loadedModelPath).name}, " +
-                "${if (cpuFallback) "CPU" else "NPU"}, window $loadedCtx) produced no text: " +
-                "prompt ~$promptTokens tokens, reply allowance $replyTokens, $chunks stream chunks, " +
-                "$report. Nothing was put in the bubble because nothing was generated."
-            BrainState.update { it.copy(lastRuntimeError = message) }
-            throw IllegalStateException(message)
-        }
-
-        BrainState.update { it.copy(lastRuntimeError = null) }
-
-        // #105: a reply cut off by the output ceiling used to be reported as a
-        // COMPLETE answer, so the kernel's "[answer truncated…]" marker could
-        // never appear for on-device output. The engine's own stop reason and
-        // the token count are the evidence; nothing is inferred from the text.
-        val stoppedAtCeiling = profile?.let { p ->
-            p.stopReason.contains("length", ignoreCase = true) ||
-                p.stopReason.contains("max", ignoreCase = true) ||
-                p.generatedTokens >= replyTokens
-        } == true
-
-        // H1b: the parser needs the real tool roster so JSON DATA carrying a
-        // "name" key on the bare/prose path is treated as an answer, not
-        // hijacked into a phantom tool call.
-        return ToolCallParser.parse(text, tools.map { it.name }.toSet(), complete = !stoppedAtCeiling)
     }
-
-    private fun estimateTokens(text: String): Int =
-        kotlin.math.ceil(text.length / CHARS_PER_TOKEN).toInt()
 
     /**
      * Free native memory. MUST be called when swapping models or closing.
@@ -554,6 +885,10 @@ class LocalLlm(
         // label could still say "your trained model, generation 3" after it was
         // unloaded.
         loadedCtx = 0
+        usableCtx = 0
+        lastFormatted = ""
+        lastRawText = ""
+        forceReset = true
         loadedModelPath = ""
         servingGeneration = 0
         championFailure = null

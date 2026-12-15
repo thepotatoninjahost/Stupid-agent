@@ -1946,7 +1946,14 @@ class AgentViewModel(
                             db.episodeDao().insert(
                                 Episode(
                                     kind = "fallback",
-                                    summary = "Cloud engine failed mid-task — continuing on the offline engine",
+                                    summary = if (to.contains("offline", ignoreCase = true) ||
+                                        to.contains("on-device", ignoreCase = true) ||
+                                        to.contains("NPU", ignoreCase = true)
+                                    ) {
+                                        "Cloud engine failed mid-task — continuing on the offline engine"
+                                    } else {
+                                        "Offline engine could not fit the prompt — continuing on the online engine"
+                                    },
                                     detailsJson = "{\"from\":\"${from.replace("\"", "'")}\"," +
                                         "\"to\":\"${to.replace("\"", "'")}\"," +
                                         "\"reason\":\"${reason.replace("\"", "'").take(300)}\"}",

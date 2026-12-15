@@ -129,6 +129,30 @@ interface Llm {
 class NonRetryableLlmException(message: String) : RuntimeException(message)
 
 /**
+ * The engine refused the prompt as too long even after the local fitter
+ * shortened tools, trimmed history and capped the reply to the room left.
+ * Typed so the kernel and the local→online fallback recognise it without
+ * depending on the exact wording of a sentence.
+ */
+class PromptTooLargeException(message: String) : RuntimeException(message)
+
+/**
+ * True when a failure means the prompt does not fit the engine's context:
+ * GenieX's "Input prompt too long", the app's own no-room refusal, or the
+ * earlier wording. Used by the kernel and FallbackLlm to switch to an online
+ * provider or to explain plainly what the user can do.
+ */
+fun Throwable.isPromptTooLargeError(): Boolean {
+    if (this is PromptTooLargeException) return true
+    val m = message?.lowercase() ?: return false
+    return m.contains("input prompt too long") ||
+        m.contains("prompt too long") ||
+        m.contains("context length exceeded") ||
+        m.contains("could not take") && m.contains("prompt tokens") ||
+        m.contains("prompt is about") && m.contains("no room to answer")
+}
+
+/**
  * #97: the model was reached (HTTP 200, the key worked) but produced no usable
  * reply. This is a MODEL fault, not a key or network fault — [ModelRescue]
  * reads the type instead of matching the wording of a sentence, which a copy

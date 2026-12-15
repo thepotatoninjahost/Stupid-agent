@@ -102,13 +102,34 @@ class ModelRepository(private val appContext: Context) {
                     "Open Setup → Download local model, or switch to Cloud."
             }
             val existing = localLlm
-            if (existing != null && existing.modelId == choice.id) {
-                return@withLock existing
+            val local = if (existing != null && existing.modelId == choice.id) {
+                existing
+            } else {
+                existing?.release()
+                buildEngine(choice).also { localLlm = it }
             }
-            existing?.release()
-            val created = buildEngine(choice)
-            localLlm = created
-            created
+            if (!autoFallback) return@withLock local
+            // The saved Setup choice stays local. If the on-phone model cannot
+            // fit the prompt even after fitting, the same step may use the
+            // online provider when a key is saved — never silently, because
+            // FallbackLlm fires onEngineSwitch and reports lastEngineUsed.
+            val chainHasKey = providerFallbacks.any {
+                it.apiKey.isNotBlank() && it.baseUrl.isNotBlank() && it.modelId.isNotBlank()
+            }
+            val online: Llm? = when {
+                providerFallbacks.isNotEmpty() && chainHasKey ->
+                    host.vorv.llm.provider.ProviderChainLlm(
+                        routes = providerFallbacks,
+                        router = router ?: host.vorv.llm.provider.ProviderRouter(),
+                    ).also { it.onFailover = onFailover }
+                apiKey.isNotBlank() &&
+                    host.vorv.llm.provider.BrainTarget.refusal(baseUrl, customModel) == null -> {
+                    val target = host.vorv.llm.provider.BrainTarget.resolve(baseUrl, customModel)
+                    CloudLlm(apiKey, target.baseUrl, target.modelId)
+                }
+                else -> null
+            }
+            rescueWithOnline(local, online)
         }
     }
 
@@ -243,7 +264,17 @@ class ModelRepository(private val appContext: Context) {
         return llm
     }
 
-    private companion object {
-        const val TAG = "Vorv/ModelRepository"
+    companion object {
+        private const val TAG = "Vorv/ModelRepository"
+
+        /**
+         * Wrap a local engine with an online rescue for prompt-too-long only.
+         * No online engine (no key / no usable address) leaves the local
+         * engine untouched. Pure and unit-tested; the saved mode is never
+         * changed.
+         */
+        internal fun rescueWithOnline(local: Llm, online: Llm?): Llm =
+            if (online == null) local
+            else FallbackLlm(local, online, fallbackWhen = { it.isPromptTooLargeError() })
     }
 }
