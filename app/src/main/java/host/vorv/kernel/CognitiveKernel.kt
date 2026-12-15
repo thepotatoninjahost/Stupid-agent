@@ -1091,21 +1091,19 @@ class CognitiveKernel(
             val m = messages[i]
             when (m.role) {
                 "assistant" -> {
-                    val text = m.content.trim().take(150)
+                    val text = clipDigest(m.content, 150)
                     if (text.isNotEmpty()) digest.appendLine("• Assistant: $text")
                     if (m.toolCalls.isNotEmpty()) {
                         val calls = m.toolCalls.joinToString("; ") { tc ->
                             val raw = tc.arguments.replace(Regex("\\s+"), " ").trim()
-                            val shown = if (raw.length > 200) {
-                                raw.take(200) + "…[cut ${raw.length - 200} chars]"
-                            } else raw
+                            val shown = clipDigest(raw, 200)
                             if (shown.isBlank()) tc.name else "${tc.name}($shown)"
                         }
-                        digest.appendLine("• Assistant called: ${calls.take(800)}")
+                        digest.appendLine("• Assistant called: ${clipDigest(calls, 800)}")
                     }
                 }
-                "tool" -> digest.appendLine("• Tool result: ${m.content.take(DIGEST_TOOL_OUTPUT_CHARS)}")
-                "user" -> digest.appendLine("• User: ${m.content.take(150)}")
+                "tool" -> digest.appendLine("• Tool result: ${clipDigest(m.content, DIGEST_TOOL_OUTPUT_CHARS)}")
+                "user" -> digest.appendLine("• User: ${clipDigest(m.content, 150)}")
             }
         }
         val kept = listOf(messages[0], messages[1], Llm.Message("user", digest.toString())) +
@@ -1139,6 +1137,14 @@ class CognitiveKernel(
         "file_list", "file_read", "file_write", "crash_logs" -> "file"
         "shell", "js_exec", "python_exec" -> "exec"
         else -> null
+    }
+
+    /** Shrinks one digest entry and labels the cut with exact counts. */
+    private fun clipDigest(text: String, max: Int): String {
+        val clean = text.trim()
+        if (clean.length <= max) return clean
+        return clean.take(max) +
+            " …[cut at $max chars: ${clean.length - max} of ${clean.length} omitted]"
     }
 
     /** Deterministic failures that an identical retry cannot fix. */

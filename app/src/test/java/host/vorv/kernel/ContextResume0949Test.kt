@@ -44,6 +44,29 @@ class ContextResume0949Test {
     }
 
     @Test
+    fun `compaction digest labels any cut it makes`() {
+        val calls = (0 until 12).map { i ->
+            Llm.ToolCall("c$i", "file_write", """{"path":"notes/very-long-file-name-$i.txt","content":"${"x".repeat(90)}"}""")
+        }
+        val messages = mutableListOf(
+            Llm.Message("system", "SYS"),
+            Llm.Message("user", "THE-TASK"),
+            Llm.Message("assistant", "working", toolCalls = calls),
+            Llm.Message("tool", "stored", toolCallId = "c0"),
+        )
+        repeat(20) { messages.add(Llm.Message("user", "older progress ".repeat(40))) }
+        messages.add(Llm.Message("assistant", "THE-FINAL"))
+
+        kernel().compactHistoryIfNeeded(messages, 2_000)
+
+        val digest = messages.first { it.role == "user" && it.content.contains("digest") }.content
+        assertTrue(
+            "a shortened tool-call digest must say it was cut: $digest",
+            digest.contains("cut at 800 chars"),
+        )
+    }
+
+    @Test
     fun `resume prompt names the saved tool input`() {
         val json = """
             {
