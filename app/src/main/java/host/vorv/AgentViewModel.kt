@@ -127,6 +127,8 @@ class AgentViewModel(
     @Volatile private var activeTaskState: host.vorv.kernel.TaskState? = null
     /** True when this task's prompt carried an interrupted checkpoint. */
     @Volatile private var resumedArchiveThisTask = false
+    /** 0.9.49: arguments from the latest ToolStart, saved with its ToolEnd. */
+    @Volatile private var pendingToolInput: String? = null
 
     // v0.6.8 dispatch: the kernel is created through PatchRegistry so a
     // verified, approved patch of CognitiveKernel actually RUNS (same-FQCN
@@ -316,7 +318,7 @@ class AgentViewModel(
      * interrupt a task, so a failure is logged; cancellation still propagates.
      */
     /** Writes the running task's checkpoint after a completed tool call. */
-    private suspend fun checkpointToolStep(step: TraceStep.ToolEnd) {
+    private suspend fun checkpointToolStep(step: TraceStep.ToolEnd, input: String?) {
         val current = activeTaskState ?: return
         if (current.status != host.vorv.kernel.TaskState.RUNNING) return
         val now = System.currentTimeMillis()
@@ -330,6 +332,9 @@ class AgentViewModel(
                 error = step.result.error,
                 durationMs = step.result.durationMs,
                 ts = now,
+                input = input?.let {
+                    host.vorv.kernel.TaskState.bounded(it, host.vorv.kernel.TaskState.MAX_INPUT_CHARS)
+                },
             ),
             now,
         )
@@ -650,9 +655,14 @@ class AgentViewModel(
                 // Every tool call becomes a ledger row — including the ones
                 // that failed. Without this the trainer only ever saw chat, so
                 // Vorv could learn how it talks and never how it builds.
+                if (step is TraceStep.ToolStart) {
+                    pendingToolInput = step.input.toString()
+                }
                 if (step is TraceStep.ToolEnd) {
+                    val input = pendingToolInput
+                    pendingToolInput = null
                     recordToolOutcome(step)
-                    checkpointToolStep(step)
+                    checkpointToolStep(step, input)
                 }
                 if (step is TraceStep.Progress) reportProgress(step)
             }

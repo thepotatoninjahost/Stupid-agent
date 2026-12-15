@@ -74,6 +74,8 @@ object TaskStatePrompt {
                     "FAILED: ${step.error ?: "no error text"}"
                 }
                 sb.appendLine("$number. ${step.tool} (iteration ${step.iteration}) — $head")
+                val input = step.input?.takeIf { it.isNotBlank() }?.let { clip(it, maxStepChars) }
+                if (input != null) sb.appendLine("   input: $input")
                 val out = clip(step.output, maxStepChars)
                 if (out.isNotBlank()) sb.appendLine("   output: $out")
                 val err = step.stderr?.takeIf { it.isNotBlank() }?.let { clip(it, maxStepChars) }

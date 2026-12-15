@@ -1099,7 +1099,20 @@ class CognitiveKernel(
         for (i in 2 until keepFrom) {
             val m = messages[i]
             when (m.role) {
-                "assistant" -> digest.appendLine("• Assistant: ${m.content.take(150)}")
+                "assistant" -> {
+                    val text = m.content.trim().take(150)
+                    if (text.isNotEmpty()) digest.appendLine("• Assistant: $text")
+                    if (m.toolCalls.isNotEmpty()) {
+                        val calls = m.toolCalls.joinToString("; ") { tc ->
+                            val raw = tc.arguments.replace(Regex("\\s+"), " ").trim()
+                            val shown = if (raw.length > 200) {
+                                raw.take(200) + "…[cut ${raw.length - 200} chars]"
+                            } else raw
+                            if (shown.isBlank()) tc.name else "${tc.name}($shown)"
+                        }
+                        digest.appendLine("• Assistant called: ${calls.take(800)}")
+                    }
+                }
                 "tool" -> digest.appendLine("• Tool result: ${m.content.take(DIGEST_TOOL_OUTPUT_CHARS)}")
                 "user" -> digest.appendLine("• User: ${m.content.take(150)}")
             }
