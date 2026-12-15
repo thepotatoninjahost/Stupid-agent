@@ -186,7 +186,7 @@ class MemoryRecallTool(
             // if this tool accepts the id it printed. It did not.
             add("id", JsonObject().apply {
                 addProperty("type", "string")
-                addProperty("description", "The full memory id from a previous result; returns that memory in full instead of searching.")
+                addProperty("description", "A memory id (full, or the unique 8-char id shown in recall results); returns that memory in full instead of searching.")
             })
         })
         // Either query or id is required; enforced in run() with a clear sentence.
@@ -224,18 +224,34 @@ class MemoryRecallTool(
             // A-79: fetch the exact row a preview named. Finding 13: only an
             // active row may be returned; forgotten and superseded rows stay
             // in the table for audit but are never handed back by recall.
-            val row = db.knowledgeDao().getActive(id)
-                ?: return ToolResult(
-                    ok = false, output = "",
-                    error = "No memory with id '$id' is active — it does not exist, or it was forgotten or replaced.",
-                    durationMs = System.currentTimeMillis() - t0,
-                )
-            db.knowledgeDao().markRecalled(row.id)
+            val dao = db.knowledgeDao()
+            var row = dao.getActive(id)
+            if (row == null && id.length < 36) {
+                // The recall preview prints [id=xxxxxxxx] (first 8 chars).
+                // Accept that displayed id when it names exactly one active row.
+                val matches = dao.activeRecent(1000).filter {
+                    it.id.startsWith(id, ignoreCase = true)
+                }
+                if (matches.size > 1) {
+                    return ToolResult(
+                        ok = false, output = "",
+                        error = "Memory id '$id' is ambiguous — it matches ${matches.size} active memories. Pass more characters or the full id.",
+                        durationMs = System.currentTimeMillis() - t0,
+                    )
+                }
+                if (matches.size == 1) row = matches.single()
+            }
+            val resolved = row ?: return ToolResult(
+                ok = false, output = "",
+                error = "No memory with id '$id' is active — it does not exist, or it was forgotten or replaced.",
+                durationMs = System.currentTimeMillis() - t0,
+            )
+            db.knowledgeDao().markRecalled(resolved.id)
             return ToolResult(
                 ok = true,
-                output = "[id=${row.id}] ${row.topic}:\n${row.content}",
+                output = "[id=${resolved.id}] ${resolved.topic}:\n${resolved.content}",
                 durationMs = System.currentTimeMillis() - t0,
-                citation = Citation("memory", row.id, "memory #${row.id.take(8)}"),
+                citation = Citation("memory", resolved.id, "memory #${resolved.id.take(8)}"),
             )
         }
         val query = input.get("query")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
