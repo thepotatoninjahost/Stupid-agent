@@ -212,8 +212,11 @@ interface TaskDao {
      * still be running before this process starts one, so boot fails them with
      * an honest sentence instead of leaving them looking active forever.
      */
-    @Query("UPDATE tasks SET error = :error, status = 'failed', completedAt = :ts WHERE status = 'in_progress'")
-    suspend fun failRunning(error: String, ts: Long = System.currentTimeMillis()): Int
+    @Query(
+        "UPDATE tasks SET error = :error, status = 'failed', completedAt = :ts " +
+            "WHERE status = 'in_progress' AND (startedAt IS NULL OR startedAt < :before)",
+    )
+    suspend fun failRunningBefore(before: Long, error: String, ts: Long = System.currentTimeMillis()): Int
     /** Retention cleanup (audit: data retention). Returns rows removed. */
     @Query("DELETE FROM tasks WHERE completedAt IS NOT NULL AND completedAt < :cutoff")
     suspend fun deleteCompletedBefore(cutoff: Long): Int

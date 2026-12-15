@@ -150,6 +150,28 @@ class AgentFaults0948Test {
     }
 
     @Test
+    fun `startup cleanup does not fail a task started by this process`() {
+        val cutoff = 1_000_000L
+        val oldId = "old-task"
+        val liveId = "live-task"
+        runBlocking {
+            db.taskDao().insert(
+                AgentTask(id = oldId, prompt = "old", status = "in_progress", startedAt = cutoff - 100),
+            )
+            db.taskDao().insert(
+                AgentTask(id = liveId, prompt = "live", status = "in_progress", startedAt = cutoff + 100),
+            )
+            db.taskDao().failRunningBefore(cutoff, "not running now")
+        }
+        assertEquals("failed", runBlocking { db.taskDao().get(oldId)!!.status })
+        assertEquals(
+            "a task started in this process must stay active",
+            "in_progress",
+            runBlocking { db.taskDao().get(liveId)!!.status },
+        )
+    }
+
+    @Test
     fun `stop plainly says when the task did not stop`() {
         launchVm()
         val release = CompletableDeferred<Unit>()

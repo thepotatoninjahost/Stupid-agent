@@ -168,6 +168,13 @@ class AgentViewModel(
     private var currentTaskJob: kotlinx.coroutines.Job? = null
     private var stopWatchdogJob: kotlinx.coroutines.Job? = null
 
+    /**
+     * 0.9.48: task rows older than this belong to a dead process. A boot
+     * diagnosis task started after construction must never be failed by the
+     * startup cleanup that runs on a background thread.
+     */
+    private val bootStartedAt = System.currentTimeMillis()
+
     /** M1: serializer for chat-message citations (persisted as JSON). */
     private val chatGson = com.google.gson.Gson()
 
@@ -583,7 +590,10 @@ class AgentViewModel(
             // running in this process. Fail it with a readable reason instead
             // of leaving it looking active forever.
             host.vorv.tools.Attempt.of("mark stale in-progress tasks failed at boot") {
-                db.taskDao().failRunning("Vorv stopped before this task finished; it is not running now.")
+                db.taskDao().failRunningBefore(
+                    bootStartedAt,
+                    "Vorv stopped before this task finished; it is not running now.",
+                )
             }
             val interrupted = runCatching { taskStateStore.markBootInterrupted() }.getOrNull()
             if (interrupted != null) {
@@ -1804,11 +1814,8 @@ class AgentViewModel(
         job.cancel(kotlinx.coroutines.CancellationException("stopped by user"))
         stopWatchdogJob?.cancel()
         stopWatchdogJob = viewModelScope.launch(Dispatchers.IO) {
-            val stopped = kotlinx.coroutines.withTimeoutOrNull(STOP_WATCHDOG_MS) {
-                job.join()
-                true
-            } ?: false
-            if (!stopped && !job.isCompleted) {
+            kotlinx.coroutines.delay(STOP_WATCHDOG_MS)
+            if (!job.isCompleted) {
                 val msg = ChatMessage(
                     role = "assistant",
                     content = "Stop requested, but the task did not stop within ${STOP_WATCHDOG_MS / 1000} s. " +
