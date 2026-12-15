@@ -888,6 +888,9 @@ class CognitiveKernelTest {
         assertFalse(CognitiveKernel.looksLikeActionRequest("it won't update"))
         assertFalse(CognitiveKernel.looksLikeActionRequest("the phone gets hot when I run the camera"))
         assertFalse(CognitiveKernel.looksLikeActionRequest("my build pipeline fails on deploy"))
+        // 0.9.54 real-screen: a plain sentence ending in a noun that looks
+        // like a verb ("server fix") was classified as an action order.
+        assertFalse(CognitiveKernel.looksLikeActionRequest("plain sanity after server fix"))
     }
 
     @Test

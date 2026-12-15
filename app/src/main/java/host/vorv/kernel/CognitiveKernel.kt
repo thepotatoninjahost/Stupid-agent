@@ -256,7 +256,7 @@ class CognitiveKernel(
 
         /** One compiled pattern for the whole verb list, not one per verb per message. */
         private val ACTION_REQUEST_PATTERN = Regex(
-            "\\b(?:" + ACTION_REQUEST_VERBS.joinToString("|") { Regex.escape(it) } + ")\\b",
+            "\\b(?:" + ACTION_REQUEST_VERBS.joinToString("|") { Regex.escape(it) } + ")\\b\\s+(?=\\S)",
         )
 
         /**
@@ -1142,7 +1142,9 @@ class CognitiveKernel(
         callBudget: Long,
     ): Llm.LlmResponse? = withTimeoutOrNull(callBudget) {
         llm.stepStreaming(messages, toolSpecs) { delta ->
-            if (delta.isNotEmpty()) {
+            if (delta == Llm.STREAM_RESET_MARKER) {
+                _trace.emit(TraceStep.Streaming("", reset = true))
+            } else if (delta.isNotEmpty()) {
                 _trace.emit(TraceStep.Streaming(delta))
             }
         }
