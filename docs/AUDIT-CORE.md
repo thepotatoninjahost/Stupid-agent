@@ -200,6 +200,15 @@ honest cost line) are intentionally different.
     STOP is still rethrown. Proof: `MemoryRecallDbFailureTest` failed on 0.9.51
     (uncaught failure) and passes now.
 
+20. **A C call ignoring Python STOP left the interpreter reusable. (FIXED 0.9.52)**
+    Found on re-read of finding 14: when the trace stop signal could not
+    interrupt a native call, STOP returned promptly but the worker stayed alive
+    inside CPython, so a later script could run beside it (the M-9 hazard).
+    Fix: after the 250 ms stop grace, a live worker marks the interpreter
+    runaway so further `python_exec` runs refuse until restart, with the same
+    honest message. Proof: the second case in `PythonStopPromptTest` failed
+    before the `onStillRunning` call was wired and passes now.
+
 ## What 0.9.48–0.9.50 got wrong or left incomplete
 
 - 0.9.48/0.9.49 added SSE streaming but recorded the streamed text as the

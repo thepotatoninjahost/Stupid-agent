@@ -45,6 +45,7 @@ internal suspend fun joinPythonWorker(
     worker: Thread,
     timeoutMs: Long,
     onStop: () -> Unit,
+    onStillRunning: () -> Unit = {},
 ): Boolean {
     val deadline = System.nanoTime() + timeoutMs * 1_000_000L
     while (worker.isAlive) {
@@ -55,6 +56,7 @@ internal suspend fun joinPythonWorker(
             // give it a short moment to leave the trace hook, then propagate.
             onStop()
             worker.join(250)
+            if (worker.isAlive) onStillRunning()
             throw e
         }
         val remainingMs = (deadline - System.nanoTime()) / 1_000_000L
@@ -284,13 +286,23 @@ class PythonExecTool(private val appContext: android.content.Context) : Tool {
                     }
                 }.apply { isDaemon = true; start() }
 
-                val finished = joinPythonWorker(worker, (timeoutMs + 3_000).toLong()) {
-                    try {
-                        runner.callAttr("request_stop")
-                    } catch (e: Throwable) {
-                        Attempt.note("ask Python to stop", e)
-                    }
-                }
+                val finished = joinPythonWorker(
+                    worker = worker,
+                    timeoutMs = (timeoutMs + 3_000).toLong(),
+                    onStop = {
+                        try {
+                            runner.callAttr("request_stop")
+                        } catch (e: Throwable) {
+                            Attempt.note("ask Python to stop", e)
+                        }
+                    },
+                    onStillRunning = {
+                        // A native call that ignored the tracer cannot be
+                        // interrupted; poison the interpreter like M-9 so no
+                        // second script runs beside the stopped one.
+                        runawayInterpreter = true
+                    },
+                )
                 if (!finished) {
                     // M-9: the thread is still inside CPython and cannot be
                     // stopped. Poison the interpreter so no second script can

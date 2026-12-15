@@ -42,4 +42,35 @@ class PythonStopPromptTest {
             worker.interrupt()
         }
     }
+
+    @Test
+    fun `stop marks the interpreter runaway when a native call ignores the stop`() = runBlocking {
+        // A worker that ignores the stop signal (for example a long C call)
+        // stays alive; the tool must not allow a second script in that
+        // interpreter after STOP.
+        val worker = Thread {
+            try {
+                Thread.sleep(10_000)
+            } catch (_: InterruptedException) {
+                // test cleanup
+            }
+        }.apply { isDaemon = true; start() }
+        var stillRunning = false
+        try {
+            val job = launch(Dispatchers.Default) {
+                joinPythonWorker(
+                    worker = worker,
+                    timeoutMs = 5_000,
+                    onStop = {},
+                    onStillRunning = { stillRunning = true },
+                )
+            }
+            delay(150)
+            job.cancelAndJoin()
+
+            assertTrue("a worker still alive after STOP must poison the interpreter", stillRunning)
+        } finally {
+            worker.interrupt()
+        }
+    }
 }
