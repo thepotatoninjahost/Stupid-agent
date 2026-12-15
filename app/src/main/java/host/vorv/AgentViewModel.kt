@@ -748,7 +748,13 @@ class AgentViewModel(
             var repaired = false
             val now = System.currentTimeMillis()
             for (row in rows) {
-                if (row.state == "running" && !host.vorv.learn.TrainingWorker.isActive(row.id)) {
+                // 0.9.51: a row inserted a moment ago is not stale. The worker
+                // inserts "running" and only then registers its id, so the old
+                // check could mark a live run failed in that window. Fifteen
+                // seconds is far longer than the insert-to-register gap and
+                // far shorter than a real run.
+                val young = now - row.startedAt < 15_000L
+                if (row.state == "running" && !young && !host.vorv.learn.TrainingWorker.isActive(row.id)) {
                     dao.finish(
                         id = row.id,
                         state = "failed",
@@ -787,7 +793,9 @@ class AgentViewModel(
         _state.update {
             it.copy(
                 brain = view,
-                brainBusy = view.runs.any { r -> r.state == "running" && host.vorv.learn.TrainingWorker.isActive(r.id) },
+                // 0.9.51: a running row is shown as running. Stale rows were
+                // repaired above, so this no longer keeps a dead run alive.
+                brainBusy = view.runs.any { r -> r.state == "running" },
             ).brainReadSucceeded()
         }
     }
@@ -820,6 +828,8 @@ class AgentViewModel(
             }
             try {
                 host.vorv.learn.TrainingWorker.enqueue(appContext, steps = steps)
+                // 0.9.51: show the new run row now, not after a manual Refresh.
+                refreshBrain()
             } catch (t: Throwable) {
                 // The state flag must not stay true when the work could not be
                 // queued; say what happened instead of showing a fake start.
@@ -1835,6 +1845,18 @@ class AgentViewModel(
                 _state.update { it.copy(messages = it.messages + msg, busy = false, liveTrace = emptyList(), liveStream = "") }
                 persistChat(msg)
             }
+            // 0.9.51: a row left IN_PROGRESS by a task whose Job is gone is not
+            // running. Mark it failed so the Tasks tab stops saying it is.
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    db.taskDao().failRunningBefore(
+                        System.currentTimeMillis() + 1,
+                        "Stopped by you; no worker was running this task.",
+                    )
+                } catch (t: Throwable) {
+                    host.vorv.tools.Attempt.note("mark stopped tasks failed", t)
+                }
+            }
             return
         }
         job.cancel(kotlinx.coroutines.CancellationException("stopped by user"))
@@ -2252,6 +2274,33 @@ class AgentViewModel(
                 }
                 runCatching { db.taskDao().fail(task.id, e.message ?: "unknown") }
                 tellHimFailed(task.id, trimmed, e.message)
+            } catch (e: Throwable) {
+                // 0.9.51: an Error (not an Exception) escaped this block, so the
+                // task row stayed IN_PROGRESS forever. Record it as failed.
+                val why = "${e.javaClass.simpleName}: ${e.message ?: "no message"}"
+                val errMsg = ChatMessage(role = "assistant", content = "Error: $why", learnable = false)
+                _state.update {
+                    it.copy(
+                        messages = it.messages + errMsg,
+                        busy = if (currentTaskJob === self) false else it.busy,
+                        liveTrace = if (currentTaskJob === self) emptyList() else it.liveTrace,
+                        liveStream = if (currentTaskJob === self) "" else it.liveStream,
+                    )
+                }
+                persistChat(errMsg)
+                try {
+                    activeTaskState?.let {
+                        taskStateStore.fail(it, lastAnswer = "Error: $why", replaceExisting = resumedArchiveThisTask)
+                    }
+                } catch (t: Throwable) {
+                    host.vorv.tools.Attempt.note("mark task checkpoint failed", t)
+                }
+                try {
+                    db.taskDao().fail(task.id, why)
+                } catch (t: Throwable) {
+                    host.vorv.tools.Attempt.note("mark task row failed", t)
+                }
+                tellHimFailed(task.id, trimmed, why)
             } finally {
                 // Only the OWNER of currentTaskJob may clear it. A second task
                 // started while this one wrote its result would otherwise lose
@@ -2657,6 +2706,36 @@ class AgentViewModel(
                 }
                 runCatching { db.taskDao().fail(task.id, e.message ?: "unknown") }
                 tellHimFailed(task.id, task.prompt, e.message)
+            } catch (e: Throwable) {
+                // 0.9.51: same fail-safe as send(): an Error must not leave the
+                // boot-diagnosis row IN_PROGRESS.
+                val why = "${e.javaClass.simpleName}: ${e.message ?: "no message"}"
+                val errMsg = ChatMessage(
+                    role = "assistant",
+                    content = "Boot self-diagnosis failed: $why. The crash reports are still " +
+                        "on disk — send \"diagnose the crash\" to retry.",
+                    learnable = false,
+                )
+                _state.update {
+                    it.copy(
+                        messages = it.messages + errMsg,
+                        busy = if (currentTaskJob === self) false else it.busy,
+                        liveTrace = if (currentTaskJob === self) emptyList() else it.liveTrace,
+                        liveStream = if (currentTaskJob === self) "" else it.liveStream,
+                    )
+                }
+                persistChat(errMsg)
+                try {
+                    activeTaskState?.let { taskStateStore.fail(it, lastAnswer = "Error: $why") }
+                } catch (t: Throwable) {
+                    host.vorv.tools.Attempt.note("mark boot checkpoint failed", t)
+                }
+                try {
+                    db.taskDao().fail(task.id, why)
+                } catch (t: Throwable) {
+                    host.vorv.tools.Attempt.note("mark boot task row failed", t)
+                }
+                tellHimFailed(task.id, task.prompt, why)
             } finally {
                 if (currentTaskJob === self) {
                     currentTaskJob = null

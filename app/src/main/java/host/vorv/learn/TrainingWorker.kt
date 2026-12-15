@@ -43,7 +43,19 @@ class TrainingWorker(
 
     override suspend fun doWork(): Result {
         val startedAt = System.currentTimeMillis()
-        val db = androidx.room.Room.databaseBuilder(
+        // 0.9.51: use the app's ONE Room instance. A second instance on the
+        // same file writes to the same rows but Room invalidation is per
+        // instance, so the Brain screen's observeRecent never fired and a live
+        // run sat on "Training started." until a manual Refresh. The fallback
+        // is for a process where VorvApplication is not the Application (tests
+        // and a WorkManager-owned process).
+        val appDb = try {
+            (applicationContext as? host.vorv.VorvApplication)?.db
+        } catch (t: Throwable) {
+            null
+        }
+        val ownsDb = appDb == null
+        val db = appDb ?: androidx.room.Room.databaseBuilder(
             applicationContext,
             VorvDatabase::class.java,
             "vorv.db",
@@ -150,10 +162,12 @@ class TrainingWorker(
             return Result.failure(Data.Builder().putString(KEY_MESSAGE, why).build())
         } finally {
             if (runId >= 0) activeRuns.remove(runId)
-            try {
-                db.close()
-            } catch (t: Throwable) {
-                android.util.Log.w(TAG, "closing the database failed: ${t.message}")
+            if (ownsDb) {
+                try {
+                    db.close()
+                } catch (t: Throwable) {
+                    android.util.Log.w(TAG, "closing the database failed: ${t.message}")
+                }
             }
         }
     }
