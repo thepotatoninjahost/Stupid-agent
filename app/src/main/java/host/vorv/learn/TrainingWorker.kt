@@ -222,8 +222,15 @@ class TrainingWorker(
         // the run row and the final notification-free log still say what happened.
     }
 
-    private fun foregroundInfo(text: String): ForegroundInfo =
-        ForegroundInfo(CHANNEL_ID.hashCode(), buildNotification(text, ongoing = true), FOREGROUND_TYPE)
+    private fun foregroundInfo(text: String): ForegroundInfo {
+        // Android 14 rejects a foreground notification whose channel does not
+        // exist yet (CannotPostForegroundServiceNotificationException), and the
+        // failure kills the process. Ensure it here, before WorkManager promotes
+        // the work, not later in notify().
+        val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        ensureChannel(nm)
+        return ForegroundInfo(CHANNEL_ID.hashCode(), buildNotification(text, ongoing = true), FOREGROUND_TYPE)
+    }
 
     private fun notify(title: String, text: String) {
         if (!canNotify()) return
