@@ -179,6 +179,17 @@ class ProviderChainLlm(
                     lastFailure = failures.joinToString("; ")
                     throw RuntimeException("${route.label}: stream interrupted after partial text")
                 }
+            } catch (e: host.vorv.llm.NonRetryableLlmException) {
+                // The door answered HTTP 200 and sent a reply we cannot use
+                // (malformed JSON, cut-off stream). The address is alive: do
+                // not put it to rest and do not wrap away the real error.
+                router.record(route.providerId, 200)
+                lastFailure = "${route.label}: ${e.message}"
+                throw e
+            } catch (e: host.vorv.llm.ModelReplyException) {
+                router.record(route.providerId, 200)
+                lastFailure = "${route.label}: ${e.message}"
+                throw e
             } catch (e: LlmHttpException) {
                 router.record(route.providerId, e.code, e.message ?: "")
                 lastCode = e.code
