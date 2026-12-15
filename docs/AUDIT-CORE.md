@@ -1,6 +1,8 @@
-# Vorv core audit — 0.9.51-beta
+# Vorv core audit — 0.9.52-beta
 
 Date: 2026-12-15. Branch: `freebuff/93c451558b9d00f37dc655bf` (base `029ff56`).
+0.9.52 closes findings 11–16 plus the two extra same-path faults below; every
+fix has a test that failed on the 0.9.51 tree before the fix.
 Scope: typing in Chat → `AgentViewModel` → `CognitiveKernel` → `ModelRepository`
 → `ProviderChainLlm` / `FallbackLlm` → `CloudLlm` / `LocalLlm` → real HTTP →
 reply parse → tool execution → feed-back → final answer → Room save → UI.
@@ -122,41 +124,81 @@ honest cost line) are intentionally different.
     selector matched nothing. Fix: return `ok=false` with the selector in the
     error for click, type and selector-based extract.
 
-11. **Tool consent for `notify` did not require the five-line plan. (OPEN)**
-    `NotifyTool` adds no `plan` field to its schema and calls
-    `ctx.askConsent(message)` instead of the plan-aware bridge, so the owner
-    sees free text rather than the required what/why/touches/can-go-wrong/proof
-    block. `schedule` reminder creation also enqueues without a plan/consent
-    check. `schedule` name collision uses `taskId_iteration`, so two reminders
-    from the same reply overwrite each other. These need a schema+test change
-    and were not patched piecemeal in this pass.
+11. **Tool consent for `notify` and `schedule` did not require the five-line plan. (FIXED 0.9.52)**
+    `NotifyTool` had no `plan` field in its schema and called
+    `ctx.askConsent(message)`, showing free text instead of the required
+    what/why/touches/can-go-wrong/proof block; `schedule` enqueued reminders
+    with no plan consent at all, and its `taskId_iteration` work name made two
+    reminders from one reply overwrite each other. Fix: both schemas require
+    `ConsentPlan.FIELD`, both call the plan-aware `ctx.askConsent(plan, …)`
+    before changing the phone, both fail closed on denial/unexplained/no-answer
+    and report bridge failures honestly. `schedule` timeout now allows the
+    owner to read the dialog, and each reminder gets a unique work-name suffix
+    so same-reply reminders both stay registered. Tests:
+    `NotifyPlanConsentTest`, `ScheduleCollisionTest`, updated
+    `NotifyConsentTest`/`NotificationChannelsTest`.
 
-12. **`web_search` treated malformed scraper JSON as “No results”. (OPEN)**
-    `parseSearchResults` catches parse errors and returns an empty list;
-    `WebSearchTool` then returns `ok=true`. A bot check or broken scraper page
-    looks like a real empty result set.
+12. **`web_search` treated malformed scraper JSON as “No results”. (FIXED 0.9.52)**
+    `parseSearchResults` caught parse errors and returned an empty list, so a
+    bot check or broken scraper page looked like a real empty result set. Fix:
+    `parseSearchResultsDetailed` returns an error with the cause for blank,
+    `null`, invalid JSON, or non-list JSON; `WebSearchTool` returns `ok=false`
+    with “web_search failed … unreadable result … reason”. A valid `[]` still
+    reports “No results”. Test: `WebSearchMalformedTest`.
 
-13. **`memory_recall` by id can return a forgotten/superseded row. (OPEN)**
-    `MemoryRecallTool` fetches `knowledgeDao().get(id)` without the active
-    filter used by search, so an id from an old result can still be returned.
-    The search path's DB failure is also swallowed into an empty result.
+13. **`memory_recall` by id could return a forgotten/superseded row. (FIXED 0.9.52)**
+    `MemoryRecallTool` fetched `knowledgeDao().get(id)` without the active
+    filter, and the search path's database failure was swallowed into an empty
+    result. Fix: new `KnowledgeDao.getActive(id)` filters `forgottenAt IS NULL`
+    and rows not replaced by a correction; recall by id uses it and says the
+    id does not exist or was forgotten/replaced. A store failure now returns
+    `ok=false` naming the database error instead of “No memories matched” or an
+    unhandled crash, while real STOP still propagates. Tests:
+    `MemoryRecallActiveTest`, `MemoryRecallDbFailureTest`.
 
-14. **`python_exec` join can delay STOP. (OPEN)**
-    The process wait/join path is not fully cancellation-aware; STOP may wait
-    for the join timeout.
+14. **`python_exec` join could delay STOP. (FIXED 0.9.52)**
+    The Kotlin worker join was one blocking `Thread.join(timeout)`, and the
+    generic catch swallowed `CancellationException`. Fix: the wait checks
+    cancellation every 50 ms, asks the Python tracer to stop through
+    `request_stop()` (a threading event checked on every traced line), rethrows
+    `CancellationException` before generic errors, and a timed-out join still
+    poisons the interpreter. Python direct check: a busy loop stopped in 0.16 s
+    with `ok=False`, `stopped=True`, `error=Stopped by user`. Test:
+    `PythonStopPromptTest`.
 
-15. **`WebSearchTool` silently clamps `num` 20 → 10. (OPEN)**
-    The schema accepts up to 20 but the tool quietly takes 10 with no marker.
+15. **`WebSearchTool` silently clamped `num` 20 → 10. (FIXED 0.9.52)**
+    The schema accepted up to 20 but the tool took 10 with no marker. Fix: the
+    in-page scraper collects up to 20 links, the tool honours 1–20 exactly, and
+    a request outside that range returns the capped count with a plain line
+    saying what was asked and what was returned. Test: `WebSearchNumTest`.
 
-16. **`startAppJob` creates no `AgentTask` row. (OPEN)**
-    App builds remain visible only in the app-build card, not the Tasks list,
-    so an interrupted app build is not recorded as a failed task.
+16. **`startAppJob` created no `AgentTask` row. (FIXED 0.9.52)**
+    App builds were visible only in the build card, not the Tasks list. Fix:
+    `startAppJob` inserts an `AgentTask` before the job starts, uses its id for
+    the tool context, and in a `NonCancellable` finally marks it completed only
+    when a real APK exists and the phone test passed, otherwise failed with the
+    outcome text (including STOP and `Error`). Test: `AppBuildTaskRowTest`.
 
 17. **Tool errors are fed back but the final answer can still be marked ok.**
     This is intentional ReAct behavior when the model answers honestly after a
     tool failure; the failure is in the `ToolCall` row and the tool message.
     It is listed here because a reader should not confuse “task completed” with
     “every tool succeeded”.
+
+18. **Two reminders from the same reply overwrote each other. (FIXED 0.9.52)**
+    Found on re-read of finding 11: `schedule` used
+    `vorv_reminder_${taskId}_${iteration}` with `ExistingWorkPolicy.REPLACE`, so
+    a second reminder in one reply replaced the first WorkManager request.
+    Fix: unique suffix per schedule call. Proof: `ScheduleCollisionTest` failed
+    on 0.9.51 (same name, one work item) and passes now.
+
+19. **A memory database failure became “No memories matched”. (FIXED 0.9.52)**
+    Found on re-read of finding 13: `activeRows()` swallowed a failed
+    `activeRecent` read into an empty list, and an exception from recall escaped
+    uncaught. Fix: failures propagate to one honest
+    `memory_recall failed: could not read the memory database …` result; real
+    STOP is still rethrown. Proof: `MemoryRecallDbFailureTest` failed on 0.9.51
+    (uncaught failure) and passes now.
 
 ## What 0.9.48–0.9.50 got wrong or left incomplete
 
