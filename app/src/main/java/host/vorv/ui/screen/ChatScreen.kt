@@ -1,6 +1,7 @@
 package host.vorv.ui.screen
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -30,7 +31,17 @@ fun ChatScreen(state: AgentState, onSend: (String) -> Unit) {
         val extra = (if (state.busy && state.liveStream.isNotEmpty()) 1 else 0) +
             (if (state.busy && state.liveTrace.isNotEmpty()) 1 else 0)
         val last = state.messages.lastIndex + extra
-        if (last >= 0) listState.animateScrollToItem(last)
+        if (last >= 0) {
+            listState.animateScrollToItem(last)
+            // ScrollToItem aligns a tall last bubble's TOP with the viewport;
+            // when that bubble is taller than the screen, the newest text is
+            // below the fold. Move the overflow so its bottom stays visible.
+            val info = listState.layoutInfo.visibleItemsInfo.lastOrNull()
+            if (info != null) {
+                val overflow = info.offset + info.size - listState.layoutInfo.viewportEndOffset
+                if (overflow > 0) listState.animateScrollBy(overflow.toFloat())
+            }
+        }
     }
     Column(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
