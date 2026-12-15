@@ -824,6 +824,40 @@ class CognitiveKernelTest {
     }
 
     @Test
+    fun `context sections appended after the new message are not judged as the user's words`() {
+        // Real-screen 0.9.52 fault: the composed prompt appends the knowledge
+        // web and project sections AFTER [New message]. "No project folder is
+        // open" contains "open", so plain chat became an action request and
+        // the kernel nudged 3 times instead of showing the model's answer.
+        val base = ConversationPrompt.build(
+            "Hello Vorv",
+            emptyList(),
+            localEngine = false,
+        )
+        val withContext = base +
+            "\n\n[Knowledge web — associative memory, auto-learned; NOT a linear history]\n" +
+            "You have exactly one operator (this device's owner); their name is not yet learned.\n" +
+            "- 12345678 | fact | greeting: Hello means hello" +
+            "\n\n## Project\nNo project folder is open. Until the owner picks one, you cannot " +
+            "read their code — say so instead of guessing what it contains."
+
+        assertFalse(
+            "context after [New message] must not make plain chat look like an order",
+            CognitiveKernel.looksLikeActionRequest(withContext),
+        )
+
+        val actionWithContext = ConversationPrompt.build(
+            "run ls for me",
+            emptyList(),
+            localEngine = false,
+        ) + "\n\n## Project\nNo project folder is open. Say so instead of guessing."
+        assertTrue(
+            "a real order is still an order when context follows it",
+            CognitiveKernel.looksLikeActionRequest(actionWithContext),
+        )
+    }
+
+    @Test
     fun `a composed prompt is judged by its new message, not its history`() {
         val statementAfterHistory = ConversationPrompt.build(
             "the app runs slowly",

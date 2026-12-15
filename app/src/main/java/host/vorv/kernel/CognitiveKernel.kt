@@ -154,7 +154,7 @@ class CognitiveKernel(
             // block also contains verbs. Judging that text made every
             // statement after a chat look like an order and burned a nudge
             // turn (finding 30). Only the new message is judged.
-            val message = prompt.substringAfterLast("[New message]", prompt).trim()
+            val message = newMessageText(prompt)
             val p = message.lowercase()
             if (p.endsWith("?")) return false
             // L1 (code review, 2026-11): two-part rule. 1) A verb in
@@ -183,10 +183,30 @@ class CognitiveKernel(
             }
         }
 
+        /**
+         * The owner's real new message, without the context sections that
+         * AgentViewModel appends after it. Section text like "No project
+         * folder is open" used to be read as part of the message, so plain
+         * chat ("Hello Vorv") looked like an action order and got nudged
+         * three times instead of answered.
+         */
+        private fun newMessageText(prompt: String): String {
+            val after = prompt.substringAfterLast("[New message]", prompt).trim()
+            if (after.isEmpty()) return prompt.trim()
+            val markers = listOf(
+                "\n\n[Knowledge web —",
+                "\n\n## Interrupted task",
+                "\n\n## Project",
+            )
+            val cut = markers.mapNotNull { marker ->
+                after.indexOf(marker).takeIf { it >= 0 }
+            }.minOrNull() ?: after.length
+            return after.substring(0, cut).trim()
+        }
+
         /** The user's real job, short enough to quote in a corrective message. */
         private fun jobSnippet(prompt: String, maxChars: Int = 160): String {
-            val message = prompt.substringAfterLast("[New message]", prompt).trim()
-                .ifBlank { prompt.trim() }
+            val message = newMessageText(prompt).ifBlank { prompt.trim() }
             return message.replace(Regex("\\s+"), " ").take(maxChars)
         }
 
