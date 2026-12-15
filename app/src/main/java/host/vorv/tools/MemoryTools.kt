@@ -227,7 +227,7 @@ class MemoryRecallTool(
             val row = db.knowledgeDao().getActive(id)
                 ?: return ToolResult(
                     ok = false, output = "",
-                    error = "No active memory with id '$id' — it does not exist, or it was forgotten or replaced.",
+                    error = "No memory with id '$id' is active — it does not exist, or it was forgotten or replaced.",
                     durationMs = System.currentTimeMillis() - t0,
                 )
             db.knowledgeDao().markRecalled(row.id)
