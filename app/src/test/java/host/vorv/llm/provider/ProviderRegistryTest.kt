@@ -142,6 +142,21 @@ class ProviderRegistryTest {
     }
 
     @Test
+    fun `the custom chip carries the owner's saved address for model refresh`() {
+        // 0.9.54 real-screen: Refresh model list on Custom failed with
+        // "Expected URL scheme 'http' or 'https' but no scheme" because the
+        // preset custom chip has a blank baseUrl.
+        val p = ProviderRegistry.byIdOrCustom("custom", "https://fake.vorv.test:8443/v1")
+        assertEquals("custom", p.id)
+        assertEquals("https://fake.vorv.test:8443/v1", p.baseUrl)
+        assertEquals("Custom / self-hosted", p.label)
+        assertEquals(
+            "https://fake.vorv.test:8443/v1/models",
+            ProviderRegistry.modelsUrl(p.baseUrl, p.modelsPath),
+        )
+    }
+
+    @Test
     fun `an unknown id becomes the owner's own provider, not a crash`() {
         val p = ProviderRegistry.byIdOrCustom("mine", "https://llm.example.test/v1")
         assertEquals("https://llm.example.test/v1", p.baseUrl)

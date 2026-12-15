@@ -303,8 +303,17 @@ object ProviderRegistry {
     fun orDefault(id: String): Provider = byId(id) ?: byId(DEFAULT_ID)!!
 
     /** A preset, or an ad-hoc provider at the address the owner typed. */
-    fun byIdOrCustom(id: String, baseUrl: String): Provider =
-        byId(id) ?: Provider.custom(baseUrl, if (id.isBlank()) "your provider" else id)
+    fun byIdOrCustom(id: String, baseUrl: String): Provider {
+        val preset = byId(id)
+        // The "custom" chip is a preset with a blank address. Its address is
+        // whatever the owner saved; returning the blank preset made Refresh
+        // list build a schemeless URL ("Expected URL scheme http or https").
+        if (preset != null && preset.baseUrl.isNotBlank()) return preset
+        return Provider.custom(
+            baseUrl.trim(),
+            preset?.label ?: if (id.isBlank()) "your provider" else id,
+        )
+    }
 
     /** Presets first, then any provider the owner added. */
     fun all(custom: Provider? = null): List<Provider> =

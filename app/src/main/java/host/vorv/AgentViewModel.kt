@@ -1198,8 +1198,7 @@ class AgentViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             val s = _state.value
             val id = s.providerId.let(::normalizeProviderId)
-            val provider = host.vorv.llm.provider.ProviderRegistry.byId(id)
-                ?: host.vorv.llm.provider.ProviderRegistry.byIdOrCustom(id, s.cloudBaseUrl)
+            val provider = host.vorv.llm.provider.ProviderRegistry.byIdOrCustom(id, s.cloudBaseUrl)
             _state.update { it.copy(catalogLoading = true, catalogError = null) }
             val listing = catalog.fetch(provider, secrets.keyFor(id))
             // Free first: the owner never pays, so a priced id must never sit
