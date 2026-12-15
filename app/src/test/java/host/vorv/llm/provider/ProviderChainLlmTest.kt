@@ -97,6 +97,24 @@ class ProviderChainLlmTest {
     }
 
     @Test
+    fun `a malformed 200 reply is rethrown as itself and does not rest the door`() = runBlocking {
+        // 0.9.54 real-screen: a 200 non-JSON reply was recorded as a dead
+        // address, rested the only door for 60 s, and the next send said
+        // "Every free door is resting right now" instead of the real failure.
+        first.enqueue(MockResponse().setResponseCode(200).setBody("<html>gateway</html>"))
+        val chain = chain(route("alive", first))
+
+        val error = runCatching {
+            chain.step(messages, emptyList<Llm.ToolSpec>())
+        }.exceptionOrNull()
+
+        assertTrue("the real failure must be kept, got $error", error is host.vorv.llm.NonRetryableLlmException)
+        assertTrue(error!!.message!!.contains("not a completion object"))
+        assertFalse("an HTTP 200 reply must not put the door to rest", chain.router.cooling("alive"))
+        assertEquals(200, chain.router.state("alive").code)
+    }
+
+    @Test
     fun `a malformed request is not retried at another provider`() = runBlocking {
         first.enqueue(status(400, """{"error":"messages[0].role is invalid"}"""))
         val chain = chain(route("strict", first), route("other", second))

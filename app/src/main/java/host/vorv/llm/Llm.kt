@@ -660,6 +660,7 @@ class CloudLlm(
         val deadline = System.currentTimeMillis() + requestBudgetMs
         var lastErr: String? = null
         var lastCode = 0
+        var sawHttpOk = false
 
         suspend fun resetLiveIfPartial(partial: Boolean) {
             if (partial) onDelta(Llm.STREAM_RESET_MARKER)
@@ -747,6 +748,7 @@ class CloudLlm(
                                     }
                                 }
                             } else {
+                                sawHttpOk = true
                                 val response = if (isSse) {
                                     readStreamResponse(res, tools, attemptDelta)
                                 } else {
@@ -814,6 +816,11 @@ class CloudLlm(
         }
         throw if (lastCode != 0) {
             LlmHttpException(lastCode, "after $maxAttempts attempts: $lastErr")
+        } else if (sawHttpOk) {
+            NonRetryableLlmException(
+                "The provider answered HTTP 200, but the reply could not be completed: " +
+                    "$lastErr. Nothing was run.",
+            )
         } else {
             RuntimeException("LLM call failed after $maxAttempts attempts: $lastErr")
         }
