@@ -4,12 +4,15 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import host.vorv.llm.provider.ProviderRegistry
 import host.vorv.tools.NetworkGuard
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -23,6 +26,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -662,14 +667,30 @@ class CloudLlm(
                     .post(payload.toRequestBody("application/json".toMediaType()))
                     .build()
                 val call = client.newCall(req)
+                val currentRes = AtomicReference<Response?>(null)
                 val result: Llm.LlmResponse? = withTimeout(remaining) {
-                    val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
-                        if (cause != null) {
-                            Attempt.of("cancel the streaming model call") { call.cancel() }
+                    // STOP must close the socket at once, not after the next
+                    // line arrives. A child waiting for cancellation runs its
+                    // finally block as soon as the job is cancelled, closing
+                    // both the Call and the open Response.
+                    val done = AtomicBoolean(false)
+                    val cancelWatcher = launch(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            if (!done.get()) {
+                                Attempt.of("close the stream on STOP") {
+                                    // Cancel first: closing a chunked body can try
+                                    // to drain it, which blocks on a stalled server.
+                                    call.cancel()
+                                    currentRes.get()?.close()
+                                }
+                            }
                         }
                     }
                     try {
                         call.awaitResponse().use { res ->
+                            currentRes.set(res)
                             val contentType = res.header("Content-Type")?.lowercase().orEmpty()
                             val isSse = contentType.contains("text/event-stream")
                             if (!res.isSuccessful) {
@@ -736,7 +757,8 @@ class CloudLlm(
                             }
                         }
                     } finally {
-                        cancelHandle.dispose()
+                        done.set(true)
+                        cancelWatcher.cancel()
                     }
                 }
                 if (result != null) return@withContext result
@@ -758,7 +780,10 @@ class CloudLlm(
             } catch (e: ModelReplyException) {
                 throw e
             } catch (e: Exception) {
-                lastErr = e.message
+                // A closed socket on STOP arrives as IOException: never turn
+                // user cancellation into a retry or a final error sentence.
+                currentCoroutineContext().ensureActive()
+                lastErr = e.message ?: e.javaClass.simpleName
                 if (attempt < maxAttempts - 1) delay(backoffMs * (1L shl attempt))
             }
         }
@@ -800,13 +825,8 @@ class CloudLlm(
 
         val source = res.body?.source()
             ?: throw NonRetryableLlmException("Provider stream had no response body")
-        // 0.9.51 STOP: cancelling the OkHttp Call does not always unblock a
-        // thread already inside readUtf8Line(). Closing the response does. The
-        // old code could sit on one long SSE line for the whole throttle time
-        // after the owner pressed STOP.
-        currentCoroutineContext().job.invokeOnCompletion { cause ->
-            if (cause != null) Attempt.of("close the stream on STOP") { res.close() }
-        }
+        // STOP cancellation is handled by the watcher in stepStreaming,
+        // which closes this Response and cancels the Call immediately.
         source.use { src ->
             while (true) {
                 currentCoroutineContext().ensureActive()
