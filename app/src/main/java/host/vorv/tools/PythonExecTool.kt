@@ -4,6 +4,8 @@ import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -33,6 +35,35 @@ import kotlinx.coroutines.withContext
  *  - Residual limit: C-extension compute cannot be interrupted mid-call;
  *    such calls hard-timeout at the Kotlin join and leak a daemon thread.
  */
+/**
+ * Waits for the Python worker thread. Split out so the STOP path can be
+ * tested without starting Chaquopy.
+ *
+ * Returns true when the worker finished, false when the hard timeout passed.
+ */
+internal suspend fun joinPythonWorker(
+    worker: Thread,
+    timeoutMs: Long,
+    onStop: () -> Unit,
+): Boolean {
+    val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+    while (worker.isAlive) {
+        try {
+            currentCoroutineContext().ensureActive()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // STOP must not wait for the join timeout. Ask Python to stop,
+            // give it a short moment to leave the trace hook, then propagate.
+            onStop()
+            worker.join(250)
+            throw e
+        }
+        val remainingMs = (deadline - System.nanoTime()) / 1_000_000L
+        if (remainingMs <= 0) return false
+        worker.join(minOf(50L, remainingMs))
+    }
+    return true
+}
+
 class PythonExecTool(private val appContext: android.content.Context) : Tool {
     override val name = "python_exec"
     override val description =
@@ -253,8 +284,14 @@ class PythonExecTool(private val appContext: android.content.Context) : Tool {
                     }
                 }.apply { isDaemon = true; start() }
 
-                worker.join((timeoutMs + 3_000).toLong())
-                if (worker.isAlive) {
+                val finished = joinPythonWorker(worker, (timeoutMs + 3_000).toLong()) {
+                    try {
+                        runner.callAttr("request_stop")
+                    } catch (e: Throwable) {
+                        Attempt.note("ask Python to stop", e)
+                    }
+                }
+                if (!finished) {
                     // M-9: the thread is still inside CPython and cannot be
                     // stopped. Poison the interpreter so no second script can
                     // start alongside it (see runawayInterpreter).
@@ -297,6 +334,10 @@ class PythonExecTool(private val appContext: android.content.Context) : Tool {
                     durationMs = System.currentTimeMillis() - t0,
                     citation = Citation("exec", ctx.taskId, "python iter ${ctx.iteration}"),
                 )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // STOP: a stopped run is not a tool result and must never be
+                // saved as a completed task.
+                throw e
             } catch (e: Exception) {
                 ToolResult(
                     ok = false,

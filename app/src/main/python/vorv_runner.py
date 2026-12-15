@@ -64,7 +64,9 @@ Layer 4 — time budget: a per-run tracer (defined in a clean namespace)
 Contract with Kotlin (PythonExecTool):
     run_code(code: str, timeout_ms: int) -> dict
         {"ok": bool, "stdout": str, "stderr": str, "error": str|None,
-         "timed_out": bool}
+         "timed_out": bool, "stopped": bool}
+    request_stop() -> None
+        asks the trace watchdog to stop the current run (used when STOP is tapped)
 """
 import builtins
 import importlib
@@ -88,6 +90,14 @@ _MAX_SCRUB_DICTS = 6000
 _MAX_CAPTURE_CHARS = 256 * 1024
 _CAPTURE_TRUNCATION_MARKER = "\n... output truncated at %d KB\n" % (
     _MAX_CAPTURE_CHARS // 1024)
+
+# Set by the Kotlin STOP path; every line of user code checks it in the tracer.
+_STOP_EVENT = threading.Event()
+
+
+def request_stop():
+    """Ask the current run to stop at its next trace point."""
+    _STOP_EVENT.set()
 
 # --------------------------------------------------------------------------
 # Layer 3: import whitelist (pre-imported, pure computation only)
@@ -619,14 +629,17 @@ sys.meta_path.insert(0, _FINDER_NS["_WhitelistFinder"]())
 # module-level class whose methods would expose the runner's globals).
 # --------------------------------------------------------------------------
 _TRACER_SRC = """
-def _make_tracer(_monotonic, _deadline):
+def _make_tracer(_monotonic, _deadline, _stop):
     def _tracer(frame, event, arg):
+        if _stop.is_set():
+            raise KeyboardInterrupt("Stopped by user")
         if _monotonic() > _deadline:
             raise TimeoutError("Execution exceeded its time budget")
         return _tracer
     return _tracer
 """
 _TRACER_NS = {"__builtins__": dict(_CORE_BUILTINS)}
+_TRACER_NS["__builtins__"]["KeyboardInterrupt"] = builtins.KeyboardInterrupt
 exec(compile(_TRACER_SRC, "<vorv-tracer>", "exec"), _TRACER_NS)
 
 # --------------------------------------------------------------------------
@@ -640,7 +653,9 @@ def run_code(code, timeout_ms=_TIMEOUT_DEFAULT_MS):
         timeout_ms = _TIMEOUT_DEFAULT_MS
     timeout_ms = max(_MIN_TIMEOUT_MS, min(timeout_ms, _MAX_TIMEOUT_MS))
 
-    result = {"ok": True, "stdout": "", "stderr": "", "error": None, "timed_out": False}
+    result = {"ok": True, "stdout": "", "stderr": "", "error": None,
+              "timed_out": False, "stopped": False}
+    _STOP_EVENT.clear()
 
     try:
         # compile() is fine here: it runs BEFORE user code, and user code
@@ -660,13 +675,13 @@ def run_code(code, timeout_ms=_TIMEOUT_DEFAULT_MS):
     # survives a hard timeout cannot write into the app's real stdout. Sealing
     # the buffers makes its late writes no-ops once the result is read.
     try:
-        state = {"error": None, "timed_out": False}
+        state = {"error": None, "timed_out": False, "stopped": False}
 
         def _worker():
             _ROUTED_OUT.bind(buf_out)
             _ROUTED_ERR.bind(buf_err)
             deadline = time.monotonic() + (timeout_ms / 1000.0)
-            tracer = _TRACER_NS["_make_tracer"](time.monotonic, deadline)
+            tracer = _TRACER_NS["_make_tracer"](time.monotonic, deadline, _STOP_EVENT)
             _AUDIT_SCOPE.active = getattr(_AUDIT_SCOPE, "active", 0) + 1
             try:
                 saved = _gate_builtins()
@@ -683,6 +698,9 @@ def run_code(code, timeout_ms=_TIMEOUT_DEFAULT_MS):
                 except TimeoutError as e:
                     state["timed_out"] = True
                     state["error"] = str(e)
+                except KeyboardInterrupt:
+                    state["stopped"] = True
+                    state["error"] = "Stopped by user"
                 except BaseException as e:  # SystemExit, KeyboardInterrupt, …
                     state["error"] = "%s: %s" % (type(e).__name__, e)
                 finally:
@@ -708,6 +726,7 @@ def run_code(code, timeout_ms=_TIMEOUT_DEFAULT_MS):
         elif state["error"] is not None:
             result["ok"] = False
             result["timed_out"] = state["timed_out"]
+            result["stopped"] = state["stopped"] or _STOP_EVENT.is_set()
             result["error"] = state["error"]
     finally:
         # A hard timeout can leave the worker alive; sealing makes any later
