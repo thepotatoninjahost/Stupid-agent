@@ -63,6 +63,8 @@ class CognitiveKernel(
          * stuck, not working, so it stops and asks instead of spinning.
          */
         const val MAX_IDENTICAL_CALLS = 5
+        /** 0.9.48: replies whose tool calls were all rejected before dispatch. */
+        const val MAX_UNPRODUCTIVE_ROUNDS = 5
 
         /** Consecutive timed-out model requests before the task stops and asks. */
         const val MAX_CALL_TIMEOUTS = 3
@@ -360,6 +362,7 @@ class CognitiveKernel(
         var consecutiveCallTimeouts = 0
         var lastCallSignature: String? = null
         var identicalCalls = 0
+        var unproductiveRounds = 0
         var lastProgressRound = 0
         var lastProgressAt = startedAt
 
@@ -682,7 +685,36 @@ class CognitiveKernel(
                             continue
                         }
 
+                        var anyToolExecuted = false
                         for (tc in resp.toolCalls) {
+                            // 0.9.48: the repeated-call breaker used to sit AFTER
+                            // unknown-tool, rate-limit and validation checks, so
+                            // a model repeating a rejected call bypassed it and
+                            // spun forever (e.g. "why did you crash?" calling a
+                            // rate-limited crash_logs over and over). Count every
+                            // identical request, whether or not it dispatches.
+                            val signature = tc.name + "\u0000" + tc.arguments
+                            if (signature == lastCallSignature) {
+                                identicalCalls++
+                            } else {
+                                lastCallSignature = signature
+                                identicalCalls = 1
+                            }
+                            if (identicalCalls >= MAX_IDENTICAL_CALLS) {
+                                val asked = "I stopped because I called '${tc.name}' with the same input " +
+                                    "$identicalCalls times in a row. I may be stuck. Do you want me to " +
+                                    "continue, or should I try a different way?"
+                                _trace.emit(TraceStep.Done(asked.take(200), iterations))
+                                eventSink.logEpisode(
+                                    "task_completed", "stuck repeating '${tc.name}'",
+                                    "{\"iterations\":$iterations,\"tool\":\"${tc.name}\",\"taskId\":\"$taskId\"}",
+                                )
+                                return KernelApi.TaskResult(
+                                    false, asked, iterations, toolCitations, toolCallCount,
+                                    error = "stuck_repeating",
+                                )
+                            }
+
                             val tool = toolMap[tc.name]
                             if (tool == null) {
                                 val errMsg = "Unknown tool: ${tc.name}"
@@ -725,34 +757,9 @@ class CognitiveKernel(
                                 continue
                             }
 
-                            // Owner's rule: a task that repeats itself must stop
-                            // and ask, not spin. The three-strike breaker below
-                            // catches repeated FAILURES; this catches repeated
-                            // successful calls with the exact same input.
-                            val signature = tc.name + "\u0000" + tc.arguments
-                            if (signature == lastCallSignature) {
-                                identicalCalls++
-                            } else {
-                                lastCallSignature = signature
-                                identicalCalls = 1
-                            }
-                            if (identicalCalls >= MAX_IDENTICAL_CALLS) {
-                                val asked = "I stopped because I called '${tc.name}' with the same input " +
-                                    "$identicalCalls times in a row. I may be stuck. Do you want me to " +
-                                    "continue, or should I try a different way?"
-                                _trace.emit(TraceStep.Done(asked.take(200), iterations))
-                                eventSink.logEpisode(
-                                    "task_completed", "stuck repeating '${tc.name}'",
-                                    "{\"iterations\":$iterations,\"tool\":\"${tc.name}\",\"taskId\":\"$taskId\"}",
-                                )
-                                return KernelApi.TaskResult(
-                                    false, asked, iterations, toolCitations, toolCallCount,
-                                    error = "stuck_repeating",
-                                )
-                            }
-
                             // M14: validated — NOW the call is real. Charge it.
                             rateCounts[tc.name] = used + 1
+                            anyToolExecuted = true
 
                             _trace.emit(TraceStep.ToolStart(iterations, tc.name, args))
 
@@ -883,6 +890,31 @@ class CognitiveKernel(
                                 consecutiveFailTool == tc.name -> consecutiveFailCount++
                                 else -> { consecutiveFailTool = tc.name; consecutiveFailCount = 1 }
                             }
+                        }
+
+                        // 0.9.48: if every call in this reply was rejected
+                        // (unknown, invalid arguments, rate limit or malformed),
+                        // nothing ran. Stop after a few such replies instead of
+                        // letting the loop grow iterations forever.
+                        if (!anyToolExecuted) {
+                            unproductiveRounds++
+                            if (unproductiveRounds >= MAX_UNPRODUCTIVE_ROUNDS) {
+                                val asked = "I stopped after $unproductiveRounds replies in a row asked for tools " +
+                                    "that could not run (unknown tool, invalid arguments, or rate limit). " +
+                                    "Nothing was executed for those steps. Do you want me to continue, " +
+                                    "or should I try a different way?"
+                                _trace.emit(TraceStep.Done(asked.take(200), iterations))
+                                eventSink.logEpisode(
+                                    "task_completed", "stuck unproductive tool calls",
+                                    "{\"iterations\":$iterations,\"taskId\":\"$taskId\"}",
+                                )
+                                return KernelApi.TaskResult(
+                                    false, asked, iterations, toolCitations, toolCallCount,
+                                    error = "stuck_unproductive",
+                                )
+                            }
+                        } else {
+                            unproductiveRounds = 0
                         }
 
                         // ---- v0.6.16 retry-loop backstop: same tool, same wall,

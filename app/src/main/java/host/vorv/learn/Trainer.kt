@@ -122,7 +122,7 @@ class Trainer(private val brainDir: File) {
             )
         }
 
-        val tokenizer = loadOrTrainTokenizer(corpus, settings.tokenizerTarget, rung.config.vocab, shouldStop)
+        val tokenizer = loadOrTrainTokenizer(corpus, settings.tokenizerTarget, rung.config.vocab, shouldStop, onProgress)
         val config = rung.config.copy(vocab = tokenizer.vocabSize)
         onProgress("tokenizer ${tokenizer.vocabSize} tokens; ${config.name} ${VorvCore.paramCount(config)} parameters")
 
@@ -176,7 +176,13 @@ class Trainer(private val brainDir: File) {
                 )
             }
             stepStarted = System.nanoTime()
-            if (step % settings.evalEvery == settings.evalEvery - 1 || step == settings.maxSteps - 1) {
+            val isEvalStep = step % settings.evalEvery == settings.evalEvery - 1 || step == settings.maxSteps - 1
+            if (!isEvalStep) {
+                // 0.9.48: one progress line per step, not only at an evaluation
+                // every 40 steps. The Brain run row must move while training.
+                onProgress("step $steps of ${settings.maxSteps}: train ${"%.4f".format(lastTrain)}")
+            }
+            if (isEvalStep) {
                 val valLoss = averageLoss(core, examples.heldOut)
                 onProgress("step $steps: train ${"%.4f".format(lastTrain)} val ${"%.4f".format(valLoss)}")
                 if (valLoss.isFinite() && (bestVal.isNaN() || valLoss < bestVal)) {
@@ -412,6 +418,7 @@ class Trainer(private val brainDir: File) {
         target: Int,
         modelVocab: Int,
         shouldStop: () -> Boolean,
+        onProgress: (String) -> Unit,
     ): Tokenizer {
         val file = File(brainDir, "tokenizer.txt")
         val hashFile = File(brainDir, "tokenizer.corpus.sha256")
@@ -427,7 +434,13 @@ class Trainer(private val brainDir: File) {
         // corpus hash did not describe the tokens that were trained.
         val sameCorpus = runCatching { hashFile.readText().trim() }.getOrNull() == corpusHash
         if (existing != null && existing.vocabSize in 257..modelVocab && sameCorpus) return existing
-        val tok = Tokenizer.train(corpus, minOf(target, modelVocab), name = "owner-bpe", shouldStop = shouldStop)
+        val tok = Tokenizer.train(
+            corpus,
+            minOf(target, modelVocab),
+            name = "owner-bpe",
+            shouldStop = shouldStop,
+            onProgress = { done, total -> onProgress("tokenizer: $done of $total merge rounds") },
+        )
         if (!brainDir.isDirectory && !brainDir.mkdirs()) throw java.io.IOException("cannot create ${brainDir.path}")
         tok.save(file)
         hashFile.writeText(corpusHash)

@@ -200,6 +200,15 @@ class ModelRepository(private val appContext: Context) {
     }
 
     /**
+     * 0.9.48 STOP: GenieX's streaming call blocks in native code and does not
+     * observe coroutine cancellation by itself. Ask the resident local engine
+     * to stop its current generation; the waiting coroutine then unwinds.
+     */
+    fun stopActiveGeneration() {
+        localLlm?.stopGeneration()
+    }
+
+    /**
      * M-3 (code review, 2026-11): single-owner acquisition of the REPAIR
      * engine (self_fix / crash-dialog self-repair / crash analysis).
      *

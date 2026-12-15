@@ -166,6 +166,7 @@ class AgentViewModel(
      */
     @Volatile
     private var currentTaskJob: kotlinx.coroutines.Job? = null
+    private var stopWatchdogJob: kotlinx.coroutines.Job? = null
 
     /** M1: serializer for chat-message citations (persisted as JSON). */
     private val chatGson = com.google.gson.Gson()
@@ -433,6 +434,15 @@ class AgentViewModel(
             viewModelScope.launch { kernel.emitTelemetry(tps.toFloat(), ms.toLong(), "local") }
         }
 
+        // 0.9.48: the Brain screen follows the run row as the worker writes
+        // progress, so a live run visibly moves even before the owner taps
+        // Refresh.
+        viewModelScope.launch(Dispatchers.IO) {
+            host.vorv.tools.Attempt.of("observe training runs for the Brain screen") {
+                db.trainingRunDao().observeRecent(30).collect { reloadBrain() }
+            }
+        }
+
         viewModelScope.launch {
             db.knowledgeDao().observeRecent(100).collect { entries ->
                 _state.update { it.copy(memoryCount = entries.size) }
@@ -569,6 +579,12 @@ class AgentViewModel(
             // Move it to the interrupted slot and say so in the chat; a
             // continuation prompt carries it (TaskStatePrompt) until the
             // resumed task succeeds.
+            // 0.9.48: a task row left IN_PROGRESS by a process that died is not
+            // running in this process. Fail it with a readable reason instead
+            // of leaving it looking active forever.
+            host.vorv.tools.Attempt.of("mark stale in-progress tasks failed at boot") {
+                db.taskDao().failRunning("Vorv stopped before this task finished; it is not running now.")
+            }
             val interrupted = runCatching { taskStateStore.markBootInterrupted() }.getOrNull()
             if (interrupted != null) {
                 val notice = ChatMessage(
@@ -680,28 +696,63 @@ class AgentViewModel(
 
     /** Re-reads the brain from disk and the run log from the database. */
     fun refreshBrain() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val view = try {
-                val runs = db.trainingRunDao().recent(30).map {
-                    host.vorv.learn.BrainReport.Run(
-                        id = it.id, startedAt = it.startedAt, state = it.state,
-                        generation = it.generation, rung = it.rung, corpusRows = it.corpusRows,
-                        trainLoss = it.trainLoss, valLoss = it.valLoss, seconds = it.seconds,
-                        message = it.message,
+        viewModelScope.launch(Dispatchers.IO) { reloadBrain() }
+    }
+
+    /**
+     * 0.9.48: a "running" row whose worker is gone is not a live run. Refresh
+     * used to re-read that same row and show no change, and brainBusy stayed
+     * true from it. Repair it to a failed row with an honest sentence before
+     * rendering, so Refresh always reflects reality.
+     */
+    private suspend fun reloadBrain() {
+        val view = try {
+            val dao = db.trainingRunDao()
+            var rows = dao.recent(30)
+            var repaired = false
+            val now = System.currentTimeMillis()
+            for (row in rows) {
+                if (row.state == "running" && !host.vorv.learn.TrainingWorker.isActive(row.id)) {
+                    dao.finish(
+                        id = row.id,
+                        state = "failed",
+                        finishedAt = now,
+                        generation = row.generation,
+                        steps = row.steps,
+                        trainLoss = row.trainLoss,
+                        valLoss = row.valLoss,
+                        seconds = row.seconds,
+                        message = "Training stopped before this run finished: no worker is running it now. " +
+                            "Nothing was saved; start a new run.",
+                        decision = "",
+                        corpusRows = row.corpusRows,
                     )
+                    repaired = true
                 }
-                host.vorv.learn.BrainReport.build(host.vorv.learn.BrainPaths.dir(appContext), runs)
-            } catch (t: Throwable) {
-                // A-88: a read failure has its own banner. Writing it into
-                // brainNote mixed it with live notes and nothing could clear it
-                // without also erasing things like "Training started…".
-                _state.update { it.brainReadFailed("Could not read the brain: ${t.javaClass.simpleName}: ${t.message}") }
-                return@launch
             }
-            _state.update {
-                it.copy(brain = view, brainBusy = view.runs.any { r -> r.state == "running" })
-                    .brainReadSucceeded()
+            if (repaired) rows = dao.recent(30)
+            val runs = rows.map {
+                host.vorv.learn.BrainReport.Run(
+                    id = it.id, startedAt = it.startedAt, state = it.state,
+                    generation = it.generation, rung = it.rung, corpusRows = it.corpusRows,
+                    trainLoss = it.trainLoss, valLoss = it.valLoss, seconds = it.seconds,
+                    message = it.message,
+                )
             }
+            host.vorv.tools.Attempt.of("refresh ledger counts on Brain refresh") { refreshLedgerCounts() }
+            host.vorv.learn.BrainReport.build(host.vorv.learn.BrainPaths.dir(appContext), runs)
+        } catch (t: Throwable) {
+            // A-88: a read failure has its own banner. Writing it into
+            // brainNote mixed it with live notes and nothing could clear it
+            // without also erasing things like "Training started…".
+            _state.update { it.brainReadFailed("Could not read the brain: ${t.javaClass.simpleName}: ${t.message}") }
+            return
+        }
+        _state.update {
+            it.copy(
+                brain = view,
+                brainBusy = view.runs.any { r -> r.state == "running" && host.vorv.learn.TrainingWorker.isActive(r.id) },
+            ).brainReadSucceeded()
         }
     }
 
@@ -731,7 +782,18 @@ class AgentViewModel(
                         "it keeps going if you leave the app.",
                 )
             }
-            host.vorv.learn.TrainingWorker.enqueue(appContext, steps = steps)
+            try {
+                host.vorv.learn.TrainingWorker.enqueue(appContext, steps = steps)
+            } catch (t: Throwable) {
+                // The state flag must not stay true when the work could not be
+                // queued; say what happened instead of showing a fake start.
+                _state.update {
+                    it.copy(
+                        brainBusy = false,
+                        brainNote = "Could not start training: ${t.message ?: t.javaClass.simpleName}",
+                    )
+                }
+            }
         }
     }
 
@@ -1723,7 +1785,40 @@ class AgentViewModel(
      // is cleared by requestConfirmation's own finally.
      */
     fun stopCurrentTask() {
-        currentTaskJob?.cancel(kotlinx.coroutines.CancellationException("stopped by user"))
+        val job = currentTaskJob
+        // 0.9.48: GenieX's native generation does not stop just because the
+        // coroutine is cancelled; tell the local engine to stop now too.
+        modelRepository.stopActiveGeneration()
+        if (job == null) {
+            if (_state.value.busy) {
+                val msg = ChatMessage(
+                    role = "assistant",
+                    content = "Stop requested, but no running task was found. The task is not running now.",
+                    learnable = false,
+                )
+                _state.update { it.copy(messages = it.messages + msg, busy = false, liveTrace = emptyList()) }
+                persistChat(msg)
+            }
+            return
+        }
+        job.cancel(kotlinx.coroutines.CancellationException("stopped by user"))
+        stopWatchdogJob?.cancel()
+        stopWatchdogJob = viewModelScope.launch(Dispatchers.IO) {
+            val stopped = kotlinx.coroutines.withTimeoutOrNull(STOP_WATCHDOG_MS) {
+                job.join()
+                true
+            } ?: false
+            if (!stopped && !job.isCompleted) {
+                val msg = ChatMessage(
+                    role = "assistant",
+                    content = "Stop requested, but the task did not stop within ${STOP_WATCHDOG_MS / 1000} s. " +
+                        "It is still running. Tap STOP again or close Vorv.",
+                    learnable = false,
+                )
+                _state.update { it.copy(messages = it.messages + msg) }
+                persistChat(msg)
+            }
+        }
     }
 
     /**
@@ -2912,6 +3007,8 @@ class AgentViewModel(
     }
 
     companion object {
+        /** 0.9.48: how long STOP waits before saying plainly it did not stop. */
+        internal const val STOP_WATCHDOG_MS = 2_000L
         private const val RETENTION_DAYS = 30
         /**
          * Setup → TEST runs exactly this inside the guest: it answers whether

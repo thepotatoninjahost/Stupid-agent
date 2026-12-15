@@ -80,6 +80,10 @@ class TrainingWorkerTest {
 
         override suspend fun recent(limit: Int): List<TrainingRunEntity> = error("not part of this path")
 
+        override fun observeRecent(limit: Int) = error("not part of this path")
+
+        override fun updateProgress(id: Long, message: String, seconds: Double?) = Unit
+
         override suspend fun runningCount(): Int = error("not part of this path")
 
         override suspend fun failStale(now: Long, why: String) = error("not part of this path")

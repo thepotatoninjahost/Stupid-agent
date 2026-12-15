@@ -207,6 +207,13 @@ interface TaskDao {
     suspend fun complete(id: String, summary: String, status: String = "completed", ts: Long = System.currentTimeMillis())
     @Query("UPDATE tasks SET error = :error, status = 'failed', completedAt = :ts WHERE id = :id")
     suspend fun fail(id: String, error: String, ts: Long = System.currentTimeMillis())
+    /**
+     * 0.9.48: a process that died left its task row IN_PROGRESS. No task can
+     * still be running before this process starts one, so boot fails them with
+     * an honest sentence instead of leaving them looking active forever.
+     */
+    @Query("UPDATE tasks SET error = :error, status = 'failed', completedAt = :ts WHERE status = 'in_progress'")
+    suspend fun failRunning(error: String, ts: Long = System.currentTimeMillis()): Int
     /** Retention cleanup (audit: data retention). Returns rows removed. */
     @Query("DELETE FROM tasks WHERE completedAt IS NOT NULL AND completedAt < :cutoff")
     suspend fun deleteCompletedBefore(cutoff: Long): Int
@@ -341,6 +348,14 @@ interface TrainingRunDao {
 
     @Query("SELECT * FROM training_runs ORDER BY startedAt DESC, id DESC LIMIT :limit")
     suspend fun recent(limit: Int = 20): List<host.vorv.data.entity.TrainingRunEntity>
+
+    /** 0.9.48: the Brain screen follows a live run instead of waiting for a tap. */
+    @Query("SELECT * FROM training_runs ORDER BY startedAt DESC, id DESC LIMIT :limit")
+    fun observeRecent(limit: Int = 20): Flow<List<host.vorv.data.entity.TrainingRunEntity>>
+
+    /** 0.9.48: worker progress written while the synchronous trainer is still running. */
+    @Query("UPDATE training_runs SET message = :message, seconds = :seconds WHERE id = :id AND state = 'running'")
+    fun updateProgress(id: Long, message: String, seconds: Double?)
 
     @Query("SELECT COUNT(*) FROM training_runs WHERE state = 'running'")
     suspend fun runningCount(): Int

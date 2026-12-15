@@ -10,8 +10,65 @@ import com.geniex.sdk.bean.LlmCreateInput
 import com.geniex.sdk.bean.LlmStreamResult
 import com.geniex.sdk.bean.ModelConfig
 import com.geniex.sdk.bean.SamplerConfig
+import host.vorv.tools.Attempt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * 0.9.48: run [block] and, as soon as its coroutine enters cancellation, call
+ * [stop]. GenieX's flow blocks in native generate() and does not notice
+ * cancellation; stopStream() must be called while the job is cancelling, not
+ * after it completes. The stop runs off the caller's thread.
+ */
+internal suspend fun <T> withNativeStopOnCancel(
+    stop: suspend () -> Unit,
+    block: suspend () -> T,
+): T = coroutineScope {
+    val noStop = java.util.concurrent.atomic.AtomicBoolean(false)
+    // A child watcher is cancelled the moment the parent coroutine is
+    // cancelled. Its finally block runs even while the parent is blocked in
+    // native generation, which is the one place a coroutine cancellation
+    // callback cannot wait for body completion.
+    val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
+        try {
+            awaitCancellation()
+        } finally {
+            if (!noStop.get()) {
+                withContext(NonCancellable) {
+                    Attempt.of("stop the local generation after cancellation") { stop() }
+                }
+            }
+        }
+    }
+    try {
+        try {
+            val out = block()
+            currentCoroutineContext().ensureActive()
+            noStop.set(true)
+            out
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // A normal failure after the stream ended is not a user stop.
+            noStop.set(true)
+            throw e
+        }
+    } finally {
+        watcher.cancel()
+    }
+}
 
 /**
  * Local LLM - real on-device inference via Qualcomm GenieX on the S25's Hexagon NPU.
@@ -654,6 +711,22 @@ class LocalLlm(
     override suspend fun step(messages: List<Llm.Message>, tools: List<Llm.ToolSpec>): Llm.LlmResponse =
         engineLock.withLock { generate(messages, tools) }
 
+    /**
+     * 0.9.48 STOP: stop the native generation now. GenieX's generateStreamFlow
+     * runs a blocking native generate() inside callbackFlow, so cancelling the
+     * coroutine alone does not stop the tokens. stopStream() is the SDK's own
+     * interrupt and is launched off the current thread.
+     */
+    fun stopGeneration() {
+        val wrapper = llmWrapper ?: return
+        CoroutineScope(Dispatchers.IO).launch {
+            val result = Attempt.of("stop the local generation") { wrapper.stopStream() }
+            result?.exceptionOrNull()?.let {
+                Log.w("Vorv/LocalLlm", "stopStream failed: ${it.message}", it)
+            }
+        }
+    }
+
     /** The actual turn; only ever called with [engineLock] held. */
     private suspend fun generate(messages: List<Llm.Message>, tools: List<Llm.ToolSpec>): Llm.LlmResponse {
         val wrapper = ensureLoaded()
@@ -661,6 +734,7 @@ class LocalLlm(
         var attemptsLeft = MAX_FIT_ATTEMPTS
 
         while (true) {
+            currentCoroutineContext().ensureActive()
             // Fit the prompt BEFORE GenieX sees it: shortened tool descriptions,
             // only the tools that fit, old history trimmed, reply capped to the
             // room left. The kernel's own compaction only knows message text;
@@ -762,17 +836,23 @@ class LocalLlm(
             var streamError: Throwable? = null
             var chunks = 0
 
-            wrapper.generateStreamFlow(
-                prompt = formatted,
-                config = generationConfig,
-            ).collect { result ->
-                when (result) {
-                    is LlmStreamResult.Token -> {
-                        chunks++
-                        sb.append(result.text)
+            // 0.9.48 STOP: the GenieX flow's producer blocks in native
+            // generate(); cancelling the collector alone leaves that call
+            // running. Register the SDK's stopStream as soon as this coroutine
+            // is cancelled so STOP (and the kernel's timeout) interrupts it.
+            withNativeStopOnCancel(stop = { wrapper.stopStream() }) {
+                wrapper.generateStreamFlow(
+                    prompt = formatted,
+                    config = generationConfig,
+                ).collect { result ->
+                    when (result) {
+                        is LlmStreamResult.Token -> {
+                            chunks++
+                            sb.append(result.text)
+                        }
+                        is LlmStreamResult.Completed -> profile = result.profile
+                        is LlmStreamResult.Error -> streamError = result.throwable
                     }
-                    is LlmStreamResult.Completed -> profile = result.profile
-                    is LlmStreamResult.Error -> streamError = result.throwable
                 }
             }
 
