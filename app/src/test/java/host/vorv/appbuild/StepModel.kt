@@ -5,8 +5,9 @@ package host.vorv.appbuild
  *
  * Every file-writing prompt names its step ("Step: screen:home"), so this
  * helper can give the same answer a real model would give for that one step:
- * one file, with the ids the layout has to bind. It is a stand-in, and every
- * test that uses it says so.
+ * one file, with the ids the layout has to bind, and the generic `Screens.show`
+ * object the scaffold calls. It is a stand-in, and every test that uses it says
+ * so.
  */
 internal object StepModel {
 
@@ -21,7 +22,7 @@ internal object StepModel {
         return when {
             id.startsWith("screen:") -> {
                 val screen = plan.screens.firstOrNull { it.id == id.removePrefix("screen:") } ?: return null
-                file(plan.layoutFor(screen), layout(screen))
+                file(plan.layoutFor(screen), layout(plan, screen))
             }
             id == "content:${AppPlan.REQUIRED_FILE}" -> file(AppPlan.REQUIRED_FILE, screens)
             id.startsWith("file:") -> {
@@ -36,8 +37,8 @@ internal object StepModel {
         "=== FILE: $path ===\n" + body.trimEnd() + "\n"
 
     /** A real layout with exactly the ids the screen's activity binds. */
-    fun layout(screen: AppScreen): String {
-        val ids = AppScaffold.requiredIds(eightScreenPlan(), screen)
+    fun layout(plan: AppPlan, screen: AppScreen): String {
+        val ids = AppScaffold.requiredIds(plan, screen)
         return buildString {
             appendLine("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
             appendLine("<LinearLayout xmlns:android=\"http://schemas.android.com/apk/res/android\"")
@@ -46,7 +47,12 @@ internal object StepModel {
             appendLine("    android:layout_height=\"match_parent\"")
             appendLine("    android:padding=\"@dimen/screen_padding\">")
             for (id in ids) {
-                val tag = if (id == "list" || id == "nav") "LinearLayout" else "TextView"
+                val tag = when {
+                    id == "list" || id == "nav" -> "LinearLayout"
+                    id.startsWith("input_") -> "EditText"
+                    id == "save" || id == "back" -> "Button"
+                    else -> "TextView"
+                }
                 appendLine("    <$tag android:id=\"@+id/$id\"")
                 appendLine("        android:layout_width=\"match_parent\"")
                 appendLine("        android:layout_height=\"wrap_content\"/>")
@@ -90,22 +96,18 @@ internal object StepModel {
         import android.widget.TextView
 
         object Screens {
-            fun home(activity: Activity, list: LinearLayout, notes: List<Note>, onAdd: () -> Unit, onOpen: (String) -> Unit) {
-                if (notes.isEmpty()) {
+            fun show(activity: Activity, screen: String, list: LinearLayout, entries: List<Entry>, onOpen: (String) -> Unit) {
+                if (entries.isEmpty()) {
                     val empty = TextView(activity)
-                    empty.text = "No notes yet"
+                    empty.text = "Nothing saved yet"
                     list.addView(empty)
                 }
-                for (note in notes) {
+                for (entry in entries) {
                     val row = Button(activity)
-                    row.text = note.title
-                    row.setOnClickListener { onOpen(note.id) }
+                    row.text = entry.title
+                    row.setOnClickListener { onOpen(entry.id) }
                     list.addView(row)
                 }
-                val add = Button(activity)
-                add.text = "Add"
-                add.setOnClickListener { onAdd() }
-                list.addView(add)
             }
         }
     """.trimIndent()

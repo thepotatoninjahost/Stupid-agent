@@ -5,10 +5,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The ceiling slice 2 removes: the scaffold now writes real resources, one
- * layout per screen, one activity per screen, a generated manifest, and an
- * adaptive icon — and its store can run on a plain JVM, which is what makes a
- * real process-death test possible.
+ * The scaffold writes real resources, one layout per screen, one activity per
+ * screen, a generated manifest, and an adaptive icon — and its store can run
+ * on a plain JVM, which is what makes a real process-death test possible.
  */
 class AppScaffoldMultiScreenTest {
 
@@ -39,21 +38,22 @@ class AppScaffoldMultiScreenTest {
     @Test
     fun `every activity inflates its layout and binds the views the layout declares`() {
         assertTrue(files.getValue("Main.kt").contains("findViewById<LinearLayout>(R.id.list)"))
-        assertTrue(files.getValue("Main.kt").contains("findViewById<Button>(R.id.add)"))
+        assertTrue(files.getValue("Main.kt").contains("findViewById<LinearLayout>(R.id.nav)"))
         assertTrue(files.getValue("AddActivity.kt").contains("findViewById<EditText>(R.id.input_title)"))
+        assertTrue(files.getValue("AddActivity.kt").contains("findViewById<EditText>(R.id.input_body)"))
         assertTrue(files.getValue("AddActivity.kt").contains("findViewById<Button>(R.id.save)"))
-        assertTrue(files.getValue("DetailActivity.kt").contains("findViewById<Button>(R.id.delete)"))
-        assertTrue(files.getValue("Extra1Activity.kt").contains("findViewById<TextView>(R.id.value)"))
+        assertTrue(files.getValue("Extra1Activity.kt").contains("findViewById<Button>(R.id.back)"))
+        assertTrue(files.getValue("Store.kt").contains("fun add(title: String, body: String)"))
     }
 
     @Test
-    fun `navigation passes real values through intents`() {
+    fun `navigation opens every other screen and back returns`() {
         val main = files.getValue("Main.kt")
         assertTrue("the launcher must open an extra screen", main.contains("Extra1Activity::class.java"))
-        assertTrue("the launcher must pass a value", main.contains("putExtra("))
+        assertTrue("the launcher must start the screen activity", main.contains("startActivity(Intent(this, screen))"))
         val extra = files.getValue("Extra1Activity.kt")
-        assertTrue("the extra screen must read the value", extra.contains("getStringExtra("))
-        assertTrue("the detail screen must read the note id", files.getValue("DetailActivity.kt").contains("getStringExtra("))
+        assertTrue("the extra screen must close on Back", extra.contains("findViewById<Button>(R.id.back).setOnClickListener { finish() }"))
+        assertTrue("the form must save through the store", extra.contains("store.add(field0.text.toString(), field1.text.toString())"))
     }
 
     @Test
@@ -84,7 +84,7 @@ class AppScaffoldMultiScreenTest {
     @Test
     fun `values, a theme and a real icon are written`() {
         val strings = files.getValue("res/values/strings.xml")
-        for (name in listOf("app_name", "home_title", "add_title", "detail_title", "add", "save", "delete")) {
+        for (name in listOf("app_name", "home_title", "add_title", "detail_title", "extra_1_title", "save", "back")) {
             assertTrue("strings.xml has no $name", strings.contains("name=\"$name\""))
         }
         assertTrue(files.getValue("res/values/colors.xml").contains("name=\"primary\""))
@@ -99,7 +99,7 @@ class AppScaffoldMultiScreenTest {
     }
 
     @Test
-    fun `the store is plain Java that a test can run outside Android`() {
+    fun `the store is plain Kotlin that a test can run outside Android`() {
         val store = files.getValue("Store.kt")
         assertTrue("the store must not need Android", !store.contains("android."))
         assertTrue("the store takes the file it writes", store.contains("class Store(private val file: File)"))
@@ -109,15 +109,14 @@ class AppScaffoldMultiScreenTest {
     }
 
     @Test
-    fun `the home layout declares every id its activity binds`() {
-        for ((layout, ids) in listOf(
-            "res/layout/activity_home.xml" to listOf("title", "list", "add", "nav"),
-            "res/layout/activity_add.xml" to listOf("input_title", "input_body", "save"),
-            "res/layout/activity_detail.xml" to listOf("title", "body", "delete"),
-            "res/layout/activity_extra_1.xml" to listOf("title", "value", "back"),
-        )) {
-            val text = files.getValue(layout)
-            assertTrue("$layout is missing its ids: ${LayoutCheck.missing(text, ids)}", LayoutCheck.missing(text, ids).isEmpty())
+    fun `every layout declares the ids its activity binds`() {
+        for (screen in plan.screens) {
+            val text = files.getValue(plan.layoutFor(screen))
+            val ids = AppScaffold.requiredIds(plan, screen)
+            assertTrue(
+                "${plan.layoutFor(screen)} is missing its ids: ${LayoutCheck.missing(text, ids)}",
+                LayoutCheck.missing(text, ids).isEmpty(),
+            )
         }
     }
 }

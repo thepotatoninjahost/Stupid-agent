@@ -48,7 +48,7 @@ class NativeTestTool(private val appContext: Context) : Tool {
             })
             add("apk", JsonObject().apply {
                 addProperty("type", "string")
-                addProperty("description", "APK path inside the project, e.g. 'build/outputs/app-debug.apk'.")
+                addProperty("description", "APK path inside the project, e.g. 'app.apk'.")
             })
             add("steps", JsonObject().apply {
                 addProperty("type", "array")
@@ -84,6 +84,12 @@ class NativeTestTool(private val appContext: Context) : Tool {
             val apkRel = input.get("apk")?.asString ?: return@withContext fail("apk is required")
             val steps = input.getAsJsonArray("steps")
                 ?: return@withContext fail("steps is required")
+            if (steps.size() == 0) {
+                return@withContext fail(
+                    "steps is empty, so this run would prove nothing. Nothing was installed or tested. " +
+                        "Add at least one step and run it again.",
+                )
+            }
             // #144: the kernel cuts the call at the tool's timeout, so a step
             // list whose own budgets cannot fit is refused BEFORE installing
             // anything, instead of dying half-way through the app.
@@ -165,7 +171,7 @@ class NativeTestTool(private val appContext: Context) : Tool {
         val open = openAndWait(pkg, 20_000)
         record("app opens", open.ok, open.detail)
         if (!open.ok) {
-            return result(checks, failures, started, pkg)
+            return result(checks, failures, steps.size(), started, pkg)
         }
 
         delay(1_200) // let the first frame settle
@@ -225,7 +231,7 @@ class NativeTestTool(private val appContext: Context) : Tool {
             }
         }
 
-        return result(checks, failures, started, pkg)
+        return result(checks, failures, steps.size(), started, pkg)
     }
 
     private data class Opened(val ok: Boolean, val detail: String)
@@ -263,21 +269,19 @@ class NativeTestTool(private val appContext: Context) : Tool {
         return false
     }
 
-    private fun result(checks: List<String>, failures: List<String>, started: Long, pkg: String): ToolResult {
-        val ranAnything = checks.isNotEmpty()
-        val ok = failures.isEmpty() && ranAnything
-        val header = if (ok) "PASS — app installed, opened and every step behaved ($pkg)"
-        else if (!ranAnything) "FAIL — nothing was verified"
-        else "FAIL — ${failures.size} of ${checks.size} checks failed ($pkg)"
+    private fun result(
+        checks: List<String>,
+        failures: List<String>,
+        stepsRun: Int,
+        started: Long,
+        pkg: String,
+    ): ToolResult {
+        val verdict = nativeTestVerdict(checks, failures, stepsRun, pkg)
         return ToolResult(
-            ok = ok,
-            output = "$header\n" + checks.joinToString("\n"),
+            ok = verdict.ok,
+            output = "${verdict.header}\n" + checks.joinToString("\n"),
             durationMs = System.currentTimeMillis() - started,
-            error = when {
-                ok -> null
-                !ranAnything -> "no steps ran, so the app is not proven to work"
-                else -> failures.first().removePrefix("FAIL ").trim()
-            },
+            error = verdict.error,
             stderr = failures.joinToString("\n"),
             citation = Citation("exec", "native_test:$pkg", "app opened + tapped through"),
         )
@@ -286,6 +290,35 @@ class NativeTestTool(private val appContext: Context) : Tool {
     private fun fail(message: String) = ToolResult(
         ok = false, output = "", durationMs = 0, error = message, stderr = message,
     )
+}
+
+internal data class NativeTestVerdict(val ok: Boolean, val header: String, val error: String?)
+
+/**
+ * The verdict of one native_test run. Made pure so zero-step runs are testable:
+ * a pass needs at least one step to have run AND no failed check. With no steps
+ * run and no failures, the honest verdict is "nothing was verified", never PASS.
+ */
+internal fun nativeTestVerdict(
+    checks: List<String>,
+    failures: List<String>,
+    stepsRun: Int,
+    pkg: String,
+): NativeTestVerdict {
+    val ranSteps = stepsRun > 0
+    val ok = failures.isEmpty() && ranSteps
+    val header = when {
+        ok -> "PASS — app installed, opened and every step behaved ($pkg)"
+        !ranSteps && failures.isEmpty() -> "FAIL — nothing was verified"
+        else -> "FAIL — ${failures.size} of ${checks.size} checks failed ($pkg)"
+    }
+    val error = when {
+        ok -> null
+        !ranSteps && failures.isEmpty() -> "no steps ran, so the app is not proven to work"
+        else -> failures.firstOrNull()?.removePrefix("FAIL ")?.trim()
+            ?: "no steps ran, so the app is not proven to work"
+    }
+    return NativeTestVerdict(ok, header, error)
 }
 
 /**

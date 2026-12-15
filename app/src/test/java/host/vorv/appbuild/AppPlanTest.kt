@@ -34,6 +34,23 @@ class AppPlanTest {
     }
 
     @Test
+    fun `a calculator plan with its own screens and fields is accepted`() {
+        val calculator = """
+            {"name":"Calculator","slug":"calculator","screens":[
+              {"id":"calc","title":"Calculator"},
+              {"id":"history","title":"History"}],
+             "data_fields":["expression","result"],"files":["Screens.kt"]}
+        """.trimIndent()
+        val result = AppPlan.parse(calculator)
+        assertTrue("expected Ok, got $result", result is AppPlan.Result.Ok)
+        val plan = (result as AppPlan.Result.Ok).plan
+        assertEquals(listOf("calc", "history"), plan.screens.map { it.id })
+        assertEquals(listOf("expression", "result"), plan.dataFields)
+        assertEquals("Main", plan.activityClass(plan.screens[0]))
+        assertEquals("HistoryActivity", plan.activityClass(plan.screens[1]))
+    }
+
+    @Test
     fun `a markdown fence around the JSON is tolerated, the JSON is still checked`() {
         val fenced = "```json\n$good\n```"
         assertTrue(AppPlan.parse(fenced) is AppPlan.Result.Ok)
@@ -48,24 +65,22 @@ class AppPlanTest {
     }
 
     @Test
-    fun `a screen with the wrong id is refused`() {
-        val bad = good.replace("\"id\": \"add\"", "\"id\": \"editor\"")
+    fun `a screen id with a capital is refused`() {
+        val bad = good.replace("\"id\": \"add\"", "\"id\": \"Add\"")
         val result = AppPlan.parse(bad)
         assertTrue(result is AppPlan.Result.Bad)
-        assertTrue((result as AppPlan.Result.Bad).reason.contains("add"))
+        assertTrue((result as AppPlan.Result.Bad).reason.contains("id"))
     }
 
     @Test
-    fun `fewer than four screens are refused`() {
+    fun `no screens at all is refused`() {
         val bad = """
-            {"name":"Notes","slug":"notes","screens":[
-              {"id":"home","title":"My notes"},
-              {"id":"add","title":"New note"}],
+            {"name":"Notes","slug":"notes","screens":[],
              "data_fields":["title","body"],"files":["Screens.kt"]}
         """.trimIndent()
         val result = AppPlan.parse(bad)
         assertTrue(result is AppPlan.Result.Bad)
-        assertTrue((result as AppPlan.Result.Bad).reason.contains("at least four"))
+        assertTrue((result as AppPlan.Result.Bad).reason.contains("at least 1"))
     }
 
     @Test
@@ -83,9 +98,17 @@ class AppPlanTest {
     }
 
     @Test
-    fun `data fields must be exactly title and body`() {
-        val bad = good.replace("[\"title\", \"body\"]", "[\"title\"]")
-        assertTrue(AppPlan.parse(bad) is AppPlan.Result.Bad)
+    fun `data fields must be one to six safe names`() {
+        val empty = good.replace("[\"title\", \"body\"]", "[]")
+        assertTrue(AppPlan.parse(empty) is AppPlan.Result.Bad)
+        val seven = good.replace("[\"title\", \"body\"]", "[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\"]")
+        assertTrue(AppPlan.parse(seven) is AppPlan.Result.Bad)
+        val reserved = good.replace("[\"title\", \"body\"]", "[\"id\",\"body\"]")
+        assertTrue(AppPlan.parse(reserved) is AppPlan.Result.Bad)
+        val keyword = good.replace("[\"title\", \"body\"]", "[\"class\",\"body\"]")
+        assertTrue(AppPlan.parse(keyword) is AppPlan.Result.Bad)
+        val upper = good.replace("[\"title\", \"body\"]", "[\"Title\",\"body\"]")
+        assertTrue(AppPlan.parse(upper) is AppPlan.Result.Bad)
     }
 
     @Test

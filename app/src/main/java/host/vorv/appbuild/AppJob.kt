@@ -15,6 +15,7 @@ import host.vorv.llm.provider.Provider
 import host.vorv.llm.provider.ProviderRegistry
 import host.vorv.tools.NativeTestTool
 import host.vorv.tools.ToolContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -33,10 +34,11 @@ import java.io.File
  *
  *  - Read before change. [JobWriter] refuses to overwrite a file this job did
  *    not make until the read step said what that file does.
- *  - No refusal. A step that fails is told what broke and asked again; when it
- *    still fails, app code writes a known-good version of that one file, says
- *    so on the card, and the job carries on. It stops only for a question only
- *    the owner can answer, and the card carries that question.
+ *  - Honest failure. A step that fails is told what broke and asked again;
+ *    when the model fails or still cannot do it, the step is parked as not
+ *    done, the job stops and the card says plainly what failed. App code never
+ *    writes a file in the model's place, and a failed step never counts as
+ *    done.
  *
  * Nothing here reports success from a build alone. The last step installs the
  * APK and taps through it on the phone; the card's "Tested" line comes from that
@@ -116,27 +118,45 @@ class AppJob internal constructor(
             notes += "resuming ${saved.first.name} at the next unfinished step"
         }
 
-        // ---- plan: strict JSON, one retry, then Vorv's own plan. Never a refusal.
+        // ---- plan: strict JSON, one retry. A model failure stops the job.
         if (plan == null) {
-            var result = AppPlan.parse(ask(route.route, planPrompt("new app: no files yet")) ?: "")
-            if (result is AppPlan.Result.Bad) {
-                result = AppPlan.parse(
-                    ask(
-                        route.route,
-                        planPrompt("new app: no files yet") + "\n\nYour last reply was refused: " +
-                            result.reason + ". Return only the JSON.",
-                    ) ?: "",
+            val first = ask(route.route, planPrompt("new app: no files yet"))
+            if (first is Reply.Error) {
+                return@withContext stopped(
+                    "The model failed while planning the app: ${first.reason}. " +
+                        "Nothing was written and the app is not finished.",
+                    ask = true,
                 )
+            }
+            var result = AppPlan.parse(first.textOrEmpty())
+            if (result is AppPlan.Result.Bad) {
+                val second = ask(
+                    route.route,
+                    planPrompt("new app: no files yet") + "\n\nYour last reply was refused: " +
+                        result.reason + ". Return only the JSON.",
+                )
+                if (second is Reply.Error) {
+                    return@withContext stopped(
+                        "The model failed while planning the app: ${second.reason}. " +
+                            "Nothing was written and the app is not finished.",
+                        ask = true,
+                    )
+                }
+                result = AppPlan.parse(second.textOrEmpty())
             }
             plan = when (result) {
                 is AppPlan.Result.Ok -> result.plan
-                is AppPlan.Result.Bad -> {
-                    notes += "the model refused the plan twice (${result.reason}), so I planned it myself"
-                    AppPlan.fallback(sentence)
-                }
+                is AppPlan.Result.Bad -> return@withContext stopped(
+                    "The model did not give a valid plan after two tries: ${result.reason}. " +
+                        "Nothing was written and the app is not finished.",
+                    ask = true,
+                )
             }
         }
-        val planValue: AppPlan = plan ?: AppPlan.fallback(sentence)
+        val planValue: AppPlan = plan ?: return@withContext stopped(
+            "The app has no plan, so nothing was written and the app is not finished.",
+            ask = true,
+        )
 
         val project = saved?.first ?: File(projectsRoot, planValue.slug).apply { mkdirs() }
         if (state.steps.isEmpty()) state = state.copy(steps = JobSteps.forPlan(planValue))
@@ -177,25 +197,37 @@ class AppJob internal constructor(
                 cursor.finish(open, "new app: no earlier files")
             } else {
                 var summary = readExisting(route.route, files)
-                if (summary == null) {
+                if (summary is ReadResult.Invalid) {
                     cursor.note(open, "the model gave no statement for the existing files; asking again")
                     summary = readExisting(route.route, files)
                 }
-                if (summary == null) {
-                    cursor.park(open, "I could not state what the existing files do")
-                    return@withContext stopped(
-                        "I could not state what the ${files.size} existing file(s) do, so I did not change them. " +
-                            "Shall I read them again?",
-                        ask = true,
-                    )
+                when (summary) {
+                    is ReadResult.Failed -> {
+                        cursor.park(open, "the model failed: ${summary.reason}")
+                        return@withContext stopped(
+                            "The model failed while reading the project: ${summary.reason}. " +
+                                "I did not change the files and the app is not finished.",
+                            ask = true,
+                        )
+                    }
+                    is ReadResult.Invalid -> {
+                        cursor.park(open, "I could not state what the existing files do")
+                        return@withContext stopped(
+                            "I could not state what the ${files.size} existing file(s) do, so I did not change them. " +
+                                "Shall I read them again?",
+                            ask = true,
+                        )
+                    }
+                    is ReadResult.Ok -> {
+                        summary.map.forEach { (path, what) -> ledger.read(path, what) }
+                        cursor.readStatements(summary.map)
+                        cursor.finish(
+                            open,
+                            "read ${files.size} files before change: " +
+                                summary.map.entries.joinToString("; ") { (path, what) -> "$path — $what" },
+                        )
+                    }
                 }
-                summary.forEach { (path, what) -> ledger.read(path, what) }
-                cursor.readStatements(summary)
-                cursor.finish(
-                    open,
-                    "read ${files.size} files before change: " +
-                        summary.entries.joinToString("; ") { (path, what) -> "$path — $what" },
-                )
             }
         }
         emit(
@@ -309,17 +341,22 @@ class AppJob internal constructor(
             var done = false
             for (attempt in 1..MAX_STEP_TRIES) {
                 val reply = ask(route.route, layoutPrompt(planValue, screen, ledger, map, error))
-                if (reply == null) {
-                    error = "the model gave no reply"
+                if (reply is Reply.Error) {
+                    cursor.park(open, "$path: the model failed: ${reply.reason}")
+                    return@withContext stopped(
+                        "The model failed on $path: ${reply.reason}. The app is not finished; " +
+                            "nothing was built or tested.",
+                        ask = true,
+                    )
+                }
+                if (reply is Reply.NoText) {
+                    error = reply.reason
                     cursor.note(open, "$path: $error; asking again")
                     continue
                 }
-                // Every screen gets its own call, even when the plan left that
-                // screen's layout to app code: the owner asked for a step and a
-                // call per screen, and a screen the model wrote itself is a
-                // screen it understood.
+                val text = (reply as Reply.Text).text
                 val allowed = (planValue.files + path).distinct()
-                val content = (FileReply.parse(reply, allowed) as? FileReply.Result.Ok)
+                val content = (FileReply.parse(text, allowed) as? FileReply.Result.Ok)
                     ?.parsed?.files?.get(path)
                 if (content == null) {
                     error = "the model returned no content for $path"
@@ -344,26 +381,12 @@ class AppJob internal constructor(
             }
             if (!done) {
                 val why = error ?: "the model returned no content for $path"
-                if (why.contains("no content")) {
-                    // The shell's own layout is already on disk. Keep it and say so.
-                    val refused = if (File(project, path).isFile) null else
-                        writeFile(path, AppScaffold.fallbackLayout(planValue, screen))
-                    if (refused != null) {
-                        cursor.park(open, refused)
-                        return@withContext stopped(refused, ask = true)
-                    }
-                    notes += "generated by app code: $path (the model returned none)"
-                    cursor.finish(open, "app code's layout kept: $path (the model returned none)")
-                } else {
-                    // A different way: app code writes the layout the activity binds.
-                    writeFile(path, AppScaffold.fallbackLayout(planValue, screen))?.let {
-                        cursor.park(open, it)
-                        return@withContext stopped(it, ask = true)
-                    }
-                    val line = "app code took over $path after the model failed twice: $why"
-                    notes += line
-                    cursor.takeOver(open, line)
-                }
+                cursor.park(open, "$path: the model could not write it: $why")
+                return@withContext stopped(
+                    "The model could not write $path after $MAX_STEP_TRIES tries: $why. " +
+                        "The step is not done, the app is not finished, and nothing was built or tested.",
+                    ask = true,
+                )
             }
             cursor.saveError?.let { return@withContext stopped(it) }
         }
@@ -383,12 +406,21 @@ class AppJob internal constructor(
             var done = false
             for (attempt in 1..MAX_STEP_TRIES) {
                 val reply = ask(route.route, contentPrompt(planValue, ledger, map, error))
-                if (reply == null) {
-                    error = "the model gave no reply"
+                if (reply is Reply.Error) {
+                    cursor.park(open, "${AppPlan.REQUIRED_FILE}: the model failed: ${reply.reason}")
+                    return@withContext stopped(
+                        "The model failed on ${AppPlan.REQUIRED_FILE}: ${reply.reason}. " +
+                            "The app is not finished; nothing was built or tested.",
+                        ask = true,
+                    )
+                }
+                if (reply is Reply.NoText) {
+                    error = reply.reason
                     cursor.note(open, error)
                     continue
                 }
-                val content = (FileReply.parse(reply, planValue.files) as? FileReply.Result.Ok)
+                val text = (reply as Reply.Text).text
+                val content = (FileReply.parse(text, planValue.files) as? FileReply.Result.Ok)
                     ?.parsed?.files?.get(AppPlan.REQUIRED_FILE)
                 if (content == null) {
                     error = "the model returned no content for ${AppPlan.REQUIRED_FILE}"
@@ -405,14 +437,13 @@ class AppJob internal constructor(
                 break
             }
             if (!done) {
-                val why = error ?: "the model gave no reply"
-                writeFile(AppPlan.REQUIRED_FILE, AppScaffold.fallbackScreens())?.let {
-                    cursor.park(open, it)
-                    return@withContext stopped(it, ask = true)
-                }
-                val line = "app code wrote a simple ${AppPlan.REQUIRED_FILE} after the model failed twice: $why"
-                notes += line
-                cursor.takeOver(open, line)
+                val why = error ?: "the model returned no content for ${AppPlan.REQUIRED_FILE}"
+                cursor.park(open, "${AppPlan.REQUIRED_FILE}: the model could not write it: $why")
+                return@withContext stopped(
+                    "The model could not write ${AppPlan.REQUIRED_FILE} after $MAX_STEP_TRIES tries: $why. " +
+                        "The step is not done, the app is not finished, and nothing was built or tested.",
+                    ask = true,
+                )
             }
             cursor.saveError?.let { return@withContext stopped(it) }
         }
@@ -433,12 +464,21 @@ class AppJob internal constructor(
             var content: String? = null
             for (attempt in 1..MAX_STEP_TRIES) {
                 val reply = ask(route.route, featurePrompt(planValue, path, ledger, map, error))
-                if (reply == null) {
-                    error = "the model gave no reply"
+                if (reply is Reply.Error) {
+                    cursor.park(open, "$path: the model failed: ${reply.reason}")
+                    return@withContext stopped(
+                        "The model failed on $path: ${reply.reason}. The app is not finished; " +
+                            "nothing was built or tested.",
+                        ask = true,
+                    )
+                }
+                if (reply is Reply.NoText) {
+                    error = reply.reason
                     cursor.note(open, error)
                     continue
                 }
-                content = (FileReply.parse(reply, planValue.files) as? FileReply.Result.Ok)
+                val text = (reply as Reply.Text).text
+                content = (FileReply.parse(text, planValue.files) as? FileReply.Result.Ok)
                     ?.parsed?.files?.get(path)
                 if (content == null) {
                     error = "the model returned no content for $path"
@@ -448,20 +488,13 @@ class AppJob internal constructor(
                 break
             }
             if (content == null) {
-                val fallback = AppScaffold.fallbackFile(planValue, path)
-                if (fallback == null) {
-                    val why = error ?: "the model gave no reply"
-                    cursor.takeOver(open, "left out after the model failed twice: $why")
-                    continue
-                }
-                writeFile(path, fallback)?.let {
-                    cursor.park(open, it)
-                    return@withContext stopped(it, ask = true)
-                }
-                val line = "app code wrote $path after the model failed twice: ${error ?: "no reply"}"
-                notes += line
-                cursor.takeOver(open, line)
-                continue
+                val why = error ?: "the model returned no content for $path"
+                cursor.park(open, "$path: the model could not write it: $why")
+                return@withContext stopped(
+                    "The model could not write $path after $MAX_STEP_TRIES tries: $why. " +
+                        "The step is not done, the app is not finished, and nothing was built or tested.",
+                    ask = true,
+                )
             }
             writeFile(path, content)?.let {
                 cursor.park(open, it)
@@ -481,13 +514,12 @@ class AppJob internal constructor(
             ),
         )
 
-        // ---- step: build, repair, and — when the model cannot — app code's file.
+        // ---- step: build and repair; a file that never compiles stops the job.
         val buildStep = cursor.state.step("build") ?: JobStep("build", "build the APK")
         var build: PhoneBuilder.Build? = null
         if (!buildStep.complete) {
             val open = cursor.start(buildStep)
             val rewrites = mutableMapOf<String, Int>()
-            val takenOver = mutableSetOf<String>()
             var builds = 0
             while (true) {
                 builds++
@@ -523,33 +555,11 @@ class AppJob internal constructor(
                 }
                 val file = planValue.files.firstOrNull { File(it).name == failing || it == failing } ?: failing
                 val attempts = rewrites[file] ?: 0
-                when (val next = AppJobPolicy.afterBuild(false, builds, failing, attempts, file in takenOver)) {
+                when (val next = AppJobPolicy.afterBuild(false, builds, failing, attempts)) {
                     is AppJobPolicy.Next.Test -> break
                     is AppJobPolicy.Next.AskOwner -> {
                         cursor.park(open, next.question)
                         return@withContext stopped(next.question, ask = true)
-                    }
-                    is AppJobPolicy.Next.TakeOver -> {
-                        val message = diagnostic?.message ?: (attempt.error ?: "it did not compile")
-                        val fallback = AppScaffold.fallbackFile(planValue, file)
-                        if (fallback == null) {
-                            cursor.park(open, "I have no version of $file to write myself")
-                            return@withContext stopped(
-                                "I rewrote $file $MAX_STEP_TRIES times and have no version of it to write " +
-                                    "myself. Shall I leave that file out of the app?",
-                                ask = true,
-                            )
-                        }
-                        writeFile(file, fallback)?.let {
-                            cursor.park(open, it)
-                            return@withContext stopped(it, ask = true)
-                        }
-                        takenOver += file
-                        val line = "app code took over $file after " +
-                            "${AppJobPolicy.MAX_REWRITES_PER_FILE} failed repairs: $message"
-                        notes += line
-                        cursor.note(open, line)
-                        continue
                     }
                     is AppJobPolicy.Next.Repair -> {
                         val target = File(project, file)
@@ -570,16 +580,29 @@ class AppJob internal constructor(
                             "repairing $file (try ${next.attempt} of ${AppJobPolicy.MAX_REWRITES_PER_FILE}): $message",
                         )
                         val fixed = ask(route.route, CompileError.repairPrompt(file, line, message, current))
-                        if (fixed == null) {
-                            cursor.park(open, "the model gave no repair for $file")
-                            return@withContext stopped(
-                                "The model gave no repair for $file, so I stopped. Shall I write that file myself?",
-                                ask = true,
-                            )
-                        }
-                        writeFile(file, FileReply.stripFences(fixed))?.let {
-                            cursor.park(open, it)
-                            return@withContext stopped(it, ask = true)
+                        when (fixed) {
+                            is Reply.Error -> {
+                                cursor.park(open, "the model failed while repairing $file: ${fixed.reason}")
+                                return@withContext stopped(
+                                    "The model failed while repairing $file: ${fixed.reason}. " +
+                                        "The app is not built or finished.",
+                                    ask = true,
+                                )
+                            }
+                            is Reply.NoText -> {
+                                cursor.park(open, "the model gave no repair for $file: ${fixed.reason}")
+                                return@withContext stopped(
+                                    "The model gave no repair for $file (${fixed.reason}), so I stopped. " +
+                                        "The app is not built or finished.",
+                                    ask = true,
+                                )
+                            }
+                            is Reply.Text -> {
+                                writeFile(file, FileReply.stripFences(fixed.text))?.let {
+                                    cursor.park(open, it)
+                                    return@withContext stopped(it, ask = true)
+                                }
+                            }
                         }
                     }
                 }
@@ -752,6 +775,12 @@ class AppJob internal constructor(
 
     // ---- read before change ---------------------------------------------------
 
+    private sealed interface ReadResult {
+        data class Ok(val map: Map<String, String>) : ReadResult
+        data class Invalid(val reason: String) : ReadResult
+        data class Failed(val reason: String) : ReadResult
+    }
+
     /**
      * Ask the model what each existing file does, and accept only an answer
      * that names every file. The files were read from disk just above; a file
@@ -760,7 +789,7 @@ class AppJob internal constructor(
     private suspend fun readExisting(
         route: AppBuildModel.Route,
         files: List<ProjectMap.Source>,
-    ): Map<String, String>? {
+    ): ReadResult {
         val prompt = buildString {
             appendLine("Step: read")
             appendLine("Before you change this app, $READ_MARKER.")
@@ -773,19 +802,33 @@ class AppJob internal constructor(
                 appendLine(file.text.take(4_000))
             }
         }
-        val reply = ask(route, prompt) ?: return null
-        val lines = reply.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val reply = ask(route, prompt)
+        val text = when (reply) {
+            is Reply.Error -> return ReadResult.Failed(reply.reason)
+            is Reply.NoText -> return ReadResult.Invalid(reply.reason)
+            is Reply.Text -> reply.text
+        }
+        val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
         val out = linkedMapOf<String, String>()
         for (file in files) {
-            val line = lines.firstOrNull { it.startsWith(file.path) } ?: return null
+            val line = lines.firstOrNull { it.startsWith(file.path) }
+                ?: return ReadResult.Invalid("the reply did not name ${file.path}")
             val what = line.removePrefix(file.path).trim().trimStart(':', '-', '—', '|', '/').trim()
-            if (what.length < 3) return null
+            if (what.length < 3) return ReadResult.Invalid("the reply said too little about ${file.path}")
             out[file.path] = what.take(160)
         }
-        return out
+        return ReadResult.Ok(out)
     }
 
     // ---- model calls ----------------------------------------------------------
+
+    private sealed interface Reply {
+        data class Text(val text: String) : Reply
+        data class NoText(val reason: String) : Reply
+        data class Error(val reason: String) : Reply
+
+        fun textOrEmpty(): String = (this as? Text)?.text.orEmpty()
+    }
 
     private data class Route(val route: AppBuildModel.Route, val note: String)
 
@@ -867,43 +910,68 @@ class AppJob internal constructor(
         }
     }
 
-    private suspend fun ask(route: AppBuildModel.Route, prompt: String): String? {
-        model?.let { stub -> return stub(prompt) }
+    /**
+     * One model call. A thrown error is a failure with its reason, never a
+     * silent null: cancellation is rethrown, every other exception is returned
+     * so the step can stop and tell the owner what failed.
+     */
+    private suspend fun ask(route: AppBuildModel.Route, prompt: String): Reply {
+        model?.let { stub ->
+            return try {
+                val text = stub(prompt)
+                if (text == null) Reply.NoText("the model gave no reply")
+                else Reply.Text(text)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Reply.Error(e.message ?: e.javaClass.simpleName)
+            }
+        }
         return try {
             val llm = CloudLlm(apiKey = route.key, baseUrl = route.baseUrl, modelName = route.model)
             val reply = llm.step(listOf(Llm.Message("user", prompt)), emptyList())
             when (reply) {
-                is Llm.LlmResponse.Text -> reply.content
-                is Llm.LlmResponse.ToolUse -> null
+                is Llm.LlmResponse.Text ->
+                    if (reply.content.isBlank()) Reply.NoText("the model gave an empty reply")
+                    else Reply.Text(reply.content)
+                is Llm.LlmResponse.ToolUse -> Reply.NoText("the model answered with a tool call, not text")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            null
+            Reply.Error(e.message ?: e.javaClass.simpleName)
         }
     }
 
     private suspend fun testOnPhone(plan: AppPlan, build: PhoneBuilder.Build, project: File): Tested {
-        val token = "note " + System.currentTimeMillis().toString().takeLast(5)
-        val bodyText = "body of $token"
+        val token = "entry" + System.currentTimeMillis().toString().takeLast(5)
+        val launcher = plan.screens.first()
         val steps = JsonArray()
         fun step(op: String, text: String, into: String? = null) {
             steps.add(JsonObject().apply {
                 addProperty("op", op)
                 addProperty("text", text)
                 into?.let { addProperty("into", it) }
-                addProperty("timeout_ms", 6_000)
+                addProperty("timeout_ms", 2_000)
             })
         }
-        step("assert_text", plan.homeTitle)
-        step("click", "Add")
-        step("assert_text", plan.addTitle)
-        step("type", token, into = "Title")
-        step("type", bodyText, into = "Body")
-        step("click", "Save")
-        step("assert_text", token)
-        step("click", token)
-        step("assert_text", bodyText)
-        step("click", "Delete")
-        step("assert_not_text", token)
+        step("assert_text", launcher.title)
+        for ((index, screen) in plan.screens.drop(1).withIndex()) {
+            step("click", screen.title)
+            step("assert_text", screen.title)
+            if (index == 0) {
+                for (field in plan.dataFields) {
+                    val value = if (field == plan.dataFields.first()) token else "value of $token"
+                    step("type", value, into = field)
+                }
+                step("click", "Save")
+                step("assert_text", token)
+                step("click", screen.title)
+                step("assert_text", screen.title)
+            }
+            step("click", "Back")
+            step("assert_text", launcher.title)
+        }
 
         val input = JsonObject().apply {
             addProperty("project", project.name)
@@ -956,10 +1024,11 @@ class AppJob internal constructor(
         appendLine("Plan one Android app. The owner wrote this sentence:")
         appendLine("\"$sentence\"")
         appendLine()
-        appendLine("The app is always a notes app in this version: a list, an add screen, an item screen,")
-        appendLine("and more screens after them (settings, tags, archive, trash are good choices).")
-        appendLine("Choose the app name, the slug, and the title of every screen.")
-        appendLine("After home, add and detail, the screen ids are extra_1, extra_2, and so on.")
+        appendLine("Choose the app the sentence asks for, not a different one.")
+        appendLine("The plan names 1 to 8 screens: the first screen is the launcher; each other screen")
+        appendLine("is a form over the app's data and shows the saved entries. Choose every screen id and title.")
+        appendLine("Name 1 to 6 data fields the app stores for each entry (for example expression and result")
+        appendLine("for a calculator, or title and body for notes).")
         appendLine("Name every file you will write: Screens.kt first, then layouts and other files.")
         appendLine()
         appendLine("Return ONLY this JSON shape, with no other keys:")

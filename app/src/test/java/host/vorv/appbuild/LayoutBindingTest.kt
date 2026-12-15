@@ -7,6 +7,7 @@ import host.vorv.forge.PhoneBuilder
 import host.vorv.tools.ToolContext
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,9 +20,9 @@ import java.nio.file.Files
  * A model layout that is well-formed but binds no list would compile and then
  * crash when the screen opens.
  *
- * Slice 2 stopped the job. Slice 3 must not: it names the missing id, asks
- * once more, and when the model still gets it wrong app code writes the layout
- * the activity binds, says so on the card, and the build carries on.
+ * The job names the missing id, asks once more, and when the model still gets
+ * it wrong it parks the step as not done and stops. App code never writes the
+ * layout in the model's place, and nothing is built or tested.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -53,7 +54,7 @@ class LayoutBindingTest {
     """.trimIndent()
 
     @Test
-    fun `a layout with a renamed list id is retried, then app code writes it`() = runBlocking {
+    fun `a layout with a renamed list id is retried, then the job stops unfinished`() = runBlocking {
         val projects = Files.createTempDirectory("layout-binding").toFile()
         val project = File(projects, plan.slug)
         val prompts = mutableListOf<String>()
@@ -100,14 +101,19 @@ class LayoutBindingTest {
         assertTrue("the retry must name the missing id: ${homePrompts[1].take(400)}", homePrompts[1].contains("list"))
 
         val home = requireNotNull(card.steps.firstOrNull { it.id == "screen:home" })
-        assertEquals(StepStatus.TAKEN, home.status)
+        assertEquals(StepStatus.WAITING, home.status)
+        assertFalse("a step the model could not do must not be complete", home.complete)
         assertTrue("the step must name the id: '${home.note}'", home.note.contains("list"))
         assertTrue("the step must name the file: '${home.note}'", home.note.contains("res/layout/activity_home.xml"))
-        assertTrue("the step must say app code wrote it: '${home.note}'", home.note.contains("app code"))
-        assertTrue("the job must carry on", built)
-        assertTrue("the build must be recorded", card.built.isNotBlank())
+        assertTrue("the card must say what failed: '${card.note}'", card.note.contains("The model could not write res/layout/activity_home.xml"))
+        assertTrue("the card must say the app is not finished: '${card.note}'", card.note.contains("not finished"))
+        assertFalse("the job must not build after a failed screen", built)
+        assertEquals("the build line must stay empty", "", card.built)
+        assertEquals("the tested line must stay empty", "", card.tested)
+        val saved = requireNotNull(JobStore.load(project))
+        assertFalse("the job must not be marked finished", saved.finished)
         assertTrue(
-            "app code's layout must bind the list",
+            "the shell layout on disk must still bind the list",
             File(project, "res/layout/activity_home.xml").readText().contains("@+id/list"),
         )
     }

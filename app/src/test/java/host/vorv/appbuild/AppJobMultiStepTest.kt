@@ -7,6 +7,7 @@ import host.vorv.forge.PhoneBuilder
 import host.vorv.tools.ToolContext
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -108,7 +109,7 @@ class AppJobMultiStepTest {
     }
 
     @Test
-    fun `a screen whose layout is refused twice is written by app code and the job still builds`() = runBlocking {
+    fun `a screen whose layout is refused twice stops the job as not done`() = runBlocking {
         val projects = Files.createTempDirectory("never-stall").toFile()
         val plan = fiveScreenPlan()
         val prompts = mutableListOf<String>()
@@ -161,18 +162,25 @@ class AppJobMultiStepTest {
         assertEquals("the screen must be asked again once", 2, homePrompts.size)
         assertTrue("the second call must name the missing id: ${homePrompts[1].take(400)}", homePrompts[1].contains("list"))
 
-        // 2. it did not stop and did not refuse: app code wrote the layout.
+        // 2. it stopped plainly: the failed step is not done, nothing was built.
         val home = requireNotNull(card.steps.firstOrNull { it.id == "screen:home" })
-        assertEquals(StepStatus.TAKEN, home.status)
+        assertEquals(StepStatus.WAITING, home.status)
+        assertFalse("the step must not count as done", home.complete)
         assertTrue("the step must say what broke: '${home.note}'", home.note.contains("list"))
-        assertTrue("the step must say app code wrote it: '${home.note}'", home.note.contains("app code"))
-        assertTrue("the card must say it too: '${card.note}'", card.note.contains("app code"))
-        assertTrue("the job must carry on to the build", built)
-        assertTrue("the build must be recorded", card.built.isNotBlank())
+        assertTrue("the step must name its file: '${home.note}'", home.note.contains("res/layout/activity_home.xml"))
+        assertTrue("the card must say the model failed: '${card.note}'", card.note.contains("could not write"))
+        assertTrue("the card must say the app is not finished: '${card.note}'", card.note.contains("not finished"))
+        assertFalse("the job must not build after a failed step", built)
+        assertEquals("the build line must stay empty", "", card.built)
+        assertEquals("the tested line must stay empty", "", card.tested)
+        val saved = requireNotNull(JobStore.load(File(projects, plan.slug)))
+        assertFalse("the job must not be marked finished", saved.finished)
+        assertEquals(StepStatus.WAITING, saved.step("build")?.status)
+        assertEquals(StepStatus.WAITING, saved.step("screen:home")?.status)
+        assertNotNull(card.steps.firstOrNull { it.id == "build" }?.status)
         assertTrue(
-            "the layout on disk must bind the list",
+            "the shell layout on disk must still bind the list",
             File(File(projects, plan.slug), "res/layout/activity_home.xml").readText().contains("@+id/list"),
         )
-        assertNotNull(card.steps.firstOrNull { it.id == "build" }?.status)
     }
 }

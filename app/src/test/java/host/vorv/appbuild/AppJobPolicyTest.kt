@@ -7,10 +7,10 @@ import org.junit.Test
 /**
  * The stop rules of one build job.
  *
- * Slice 3 changes one rule, because the owner said a job must not stop with a
- * refusal: after three rewrites of the same file the job no longer asks him —
- * app code writes that file and the build runs again. Only when the takeover
- * build fails too does it stop with one exact question.
+ * A passing build goes to the phone test. A named failing file is repaired, at
+ * most three times; then the job stops and asks the owner. App code never takes
+ * over a model file, so a file that still does not compile leaves the app
+ * unfinished and the card says so.
  */
 class AppJobPolicyTest {
 
@@ -26,16 +26,12 @@ class AppJobPolicyTest {
     }
 
     @Test
-    fun `three rewrites of one file hand it to app code instead of stopping`() {
+    fun `three rewrites of one file stop and ask instead of taking over`() {
         val next = AppJobPolicy.afterBuild(false, 4, "Screens.kt", 3)
-        assertEquals(AppJobPolicy.Next.TakeOver("Screens.kt"), next)
-    }
-
-    @Test
-    fun `after the takeover the same file failing again stops and asks`() {
-        val next = AppJobPolicy.afterBuild(false, 5, "Screens.kt", 3, takenOver = true)
         assertTrue(next is AppJobPolicy.Next.AskOwner)
-        assertTrue((next as AppJobPolicy.Next.AskOwner).question.contains("Screens.kt"))
+        val question = (next as AppJobPolicy.Next.AskOwner).question
+        assertTrue("must name the file: $question", question.contains("Screens.kt"))
+        assertTrue("must say the app is not finished: $question", question.contains("not finished"))
     }
 
     @Test

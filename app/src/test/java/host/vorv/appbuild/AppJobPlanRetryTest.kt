@@ -3,10 +3,10 @@ package host.vorv.appbuild
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import host.vorv.agent.ConsentDecision
-import host.vorv.forge.PhoneBuilder
 import host.vorv.tools.ToolContext
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,13 +16,9 @@ import java.io.File
 import java.nio.file.Files
 
 /**
- * A writer that never returns a usable plan must cost exactly one retry — and
- * then Vorv plans it himself instead of stopping with a refusal.
- *
- * Slice 2's answer was "tell me the app name and I will try again", which is a
- * refusal by another name. His rule for slice 3: it stops only for a decision
- * only he can make. A default name, four screens and one file is not his
- * decision to make, so the job continues and the card says who planned it.
+ * A model that never returns a usable plan gets exactly one retry, then the
+ * job stops plainly. App code does not invent a plan in the model's place, and
+ * nothing is written or built when there is no plan.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -31,7 +27,7 @@ class AppJobPlanRetryTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
 
     @Test
-    fun `bad json gets exactly one retry and then Vorv plans the app himself`() = runBlocking {
+    fun `bad json gets exactly one retry and then the job stops without building`() = runBlocking {
         val projects = Files.createTempDirectory("appjob-retry").toFile()
         var planCalls = 0
         var buildCalls = 0
@@ -50,22 +46,34 @@ class AppJobPlanRetryTest {
             },
             builder = { folder, id ->
                 buildCalls++
-                PhoneBuilder.Build(true, File(folder, "app.apk"), listOf("build: stub"), null, id.packageName, id.label)
+                throw AssertionError("the builder must not run without a plan")
             },
-            tester = { _, _ -> AppJob.Tested(false, "not run on a phone by this test") },
+            tester = { _, _ -> throw AssertionError("the tester must not run without a plan") },
         )
 
         val card = job.run()
 
         assertEquals("the plan must be asked exactly twice: once and one retry", 2, planCalls)
         assertTrue(
-            "the card must say the model refused and Vorv planned it: '${card.note}'",
-            card.note.contains("planned it myself"),
+            "the card must say the model did not give a valid plan: '${card.note}'",
+            card.note.contains("did not give a valid plan"),
         )
-        assertTrue("the card must carry the question-free plan line: '${card.plan}'", card.plan.contains("Notes"))
-        assertEquals("the job must not stop before the build", 1, buildCalls)
-        assertTrue("the project folder must exist", File(projects, "notes").isDirectory)
-        assertTrue("the card must list the steps", card.steps.isNotEmpty())
+        assertTrue(
+            "the card must say the app is not finished: '${card.note}'",
+            card.note.contains("not finished"),
+        )
+        assertTrue(
+            "the card must carry the refusal reason: '${card.note}'",
+            card.note.contains("no JSON"),
+        )
+        assertEquals("no app may be built without a plan", 0, buildCalls)
+        assertFalse("no project folder may be made without a plan", File(projects, "notes").exists())
+        assertEquals("no plan may be shown", "", card.plan)
+        assertEquals("nothing may be written", "", card.wrote)
+        assertEquals("nothing may be built", "", card.built)
+        assertEquals("nothing may be tested", "", card.tested)
+        assertTrue("no steps exist without a plan", card.steps.isEmpty())
+        assertTrue("the tested line must stay 'not yet': ${card.summary()}", card.summary().contains("Tested: not yet"))
         assertEquals("the card must have five lines", 5, card.lines().size)
     }
 }

@@ -7,6 +7,7 @@ import host.vorv.forge.PhoneBuilder
 import host.vorv.tools.ToolContext
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -21,12 +22,11 @@ import java.nio.file.Files
  * A file that never compiles.
  *
  * The repair path must name the file, send its current text, and rewrite it
- * three times. Slice 2 then asked the owner. Slice 3 does not: app code writes
- * a known-good version of that file — the "different way" his rule asks for —
- * says so on the card, and builds again. The compile is the real payload
- * compiler, so this costs four real kotlinc runs.
+ * three times. Then it stops and asks the owner: app code does not write a
+ * version of the file in the model's place, and the app stays unfinished. The
+ * compile is the real payload compiler, so this costs four real kotlinc runs.
  *
- * Not proved here: the takeover file on a phone.
+ * Not proved here: the app on a phone.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -71,11 +71,12 @@ class AppJobStuckTest {
     }
 
     @Test
-    fun `a file that never compiles is rewritten three times then app code writes it`() = runBlocking {
+    fun `a file that never compiles is rewritten three times then the job stops unfinished`() = runBlocking {
         var builds = 0
         val repairs = mutableListOf<String>()
         val cards = mutableListOf<AppBuildCard>()
         val project = File(work, "projects/stuck_notes")
+        val plan = (AppPlan.parse(planJson) as AppPlan.Result.Ok).plan
 
         val job = AppJob(
             context = context,
@@ -91,6 +92,7 @@ class AppJobStuckTest {
                         repairs += prompt
                         broken
                     }
+                    prompt.contains("Step: screen:") -> StepModel.reply(prompt, plan)
                     else -> broken
                 }
             },
@@ -103,7 +105,7 @@ class AppJobStuckTest {
 
         val card = job.run()
 
-        assertEquals("one build plus three repairs plus the takeover build", 5, builds)
+        assertEquals("one initial build plus three repair builds", 4, builds)
         assertEquals("exactly three rewrites were allowed", 3, repairs.size)
         for (prompt in repairs) {
             assertTrue(
@@ -118,14 +120,19 @@ class AppJobStuckTest {
         }
 
         val build = requireNotNull(card.steps.firstOrNull { it.id == "build" })
-        assertEquals("the build must end finished", StepStatus.DONE, build.status)
-        assertTrue("the card must say app code took the file over: '${card.note}'", card.note.contains("Screens.kt"))
-        assertTrue("the card must not claim the model fixed it: '${card.note}'", card.note.contains("app code"))
+        assertEquals("the build step must stay unfinished", StepStatus.WAITING, build.status)
+        assertFalse("a parked build step is not complete", build.complete)
+        assertTrue("the card must say the app is not finished: '${card.note}'", card.note.contains("not finished"))
+        assertTrue("the card must name the file: '${card.note}'", card.note.contains("Screens.kt"))
         assertTrue(
-            "the file on disk must be app code's version",
-            File(project, "Screens.kt").readText().contains("object Screens"),
+            "the broken model file must still be the one on disk, not an app-code takeover",
+            File(project, "Screens.kt").readText().trim() == broken.trim(),
         )
-        assertTrue("the build must be recorded", card.built.isNotBlank())
-        assertEquals("the phone test was not run", "not run on a phone by this test", card.tested)
+        assertEquals("nothing may be claimed as built", "", card.built)
+        assertEquals("the phone test must not run", "", card.tested)
+        val saved = requireNotNull(JobStore.load(project))
+        assertFalse("the job must not be marked finished", saved.finished)
+        assertEquals(StepStatus.WAITING, saved.step("build")?.status)
+        assertEquals(StepStatus.WAITING, saved.step("test")?.status)
     }
 }

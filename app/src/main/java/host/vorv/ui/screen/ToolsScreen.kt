@@ -53,7 +53,7 @@ fun ToolsScreen(state: AgentState) {
         "schedule_cancel" to "Cancel pending reminders by title or all",
         "browser_automate" to "Headless WebView: http/https only, no file://, private hosts blocked",
         "web_test" to "Serve a built web app on loopback, load it in a real WebView, run your checks and save a screenshot — a pass/fail verdict, not a guess",
-        "build_app" to "Compile a project on the phone into a signed APK (Main.java entry point); the APK native_test then installs",
+        "build_app" to "Compile a project (AndroidManifest.xml, Kotlin sources, res/ resources) into a signed APK, run native_test on that exact APK, and report what it saw — ok only when the phone test passes",
         "native_test" to "Install the APK you built, open it, and tap through your steps with a pass/fail for each — needs Vorv app testing enabled in Settings > Accessibility",
         "brain" to "Train and query Vorv's own small on-device model (train/generate/status), reporting the loss before and after; the weights persist across restarts",
         "self_update" to "Change Vorv's own code through GitHub: push files, watch the build machine test and rebuild it, then install the new APK after it is hash-checked and you approve",

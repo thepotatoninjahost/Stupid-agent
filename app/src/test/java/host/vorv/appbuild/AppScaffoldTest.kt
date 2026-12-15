@@ -19,11 +19,11 @@ class AppScaffoldTest {
     }
 
     @Test
-    fun `the activity is a real Activity that inflates a layout and calls the model's home`() {
+    fun `the activity is a real Activity that inflates a layout and calls the model's screens`() {
         val main = files.getValue("Main.kt")
         assertTrue(main.contains("class Main : Activity()"))
         assertTrue("the screen must be inflated from a layout", main.contains("R.layout.activity_home"))
-        assertTrue(main.contains("Screens.home(this, list, store.all()"))
+        assertTrue(main.contains("Screens.show(this, \"home\", list, store.all())"))
         assertTrue(main.contains("setOnClickListener"))
     }
 
@@ -35,18 +35,18 @@ class AppScaffoldTest {
         assertTrue(store.contains("fun all()"))
         assertTrue(store.contains("fun add("))
         assertTrue(store.contains("fun delete("))
-        assertTrue(store.contains("data class Note"))
+        assertTrue(store.contains("data class Entry"))
     }
 
     @Test
     fun `the contract names every method and every label the test looks for`() {
         val spec = AppScaffold.spec(plan)
-        assertTrue(spec.contains("fun home("))
+        assertTrue(spec.contains("fun show("))
         assertTrue(spec.contains("Button"))
-        assertTrue(spec.contains("No notes yet"))
-        assertTrue(spec.contains("text exactly \"Add\""))
+        assertTrue(spec.contains("Nothing saved yet"))
+        assertTrue(spec.contains("Entry(id: String, title: String, body: String)"))
         assertTrue(spec.contains("My notes"))
-        assertTrue("the brief must say only the list is filled", spec.contains("only fill `list`"))
+        assertTrue("the brief must say only the list is filled", spec.contains("Only fill `list`"))
     }
 
     @Test

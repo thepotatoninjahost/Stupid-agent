@@ -62,53 +62,22 @@ class AppJobEndToEndTest {
 
         import android.app.Activity
         import android.widget.Button
-        import android.widget.EditText
         import android.widget.LinearLayout
         import android.widget.TextView
 
         object Screens {
-            fun home(activity: Activity, body: LinearLayout, notes: List<Note>, onAdd: () -> Unit, onOpen: (String) -> Unit) {
-                val add = Button(activity)
-                add.text = "Add"
-                add.setOnClickListener { onAdd() }
-                body.addView(add)
-                if (notes.isEmpty()) {
+            fun show(activity: Activity, screen: String, list: LinearLayout, entries: List<Entry>, onOpen: (String) -> Unit) {
+                if (entries.isEmpty()) {
                     val empty = TextView(activity)
-                    empty.text = "No notes yet"
-                    body.addView(empty)
+                    empty.text = "Nothing saved yet"
+                    list.addView(empty)
                 }
-                for (note in notes) {
+                for (entry in entries) {
                     val row = Button(activity)
-                    row.text = note.title
-                    row.setOnClickListener { onOpen(note.id) }
-                    body.addView(row)
+                    row.text = entry.title + ": " + entry.body
+                    row.setOnClickListener { onOpen(entry.id) }
+                    list.addView(row)
                 }
-            }
-
-            fun add(activity: Activity, body: LinearLayout, onSave: (String, String) -> Unit) {
-                val title = EditText(activity)
-                title.hint = "Title"
-                body.addView(title)
-                val text = EditText(activity)
-                text.hint = "Body"
-                body.addView(text)
-                val save = Button(activity)
-                save.text = "Save"
-                save.setOnClickListener { onSave(title.text.toString(), text.text.toString()) }
-                body.addView(save)
-            }
-
-            fun detail(activity: Activity, body: LinearLayout, note: Note, onDelete: () -> Unit) {
-                val t = TextView(activity)
-                t.text = note.title
-                body.addView(t)
-                val b = TextView(activity)
-                b.text = note.body
-                body.addView(b)
-                val del = Button(activity)
-                del.text = "Delete"
-                del.setOnClickListener { onDelete() }
-                body.addView(del)
             }
         }
     """.trimIndent()
@@ -134,6 +103,7 @@ class AppJobEndToEndTest {
         var built: PhoneBuilder.Build? = null
         val project = File(work, "projects/e2e_notes")
         val identity = AppIdentity.Identity(AppIdentity.PREFIX + ".e2e_notes", AppIdentity.label("Notes"))
+        val plan = (AppPlan.parse(planJson) as AppPlan.Result.Ok).plan
 
         val job = AppJob(
             context = context,
@@ -147,7 +117,8 @@ class AppJobEndToEndTest {
                 when {
                     prompt.contains("Return ONLY this JSON shape") -> planJson
                     prompt.contains("did not compile") -> screens
-                    prompt.contains(AppJob.WRITE_MARKER) -> screens
+                    prompt.contains("Step: screen:") -> StepModel.reply(prompt, plan)
+                    prompt.contains("Step: content:") -> StepModel.file(AppPlan.REQUIRED_FILE, screens)
                     else -> null
                 }
             },
@@ -172,8 +143,8 @@ class AppJobEndToEndTest {
             assertTrue("strings.xml does not carry the planned title \"$title\"", strings.contains(title))
         }
         val screenSource = File(project, "Screens.kt").readText()
-        for (label in listOf("Add", "Save", "Delete", "Title", "Body")) {
-            assertTrue("Screens.kt does not carry the label \"$label\"", screenSource.contains("\"$label\""))
+        for (label in listOf("Nothing saved yet", "entry.title", "entry.body")) {
+            assertTrue("Screens.kt does not carry \"$label\"", screenSource.contains(label))
         }
         assertEquals("the written files were not all planned files", "1 of 1 files written", card.wrote)
 
@@ -233,6 +204,7 @@ class AppJobEndToEndTest {
         val project = File(work, "projects/notes")
         val identity = AppIdentity.Identity(AppIdentity.PREFIX + ".notes", AppIdentity.label("Notes"))
         val reply = multiFileReply()
+        val plan = fiveScreenPlan()
 
         val job = AppJob(
             context = context,
@@ -244,7 +216,9 @@ class AppJobEndToEndTest {
             model = { prompt ->
                 when {
                     prompt.contains("Return ONLY this JSON shape") -> fiveScreenJson()
-                    prompt.contains(AppJob.WRITE_MARKER) -> reply
+                    prompt.contains("Step: screen:home") -> reply
+                    prompt.contains("Step: content:") || prompt.contains("Step: file:") -> reply
+                    prompt.contains("Step: screen:") -> StepModel.reply(prompt, plan)
                     else -> null
                 }
             },
@@ -271,10 +245,12 @@ class AppJobEndToEndTest {
             File(project, "AndroidManifest.xml").readText().contains("host.vorv.app.ExtraInfo"),
         )
 
-        // 2. the scaffold filled the layouts the model left out, and said so.
-        assertTrue("no fallback layout for activity_add.xml", File(project, "res/layout/activity_add.xml").isFile)
-        assertTrue("the card must say a layout was generated: '${card.note}'", card.note.contains("activity_add.xml"))
-        assertTrue("the card must say it was generated: '${card.note}'", card.note.contains("generated"))
+        // 2. the model's own layouts landed for the screens it was asked for.
+        assertTrue("no layout for activity_add.xml", File(project, "res/layout/activity_add.xml").isFile)
+        assertTrue(
+            "the model layout for activity_add.xml must bind its form",
+            File(project, "res/layout/activity_add.xml").readText().contains("@+id/input_title"),
+        )
 
         // 3. the APK carries real compiled resources and an icon.
         val entries = ZipFile(apk).use { zip -> zip.entries().toList().map { it.name } }
@@ -323,11 +299,13 @@ class AppJobEndToEndTest {
         assertEquals("aapt2 xmltree on the layout failed: ${home.output}", 0, home.exit)
         assertTrue("the model's home layout was not the one compiled into the APK", home.output.contains("E: ScrollView"))
 
-        // 5. values passed between activities are real code in the APK's sources.
+        // 5. navigation and the form are real code in the APK's sources.
         val main = File(project, "Main.kt").readText()
         assertTrue("the launcher does not open the extra activity", main.contains("Extra1Activity::class.java"))
-        assertTrue("the launcher passes no value", main.contains("putExtra("))
-        assertTrue("the extra activity reads no value", File(project, "Extra1Activity.kt").readText().contains("getStringExtra("))
+        assertTrue("the launcher does not start the activity", main.contains("startActivity(Intent(this, screen))"))
+        val extra = File(project, "Extra1Activity.kt").readText()
+        assertTrue("the extra screen does not call the model's screens", extra.contains("Screens.show(this, \"extra_1\", list, store.all())"))
+        assertTrue("the extra screen does not save through the store", extra.contains("store.add("))
     }
 
     /** Five model files in one reply: Kotlin, a layout, values, a manifest edit, a class. */
@@ -338,24 +316,21 @@ class AppJobEndToEndTest {
         import android.app.Activity
         import android.widget.Button
         import android.widget.LinearLayout
+        import android.widget.TextView
 
         object Screens {
-            fun home(activity: Activity, list: LinearLayout, notes: List<Note>, onAdd: () -> Unit, onOpen: (String) -> Unit) {
-                if (notes.isEmpty()) {
-                    val empty = Button(activity)
-                    empty.text = "No notes yet"
+            fun show(activity: Activity, screen: String, list: LinearLayout, entries: List<Entry>, onOpen: (String) -> Unit) {
+                if (entries.isEmpty()) {
+                    val empty = TextView(activity)
+                    empty.text = "Nothing saved yet"
                     list.addView(empty)
                 }
-                for (note in notes) {
+                for (entry in entries) {
                     val row = Button(activity)
-                    row.text = note.title
-                    row.setOnClickListener { onOpen(note.id) }
+                    row.text = entry.title
+                    row.setOnClickListener { onOpen(entry.id) }
                     list.addView(row)
                 }
-                val add = Button(activity)
-                add.text = "Add"
-                add.setOnClickListener { onAdd() }
-                list.addView(add)
             }
         }
         === FILE: res/layout/activity_home.xml ===
@@ -385,10 +360,6 @@ class AppJobEndToEndTest {
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"/>
-                <Button android:id="@+id/add"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/add"/>
             </LinearLayout>
         </ScrollView>
         === FILE: res/values/model.xml ===

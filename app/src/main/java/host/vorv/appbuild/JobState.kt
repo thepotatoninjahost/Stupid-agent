@@ -25,7 +25,10 @@ enum class StepStatus {
     /** Finished by the model. */
     DONE,
 
-    /** The model failed and app code wrote the file instead. Finished, and said so. */
+    /**
+     * An older job let app code write the file after the model failed. Kept so
+     * saved jobs still decode, but it never means the work is done.
+     */
     TAKEN,
 }
 
@@ -37,8 +40,8 @@ data class JobStep(
     val attempts: Int = 0,
     val note: String = "",
 ) {
-    /** True when this step needs no more work. */
-    val complete: Boolean get() = status == StepStatus.DONE || status == StepStatus.TAKEN
+    /** True only when the model finished this step. TAKEN is not done. */
+    val complete: Boolean get() = status == StepStatus.DONE
 
     /** The card's one line for this step. Nothing here is a guess. */
     fun line(): String {
@@ -49,7 +52,7 @@ data class JobStep(
             StepStatus.TAKEN -> "[!]"
         }
         val tail = when {
-            status == StepStatus.TAKEN -> " — app code wrote it: $note"
+            status == StepStatus.TAKEN -> " — not done (an older job wrote it in app code): $note"
             note.isBlank() -> ""
             else -> " — $note"
         }

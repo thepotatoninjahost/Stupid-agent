@@ -53,11 +53,6 @@ class JobCursor(
         commit(state.withStep(current.copy(status = StepStatus.DONE, note = note)))
     }
 
-    fun takeOver(step: JobStep, note: String) {
-        val current = state.step(step.id) ?: return
-        commit(state.withStep(current.copy(status = StepStatus.TAKEN, note = note)))
-    }
-
     /** Back to waiting, with the reason: a later run retries this step. */
     fun park(step: JobStep, note: String) {
         val current = state.step(step.id) ?: return

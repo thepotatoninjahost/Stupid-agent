@@ -39,7 +39,7 @@ class ReadBeforeChangeTest {
 
     private val oldMain = "package host.vorv.app\n\n// OLD MAIN MARKER\nclass Main\n"
     private val oldScreens = "package host.vorv.app\n\n// OLD SCREENS MARKER\nobject Screens\n"
-    private val newScreens = "package host.vorv.app\n\nobject Screens {\n    fun home() = Unit\n}\n"
+    private val newScreens = "package host.vorv.app\n\nobject Screens {\n    fun show(activity: android.app.Activity, screen: String, list: android.widget.LinearLayout, entries: List<Entry>, onOpen: (String) -> Unit) = Unit\n}\n"
 
     @Test
     fun `the job reads the old files and states their job before it writes`() = runBlocking {
@@ -53,6 +53,7 @@ class ReadBeforeChangeTest {
         var seenAtRead: String? = null
         var built = false
         val cards = mutableListOf<AppBuildCard>()
+        val plan = (AppPlan.parse(planJson) as AppPlan.Result.Ok).plan
 
         val job = AppJob(
             context = context,
@@ -69,7 +70,8 @@ class ReadBeforeChangeTest {
                         seenAtRead = File(project, "Screens.kt").readText()
                         "Main.kt: the launcher activity\nScreens.kt: the screen bodies"
                     }
-                    prompt.contains(AppJob.WRITE_MARKER) -> "=== FILE: Screens.kt ===\n$newScreens"
+                    prompt.contains("Step: screen:") -> StepModel.reply(prompt, plan)
+                    prompt.contains("Step: content:") -> "=== FILE: Screens.kt ===\n$newScreens"
                     else -> null
                 }
             },
@@ -96,7 +98,10 @@ class ReadBeforeChangeTest {
         )
         assertTrue("the card must say the files were read: '${card.read}'", card.read.contains("Main.kt"))
         assertTrue("the card must state what each file does: '${card.read}'", card.read.contains("the launcher activity"))
-        assertTrue("the change must still happen", File(project, "Screens.kt").readText().contains("object Screens"))
+        assertTrue(
+            "the change must still happen",
+            File(project, "Screens.kt").readText().contains("fun show(activity: android.app.Activity"),
+        )
         assertTrue(built)
     }
 

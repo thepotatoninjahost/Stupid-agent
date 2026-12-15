@@ -7,7 +7,8 @@ package host.vorv.appbuild
  * there is no time wall. What there IS, is a stuck-breaker: the same file
  * rewritten three times, or six builds, means the job is not progressing. It
  * then stops and asks him, in one sentence — it does not spin, and it does not
- * quietly give up.
+ * quietly give up. App code never takes over a model file: a file the model
+ * could not fix leaves the job unfinished and says so.
  */
 object AppJobPolicy {
 
@@ -22,9 +23,6 @@ object AppJobPolicy {
         /** Rewrite [file] (attempt [attempt], 1-based for this file). */
         data class Repair(val file: String, val attempt: Int) : Next
 
-        /** Stop asking the model: app code writes a known-good [file] and the build runs again. */
-        data class TakeOver(val file: String) : Next
-
         /** Stop and ask the owner exactly this one question. */
         data class AskOwner(val question: String) : Next
     }
@@ -34,7 +32,6 @@ object AppJobPolicy {
         builds: Int,
         failingFile: String?,
         rewritesForFile: Int,
-        takenOver: Boolean = false,
     ): Next {
         if (ok) return Next.Test
         if (builds >= MAX_BUILDS) {
@@ -50,13 +47,9 @@ object AppJobPolicy {
             )
         }
         if (rewritesForFile >= MAX_REWRITES_PER_FILE) {
-            // His rule: do not stop with a refusal, try a different way. App code
-            // writes a known-good version of that one file and the build runs
-            // again. Only if that fails too is there a question for him.
-            if (!takenOver) return Next.TakeOver(failingFile)
             return Next.AskOwner(
-                "I rewrote $failingFile $MAX_REWRITES_PER_FILE times, then wrote it myself, and it " +
-                    "still does not compile. I stopped. Shall I leave that screen out of the app?",
+                "I rewrote $failingFile $MAX_REWRITES_PER_FILE times and it still does not compile. " +
+                    "The app is not finished. Shall I try one more rewrite, or leave it here?",
             )
         }
         return Next.Repair(failingFile, rewritesForFile + 1)

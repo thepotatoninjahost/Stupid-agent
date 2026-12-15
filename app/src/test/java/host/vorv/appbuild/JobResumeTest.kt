@@ -13,8 +13,9 @@ import java.nio.file.Files
  *
  * What this proves: every field of a job survives a save and a load; a save
  * replaces the old state and leaves no temp file behind; the cursor returns the
- * first unfinished step and saves before it returns; a step that app code took
- * over counts as finished; and only unfinished jobs are offered for resume.
+ * first unfinished step and saves before it returns; a TAKEN step from an
+ * older job is not finished and is offered again; and only unfinished jobs are
+ * offered for resume.
  *
  * Not proved here: a real process death. `JobProcessKillTest` runs that.
  */
@@ -68,7 +69,7 @@ class JobResumeTest {
     }
 
     @Test
-    fun `the cursor returns the first unfinished step and saves before it returns`() {
+    fun `the cursor returns the first unfinished step, TAKEN included, and saves before it returns`() {
         val project = work()
         val steps = listOf(
             JobStep("s1", "one", StepStatus.DONE, 1, "done"),
@@ -77,29 +78,32 @@ class JobResumeTest {
             JobStep("s4", "four"),
         )
         val cursor = JobCursor(project, state(steps))
-        assertEquals("s3", cursor.next()?.id)
+        assertEquals("s2", cursor.next()?.id)
 
         val open = cursor.start(requireNotNull(cursor.next()))
         assertEquals(StepStatus.RUNNING, open.status)
-        assertEquals(1, open.attempts)
+        assertEquals(3, open.attempts)
 
-        cursor.finish(open, "wrote three")
+        cursor.finish(open, "wrote two")
         val onDisk = requireNotNull(JobStore.load(project)) { "the cursor saved nothing" }
-        assertEquals(StepStatus.DONE, onDisk.step("s3")?.status)
-        assertEquals("wrote three", onDisk.step("s3")?.note)
-        assertEquals("s4", cursor.next()?.id)
+        assertEquals(StepStatus.DONE, onDisk.step("s2")?.status)
+        assertEquals("wrote two", onDisk.step("s2")?.note)
+        assertEquals("s3", cursor.next()?.id)
     }
 
     @Test
-    fun `a taken step counts as finished and the job then completes`() {
+    fun `a taken step is not finished until the model does it and then the job completes`() {
         val project = work()
         val cursor = JobCursor(
             project,
-            state(listOf(JobStep("s1", "one", StepStatus.DONE), JobStep("s2", "two"))),
+            state(listOf(JobStep("s1", "one", StepStatus.DONE), JobStep("s2", "two", StepStatus.TAKEN))),
         )
         val step = requireNotNull(cursor.next())
-        cursor.takeOver(step, "the model failed twice")
-        assertNull("a taken step must not run again", cursor.next())
+        assertEquals("s2", step.id)
+        assertFalse("a TAKEN step is not complete", step.complete)
+        val open = cursor.start(step)
+        cursor.finish(open, "written by the model")
+        assertNull("a finished step must not run again", cursor.next())
         cursor.finishJob()
         assertTrue(requireNotNull(JobStore.load(project)).finished)
     }
