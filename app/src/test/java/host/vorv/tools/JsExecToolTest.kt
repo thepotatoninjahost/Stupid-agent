@@ -4,6 +4,7 @@ import com.google.gson.JsonObject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -129,6 +130,23 @@ class JsExecToolTest {
         val r = runJs("console.log(2 + 2);")
         assertTrue(r.describe(), r.ok)
         assertTrue(r.describe(), r.output.contains("4"))
+    }
+
+    @Test fun `console log prints a JS whole number cleanly and leaks no Undefined identity`() {
+        val r = runJs("console.log(17 * 23);")
+        assertTrue(r.describe(), r.ok)
+        assertEquals("391", r.output.trim())
+        assertFalse(r.describe(), r.output.contains("Undefined"))
+        assertFalse(r.describe(), r.output.contains("=>"))
+    }
+
+    @Test fun `a script value is printed once and fractional numbers stay fractional`() {
+        val r = runJs("2 + 2;")
+        assertTrue(r.describe(), r.ok)
+        assertEquals("=> 4", r.output.trim())
+        val frac = runJs("console.log(3 / 2);")
+        assertTrue(frac.describe(), frac.ok)
+        assertEquals("1.5", frac.output.trim())
     }
 
     @Test fun `JSON builtins work`() {
