@@ -342,7 +342,7 @@ class PythonExecTool(private val appContext: android.content.Context) : Tool {
                     ok = ok,
                     output = stdout.ifBlank { if (ok) "(no stdout)" else "" },
                     stderr = stderr,
-                    error = error,
+                    error = error ?: pythonFailureReason(ok, stderr),
                     durationMs = System.currentTimeMillis() - t0,
                     citation = Citation("exec", ctx.taskId, "python iter ${ctx.iteration}"),
                 )
@@ -359,5 +359,22 @@ class PythonExecTool(private val appContext: android.content.Context) : Tool {
                 )
             }
         }
+    }
+}
+
+/**
+ * A failed python_exec must never be a bare `{"ok":false}`. The real screen
+ * on 2026-12-15 showed exactly that: the Python result carried ok=false with
+ * no error and no stdio, so the owner saw no reason at all. Keep the Python
+ * error when it exists; otherwise say plainly that none was given.
+ */
+internal fun pythonFailureReason(ok: Boolean, stderr: String): String? {
+    if (ok) return null
+    val detail = stderr.trim()
+    return if (detail.isNotEmpty()) {
+        "Python execution failed: $detail"
+    } else {
+        "Python execution failed and the sandbox gave no error message " +
+            "(the interpreter may not have started on this device). Nothing was run."
     }
 }
