@@ -3,7 +3,9 @@ package host.vorv.llm.provider
 import host.vorv.llm.CloudLlm
 import host.vorv.llm.Llm
 import host.vorv.llm.LlmHttpException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -232,6 +234,46 @@ class ProviderChainLlmTest {
             "deepseek-ai/DeepSeek-V4.1-Flash:fastest",
             routes.first { it.providerId == "huggingface" }.modelId,
         )
+    }
+
+    /**
+     * A 550B reasoning model writing a whole file can take more than 45 s to
+     * answer one tool call. The chain's per-door cut must not be shorter than
+     * the engine's own request budget (CloudLlm.REQUEST_BUDGET_MS): otherwise
+     * a working reply is thrown away, the only keyed door is put to rest, and
+     * the kernel ends the task on iteration 1.
+     */
+    @Test
+    fun `a slow reply that is inside the engine budget is not cut off`() = runTest {
+        val chain = ProviderChainLlm(
+            routes = listOf(
+                ProviderChainLlm.Route(
+                    providerId = "nvidia",
+                    label = "NVIDIA · nvidia/nemotron-3-ultra-550b-a55b",
+                    baseUrl = "https://example.invalid/v1",
+                    apiKey = "key-nvidia",
+                    modelId = "nvidia/nemotron-3-ultra-550b-a55b",
+                ),
+            ),
+            engineFor = {
+                object : Llm {
+                    override val label = "slow cloud stand-in"
+                    override suspend fun step(
+                        messages: List<Llm.Message>,
+                        tools: List<Llm.ToolSpec>,
+                    ): Llm.LlmResponse {
+                        delay(60_000L) // 60 s of model time, inside the engine's 150 s budget
+                        return Llm.LlmResponse.Text("the 550B model answered", done = true)
+                    }
+                }
+            },
+        )
+
+        val response = chain.step(messages, emptyList())
+
+        assertEquals("the 550B model answered", (response as Llm.LlmResponse.Text).content)
+        assertEquals("NVIDIA · nvidia/nemotron-3-ultra-550b-a55b", chain.answeredBy)
+        assertNull("a door that answered must not be put to rest", chain.router.restingUntil("nvidia"))
     }
 
     @Test

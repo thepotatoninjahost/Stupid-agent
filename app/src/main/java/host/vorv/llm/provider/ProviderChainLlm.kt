@@ -209,8 +209,19 @@ class ProviderChainLlm(
     }
 
     companion object {
-        /** One door's share of a step. Two doors fit inside the kernel's wall. */
-        const val DEFAULT_PER_ROUTE_BUDGET_MS = 45_000L
+        /**
+         * One door's share of a step: as long as the engine's own request
+         * budget, never shorter.
+         *
+         * The old 45 s cut preempted CloudLlm's own 150 s deadline and the
+         * kernel's 240 s wall. A real reasoning model (a 550B model writing a
+         * whole Kotlin file in one 8,192-token reply) can take more than 45 s.
+         * The chain cancelled a working reply, put the only keyed door (NVIDIA)
+         * to rest for 60 s, and threw — which ended the task on iteration 1.
+         * The engine already owns its request deadline; this wrap is only the
+         * backstop for an engine without one, so it must not cut first.
+         */
+        const val DEFAULT_PER_ROUTE_BUDGET_MS = CloudLlm.REQUEST_BUDGET_MS
 
         /**
          * The chosen provider's own address and model, then every other door
