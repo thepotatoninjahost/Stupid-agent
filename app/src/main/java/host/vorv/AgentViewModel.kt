@@ -1048,6 +1048,12 @@ class AgentViewModel(
                 .normalizeSavedModel(pid, model)
             prefs.setCloudBaseUrl(baseUrl)
             prefs.setCloudCustomModel(normalizedModel)
+            if (pid == "custom" || host.vorv.llm.provider.ProviderRegistry.byId(pid)?.baseUrl.isNullOrBlank()) {
+                prefs.setCustomRoute(baseUrl, normalizedModel)
+            }
+            _state.update { s ->
+                refresh(s.copy(cloudBaseUrl = baseUrl.trim(), cloudCustomModel = normalizedModel))
+            }
             // A failure from the previous provider/model says nothing about
             // the route the owner just saved.
             host.vorv.llm.BrainState.forgetFailures()
@@ -1097,26 +1103,47 @@ class AgentViewModel(
      */
     fun selectProvider(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            prefs.setCloudProviderId(id)
+            val currentId = prefs.cloudProviderId.first().let(::normalizeProviderId)
+            // Remember the custom endpoint before a preset overwrites the
+            // shared base-url fields, so switching back restores it.
+            if (currentId == "custom" && id != "custom") {
+                prefs.setCustomRoute(prefs.cloudBaseUrl.first(), prefs.cloudCustomModel.first())
+            }
             // A 401 from the last provider says nothing about this one.
             host.vorv.llm.BrainState.forgetFailures()
             val p = host.vorv.llm.provider.ProviderRegistry.byId(id)
+            val isCustom = id == "custom" || p == null || p.baseUrl.isBlank()
             // The previous provider's model id does not exist here, so it is
             // replaced (never kept) — another vendor's id is a 404.
             // #240: never save a removed suggestion as the next route.
-            val nextModel = if (p != null && p.baseUrl.isNotBlank()) {
-                p.suggestions.firstOrNull { !host.vorv.llm.provider.ProviderRegistry.isRemovedModelId(it) }.orEmpty()
-            } else ""
-            if (p != null && p.baseUrl.isNotBlank()) {
-                prefs.setCloudBaseUrl(p.baseUrl)
-                prefs.setCloudCustomModel(nextModel)
+            val nextBase = if (isCustom) prefs.customBaseUrl() else p!!.baseUrl
+            val nextModel = if (isCustom) {
+                prefs.customModel()
+            } else {
+                p!!.suggestions.firstOrNull {
+                    !host.vorv.llm.provider.ProviderRegistry.isRemovedModelId(it)
+                }.orEmpty()
             }
+            prefs.setCloudBaseUrl(nextBase)
+            prefs.setCloudCustomModel(nextModel)
+            // Write the provider id LAST: its collector publishes the new
+            // provider immediately, so the address/model must already match.
+            prefs.setCloudProviderId(id)
             _state.update { s ->
                 refresh(
                     s.copy(
                         providerId = id,
-                        cloudBaseUrl = p?.baseUrl?.ifBlank { s.cloudBaseUrl } ?: s.cloudBaseUrl,
-                        cloudCustomModel = if (p != null && p.baseUrl.isNotBlank()) nextModel else s.cloudCustomModel,
+                        cloudBaseUrl = nextBase,
+                        cloudCustomModel = nextModel,
+                        // A result about the previous provider says nothing
+                        // about this one; leaving it on screen was stale.
+                        catalogIds = emptyList(),
+                        catalogNote = null,
+                        catalogLoading = false,
+                        catalogError = null,
+                        keyTestResult = null,
+                        keyTesting = false,
+                        hasApiKey = secrets.keyFor(id).isNotBlank(),
                     ),
                 )
             }
