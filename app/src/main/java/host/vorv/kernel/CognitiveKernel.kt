@@ -252,9 +252,6 @@ class CognitiveKernel(
 
         /** Tool outputs older than the keep-window are digested to this size. */
         const val DIGEST_TOOL_OUTPUT_CHARS = 200
-
-        /** Freebuff caps tool calls per response; one reply cannot fan out forever. */
-        const val MAX_TOOL_CALLS_PER_RESPONSE = 100
     }
 
     private val _trace = MutableSharedFlow<TraceStep>(replay = 0, extraBufferCapacity = 64)
@@ -720,23 +717,12 @@ class CognitiveKernel(
                         }
 
                         var anyToolExecuted = false
-                        for ((callIndex, tc) in resp.toolCalls.withIndex()) {
-                            if (callIndex >= MAX_TOOL_CALLS_PER_RESPONSE) {
-                                val errMsg = "Your reply asked for more than " +
-                                    "$MAX_TOOL_CALLS_PER_RESPONSE tool calls " +
-                                    "(${resp.toolCalls.size}); only the first " +
-                                    "$MAX_TOOL_CALLS_PER_RESPONSE can run in one response. " +
-                                    "This call was NOT executed. Split the work across replies."
-                                if (callIndex == MAX_TOOL_CALLS_PER_RESPONSE) {
-                                    _trace.emit(TraceStep.Error(errMsg))
-                                }
-                                messages.add(Llm.Message(
-                                    "tool",
-                                    JsonObject().apply { addProperty("error", errMsg) }.toString(),
-                                    toolCallId = tc.id,
-                                ))
-                                continue
-                            }
+                        for (tc in resp.toolCalls) {
+                            // 0.9.50: no per-reply tool-call cap. The owner's rule:
+                            // once he accepts a plan it may take as many rounds as
+                            // it needs, and Vorv never refuses or drops calls. A
+                            // large reply runs every call; only malformed JSON is
+                            // refused because that call cannot be executed safely.
                             // 0.9.48: the repeated-call breaker used to sit AFTER
                             // unknown-tool, rate-limit and validation checks, so
                             // a model repeating a rejected call bypassed it and

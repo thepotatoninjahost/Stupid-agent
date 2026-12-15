@@ -13,7 +13,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** 0.9.49 guards against malformed tool calls and runaway responses. */
+/** 0.9.49 malformed-JSON guard; 0.9.50 removes the call cap (owner rule). */
 class TaskGuards0949Test {
 
     @get:Rule
@@ -91,7 +91,7 @@ class TaskGuards0949Test {
     }
 
     @Test
-    fun `one response cannot run more than the tool-call cap`() = runTest {
+    fun `one response runs every requested tool call without refusing any`() = runTest {
         var runs = 0
         val calls = (0 until 105).map { i ->
             Llm.ToolCall("c$i", "step", """{"x":"$i"}""")
@@ -102,16 +102,20 @@ class TaskGuards0949Test {
         ))
         val kernel = CognitiveKernel(Sink(), listOf(StepTool { runs++ }), tmp.newFolder("out"))
 
-        val result = kernel.run("t-cap", "do the capped work", llm, null)
+        val result = kernel.run("t-large-reply", "do the large reply work", llm, null)
 
         assertTrue(result.ok)
-        assertEquals("only the first 100 calls may run", 100, runs)
-        assertEquals("the app must report the 100 tool calls it really ran", 100, result.toolCalls)
+        assertEquals("every requested call must run; none may be dropped", 105, runs)
+        assertEquals("the app must report all 105 tool calls it ran", 105, result.toolCalls)
         val toolMessages = llm.requests[1].filter { it.role == "tool" }
-        assertEquals("every call still needs its paired tool message", 105, toolMessages.size)
+        assertEquals("every call needs its paired tool message", 105, toolMessages.size)
         assertTrue(
-            "the model must be told why the extra calls did not run",
-            toolMessages.any { it.content.contains("more than 100", ignoreCase = true) },
+            "each tool result must be the real result, not a cap refusal:",
+            toolMessages.all { it.content.contains("stepped") },
+        )
+        assertTrue(
+            "no call may be refused with a tool-call cap sentence",
+            toolMessages.none { it.content.contains("more than 100", ignoreCase = true) },
         )
     }
 }
