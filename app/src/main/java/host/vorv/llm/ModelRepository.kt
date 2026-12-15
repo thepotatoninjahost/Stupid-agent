@@ -14,7 +14,15 @@ import kotlinx.coroutines.sync.withLock
  * a running generation. ModelRepository serializes every engine transition
  * behind one Mutex and refuses to swap while a task is running.
  */
-class ModelRepository(private val appContext: Context) {
+class ModelRepository(
+    private val appContext: Context,
+    /**
+     * 0.9.51 test seam: the real HTTP client the cloud engine uses. Production
+     * passes none, so CloudLlm's guarded shared client is used. The end-to-end
+     * harness passes a plain client so it can reach a localhost server.
+     */
+    private val cloudClient: okhttp3.OkHttpClient? = null,
+) {
 
     private val mutex = Mutex()
 
@@ -77,12 +85,20 @@ class ModelRepository(private val appContext: Context) {
                 host.vorv.llm.provider.ProviderChainLlm(
                     routes = providerFallbacks,
                     router = router ?: host.vorv.llm.provider.ProviderRouter(),
+                    engineFor = { route ->
+                        CloudLlm(
+                            apiKey = route.apiKey,
+                            baseUrl = route.baseUrl,
+                            modelName = route.modelId,
+                            client = cloudClient,
+                        )
+                    },
                 ).also { it.onFailover = onFailover }
             } else {
                 host.vorv.llm.provider.BrainTarget.refusal(baseUrl, customModel)?.let {
                     throw IllegalStateException(it)
                 }
-                CloudLlm(apiKey, target.baseUrl, target.modelId)
+                CloudLlm(apiKey, target.baseUrl, target.modelId, client = cloudClient)
             }
             if (!autoFallback || !ModelManager.isDownloaded(choice)) {
                 return@withLock reachable
@@ -121,11 +137,19 @@ class ModelRepository(private val appContext: Context) {
                     host.vorv.llm.provider.ProviderChainLlm(
                         routes = providerFallbacks,
                         router = router ?: host.vorv.llm.provider.ProviderRouter(),
+                        engineFor = { route ->
+                            CloudLlm(
+                                apiKey = route.apiKey,
+                                baseUrl = route.baseUrl,
+                                modelName = route.modelId,
+                                client = cloudClient,
+                            )
+                        },
                     ).also { it.onFailover = onFailover }
                 apiKey.isNotBlank() &&
                     host.vorv.llm.provider.BrainTarget.refusal(baseUrl, customModel) == null -> {
                     val target = host.vorv.llm.provider.BrainTarget.resolve(baseUrl, customModel)
-                    CloudLlm(apiKey, target.baseUrl, target.modelId)
+                    CloudLlm(apiKey, target.baseUrl, target.modelId, client = cloudClient)
                 }
                 else -> null
             }

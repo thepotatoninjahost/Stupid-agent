@@ -379,7 +379,16 @@ class CloudLlm(
                                 model = model,
                                 authorizationSent = apiKey.isNotBlank(),
                                 code = res.code,
-                                body = responseBody.take(600),
+                                // 0.9.51: health reads a completion object, not
+                                // the raw body cut at 600 chars. A long reply
+                                // used to be cut mid-JSON, so every good answer
+                                // looked like "HTTP 200 with no text" and the
+                                // next send was refused as a retired model.
+                                body = if (res.isSuccessful) {
+                                    normalizeCompletionBody(responseBody)
+                                } else {
+                                    responseBody.take(600)
+                                },
                                 toolsSent = includeTools,
                             ),
                         )
@@ -704,17 +713,18 @@ class CloudLlm(
                                         }
                                     }
                                 }
-                                val recorded = when (response) {
-                                    is Llm.LlmResponse.Text -> response.content
-                                    is Llm.LlmResponse.ToolUse -> response.toolCalls.joinToString { it.name }
-                                }.take(600)
+                                // 0.9.51: record a real completion object. The
+                                // old code stored the answer text (or just the
+                                // tool names), which is not JSON; BrainFacts
+                                // then read answered=false and BrainChoice
+                                // refused the next send as "probably retired".
                                 BrainState.recordExchange(
                                     BrainFacts.Exchange(
                                         url = url,
                                         model = model,
                                         authorizationSent = apiKey.isNotBlank(),
                                         code = res.code,
-                                        body = recorded,
+                                        body = healthBody(response),
                                         toolsSent = includeTools,
                                     ),
                                 )
@@ -786,6 +796,13 @@ class CloudLlm(
 
         val source = res.body?.source()
             ?: throw NonRetryableLlmException("Provider stream had no response body")
+        // 0.9.51 STOP: cancelling the OkHttp Call does not always unblock a
+        // thread already inside readUtf8Line(). Closing the response does. The
+        // old code could sit on one long SSE line for the whole throttle time
+        // after the owner pressed STOP.
+        currentCoroutineContext().job.invokeOnCompletion { cause ->
+            if (cause != null) Attempt.of("close the stream on STOP") { res.close() }
+        }
         source.use { src ->
             while (true) {
                 currentCoroutineContext().ensureActive()
@@ -1038,6 +1055,85 @@ class CloudLlm(
         }
 
         /**
+         * 0.9.51: the exact completion object BrainFacts can read. Health used
+         * to parse the raw body (cut at 600 chars) or a streamed text fragment,
+         * so a real answer was recorded as "no text" and the next send was
+         * refused. This keeps only what diagnoses a reply: the text, the tool
+         * calls and the finish reason.
+         */
+        internal fun healthBody(response: Llm.LlmResponse): String {
+            val content = when (response) {
+                is Llm.LlmResponse.Text -> response.content
+                is Llm.LlmResponse.ToolUse -> response.reasoning.orEmpty()
+            }
+            val calls = (response as? Llm.LlmResponse.ToolUse)?.toolCalls.orEmpty()
+            val finish = when (response) {
+                is Llm.LlmResponse.Text -> if (response.done) "stop" else "length"
+                is Llm.LlmResponse.ToolUse -> if (response.truncated) "length" else "tool_calls"
+            }
+            val message = JsonObject().apply {
+                addProperty("role", "assistant")
+                addProperty("content", content)
+                if (calls.isNotEmpty()) {
+                    add("tool_calls", com.google.gson.JsonArray().apply {
+                        calls.forEach { tc ->
+                            add(JsonObject().apply {
+                                addProperty("id", tc.id)
+                                addProperty("type", "function")
+                                add("function", JsonObject().apply {
+                                    addProperty("name", tc.name)
+                                    addProperty("arguments", tc.arguments)
+                                })
+                            })
+                        }
+                    })
+                }
+            }
+            val choice = JsonObject().apply {
+                addProperty("index", 0)
+                add("message", message)
+                addProperty("finish_reason", finish)
+            }
+            return JsonObject().apply {
+                add("choices", com.google.gson.JsonArray().apply { add(choice) })
+            }.toString()
+        }
+
+        /**
+         * 0.9.51: turns a non-streaming completion into the same shape, without
+         * the 600-char cut that used to break the JSON. A body that is not a
+         * completion object is kept as-is (it is a real failure to show).
+         */
+        internal fun normalizeCompletionBody(raw: String): String {
+            return try {
+                val json = JsonParser.parseString(raw).asJsonObject
+                val choice = json.getAsJsonArray("choices")?.firstOrNull()?.asJsonObject
+                    ?: return raw.take(600)
+                val msg = choice.getAsJsonObject("message")
+                val content = CompletionText.of(msg)
+                val calls = msg?.getAsJsonArray("tool_calls")?.mapNotNull { el ->
+                    val tc = el.asJsonObject
+                    val fn = tc.getAsJsonObject("function") ?: return@mapNotNull null
+                    Llm.ToolCall(
+                        id = tc.get("id")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty(),
+                        name = fn.get("name")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty(),
+                        arguments = fn.get("arguments")?.takeIf { it.isJsonPrimitive }?.asString ?: "{}",
+                    )
+                }.orEmpty()
+                val finish = choice.get("finish_reason")?.takeIf { it.isJsonPrimitive }?.asString
+                healthBody(
+                    if (calls.isNotEmpty()) {
+                        Llm.LlmResponse.ToolUse(calls, content.takeIf { it.isNotBlank() }, finish == "length")
+                    } else {
+                        Llm.LlmResponse.Text(content, done = finish == null || finish == "stop")
+                    },
+                )
+            } catch (e: Exception) {
+                raw.take(600)
+            }
+        }
+
+        /**
          * Reads at most [maxBytes] of [body] and closes nothing (the caller's
          * `use` closes). A body that produced more is handed on with the
          * honest truncation marker instead of looking complete.
@@ -1190,7 +1286,15 @@ class CloudLlm(
                             model = model,
                             authorizationSent = true,
                             code = res.code,
-                            body = text.take(600),
+                            // 0.9.51: a probe reply is a completion too. A
+                            // reasoning model can exceed 600 chars before it
+                            // says VORV_KEY_OK; cutting that mid-JSON made a
+                            // working key look retired.
+                            body = if (res.isSuccessful) {
+                                normalizeCompletionBody(text)
+                            } else {
+                                text.take(600)
+                            },
                         )
                         BrainState.recordProbe(exchange)
                         if (!res.isSuccessful) {
