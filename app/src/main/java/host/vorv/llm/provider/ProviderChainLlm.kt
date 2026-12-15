@@ -171,7 +171,7 @@ class ProviderChainLlm(
         // it is waiting for a used-up one to be free again.
         val waiting = ordered.filter { router.isResting(it.providerId) || router.keyRefused(it.providerId) }
         val resting = if (waiting.isEmpty()) "" else " Resting: ${restingDetail(waiting)}."
-        throw RuntimeException(
+        throw ProviderChainExhaustedException(
             "No provider could answer just now${
                 lastCode?.let { " (last status HTTP $it)" } ?: ""
             }: $detail.$resting " +
@@ -259,3 +259,9 @@ class ProviderChainLlm(
  * says when each one is free, so the owner can wait or paste another key.
  */
 class AllProvidersRestingException(message: String) : RuntimeException(message)
+
+/**
+ * Every keyed door was tried in this step and each failed for its own reason.
+ * Typed so the kernel does not retry the whole pool three more times.
+ */
+class ProviderChainExhaustedException(message: String) : RuntimeException(message)

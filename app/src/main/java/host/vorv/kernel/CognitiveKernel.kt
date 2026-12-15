@@ -3,7 +3,13 @@ package host.vorv.kernel
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import host.vorv.llm.Llm
+import host.vorv.llm.LlmHttpException
+import host.vorv.llm.ModelReplyException
+import host.vorv.llm.NonRetryableLlmException
+import host.vorv.llm.explainLlmFailure
 import host.vorv.llm.isPromptTooLargeError
+import host.vorv.llm.provider.AllProvidersRestingException
+import host.vorv.llm.provider.ProviderChainExhaustedException
 import host.vorv.tools.Citation
 import host.vorv.tools.Tool
 import host.vorv.tools.ToolContext
@@ -458,6 +464,26 @@ class CognitiveKernel(
                             return KernelApi.TaskResult(
                                 false, answer, iterations, toolCitations, toolCallCount,
                                 error = "prompt_too_large",
+                            )
+                        }
+                        // Freebuff fails fast on deterministic model failures
+                        // (bad key, unknown model, no credit, malformed reply,
+                        // resting pool). Retrying the same request only burns
+                        // time and quota; tell the owner plainly once.
+                        if (isDeterministicModelFailure(e)) {
+                            val plain = explainLlmFailure(e).trim().ifBlank { engineSaid }
+                            val answer = "$plain Work already done is saved in the Tasks tab."
+                            lastErrorDetail = answer
+                            _trace.emit(TraceStep.Error(answer))
+                            eventSink.logEpisode(
+                                "llm_fatal",
+                                answer.take(200),
+                                "{\"iterations\":$iterations,\"taskId\":\"$taskId\"," +
+                                    "\"attempt\":$errorAttempts}",
+                            )
+                            return KernelApi.TaskResult(
+                                false, answer, iterations, toolCitations, toolCallCount,
+                                error = lastError,
                             )
                         }
                         if (errorAttempts < MAX_LLM_ERRORS) {
@@ -1109,6 +1135,14 @@ class CognitiveKernel(
         "file_list", "file_read", "file_write", "crash_logs" -> "file"
         "shell", "js_exec", "python_exec" -> "exec"
         else -> null
+    }
+
+    /** Deterministic failures that an identical retry cannot fix. */
+    private fun isDeterministicModelFailure(e: Throwable): Boolean = when (e) {
+        is LlmHttpException -> e.code in 400..499 && e.code != 408 && e.code != 429
+        is NonRetryableLlmException, is ModelReplyException, is IllegalArgumentException,
+        is AllProvidersRestingException, is ProviderChainExhaustedException -> true
+        else -> false
     }
 
     private fun estChars(m: Llm.Message): Int = m.content.length + m.toolCalls.sumOf { it.arguments.length + it.name.length }
