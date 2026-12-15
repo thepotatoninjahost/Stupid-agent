@@ -246,6 +246,9 @@ class CognitiveKernel(
 
         /** Tool outputs older than the keep-window are digested to this size. */
         const val DIGEST_TOOL_OUTPUT_CHARS = 200
+
+        /** Freebuff caps tool calls per response; one reply cannot fan out forever. */
+        const val MAX_TOOL_CALLS_PER_RESPONSE = 100
     }
 
     private val _trace = MutableSharedFlow<TraceStep>(replay = 0, extraBufferCapacity = 64)
@@ -686,7 +689,23 @@ class CognitiveKernel(
                         }
 
                         var anyToolExecuted = false
-                        for (tc in resp.toolCalls) {
+                        for ((callIndex, tc) in resp.toolCalls.withIndex()) {
+                            if (callIndex >= MAX_TOOL_CALLS_PER_RESPONSE) {
+                                val errMsg = "Your reply asked for more than " +
+                                    "$MAX_TOOL_CALLS_PER_RESPONSE tool calls " +
+                                    "(${resp.toolCalls.size}); only the first " +
+                                    "$MAX_TOOL_CALLS_PER_RESPONSE can run in one response. " +
+                                    "This call was NOT executed. Split the work across replies."
+                                if (callIndex == MAX_TOOL_CALLS_PER_RESPONSE) {
+                                    _trace.emit(TraceStep.Error(errMsg))
+                                }
+                                messages.add(Llm.Message(
+                                    "tool",
+                                    JsonObject().apply { addProperty("error", errMsg) }.toString(),
+                                    toolCallId = tc.id,
+                                ))
+                                continue
+                            }
                             // 0.9.48: the repeated-call breaker used to sit AFTER
                             // unknown-tool, rate-limit and validation checks, so
                             // a model repeating a rejected call bypassed it and
@@ -740,11 +759,26 @@ class CognitiveKernel(
                                 continue
                             }
 
-                            val input = try {
-                                JsonParser.parseString(tc.arguments).asJsonObject
+                            val parsed = try {
+                                JsonParser.parseString(tc.arguments)
                             } catch (e: Exception) {
-                                JsonObject().apply { addProperty("error", "Bad arguments JSON: ${e.message}") }
+                                null
                             }
+                            if (parsed == null || !parsed.isJsonObject) {
+                                val got = tc.arguments.trim().take(160).ifBlank { "(empty)" }
+                                val errMsg = "Invalid arguments for tool '${tool.name}': " +
+                                    "the arguments must be a JSON object, but got: $got. " +
+                                    "Nothing was executed. Fix the JSON arguments and call " +
+                                    "'${tool.name}' again."
+                                _trace.emit(TraceStep.Error(errMsg))
+                                messages.add(Llm.Message(
+                                    "tool",
+                                    JsonObject().apply { addProperty("error", errMsg) }.toString(),
+                                    toolCallId = tc.id,
+                                ))
+                                continue
+                            }
+                            val input = parsed.asJsonObject
 
                             // ---- schema validation before dispatch ----
                             // A template-rendered call writes scalars as text;
