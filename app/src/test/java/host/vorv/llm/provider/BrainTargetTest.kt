@@ -21,7 +21,7 @@ class BrainTargetTest {
         val t = BrainTarget.resolve("", "")
         assertEquals(BrainTarget.DEFAULT_BASE, t.baseUrl)
         assertEquals(BrainTarget.DEFAULT_MODEL, t.modelId)
-        assertEquals("openrouter/free", t.modelId)
+        assertEquals("nvidia/nemotron-3-ultra-550b-a55b", t.modelId)
         assertNull(BrainTarget.refusal("", ""))
     }
 
@@ -69,9 +69,9 @@ class BrainTargetTest {
         // the key belonged to it, and a blank address silently sent that key
         // to another provider with a model it never chose.
         val t = BrainTarget.resolveFor("", "", ProviderRegistry.DEFAULT_ID)
-        assertEquals("https://openrouter.ai/api/v1", t.baseUrl)
+        assertEquals("https://integrate.api.nvidia.com/v1", t.baseUrl)
         // Free on purpose: the owner never pays for a model.
-        assertEquals("openrouter/free", t.modelId)
+        assertEquals("nvidia/nemotron-3-ultra-550b-a55b", t.modelId)
 
         assertEquals(
             "https://router.huggingface.co/v1",

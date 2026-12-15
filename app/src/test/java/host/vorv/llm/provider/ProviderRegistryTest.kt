@@ -63,8 +63,8 @@ class ProviderRegistryTest {
         )
         // A provider that was removed keeps its key in storage but never the
         // selection: the app lands on the default route instead of a dead id.
-        assertEquals("openrouter", ProviderRegistry.orDefault("deepseek").id)
-        assertEquals("openrouter", ProviderRegistry.orDefault("a-provider-that-was-removed").id)
+        assertEquals("nvidia", ProviderRegistry.orDefault("deepseek").id)
+        assertEquals("nvidia", ProviderRegistry.orDefault("a-provider-that-was-removed").id)
         assertNull(ProviderRegistry.byId("google"))
         assertNull(ProviderRegistry.byId("openai"))
         assertNull(ProviderRegistry.byId("anthropic"))
@@ -85,17 +85,17 @@ class ProviderRegistryTest {
     }
 
     @Test
-    fun `the default provider is OpenRouter with a free model the owner can run`() {
-        assertEquals("openrouter", ProviderRegistry.DEFAULT_ID)
+    fun `the default provider is NVIDIA with the big free model the owner asked for`() {
+        assertEquals("nvidia", ProviderRegistry.DEFAULT_ID)
         val d = ProviderRegistry.byId(ProviderRegistry.DEFAULT_ID)!!
-        assertEquals("https://openrouter.ai/api/v1", d.baseUrl)
-        assertEquals("openrouter/free", d.defaultModel)
+        assertEquals("https://integrate.api.nvidia.com/v1", d.baseUrl)
+        assertEquals("nvidia/nemotron-3-ultra-550b-a55b", d.defaultModel)
         // An install that still holds a removed provider id (or nothing) must
         // land on the default route rather than on a provider that no longer
         // exists.
         assertEquals(ProviderRegistry.DEFAULT_ID, ProviderRegistry.orDefault("").id)
         assertEquals(ProviderRegistry.DEFAULT_ID, ProviderRegistry.orDefault("removed-provider").id)
-        assertEquals("key.openrouter", host.vorv.data.SecretsStore.prefNameFor("openrouter"))
+        assertEquals("key.nvidia", host.vorv.data.SecretsStore.prefNameFor("nvidia"))
     }
 
     @Test

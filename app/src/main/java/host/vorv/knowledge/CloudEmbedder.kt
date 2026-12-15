@@ -35,7 +35,10 @@ interface Embedder {
 
 /** The embedding model each shipped route serves. */
 fun embeddingModelFor(providerId: String): String = when (providerId) {
-    ProviderRegistry.DEFAULT_ID -> "openai/text-embedding-3-small"
+    // 0.9.51: the default route is NVIDIA now. Its build API serves this
+    // embedding model; OpenRouter keeps the OpenAI one it already served.
+    "nvidia" -> "nvidia/llama-3.2-nv-embedqa-1b-v2"
+    "openrouter" -> "openai/text-embedding-3-small"
     "huggingface" -> "BAAI/bge-m3"
     // A custom address that speaks the OpenAI format usually serves this name
     // (llama.cpp, vLLM, LM Studio). If it does not, recall falls back to words

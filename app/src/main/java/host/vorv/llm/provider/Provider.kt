@@ -76,10 +76,10 @@ object ProviderRegistry {
 
     /**
      * The route an install starts on, and where an unknown saved id lands.
-     * It stays OpenRouter because the owner's own key lives there; the try
-     * ORDER is [ProviderPool.order], which is a different question.
+     * Owner order (2026-12-15): NVIDIA's big free 550B model is the default.
+     * The try ORDER is [ProviderPool.order], which is a different question.
      */
-    const val DEFAULT_ID = "openrouter"
+    const val DEFAULT_ID = "nvidia"
 
     /**
      * The big free NVIDIA model the owner asked for: 550B total, 55B active,
@@ -234,7 +234,7 @@ object ProviderRegistry {
             dailyRestMinutes = 6 * 60L,
         ),
         Provider(
-            id = DEFAULT_ID,
+            id = "openrouter",
             label = "OpenRouter",
             baseUrl = "https://openrouter.ai/api/v1",
             freeTier = true,

@@ -181,17 +181,17 @@ class ProviderChainLlmTest {
 
     @Test
     fun `the route builder puts the chosen provider first and only keyed ones after it`() {
-        val keys = mapOf("openrouter" to "okey", "huggingface" to "hkey")
+        val keys = mapOf("nvidia" to "okey", "huggingface" to "hkey")
         val routes = ProviderChainLlm.routes(
             chosen = ProviderRegistry.byId(ProviderRegistry.DEFAULT_ID)!!,
-            chosenBaseUrl = "https://openrouter.ai/api/v1",
+            chosenBaseUrl = "https://integrate.api.nvidia.com/v1",
             chosenModelId = "qwen/qwen3-coder",
             keyFor = { keys[it.id] ?: "" },
         )
 
-        assertEquals("openrouter", routes.first().providerId)
+        assertEquals("nvidia", routes.first().providerId)
         assertEquals("qwen/qwen3-coder", routes.first().modelId)
-        assertEquals(listOf("openrouter", "huggingface"), routes.map { it.providerId })
+        assertEquals(listOf("nvidia", "huggingface"), routes.map { it.providerId })
         assertTrue("the model must be named", routes[1].label.contains("·"))
         assertTrue("a keyed provider keeps its own address", routes[1].baseUrl.contains("huggingface.co"))
     }
@@ -204,7 +204,7 @@ class ProviderChainLlmTest {
     fun `a removed saved model is replaced, not sent first`() {
         val routes = ProviderChainLlm.routes(
             chosen = ProviderRegistry.byId(ProviderRegistry.DEFAULT_ID)!!,
-            chosenBaseUrl = "https://openrouter.ai/api/v1",
+            chosenBaseUrl = "https://integrate.api.nvidia.com/v1",
             chosenModelId = "openai/gpt-oss-20b",
             keyFor = { if (it.id == ProviderRegistry.DEFAULT_ID) "k" else "" },
         )
@@ -215,15 +215,15 @@ class ProviderChainLlmTest {
             "a removed model must never be sent: ${chosen.modelId}",
             ProviderRegistry.isRemovedModelId(chosen.modelId),
         )
-        assertEquals("openrouter/free", chosen.modelId)
+        assertEquals("nvidia/nemotron-3-ultra-550b-a55b", chosen.modelId)
     }
 
     @Test
     fun `a removed fallback suggestion is skipped`() {
-        val keys = mapOf("openrouter" to "okey", "huggingface" to "hkey")
+        val keys = mapOf("nvidia" to "okey", "huggingface" to "hkey")
         val routes = ProviderChainLlm.routes(
             chosen = ProviderRegistry.byId(ProviderRegistry.DEFAULT_ID)!!,
-            chosenBaseUrl = "https://openrouter.ai/api/v1",
+            chosenBaseUrl = "https://integrate.api.nvidia.com/v1",
             chosenModelId = "qwen/qwen3-coder",
             keyFor = { keys[it.id] ?: "" },
             modelFor = { "glm-4.6" },
