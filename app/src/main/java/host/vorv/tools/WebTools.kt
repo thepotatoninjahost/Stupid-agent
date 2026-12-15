@@ -80,7 +80,13 @@ class WebSearchTool(
         val query = input.get("query")?.takeIf { !it.isJsonNull }?.asString
             ?: return@withContext ToolResult(ok = false, output = "", error = "missing query",
                 durationMs = System.currentTimeMillis() - t0)
-        val num = (input.get("num")?.takeIf { !it.isJsonNull }?.asInt ?: 5).coerceIn(1, 10)
+        val requestedNum = input.get("num")?.takeIf { !it.isJsonNull }?.asInt ?: 5
+        val num = requestedNum.coerceIn(1, 20)
+        val numNote = if (requestedNum != num) {
+            "You asked for $requestedNum results; this search accepts 1-20, so it returned at most $num."
+        } else {
+            ""
+        }
 
         val configured = page.url().trim().ifBlank { DEFAULT_SEARCH_PAGE }
         val url = buildSearchUrl(configured, query)
@@ -114,13 +120,15 @@ class WebSearchTool(
         }
         val hits = parsed.hits.distinctBy { it.url }.take(num)
         if (hits.isEmpty()) {
+            val noResults = "No results for '$query' on $configured. The page may be a bot check or may show no links."
             return@withContext ToolResult(
                 ok = true,
-                output = "No results for '$query' on $configured. The page may be a bot check or may show no links.",
+                output = if (numNote.isBlank()) noResults else "$noResults\n$numNote",
                 durationMs = System.currentTimeMillis() - t0,
             )
         }
         val sb = StringBuilder("Searched $url")
+        if (numNote.isNotBlank()) sb.appendLine().append(numNote)
         hits.forEach { hit ->
             sb.appendLine()
             sb.appendLine("• ${hit.title}")
@@ -220,7 +228,7 @@ internal val SEARCH_RESULTS_JS = """
   var out=[], seen={};
   var strong=document.querySelectorAll('.result__a, .result__title a, .b_algo h2 a, #search a[href], .g a[href]');
   var anchors=strong.length?strong:document.querySelectorAll('a[href]');
-  for(var i=0;i<anchors.length&&out.length<10;i++){
+  for(var i=0;i<anchors.length&&out.length<20;i++){
     var a=anchors[i], u=a.href||'';
     if(!/^https?:\/\//i.test(u)) continue;
     // DuckDuckGo wraps results as //duckduckgo.com/l/?uddg=<target>; unwrap it
