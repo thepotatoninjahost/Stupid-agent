@@ -438,7 +438,7 @@ class CloudLlm(
                             // told nobody which provider or how big it was.
                             throw NonRetryableLlmException(
                                 "LLM reply was not a completion object (HTTP ${res.code}, " +
-                                    "${responseBody.length} chars read): ${e.message}",
+                                    "${responseBody.length} chars read): it is not valid JSON. Nothing was run.",
                             )
                         }
 
@@ -921,14 +921,17 @@ class CloudLlm(
             JsonParser.parseString(body).asJsonObject
         } catch (e: Exception) {
             throw NonRetryableLlmException(
-                "LLM reply was not a completion object (HTTP $code, ${body.length} chars read): ${e.message}",
+                "LLM reply was not a completion object (HTTP $code, ${body.length} chars read): " +
+                    "it is not valid JSON. Nothing was run.",
             )
         }
         json.get("model")?.takeIf { it.isJsonPrimitive }?.asString
             ?.trim()?.takeIf { it.isNotBlank() }?.let { answeredModel = it }
         val choicesEl = json.get("choices")
         if (choicesEl == null || !choicesEl.isJsonArray || choicesEl.asJsonArray.size() == 0) {
-            throw NonRetryableLlmException("LLM returned no choices: ${body.take(300)}")
+            throw NonRetryableLlmException(
+                "LLM returned no choices (HTTP $code, ${body.length} chars read). Nothing was run.",
+            )
         }
         val choice = choicesEl.asJsonArray[0].asJsonObject
         val finish = choice.get("finish_reason")?.takeIf { !it.isJsonNull }?.asString ?: "stop"
@@ -972,7 +975,7 @@ class CloudLlm(
                 throw e
             } catch (e: Exception) {
                 throw NonRetryableLlmException(
-                    "HTTP $code reply had a malformed tool call: ${body.take(240)}",
+                    "HTTP $code reply had a malformed tool call. Nothing was run.",
                 )
             }
             return Llm.LlmResponse.ToolUse(calls, reasoning = content.takeIf { it.isNotBlank() })

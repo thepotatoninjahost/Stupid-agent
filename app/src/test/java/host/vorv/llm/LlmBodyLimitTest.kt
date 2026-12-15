@@ -151,6 +151,10 @@ class LlmBodyLimitTest {
             assertTrue(e.message!!.contains("LLM reply was not a completion object"))
             assertTrue(e.message!!.contains("HTTP 200"))
             assertTrue(e.message!!.contains("chars read"))
+            // 0.9.54 real-screen: Gson's help URL and Java exception text
+            // leaked into the chat bubble.
+            assertTrue("must not leak Gson help URL: ${e.message}", !e.message!!.contains("github.com"))
+            assertTrue("must not leak Gson class text: ${e.message}", !e.message!!.contains("JsonSyntaxException"))
         }
     }
 }
