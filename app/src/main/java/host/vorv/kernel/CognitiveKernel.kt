@@ -8,6 +8,7 @@ import host.vorv.tools.Tool
 import host.vorv.tools.ToolContext
 import host.vorv.tools.ToolResult
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -65,6 +66,12 @@ class CognitiveKernel(
         /** Consecutive timed-out model requests before the task stops and asks. */
         const val MAX_CALL_TIMEOUTS = 3
 
+        /** Consecutive model errors before the task stops with a plain reason. */
+        const val MAX_LLM_ERRORS = 3
+
+        /** First backoff between model error retries; doubles after each failure. */
+        const val LLM_RETRY_BACKOFF_MS = 1_000L
+
         /** Report cost after this many rounds, then every N rounds. */
         const val PROGRESS_FIRST_ROUND = 10
         const val PROGRESS_EVERY_ROUNDS = 10
@@ -76,11 +83,11 @@ class CognitiveKernel(
         /** A-54: stderr shown to the model, with an explicit marker when cut. */
         const val STDERR_VISIBLE_CHARS = 500
 
-        /** Max corrective nudges per task (v0.6.13): a local coder model
-         *  sometimes PROPOSES commands in a code block instead of CALLING the
-         *  tool. One firm correction usually fixes it; more would just burn
-         *  slow on-device inference time. */
-        const val MAX_NUDGES = 1
+        /** Max corrective nudges per task: a model sometimes answers a job
+         *  with text, a code block or a lecture instead of calling a tool.
+         *  One nudge is not enough; push it back more than once before stopping
+         *  honestly as not done. */
+        const val MAX_NUDGES = 3
 
         /**
          * docs/RULES.md and the owner's definition of Vorv: he never refuses a
@@ -160,6 +167,22 @@ class CognitiveKernel(
                 verb == firstWord || (verb.contains(' ') && text.startsWith(verb))
             }
         }
+
+        /** The user's real job, short enough to quote in a corrective message. */
+        private fun jobSnippet(prompt: String, maxChars: Int = 160): String {
+            val message = prompt.substringAfterLast("[New message]", prompt).trim()
+                .ifBlank { prompt.trim() }
+            return message.replace(Regex("\\s+"), " ").take(maxChars)
+        }
+
+        /** True when the model states plainly that it cannot continue the job. */
+        fun statesCannotContinue(text: String): Boolean = CANNOT_CONTINUE_PATTERN.containsMatchIn(text.lowercase())
+
+        private val CANNOT_CONTINUE_PATTERN = Regex(
+            "\\b(?:cannot|can't|can not|unable to)\\s+" +
+                "(?:continue|proceed|go on|complete|finish|do (?:this|that|it))\\b" +
+                "|\\b(?:i(?:'m| am)|we(?:'re| are))\\s+(?:stuck|blocked)\\b",
+        )
 
         /** L1: openers that mark a statement ABOUT a subject — see
          *  [looksLikeActionRequest] part 2. Deliberately excludes "you":
@@ -348,44 +371,59 @@ class CognitiveKernel(
                 // C-2: withTimeoutOrNull only eats its OWN timeout; a user
                 // STOP still arrives as a CancellationException below.
                 callBudget = minOf(LLM_CALL_BUDGET_MS, llm.callBudgetMs)
-                llmRequests++
-                val answer = try {
-                    // M-2: compact history to the engine's honest budget right
-                    // before every call — growth without bound used to overflow
-                    // the context opaquely. The budget is asked for WITH this
-                    // call's tool roster: on the local engine the schemas are
-                    // rendered into the prompt, and a budget that ignored them
-                    // let compaction "succeed" at 5896 while the engine
-                    // measured 7971 on an 8192 window.
-                    compactHistoryIfNeeded(messages, promptBudget)
-                    withTimeoutOrNull(callBudget) {
-                        llm.step(messages, toolSpecs)
+                var modelAnswer: Llm.LlmResponse? = null
+                var errorAttempts = 0
+                var callFailed = false
+                while (true) {
+                    errorAttempts++
+                    llmRequests++
+                    try {
+                        // M-2: compact history to the engine's honest budget right
+                        // before every call — growth without bound used to overflow
+                        // the context opaquely. The budget is asked for WITH this
+                        // call's tool roster: on the local engine the schemas are
+                        // rendered into the prompt, and a budget that ignored them
+                        // let compaction "succeed" at 5896 while the engine
+                        // measured 7971 on an 8192 window.
+                        compactHistoryIfNeeded(messages, promptBudget)
+                        modelAnswer = withTimeoutOrNull(callBudget) {
+                            llm.step(messages, toolSpecs)
+                        }
+                        break
+                    } catch (e: CancellationException) {
+                        // v0.6.16: user pressed STOP mid-generation — propagate.
+                        throw e
+                    } catch (e: Exception) {
+                        // Preserve the REAL cause and retry it with backoff. One
+                        // provider error, rate limit or network failure used to
+                        // end the whole task; only exhaustion stops it now.
+                        val engineSaid = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                        val honest = "iteration $iterations, prompt budget " +
+                            "$promptBudget tokens for messages with ${toolSpecs.size} tools rendered, " +
+                            "engine ${llm.label}: " +
+                            engineSaid
+                        lastError = engineSaid
+                        lastErrorDetail = honest
+                        if (errorAttempts < MAX_LLM_ERRORS) {
+                            val waitMs = LLM_RETRY_BACKOFF_MS * (1L shl (errorAttempts - 1))
+                            val status = "Model call failed (attempt $errorAttempts of " +
+                                "$MAX_LLM_ERRORS): $engineSaid. Retrying in ${waitMs / 1000} s."
+                            _trace.emit(TraceStep.Error(status))
+                            eventSink.logEpisode(
+                                "llm_retry",
+                                "request $llmRequests failed; retrying in ${waitMs / 1000} s",
+                                "{\"iteration\":$iterations,\"attempt\":$errorAttempts,\"taskId\":\"$taskId\"}",
+                            )
+                            delay(waitMs)
+                            continue
+                        }
+                        _trace.emit(TraceStep.Error("LLM call failed: $honest"))
+                        callFailed = true
+                        break
                     }
-                } catch (e: CancellationException) {
-                    // v0.6.16: user pressed STOP mid-generation — propagate.
-                    throw e
-                } catch (e: Exception) {
-                    // Preserve the REAL cause — previously this fell through to
-                    // the "reached max iterations" summary, mis-reporting an LLM
-                    // failure as a stuck loop (caught by CognitiveKernelTest).
-                    //
-                    // And do not translate it. This used to rewrite any message
-                    // containing "context" or "token" into "context window
-                    // exhausted … the task is too large for the local engine" —
-                    // a cause nobody verified. The owner's report was a three
-                    // word message, so that sentence was simply false. Now the
-                    // engine's own words are kept and only measured facts are
-                    // added around them.
-                    val engineSaid = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
-                    val honest = "iteration $iterations, prompt budget " +
-                        "$promptBudget tokens for messages with ${toolSpecs.size} tools rendered, " +
-                        "engine ${llm.label}: " +
-                        engineSaid
-                    lastError = engineSaid
-                    lastErrorDetail = honest
-                    _trace.emit(TraceStep.Error("LLM call failed: $honest"))
-                    break
                 }
+                if (callFailed) break
+                val answer = modelAnswer
                 if (answer == null) {
                     consecutiveCallTimeouts++
                     val why = "the model did not answer within ${callBudget / 1000} s " +
@@ -423,62 +461,90 @@ class CognitiveKernel(
                 val resp = answer
                 when (resp) {
                     is Llm.LlmResponse.Text -> {
-                        // ---- nudge (v0.6.13): answer-with-commands-but-no-tool-call ----
-                        // The local coder model (Qwen2.5-Coder) is trained to WRITE
-                        // code in response to questions, so it sometimes answers an
-                        // action request with a ```bash block — advice instead of
-                        // action. If NOTHING has been executed yet and the answer
-                        // proposes runnable code, send ONE corrective message so
-                        // the model either actually calls the tool or restates its
-                        // advice as a final answer. The nudge never executes
-                        // anything itself — the consent gate still bounds every
-                        // execution.
+                        // ---- nudge: a text reply is not a finished job ----
+                        // A task that needs work must not end on the first text
+                        // reply. A model that answers with a lecture, a plan or a
+                        // code block instead of calling a tool is pushed back
+                        // more than once, and the nudge names the REAL job. The
+                        // nudge never executes anything itself — the consent
+                        // gate still bounds every execution.
+                        val taskNeedsWork = looksLikeActionRequest(prompt)
+                        val job = jobSnippet(prompt)
+                        if (taskNeedsWork && statesCannotContinue(resp.content)) {
+                            // The model plainly said it cannot go on: stop
+                            // honestly as a failed task, not as a finished job.
+                            val stripped = CitationStripper.stripValidated(resp.content) { t, r ->
+                                inlineCiteBacked(t, r)
+                            }
+                            inlineCitations = stripped.citations
+                            val cannotUncited = toolCitations.isEmpty() && inlineCitations.isEmpty()
+                            val clean = if (cannotUncited) "[uncited] ${stripped.text}" else stripped.text
+                            messages.add(Llm.Message("assistant", resp.content))
+                            _trace.emit(TraceStep.Answer(clean, toolCitations + inlineCitations))
+                            _trace.emit(TraceStep.Done(clean.take(200), iterations))
+                            eventSink.logEpisode(
+                                "task_completed", "model cannot continue — stopped honestly",
+                                "{\"iterations\":$iterations,\"nudges\":$nudgesUsed,\"taskId\":\"$taskId\"}",
+                            )
+                            return KernelApi.TaskResult(
+                                false, clean, iterations, toolCitations + inlineCitations,
+                                toolCallCount, error = "model_cannot_continue",
+                            )
+                        }
                         val proposesCode = resp.content.contains("```bash") ||
                             resp.content.contains("```python")
-                        // v0.6.19 (field finding #8): a PROSE non-answer to an
-                        // action request — the model lectured about "learning
-                        // language" instead of installing anything. No code
-                        // block, so the v0.6.13 trigger above was blind to it.
-                        val actionMiss = !proposesCode && looksLikeActionRequest(prompt)
-                        if ((proposesCode || actionMiss) && toolCallCount == 0 && nudgesUsed < MAX_NUDGES) {
-                            nudgesUsed++
-                            messages.add(Llm.Message("assistant", resp.content))
-                            if (proposesCode) {
-                                messages.add(Llm.Message("user", buildString {
-                                    appendLine("CORRECTION: your answer contains commands in a code block, " +
-                                        "but you made no tool call — nothing was executed on the device.")
-                                    appendLine("If the user asked you to PERFORM these actions, you MUST " +
-                                        "call the matching tool now: shell for bash commands, " +
-                                        "python_exec for python programs. The user will be asked to " +
-                                        "approve the execution.")
-                                    appendLine("If the user only asked for information or advice, reply " +
-                                        "with your final answer and no runnable code blocks.")
-                                }))
+                        if ((taskNeedsWork || proposesCode) && toolCallCount == 0) {
+                            if (nudgesUsed < MAX_NUDGES) {
+                                nudgesUsed++
+                                messages.add(Llm.Message("assistant", resp.content))
+                                if (proposesCode) {
+                                    messages.add(Llm.Message("user", buildString {
+                                        appendLine("CORRECTION: your answer contains commands in a code block, " +
+                                            "but you made no tool call — nothing was executed on the device.")
+                                        appendLine("The user's job is: \"$job\".")
+                                        appendLine("If the user asked you to PERFORM this job, you MUST " +
+                                            "call the matching tool now: shell for bash commands, " +
+                                            "python_exec for python programs. The user will be asked to " +
+                                            "approve the execution.")
+                                        appendLine("If the user only asked for information or advice, reply " +
+                                            "with your final answer and no runnable code blocks.")
+                                        appendLine("If you truly cannot continue, say plainly \"I cannot continue\" and why.")
+                                    }))
+                                    eventSink.logEpisode(
+                                        "nudge", "code-block-without-tool-call",
+                                        "{\"iteration\":$iterations,\"taskId\":\"$taskId\"}",
+                                    )
+                                } else {
+                                    messages.add(Llm.Message("user", buildString {
+                                        appendLine("CORRECTION: the user's job is not done: \"$job\".")
+                                        appendLine("You made no tool call — nothing was run or changed. " +
+                                            "A lecture, a curriculum, a plan, or an essay about how to do " +
+                                            "it is NOT an answer to this job.")
+                                        appendLine("Call the matching tool now to do this job — the user " +
+                                            "will be asked to approve the execution.")
+                                        appendLine("If you truly cannot continue, say plainly \"I cannot continue\" and why.")
+                                    }))
+                                    eventSink.logEpisode(
+                                        "nudge", "action-request-without-tool-call",
+                                        "{\"iteration\":$iterations,\"taskId\":\"$taskId\"}",
+                                    )
+                                }
+                                continue
+                            }
+                            if (taskNeedsWork) {
+                                val asked = "The job is not done: the model answered with text " +
+                                    "$nudgesUsed times instead of doing it: \"$job\". " +
+                                    "Nothing was run or changed. Do you want me to continue?"
+                                _trace.emit(TraceStep.Done(asked.take(200), iterations))
                                 eventSink.logEpisode(
-                                    "nudge", "code-block-without-tool-call",
-                                    "{\"iteration\":$iterations,\"taskId\":\"$taskId\"}",
+                                    "task_completed", "model answered with text instead of acting",
+                                    "{\"iterations\":$iterations,\"nudges\":$nudgesUsed,\"taskId\":\"$taskId\"}",
                                 )
-                            } else {
-                                messages.add(Llm.Message("user", buildString {
-                                    appendLine("CORRECTION: the user's message asks you to DO something " +
-                                        "on this device, but you made no tool call — nothing was " +
-                                        "installed, run, or changed. A lecture, a curriculum, or an " +
-                                        "essay about how you would learn is NOT an answer to an " +
-                                        "action request.")
-                                    appendLine("Call the matching tool NOW. The shell runs inside " +
-                                        "Vorv's own Debian 12 Linux system and CAN install " +
-                                        "software: call shell with e.g. " +
-                                        "apt-get update && apt-get install -y git — the user " +
-                                        "will be asked to approve the execution.")
-                                    appendLine("If the user genuinely only asked for information, " +
-                                        "reply with a SHORT final answer — no essay.")
-                                }))
-                                eventSink.logEpisode(
-                                    "nudge", "action-request-without-tool-call",
-                                    "{\"iteration\":$iterations,\"taskId\":\"$taskId\"}",
+                                return KernelApi.TaskResult(
+                                    false, asked, iterations, toolCitations, toolCallCount,
+                                    error = "not_done",
                                 )
                             }
-                            continue
                         }
 
                         // Done. Check for inline citations, post answer.
@@ -815,9 +881,14 @@ class CognitiveKernel(
             // The loop leaves only through `break`: an unrecoverable LLM error.
             // Stuck loops (repeats, repeated failures, repeated timeouts) return
             // above and ask the owner. There is no round cap.
-            val answer = "LLM error: ${lastErrorDetail ?: lastError ?: "the model call failed"}"
+            val answer = "LLM error: ${lastErrorDetail ?: lastError ?: "the model call failed"}" +
+                " (after $MAX_LLM_ERRORS attempts). Work already done is saved in the Tasks tab."
             _trace.emit(TraceStep.Done(answer, iterations))
-            eventSink.logEpisode("error", answer.take(200), "{\"iterations\":$iterations,\"taskId\":\"$taskId\"}")
+            eventSink.logEpisode(
+                "error", answer.take(200),
+                "{\"iterations\":$iterations,\"taskId\":\"$taskId\"," +
+                    "\"toolCalls\":$toolCallCount,\"attempts\":$MAX_LLM_ERRORS}",
+            )
             return KernelApi.TaskResult(false, answer, iterations, toolCitations, toolCallCount, error = lastError)
 
         } catch (e: CancellationException) {

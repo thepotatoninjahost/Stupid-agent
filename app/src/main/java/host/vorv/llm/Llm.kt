@@ -232,6 +232,9 @@ class CloudLlm(
     override val label: String
         get() = "${answeredModel ?: model} (cloud)"
 
+    /** The true reply ceiling for this route, so every message names it. */
+    override val maxOutputTokens: Int get() = replyTokens
+
     // H-5: whatever client a caller injects, a prompt is never re-sent to a
     // redirect target — so the policy is applied to the instance we use.
     private val client: OkHttpClient = (client ?: Companion.client).newBuilder()
@@ -414,10 +417,11 @@ class CloudLlm(
                                 "HTTP ${res.code} without an assistant message " +
                                     "(finish_reason=$finish): ${responseBody.take(240)}",
                             )
-                        // A gateway may send content as an array of parts;
-                        // reading only a plain string made a real answer look
-                        // empty (and retried four times for nothing).
-                        val content = CompletionText.content(msg)
+                        // A gateway may send content as an array of parts, or
+                        // put the reply text in reasoning/reasoning_content/
+                        // reasoning_details. Reading only message.content made
+                        // a real answer look empty (and retried four times).
+                        val content = CompletionText.of(msg)
                         val toolCallsEl = msg.get("tool_calls")
                         if (toolCallsEl != null && !toolCallsEl.isJsonNull && !toolCallsEl.isJsonArray) {
                             throw NonRetryableLlmException(
@@ -430,7 +434,7 @@ class CloudLlm(
                             // were one: name what the provider did. A blank
                             // bubble reads as "the agent is broken".
                             val why = if (finish == "length") {
-                                "it hit the 2048-token output ceiling before saying anything"
+                                "it hit the $replyTokens-token output ceiling before saying anything"
                             } else {
                                 "the provider sent an empty message"
                             }
@@ -635,7 +639,9 @@ class CloudLlm(
         /** Shared client — one connection pool for every CloudLlm instance. */
         private val client: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
+            // Longer than one step's request budget so the budget decides
+            // when the call ends, not the transport read timeout.
+            .readTimeout(REQUEST_BUDGET_MS + 30_000, TimeUnit.MILLISECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .dns(NetworkGuard.PublicDns)
             // H-5: a 307 would re-send the prompt body (and the key) to

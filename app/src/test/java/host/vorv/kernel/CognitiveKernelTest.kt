@@ -637,19 +637,18 @@ class CognitiveKernelTest {
     }
 
     @Test
-    fun `nudge fires at most once — a second code-block answer is delivered as final`() = runTest {
+    fun `a second code-block answer is nudged again, not delivered as final`() = runTest {
         val sink = FakeSink()
-        val llm = FakeLlm(listOf(
-            Llm.LlmResponse.Text("```bash\npkg update\n```", done = true),
-            Llm.LlmResponse.Text("```bash\npkg update\n```", done = true),
-        ))
+        val block = Llm.LlmResponse.Text("```bash\npkg update\n```", done = true)
+        val llm = FakeLlm(listOf(block, block, block, block))
         val result = kernel(sink, emptyList()).run("t1", "q", llm, null)
 
-        // No infinite nudge loop: exactly one nudge, then the answer.
-        assertEquals(2, llm.steps.size)
+        // More than one nudge: the kernel does not give up after the first.
+        assertTrue(CognitiveKernel.MAX_NUDGES > 1)
+        assertEquals(CognitiveKernel.MAX_NUDGES, sink.episodes.count { it.first == "nudge" })
+        assertEquals(CognitiveKernel.MAX_NUDGES + 1, llm.steps.size)
         assertTrue(result.ok)
         assertTrue(result.answer.startsWith("[uncited]"))
-        assertEquals(1, sink.episodes.count { it.first == "nudge" })
     }
 
     @Test
@@ -698,7 +697,7 @@ class CognitiveKernelTest {
     // must catch PROSE non-answers to action requests too.
 
     @Test
-    fun `prose lecture answering an action request gets one nudge then the tool runs`() = runTest {
+    fun `prose lecture answering an action request gets nudged with the real job then the tool runs`() = runTest {
         val sink = FakeSink()
         val tool = FakeTool("shell")
         val llm = FakeLlm(listOf(
@@ -719,9 +718,17 @@ class CognitiveKernelTest {
         assertEquals(3, llm.steps.size)
         val lastStep = llm.steps.last()
         assertTrue(lastStep.any { it.role == "user" && it.content.contains("no tool call") })
-        // The nudge names a REAL install command for the guest: apt-get, which is
-        // what a Debian 12 system has. (R-1)
-        assertTrue(lastStep.any { it.role == "user" && it.content.contains("apt-get install -y git") })
+        // The nudge names the REAL job, not a canned package-manager example.
+        assertTrue(
+            "the nudge must name the real job",
+            lastStep.any {
+                it.role == "user" && it.content.contains("termux works install the tools you need")
+            },
+        )
+        assertFalse(
+            "the nudge must not hard-code an apt-get example",
+            lastStep.any { it.role == "user" && it.content.contains("apt-get install -y git") },
+        )
         assertFalse("the nudge names apk, which Debian does not have",
             lastStep.any { it.role == "user" && it.content.contains("apk add") })
         // The lecture nudge is logged under its own name.
@@ -733,18 +740,18 @@ class CognitiveKernelTest {
     }
 
     @Test
-    fun `lecture nudge fires at most once - a second essay is delivered as final`() = runTest {
+    fun `a second lecture is nudged again, and the job stops honestly as not done after the nudge limit`() = runTest {
         val sink = FakeSink()
-        val llm = FakeLlm(listOf(
-            Llm.LlmResponse.Text("Step 1: Understanding Syntax. The cat eats fish.", done = true),
-            Llm.LlmResponse.Text("Step 2: Understanding Reasoning. Socrates is mortal.", done = true),
-        ))
+        val llm = FakeLlm(List(4) { i ->
+            Llm.LlmResponse.Text("Step ${i + 1}: Understanding Syntax. The cat eats fish.", done = true)
+        })
         val result = kernel(sink, emptyList()).run("t1", "install the tools", llm, null)
 
-        assertEquals(2, llm.steps.size)
-        assertEquals(1, sink.episodes.count { it.first == "nudge" })
-        assertTrue(result.ok)
-        assertTrue(result.answer.startsWith("[uncited]"))
+        assertEquals(CognitiveKernel.MAX_NUDGES, sink.episodes.count { it.first == "nudge" })
+        assertEquals(CognitiveKernel.MAX_NUDGES + 1, llm.steps.size)
+        assertFalse("a text-only reply must not be delivered as a finished job", result.ok)
+        assertEquals("not_done", result.error)
+        assertTrue(result.answer.contains("install the tools"))
     }
 
     @Test

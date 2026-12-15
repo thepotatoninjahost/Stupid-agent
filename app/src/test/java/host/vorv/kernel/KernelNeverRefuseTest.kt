@@ -1,6 +1,5 @@
 package host.vorv.kernel
 
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -21,7 +20,7 @@ class KernelNeverRefuseTest {
     }
 
     @Test
-    fun `the existing one-nudge rule is unchanged by the new rule`() {
-        assertEquals(1, CognitiveKernel.MAX_NUDGES)
+    fun `the kernel pushes back more than once before it stops`() {
+        assertTrue("MAX_NUDGES must be more than one", CognitiveKernel.MAX_NUDGES > 1)
     }
 }
