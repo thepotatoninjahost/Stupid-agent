@@ -82,8 +82,8 @@ class AgentViewModelBootGateTest {
         BrainState.update {
             it.copy(
                 lastProbe = BrainFacts.Exchange(
-                    url = "https://openrouter.ai/api/v1/chat/completions",
-                    model = "test/model",
+                    url = "https://integrate.api.nvidia.com/v1/chat/completions",
+                    model = "nvidia/nemotron-3-ultra-550b-a55b",
                     authorizationSent = true,
                     code = 401,
                     body = """{"error":"invalid api key"}""",
