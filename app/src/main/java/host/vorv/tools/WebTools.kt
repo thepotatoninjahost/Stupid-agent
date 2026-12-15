@@ -93,6 +93,8 @@ class WebSearchTool(
 
         val raw = try {
             browser.results(url, ctx)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             return@withContext ToolResult(
                 ok = false, output = "", error = "web_search failed: ${e.message}",
@@ -354,6 +356,8 @@ class WebFetchTool(
                     citation = Citation("web", res.request.url.toString(), "url"),
                 )
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: IOException) {
             ToolResult(ok = false, output = "", error = "web_fetch failed: ${e.message}",
                 durationMs = System.currentTimeMillis() - t0)

@@ -248,6 +248,8 @@ class AppIntentTool(private val appContext: Context) : Tool {
                 durationMs = System.currentTimeMillis() - t0,
                 citation = Citation("exec", ctx.taskId, "intent iter ${ctx.iteration}"),
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             ToolResult(ok = false, output = "", error = "intent failed: ${e.message}",
                 durationMs = System.currentTimeMillis() - t0)
@@ -357,6 +359,8 @@ class NotifyTool(private val appContext: Context) : Tool {
                 durationMs = System.currentTimeMillis() - t0,
                 citation = Citation("exec", ctx.taskId, "notify iter ${ctx.iteration}"),
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             ToolResult(ok = false, output = "", error = "notify failed: ${e.message}",
                 durationMs = System.currentTimeMillis() - t0)

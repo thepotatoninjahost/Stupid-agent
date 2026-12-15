@@ -238,6 +238,8 @@ class MemoryRecallTool(
                 db.knowledgeDao().searchFtsActive(fts, 50).ifEmpty {
                     db.knowledgeDao().searchLikeActive(query, 50)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 db.knowledgeDao().searchLikeActive(query, 50)
             }

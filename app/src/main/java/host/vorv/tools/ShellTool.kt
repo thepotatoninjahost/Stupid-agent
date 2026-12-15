@@ -143,6 +143,9 @@ class ShellTool(
 
         val shell = try {
             guest.run(command, timeoutMs.toLong(), binds, workDir)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // 0.9.51 STOP: a cancelled shell is a stop, not a dead shell.
+            throw e
         } catch (e: Exception) {
             // #6 (code review, 2026-11-20): this is "the dispatch never came
             // back" — the one case the dead-shell wall exists for. Until now

@@ -118,6 +118,9 @@ class LinuxRunTool(private val guest: GuestShell) : Tool {
 
             val shell = try {
                 guest.run(command, budget, emptyList(), "/root")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // 0.9.51 STOP: a cancelled command is a stop, not a dead shell.
+                throw e
             } catch (e: Exception) {
                 // The dispatch never came back: this is the wedge the dead-shell
                 // wall exists for (#6), so arm it rather than retrying.

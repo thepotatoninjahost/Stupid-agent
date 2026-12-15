@@ -239,6 +239,13 @@ class ScheduleTool(
                 // Unique name + REPLACE: a re-run of the same iteration can't
                 // stack duplicates (audit M-5).
                 workManager.enqueueUniqueWork(workName, androidx.work.ExistingWorkPolicy.REPLACE, request)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                try {
+                    registry.rollback(workName)
+                } catch (t: Throwable) {
+                    Attempt.note("roll back reminder on STOP", t)
+                }
+                throw e
             } catch (e: Exception) {
                 // Roll the registry entry back — nothing half-registered.
                 runCatching { registry.rollback(workName) }
@@ -252,6 +259,8 @@ class ScheduleTool(
                 durationMs = System.currentTimeMillis() - t0,
                 citation = Citation("exec", ctx.taskId, "schedule iter ${ctx.iteration}"),
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             ToolResult(ok = false, output = "", error = "schedule failed: ${e.message}",
                 durationMs = System.currentTimeMillis() - t0)
@@ -340,6 +349,8 @@ class ScheduleCancelTool(
                     citation = Citation("exec", ctx.taskId, "schedule_cancel iter ${ctx.iteration}"),
                 )
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             ToolResult(ok = false, output = "", error = "schedule_cancel failed: ${e.message}",
                 durationMs = System.currentTimeMillis() - t0)

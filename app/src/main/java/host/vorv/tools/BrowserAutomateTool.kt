@@ -259,7 +259,13 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
                             error = "missing selector for click", durationMs = System.currentTimeMillis() - t0)
                     val wv = obtainWebView()
                     val sel = gson.toJson(selector)
-                    evalJs(wv, "(function(){var el=document.querySelector($sel);if(!el){return 'NOT_FOUND'};el.click();return 'CLICKED';})()")
+                    val result = evalJs(wv, "(function(){var el=document.querySelector($sel);if(!el){return 'NOT_FOUND'};el.click();return 'CLICKED';})()")
+                    // 0.9.51: a missing element used to be reported as ok=true.
+                    if (result == "NOT_FOUND") return@withContext ToolResult(
+                        ok = false, output = "", error = "No element matches selector: $selector",
+                        durationMs = System.currentTimeMillis() - t0,
+                    )
+                    result
                 }
                 "type" -> {
                     val selector = browserArg(input, "selector")
@@ -271,7 +277,12 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
                     val wv = obtainWebView()
                     val sel = gson.toJson(selector)
                     val txt = gson.toJson(text)
-                    evalJs(wv, "(function(){var el=document.querySelector($sel);if(!el){return 'NOT_FOUND'};el.value=$txt;el.dispatchEvent(new Event('input',{bubbles:true}));return 'TYPED';})()")
+                    val result = evalJs(wv, "(function(){var el=document.querySelector($sel);if(!el){return 'NOT_FOUND'};el.value=$txt;el.dispatchEvent(new Event('input',{bubbles:true}));return 'TYPED';})()")
+                    if (result == "NOT_FOUND") return@withContext ToolResult(
+                        ok = false, output = "", error = "No element matches selector: $selector",
+                        durationMs = System.currentTimeMillis() - t0,
+                    )
+                    result
                 }
                 "extract" -> {
                     val wv = obtainWebView()
@@ -284,7 +295,14 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
                     }
                     // M-2 (code review, 2026-11): the cap now announces itself —
                     // a silently cut extraction reads as the COMPLETE page text.
-                    capWithMarker(evalJs(wv, js), MAX_OUTPUT_CHARS)
+                    val extracted = evalJs(wv, js)
+                    if (selector != null && !selector.isNullOrBlank() && extracted == "NOT_FOUND") {
+                        return@withContext ToolResult(
+                            ok = false, output = "", error = "No element matches selector: $selector",
+                            durationMs = System.currentTimeMillis() - t0,
+                        )
+                    }
+                    capWithMarker(extracted, MAX_OUTPUT_CHARS)
                 }
                 "run" -> {
                     val js = browserArg(input, "js")
@@ -303,6 +321,8 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
                 durationMs = System.currentTimeMillis() - t0,
                 citation = Citation("exec", ctx.taskId, "browser iter ${ctx.iteration}"),
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             ToolResult(ok = false, output = "", error = "browser_automate failed: ${e.message}",
                 durationMs = System.currentTimeMillis() - t0)
