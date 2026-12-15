@@ -97,7 +97,20 @@ class ProviderChainLlm(
     internal fun routesForThisStep(): List<Route> =
         ordered.filter { !router.isResting(it.providerId) && !router.keyRefused(it.providerId) }
 
-    override suspend fun step(messages: List<Llm.Message>, tools: List<Llm.ToolSpec>): Llm.LlmResponse {
+    override suspend fun step(messages: List<Llm.Message>, tools: List<Llm.ToolSpec>): Llm.LlmResponse =
+        runStep(messages, tools, null)
+
+    override suspend fun stepStreaming(
+        messages: List<Llm.Message>,
+        tools: List<Llm.ToolSpec>,
+        onDelta: suspend (String) -> Unit,
+    ): Llm.LlmResponse = runStep(messages, tools, onDelta)
+
+    private suspend fun runStep(
+        messages: List<Llm.Message>,
+        tools: List<Llm.ToolSpec>,
+        onDelta: (suspend (String) -> Unit)?,
+    ): Llm.LlmResponse {
         if (ordered.isEmpty()) {
             throw host.vorv.llm.NonRetryableLlmException(
                 "No door in the pool has a key. Paste one in Setup before sending.",
@@ -118,15 +131,28 @@ class ProviderChainLlm(
         var lastCode: Int? = null
 
         for (route in available) {
+            var emittedThisRoute = false
+            val forward: suspend (String) -> Unit = { delta ->
+                if (delta.isNotEmpty()) {
+                    emittedThisRoute = true
+                    onDelta?.invoke(delta)
+                }
+            }
             try {
                 // One door may not eat the whole step: a door that does not
                 // answer in time is a detour, not a dead task.
                 val response = withTimeoutOrNull(perRouteBudgetMs) {
-                    engines.getValue(route).step(messages, tools)
+                    val engine = engines.getValue(route)
+                    if (onDelta == null) engine.step(messages, tools)
+                    else engine.stepStreaming(messages, tools, forward)
                 }
                 if (response == null) {
                     router.record(route.providerId, null, "no answer within ${perRouteBudgetMs / 1000}s", timedOut = true)
                     failures += "${route.label}: did not answer in time"
+                    if (emittedThisRoute) {
+                        lastFailure = failures.joinToString("; ")
+                        throw RuntimeException("${route.label}: stream interrupted after partial text")
+                    }
                     continue
                 }
                 router.record(route.providerId, 200)
@@ -149,9 +175,17 @@ class ProviderChainLlm(
                 currentCoroutineContext().ensureActive()
                 router.record(route.providerId, null, e.message ?: "it did not answer in time", timedOut = true)
                 failures += "${route.label}: did not answer in time"
+                if (emittedThisRoute) {
+                    lastFailure = failures.joinToString("; ")
+                    throw RuntimeException("${route.label}: stream interrupted after partial text")
+                }
             } catch (e: LlmHttpException) {
                 router.record(route.providerId, e.code, e.message ?: "")
                 lastCode = e.code
+                if (emittedThisRoute) {
+                    lastFailure = "${route.label}: ${e.message} (after partial text)"
+                    throw e
+                }
                 if (!worthAnotherProvider(e)) {
                     lastFailure = "${route.label}: ${e.message}"
                     throw e
@@ -160,6 +194,10 @@ class ProviderChainLlm(
             } catch (e: Exception) {
                 router.record(route.providerId, null, e.message ?: "")
                 failures += "${route.label}: ${e.message ?: e.javaClass.simpleName}"
+                if (emittedThisRoute) {
+                    lastFailure = failures.joinToString("; ")
+                    throw e
+                }
             }
         }
 

@@ -423,8 +423,13 @@ class CognitiveKernel(
                         // let compaction "succeed" at 5896 while the engine
                         // measured 7971 on an 8192 window.
                         compactHistoryIfNeeded(messages, promptBudget)
+                        _trace.emit(TraceStep.Streaming("", reset = true))
                         modelAnswer = withTimeoutOrNull(callBudget) {
-                            llm.step(messages, toolSpecs)
+                            llm.stepStreaming(messages, toolSpecs) { delta ->
+                                if (delta.isNotEmpty()) {
+                                    _trace.emit(TraceStep.Streaming(delta))
+                                }
+                            }
                         }
                         break
                     } catch (e: CancellationException) {

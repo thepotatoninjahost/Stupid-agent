@@ -711,6 +711,13 @@ class LocalLlm(
     override suspend fun step(messages: List<Llm.Message>, tools: List<Llm.ToolSpec>): Llm.LlmResponse =
         engineLock.withLock { generate(messages, tools) }
 
+    override suspend fun stepStreaming(
+        messages: List<Llm.Message>,
+        tools: List<Llm.ToolSpec>,
+        onDelta: suspend (String) -> Unit,
+    ): Llm.LlmResponse =
+        engineLock.withLock { generate(messages, tools, onDelta) }
+
     /**
      * 0.9.48 STOP: stop the native generation now. GenieX's generateStreamFlow
      * runs a blocking native generate() inside callbackFlow, so cancelling the
@@ -728,7 +735,11 @@ class LocalLlm(
     }
 
     /** The actual turn; only ever called with [engineLock] held. */
-    private suspend fun generate(messages: List<Llm.Message>, tools: List<Llm.ToolSpec>): Llm.LlmResponse {
+    private suspend fun generate(
+        messages: List<Llm.Message>,
+        tools: List<Llm.ToolSpec>,
+        onDelta: (suspend (String) -> Unit)? = null,
+    ): Llm.LlmResponse {
         val wrapper = ensureLoaded()
         var fitWindow = windowOrFull()
         var attemptsLeft = MAX_FIT_ATTEMPTS
@@ -849,6 +860,7 @@ class LocalLlm(
                         is LlmStreamResult.Token -> {
                             chunks++
                             sb.append(result.text)
+                            if (onDelta != null && result.text.isNotEmpty()) onDelta(result.text)
                         }
                         is LlmStreamResult.Completed -> profile = result.profile
                         is LlmStreamResult.Error -> streamError = result.throwable

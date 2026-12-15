@@ -26,9 +26,10 @@ fun ChatScreen(state: AgentState, onSend: (String) -> Unit) {
     // #195: a new message (or a long answer) used to appear below the
     // viewport, so the chat looked stuck until the owner scrolled by hand.
     val listState = rememberLazyListState()
-    LaunchedEffect(state.messages.size, state.busy) {
-        val last = state.messages.lastIndex +
-            if (state.busy && state.liveTrace.isNotEmpty()) 1 else 0
+    LaunchedEffect(state.messages.size, state.busy, state.liveStream.length) {
+        val extra = (if (state.busy && state.liveStream.isNotEmpty()) 1 else 0) +
+            (if (state.busy && state.liveTrace.isNotEmpty()) 1 else 0)
+        val last = state.messages.lastIndex + extra
         if (last >= 0) listState.animateScrollToItem(last)
     }
     Column(modifier = Modifier.fillMaxSize()) {
@@ -48,6 +49,9 @@ fun ChatScreen(state: AgentState, onSend: (String) -> Unit) {
                 }
             }
             items(state.messages, key = { it.id }) { msg -> MessageBubble(msg) }
+            if (state.busy && state.liveStream.isNotEmpty()) {
+                item(key = "live-stream") { LiveStreamBubble(state.liveStream) }
+            }
             if (state.busy && state.liveTrace.isNotEmpty()) {
                 item { TraceCard(state.liveTrace.takeLast(4)) }
             }
@@ -169,6 +173,17 @@ private fun MessageBubble(msg: ChatMessage) {
 }
 
 @Composable
+private fun LiveStreamBubble(text: String) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+        Surface(shape = RoundedCornerShape(16.dp), color = SurfaceVariant) {
+            SelectionContainer {
+                Text(text, color = OnBackground, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+            }
+        }
+    }
+}
+
+@Composable
 private fun TraceCard(steps: List<TraceStep>) {
     Surface(shape = RoundedCornerShape(16.dp), color = SurfaceVariant, modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp)) {
@@ -184,6 +199,7 @@ private fun TraceCard(steps: List<TraceStep>) {
                     is TraceStep.Done -> "🏁 ${s.summary}"
                     is TraceStep.Telemetry -> "⚡ ${"%.2f".format(s.tokensPerSecond)} tok/s · ${s.generateMs}ms · ${s.engine}"
                     is TraceStep.Progress -> "⏳ ${s.rounds} rounds · ${s.requests} requests · ${s.elapsedMs / 60_000} min"
+                    is TraceStep.Streaming -> "✎ streaming…"
                 }
                 Text(label, color = OnBackground, fontSize = 11.sp, modifier = Modifier.padding(vertical = 2.dp))
             }

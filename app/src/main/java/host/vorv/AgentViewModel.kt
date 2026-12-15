@@ -651,20 +651,36 @@ class AgentViewModel(
         }
         viewModelScope.launch {
             kernel.trace.collect { step ->
-                _state.update { it.copy(liveTrace = it.liveTrace + step) }
-                // Every tool call becomes a ledger row — including the ones
-                // that failed. Without this the trainer only ever saw chat, so
-                // Vorv could learn how it talks and never how it builds.
-                if (step is TraceStep.ToolStart) {
-                    pendingToolInput = step.input.toString()
+                if (step is TraceStep.Streaming) {
+                    _state.update { s ->
+                        s.copy(liveStream = if (step.reset) "" else s.liveStream + step.delta)
+                    }
+                } else {
+                    _state.update {
+                        val clearStream = step is TraceStep.Thinking ||
+                            step is TraceStep.ToolStart ||
+                            step is TraceStep.Answer ||
+                            step is TraceStep.Error ||
+                            step is TraceStep.Done
+                        it.copy(
+                            liveTrace = it.liveTrace + step,
+                            liveStream = if (clearStream) "" else it.liveStream,
+                        )
+                    }
+                    // Every tool call becomes a ledger row — including the ones
+                    // that failed. Without this the trainer only ever saw chat, so
+                    // Vorv could learn how it talks and never how it builds.
+                    if (step is TraceStep.ToolStart) {
+                        pendingToolInput = step.input.toString()
+                    }
+                    if (step is TraceStep.ToolEnd) {
+                        val input = pendingToolInput
+                        pendingToolInput = null
+                        recordToolOutcome(step)
+                        checkpointToolStep(step, input)
+                    }
+                    if (step is TraceStep.Progress) reportProgress(step)
                 }
-                if (step is TraceStep.ToolEnd) {
-                    val input = pendingToolInput
-                    pendingToolInput = null
-                    recordToolOutcome(step)
-                    checkpointToolStep(step, input)
-                }
-                if (step is TraceStep.Progress) reportProgress(step)
             }
         }
     }
@@ -1816,7 +1832,7 @@ class AgentViewModel(
                     content = "Stop requested, but no running task was found. The task is not running now.",
                     learnable = false,
                 )
-                _state.update { it.copy(messages = it.messages + msg, busy = false, liveTrace = emptyList()) }
+                _state.update { it.copy(messages = it.messages + msg, busy = false, liveTrace = emptyList(), liveStream = "") }
                 persistChat(msg)
             }
             return
@@ -1849,6 +1865,7 @@ class AgentViewModel(
                 it.copy(
                     busy = true,
                     liveTrace = emptyList(),
+                    liveStream = "",
                     appBuild = host.vorv.appbuild.AppBuildCard(),
                 )
             }
@@ -1956,6 +1973,7 @@ class AgentViewModel(
                 messages = it.messages + userMsg,
                 busy = true,
                 liveTrace = emptyList(),
+                liveStream = "",
                 failoverLabel = null,   // A-267: this turn has not answered yet
             )
         }
@@ -2141,6 +2159,7 @@ class AgentViewModel(
                         messages = it.messages + assistantMsg,
                         busy = if (currentTaskJob === self) false else it.busy,
                         liveTrace = if (currentTaskJob === self) emptyList() else it.liveTrace,
+                        liveStream = if (currentTaskJob === self) "" else it.liveStream,
                     )
                 }
                 persistChat(assistantMsg)   // M1
@@ -2190,6 +2209,7 @@ class AgentViewModel(
                         messages = it.messages + stoppedMsg,
                         busy = if (currentTaskJob === self) false else it.busy,
                         liveTrace = if (currentTaskJob === self) emptyList() else it.liveTrace,
+                        liveStream = if (currentTaskJob === self) "" else it.liveStream,
                     )
                 }
                 persistChat(stoppedMsg)   // M1
@@ -2213,6 +2233,7 @@ class AgentViewModel(
                         messages = it.messages + errMsg,
                         busy = if (currentTaskJob === self) false else it.busy,
                         liveTrace = if (currentTaskJob === self) emptyList() else it.liveTrace,
+                        liveStream = if (currentTaskJob === self) "" else it.liveStream,
                     )
                 }
                 persistChat(errMsg)   // M1
@@ -2441,6 +2462,7 @@ class AgentViewModel(
                 messages = it.messages + kickoff,
                 busy = true,
                 liveTrace = emptyList(),
+                liveStream = "",
                 failoverLabel = null,   // A-267: this turn has not answered yet
             )
         }
@@ -2551,6 +2573,7 @@ class AgentViewModel(
                         messages = it.messages + assistantMsg,
                         busy = if (currentTaskJob === self) false else it.busy,
                         liveTrace = if (currentTaskJob === self) emptyList() else it.liveTrace,
+                        liveStream = if (currentTaskJob === self) "" else it.liveStream,
                     )
                 }
                 persistChat(assistantMsg)
@@ -2595,6 +2618,7 @@ class AgentViewModel(
                         messages = it.messages + stoppedMsg,
                         busy = if (currentTaskJob === self) false else it.busy,
                         liveTrace = if (currentTaskJob === self) emptyList() else it.liveTrace,
+                        liveStream = if (currentTaskJob === self) "" else it.liveStream,
                     )
                 }
                 persistChat(stoppedMsg)
@@ -2619,6 +2643,7 @@ class AgentViewModel(
                         messages = it.messages + errMsg,
                         busy = if (currentTaskJob === self) false else it.busy,
                         liveTrace = if (currentTaskJob === self) emptyList() else it.liveTrace,
+                        liveStream = if (currentTaskJob === self) "" else it.liveStream,
                     )
                 }
                 persistChat(errMsg)

@@ -82,6 +82,35 @@ class FallbackLlm(
         }
     }
 
+    override suspend fun stepStreaming(
+        messages: List<Llm.Message>,
+        tools: List<Llm.ToolSpec>,
+        onDelta: suspend (String) -> Unit,
+    ): Llm.LlmResponse {
+        var emitted = false
+        val forward: suspend (String) -> Unit = { text ->
+            if (text.isNotEmpty()) {
+                emitted = true
+                onDelta(text)
+            }
+        }
+        return try {
+            primary.stepStreaming(messages, tools, forward).also { lastEngineUsed = primary.label }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Never mix two engines' partial text in one live bubble.
+            if (emitted || isAuthError(e) || !fallbackWhen(e)) throw e
+            val reason = e.message ?: e.javaClass.simpleName
+            host.vorv.tools.Attempt.of("tell the owner the engine switched") {
+                onEngineSwitch?.invoke(primary.label, secondary.label, reason)
+            }
+            secondary.prepare()
+            val compacted = compactFor(messages, secondary.promptBudget(tools))
+            secondary.stepStreaming(compacted, tools, forward).also { lastEngineUsed = secondary.label }
+        }
+    }
+
     companion object {
         /**
          * Auth failures must NOT trigger a fallback — swapping engines would

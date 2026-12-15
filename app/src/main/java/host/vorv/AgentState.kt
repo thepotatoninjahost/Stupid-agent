@@ -75,6 +75,8 @@ data class AgentState(
     val busy: Boolean = false,
     val messages: List<ChatMessage> = emptyList(),
     val liveTrace: List<TraceStep> = emptyList(),
+    /** 0.9.49: model text arriving token by token for the live bubble. */
+    val liveStream: String = "",
     val memoryCount: Int = 0,
     /** Step 9 — what the Brain screen shows: champion, generations, runs. */
     val brain: host.vorv.learn.BrainReport.View? = null,
