@@ -1897,10 +1897,27 @@ class AgentViewModel(
             lock.setReferenceCounted(false)
             // A build is minutes, not seconds. The cap only stops a forgotten lock.
             lock.acquire(30 * 60 * 1000L)
+            // Finding 16: every app build is a task row so the Tasks tab can
+            // show it, and the row ends honestly in finally below.
+            val task = AgentTask(
+                prompt = sentence,
+                status = "in_progress",
+                startedAt = System.currentTimeMillis(),
+            )
+            var taskRecorded = false
+            try {
+                db.taskDao().insert(task)
+                taskRecorded = true
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                host.vorv.tools.Attempt.note("record app build task", t)
+            }
             var text = ""
+            var completed = false
             try {
                 val ctx = host.vorv.tools.ToolContext(
-                    taskId = "app-" + System.currentTimeMillis(),
+                    taskId = task.id,
                     iteration = 0,
                     workspaceUri = _state.value.workspaceUri,
                     decidePlan = { request -> consent.request(request) },
@@ -1913,14 +1930,39 @@ class AgentViewModel(
                     ctx = ctx,
                     onCard = { card -> _state.update { it.copy(appBuild = card) } },
                 )
-                text = job.run().summary()
+                val card = job.run()
+                text = card.summary()
+                // Only a real build with a passed phone test counts as done.
+                completed = card.built.isNotBlank() && card.tested.isNotBlank() &&
+                    card.tested.contains("passed") && !card.tested.contains("failed")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 text = "App build stopped by you. Nothing more will run."
             } catch (e: Exception) {
                 text = "App build failed: ${e.message ?: e.javaClass.simpleName}. " +
                     "Nothing is claimed as working."
+            } catch (e: Throwable) {
+                text = "App build failed: ${e.message ?: e.javaClass.simpleName}. " +
+                    "Nothing is claimed as working."
             } finally {
                 if (lock.isHeld) lock.release()
+                if (taskRecorded) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                        try {
+                            if (completed) {
+                                db.taskDao().complete(task.id, text, "completed")
+                            } else {
+                                db.taskDao().fail(
+                                    task.id,
+                                    text.ifBlank { "App build failed without a message." },
+                                )
+                            }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            host.vorv.tools.Attempt.note("finish app build task row", t)
+                        }
+                    }
+                }
             }
             val msg = ChatMessage(role = "assistant", content = text, learnable = false)
             _state.update { it.copy(messages = it.messages + msg, busy = false) }
