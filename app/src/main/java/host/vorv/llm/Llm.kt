@@ -511,7 +511,11 @@ class CloudLlm(
                                     "HTTP ${res.code} reply had a malformed tool call: ${responseBody.take(240)}",
                                 )
                             }
-                            Llm.LlmResponse.ToolUse(calls, reasoning = content.takeIf { it.isNotBlank() })
+                            Llm.LlmResponse.ToolUse(
+                                calls,
+                                reasoning = content.takeIf { it.isNotBlank() },
+                                truncated = finish == "length",
+                            )
                         } else {
                             // A gateway may hand the model's own template markup
                             // through as content instead of parsed tool_calls
@@ -978,7 +982,11 @@ class CloudLlm(
                     "HTTP $code reply had a malformed tool call. Nothing was run.",
                 )
             }
-            return Llm.LlmResponse.ToolUse(calls, reasoning = content.takeIf { it.isNotBlank() })
+            return Llm.LlmResponse.ToolUse(
+                calls,
+                reasoning = content.takeIf { it.isNotBlank() },
+                truncated = finish == "length",
+            )
         }
         if (!content.contains("<tool_call>")) {
             return Llm.LlmResponse.Text(content, done = finish == "stop")

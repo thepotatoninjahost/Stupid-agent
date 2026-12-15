@@ -159,6 +159,27 @@ class LlmBodyLimitTest {
     }
 
     @Test
+    fun `a non-streaming tool call cut at the token limit is marked truncated`() = runBlocking {
+        // 0.9.54 real-screen: the JSON (non-SSE) path forgot the length flag,
+        // so a cut js_exec call was sent to the kernel as a normal tool call.
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null," +
+                    "\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":" +
+                    "{\"name\":\"js_exec\",\"arguments\":\"{\\\"code\\\":\\\"console.log(1\"}}]}," +
+                    "\"finish_reason\":\"length\"}]}",
+            ),
+        )
+        val response = llm(attempts = 1).step(
+            listOf(Llm.Message("user", "hi")),
+            listOf(Llm.ToolSpec("js_exec", "run js", com.google.gson.JsonObject())),
+        )
+        val tool = response as? Llm.LlmResponse.ToolUse
+        assertTrue("expected ToolUse, got $response", tool != null)
+        assertTrue("finish_reason=length must mark the call truncated", tool!!.truncated)
+    }
+
+    @Test
     fun `a Setup probe 401 is an HTTP failure, not a dead address`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(401).setBody("{\"error\":\"bad key\"}"))
         val result = CloudLlm.probeAnswerAt(
