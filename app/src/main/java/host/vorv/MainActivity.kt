@@ -639,12 +639,15 @@ class MainActivity : ComponentActivity() {
                         "self-repair. Nothing was changed.", false)
                     return@launch
                 }
-                // Patches are written by the on-device model (OmniCoder-9B).
-                val repairModel = ModelManager.bestRepairModel()
-                if (repairModel == null) {
-                    onDone(false, "No coder model is downloaded — self-repair needs the " +
-                        "on-device coder model (OmniCoder-9B; Setup tab). " +
-                        "Nothing was changed.", false)
+                // Local on-device coder model first, else the configured cloud
+                // provider chain (for example NVIDIA). Refuse only when no
+                // model of any kind can be reached.
+                val localModel = host.vorv.healer.RepairModelResolver.localRepairModelOrNull()
+                val cloudRoutes = host.vorv.healer.RepairModelResolver.cloudRoutes(
+                    app.prefs, app.secrets,
+                )
+                if (localModel == null && cloudRoutes.isEmpty()) {
+                    onDone(false, host.vorv.healer.RepairModelResolver.NO_MODEL_MESSAGE, false)
                     return@launch
                 }
                 val workspaceUri = app.prefs.workspaceUri.first()
@@ -710,18 +713,21 @@ class MainActivity : ComponentActivity() {
                     return@launch
                 }
 
-                // M-3 (code review, 2026-11): engine acquisition through the
-                // repository — single H-4 ledger, and REUSE of the resident
-                // engine when it already is the strongest repair model (no
-                // second native instance on the NPU).
-                val handle = app.modelRepository.acquireRepairEngine()
-                val repairLlm = handle.llm
-                if (repairLlm == null) {
-                    onDone(false, "No coder model is downloaded — self-repair needs the " +
-                        "on-device coder model (OmniCoder-9B; Setup tab). " +
-                        "Nothing was changed.", false)
+                // M-3 (code review, 2026-11): local engine acquisition goes
+                // through the repository (single H-4 ledger, REUSE of the
+                // resident engine); a cloud-only setup uses the provider
+                // chain through the same resolver as self_fix.
+                val resolved = host.vorv.healer.RepairModelResolver.resolve(
+                    context = applicationContext,
+                    prefs = app.prefs,
+                    secrets = app.secrets,
+                    localModel = localModel,
+                )
+                if (resolved == null) {
+                    onDone(false, host.vorv.healer.RepairModelResolver.NO_MODEL_MESSAGE, false)
                     return@launch
                 }
+                val repairLlm = resolved.llm
                 val result = try {
                     // allowedTargets keeps the heal inside the approved plan;
                     // the device still signs each patch (requestPatchConsent),
@@ -744,7 +750,7 @@ class MainActivity : ComponentActivity() {
                         workspaceUri,
                     ) { proposal -> requestPatchConsent(proposal) }
                 } finally {
-                    if (handle.owned) repairLlm.release()
+                    resolved.ownedLocal?.release()
                 }
                 PlanStore.recordStep(
                     applicationContext, plan.id, 1,
@@ -756,15 +762,17 @@ class MainActivity : ComponentActivity() {
                     // gates (signature, hash, version, consent) run at the NEXT
                     // start — claiming they had already passed was untrue.
                     val surface = if (result.surfaceVerified) {
-                        "The patched class matched the original's public surface."
+                        "The patched class matched the original's public surface and " +
+                            "changed its method body."
                     } else {
-                        "The patched class was NOT compared with the original's public " +
-                            "surface — if it differs, the next start will refuse it and say why."
+                        "The patched class was NOT fully verified against the original's public " +
+                            "surface and method body — if it differs, the next start will refuse " +
+                            "it and say why."
                     }
                     onDone(
                         true,
                         "Patch ${result.patchId} for ${result.targetClass} was generated " +
-                            "with ${repairModel.displayName.substringBefore("(").trim()} and " +
+                            "with ${resolved.label.substringBefore("(").trim()} and " +
                             "approved by you. $surface Signature, hash, version and consent are " +
                             "checked at the next start; if any fails, the patch will not load " +
                             "and the boot trace will name the reason. Restart to try it.",

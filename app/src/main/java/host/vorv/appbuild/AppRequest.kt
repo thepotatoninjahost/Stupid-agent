@@ -1,17 +1,33 @@
 package host.vorv.appbuild
 
 /**
- * Whether one sentence asks Vorv to build an app.
+ * Whether one sentence clearly asks Vorv to build an app.
  *
- * A deterministic test, not a model's opinion: a build verb and the word "app",
- * and not a question. It is deliberately narrow, because a false positive starts
- * a long job. The job's first step is the plan card, so the owner can still stop
- * it before anything is written.
+ * A deterministic test, not a model's opinion: the request starts with an
+ * imperative build verb and names an app/application as its object (not a
+ * possessive such as "this app's code"). It is deliberately narrow, because a
+ * false positive takes a message away from the kernel and starts a long job.
+ * The job's first step is the plan card, so the owner can still stop it before
+ * anything is written.
  */
 object AppRequest {
 
-    private val VERB = Regex("""\b(build|make|create|write|code|develop)\b""", RegexOption.IGNORE_CASE)
-    private val APP = Regex("""\b(app|application)\b""", RegexOption.IGNORE_CASE)
+    /**
+     * Imperative build request with the app as its object. Determiners and a
+     * few describing words may sit between the verb and the noun ("build me a
+     * calculator app", "make an android app"); a request that starts with
+     * another verb ("read this app's code") or has the app in a later clause
+     * ("build the project in the folder") does not match.
+     */
+    private val IMPERATIVE_APP_REQUEST = Regex(
+        """^\s*(?:(?:please|vorv)[,\s]+)*""" +
+            """(?:build|make|create|write|code|develop)\b\s+""" +
+            """(?:(?:me|us|a|an|the|my|our|your|new|simple|small|basic|""" +
+            """android|mobile|phone|full|whole|complete|working|functional)\s+){0,6}""" +
+            """(?:[A-Za-z0-9][A-Za-z0-9'-]*\s+){0,2}""" +
+            """(?:app|application)\b(?!['’]s)""",
+        RegexOption.IGNORE_CASE,
+    )
 
     fun isAppRequest(message: String): Boolean {
         val text = message.trim()
@@ -23,6 +39,6 @@ object AppRequest {
         ) {
             return false
         }
-        return VERB.containsMatchIn(text) && APP.containsMatchIn(text)
+        return IMPERATIVE_APP_REQUEST.containsMatchIn(text)
     }
 }

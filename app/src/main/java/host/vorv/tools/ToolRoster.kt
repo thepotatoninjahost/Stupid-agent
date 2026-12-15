@@ -119,7 +119,9 @@ internal fun AgentViewModel.buildToolRoster(): List<Tool> {
         ScheduleCancelTool(appContext, reminderRegistry)
     },
     browserTool,
-    patched("host.vorv.tools.SelfFixTool", appContext, prefs) { SelfFixTool(appContext, prefs) },
+    patched("host.vorv.tools.SelfFixTool", appContext, prefs, secrets) {
+        SelfFixTool(appContext, prefs, secrets)
+    },
     patched("host.vorv.tools.SelfUpdateTool", appContext, secrets) { SelfUpdateTool(appContext, secrets) },
     )
 }

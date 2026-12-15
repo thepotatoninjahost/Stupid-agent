@@ -40,6 +40,26 @@ class ProjectContextComputerTest {
     }
 
     @Test
+    fun `a picked project folder with no indexed files still includes the computer`() {
+        val picked = IndexSnapshot(
+            revision = 1,
+            files = emptyList(),
+            skipped = mapOf("a.bin" to "binary"),
+            root = "content://tree/primary::Vorv",
+        )
+        val section = ProjectContext.build(
+            picked, "fix the build", computer = summary(true, listOf("/root/todo.md")),
+        )
+
+        assertTrue(
+            "the picked-folder sentence must stay: $section",
+            section.contains("nothing in it could be indexed"),
+        )
+        assertTrue("the computer section must be included: $section", section.contains("## Vorv's own computer"))
+        assertTrue("a real computer path must be listed: $section", section.contains("/root/todo.md"))
+    }
+
+    @Test
     fun `without a computer the prompt is exactly as before`() {
         val section = ProjectContext.build(null, "fix the build")
 

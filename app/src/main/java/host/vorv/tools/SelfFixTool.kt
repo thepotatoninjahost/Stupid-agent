@@ -4,6 +4,7 @@ import android.content.Context
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import host.vorv.VorvApplication
+import host.vorv.data.SecretsStore
 import host.vorv.data.VorvPrefs
 import host.vorv.healer.FixPlan
 import host.vorv.healer.FixStep
@@ -12,9 +13,11 @@ import host.vorv.healer.HealerApi
 import host.vorv.healer.HealingAgent
 import host.vorv.healer.PatchProposal
 import host.vorv.healer.PlanStore
+import host.vorv.healer.RepairModelResolver
 import host.vorv.healer.consentText
-import host.vorv.llm.LocalLlm
-import host.vorv.llm.ModelManager
+import host.vorv.llm.Llm
+import host.vorv.llm.ModelChoice
+import host.vorv.llm.provider.ProviderChainLlm
 import host.vorv.watchdog.PatchRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -53,13 +56,26 @@ import kotlinx.coroutines.flow.first
  * budget and the 15-minute local-mode task timeout, audit N-L7,
  * VRA-2026-1103: the previous 21-minute figure was unreachable).
  *
- * MODEL: patch generation uses the on-device coder model (OmniCoder-9B)
- * when it is downloaded. There is no smaller fallback — a missing model is
- * reported honestly and nothing is generated.
+ * MODEL: patch generation uses the downloaded on-device coder model
+ * (OmniCoder-9B) when present; otherwise it uses the configured cloud provider
+ * through the provider chain (for example NVIDIA). A missing model of every
+ * kind is reported honestly and nothing is generated.
  */
 class SelfFixTool(
     private val appContext: Context,
     private val prefs: VorvPrefs? = null,
+    private val secrets: SecretsStore? = null,
+    /** Test seams; production defaults use the real model resolver and healer. */
+    private val localRepairModel: suspend () -> ModelChoice? = {
+        RepairModelResolver.localRepairModelOrNull()
+    },
+    private val readinessError: suspend (Context) -> String? = {
+        host.vorv.forge.ForgeProbe.readinessError(it)
+    },
+    private val cloudEngineFor: (List<ProviderChainLlm.Route>) -> Llm = { routes ->
+        ProviderChainLlm(routes = routes)
+    },
+    private val healerFor: ((Llm) -> HealerApi)? = null,
 ) : Tool {
 
     override val name = "self_fix"
@@ -69,13 +85,15 @@ class SelfFixTool(
             "e.g. 'make notify use a different sound', 'fix the bug where schedule " +
             "loses entries'). Name the steps: which classes change and what changes in " +
             "each. The user approves the PLAN once (one dialog listing every step), then " +
-            "each step is written by the on-device coder model, compiled on device, " +
-            "verified to keep the complete public API of the class, and signed. Nothing " +
-            "outside the plan is touched — a repair for another class is refused, not " +
-            "added. Approved patches become active at the next app start and are rolled " +
-            "back automatically if the app crashes in the patched class. Requires: a coder " +
-            "model downloaded (OmniCoder-9B writes the repairs) and the app's own " +
-            "compiler (tools/forge/fetch-runtime.sh)."
+            "each step is written by the on-device coder model or the configured cloud " +
+            "provider (for example NVIDIA) through the provider chain, compiled on device, " +
+            "verified to keep the complete public API and change the method body, and " +
+            "signed. Nothing outside the plan is touched — a repair for another class is " +
+            "refused, not added. Approved patches become active at the next app start and " +
+            "are rolled back automatically if the app crashes in the patched class. " +
+            "Requires: an on-device coder model downloaded (OmniCoder-9B; Setup tab) or a " +
+            "cloud provider key configured, and the app's own compiler " +
+            "(tools/forge/fetch-runtime.sh)."
 
     /**
      * Model load + 3 attempts (LLM + on-device compile) + verification — 10 min.
@@ -201,14 +219,20 @@ class SelfFixTool(
                     "Use 'Retry normal boot' from the safe-mode screen first.",
             )
         }
-        // Patches are written by the on-device model (OmniCoder-9B).
-        val repairModel = ModelManager.bestRepairModel()
-        if (repairModel == null) {
+        // Patches are written by the downloaded on-device model when present,
+        // otherwise by the configured cloud provider through the provider chain.
+        val localModel = localRepairModel()
+        val resolvedPrefs = prefs ?: app?.prefs
+        val resolvedSecrets = secrets ?: app?.secrets
+        val cloudRoutes = if (localModel == null && resolvedPrefs != null && resolvedSecrets != null) {
+            RepairModelResolver.cloudRoutes(resolvedPrefs, resolvedSecrets)
+        } else {
+            emptyList()
+        }
+        if (localModel == null && cloudRoutes.isEmpty()) {
             return ToolResult(
                 ok = false, output = "", durationMs = elapsed(t0),
-                error = "No coder model is downloaded — self-fix generates patches with " +
-                    "the on-device coder model (OmniCoder-9B; Setup tab). " +
-                    "Nothing was changed.",
+                error = RepairModelResolver.NO_MODEL_MESSAGE,
             )
         }
 
@@ -216,7 +240,7 @@ class SelfFixTool(
         // missing toolchain ten minutes into a fifteen-minute heal (after the
         // model already wrote the patch) wasted the whole budget. The check is
         // file-only — the compiler travels inside the APK.
-        val readiness = host.vorv.forge.ForgeProbe.readinessError(appContext)
+        val readiness = readinessError(appContext)
         if (readiness != null) {
             return ToolResult(
                 ok = false, output = "", durationMs = elapsed(t0),
@@ -225,43 +249,29 @@ class SelfFixTool(
             )
         }
 
-        // M-3 (code review, 2026-11): the repair engine now comes from
-        // ModelRepository (single owner of the native engine lifecycle,
-        // audit H-4) — acquired under its mutex, REUSED when the resident
-        // engine already IS the strongest repair model (no second native
-        // instance on the NPU), and time-bounded-owned otherwise. The old
-        // direct `LocalLlm(...)` construction was a hole in the H-4 ledger
-        // and doubled NPU memory when the model was already resident.
-        val repository = (appContext as? VorvApplication)?.modelRepository
-        val handle = repository?.acquireRepairEngine()
-            ?: run {
-                // Fallback for contexts without a VorvApplication (tests):
-                // the old direct construction, caller-owned. repairModel is
-                // non-null — checked before the toolchain gate above.
-                host.vorv.llm.ModelRepository.RepairEngineHandle(
-                    LocalLlm(
-                        appContext,
-                        repairModel,
-                        ModelManager.repairLabel(repairModel, "self-fix"),
-                    ),
-                    owned = true,
-                )
-            }
-        val llm = handle.llm
-            ?: return ToolResult(
-                ok = false, output = "", durationMs = elapsed(t0),
-                error = "No coder model is downloaded — self-fix generates patches with " +
-                    "the on-device coder model (OmniCoder-9B; Setup tab). " +
-                    "Nothing was changed.",
-            )
+        // Local first (ModelRepository owns its lifecycle), then cloud through
+        // the provider chain. Refuse only when no route can be reached.
+        val resolved = RepairModelResolver.resolve(
+            context = appContext,
+            prefs = resolvedPrefs,
+            secrets = resolvedSecrets,
+            localModel = localModel,
+            cloudEngineFor = cloudEngineFor,
+        ) ?: return ToolResult(
+            ok = false, output = "", durationMs = elapsed(t0),
+            error = RepairModelResolver.NO_MODEL_MESSAGE,
+        )
+        val llm = resolved.llm
+        val ownedLocal = resolved.ownedLocal
         return try {
             // Patch-aware construction: a verified, approved patch may
             // override the healer itself (the heal-the-healer case).
-            val healer: HealerApi = PatchRegistry.create(
-                HealerApi::class.java,
-                HealingAgent::class.java.name,
-                appContext, llm,
-            ) ?: HealingAgent(appContext, llm)
+            val healer: HealerApi = healerFor?.invoke(llm)
+                ?: PatchRegistry.create(
+                    HealerApi::class.java,
+                    HealingAgent::class.java.name,
+                    appContext, llm,
+                ) ?: HealingAgent(appContext, llm)
 
             val plan = FixPlan(
                 id = PlanStore.newId(),
@@ -363,9 +373,9 @@ class SelfFixTool(
                 if (result.success) {
                     PlanStore.recordStep(appContext, plan.id, step.index, "patched", result.patchId, null)
                     val how = if (result.surfaceVerified) {
-                        "public API kept, signed"
+                        "public API kept, code body changed, signed"
                     } else {
-                        "signed; the public-API check did not run"
+                        "signed; the completeness check did not run"
                     }
                     lines.appendLine("• step ${step.index} ${step.targetClass} — patched as ${result.patchId} ($how)")
                 } else {
@@ -393,7 +403,7 @@ class SelfFixTool(
         } finally {
             // Owned engines are released; a REUSED resident engine belongs
             // to ModelRepository and must survive this call.
-            if (handle.owned) llm.release()
+            if (ownedLocal != null) ownedLocal.release()
         }
     }
 
@@ -414,7 +424,7 @@ class SelfFixTool(
         appendLine("• Class: ${p.targetClass}")
         appendLine("• Patch: ${p.patchId}")
         appendLine("• SHA-256: ${p.sha256}")
-        appendLine("• Verified: ${if (p.surfaceVerified) "full public API kept" else "NOT verified"}")
+        appendLine("• Verified: ${if (p.surfaceVerified) "public API kept and code body changed" else "NOT verified"}")
         appendLine("• Attempts: ${p.attempts}")
         appendLine()
         appendLine(p.description)

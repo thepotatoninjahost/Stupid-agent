@@ -331,10 +331,12 @@ class HealingAgent(
 
         // ---- 4. sign (C-2) ----
         // Honest verification state: a patch counts as surface-verified only
-        // when the completeness diff ran AND it compared a different runtime
-        // class. Missing verification must never read as "verified".
+        // when the completeness diff ran, compared a different runtime class,
+        // AND proved the patched method bodies differ from the running code.
+        // Missing verification must never read as "verified".
         val verification = compiled.verification
-        val surfaceVerified = verification?.ok == true && verification.shadowsOriginal
+        val surfaceVerified = verification?.ok == true &&
+            verification.shadowsOriginal && verification.bodyChanged
         val sha256 = HotPatcher.sha256Hex(compiled.dexBytes!!)
         val signature = PatchKeys.sign(context, compiled.dexBytes!!)
             ?: return HealResult(false, targetClass = targetClass,
@@ -475,6 +477,8 @@ class HealingAgent(
         val compileError: String?,
         val verification: PatchVerifier.Verification?,
         val stagedFiles: List<File>,
+        /** The compiled target `.class`, read before the work dir is deleted. */
+        val patchedClassBytes: ByteArray? = null,
     ) {
         fun cleanup() { stagedFiles.forEach { runCatching { it.delete() } } }
     }
@@ -506,6 +510,7 @@ class HealingAgent(
                 originalClass = original,
                 appClasspath = listOfNotNull(appClassesJar),
                 optimizedDir = File(context.codeCacheDir, "patchverify"),
+                patchedClassBytes = compiled.patchedClassBytes,
             )
         } finally {
             runCatching { verifierDex.delete() }
@@ -628,12 +633,22 @@ class HealingAgent(
         when (result) {
             is host.vorv.forge.ForgeCompiler.Result.Ok -> {
                 val dex = runCatching { result.dex.readBytes() }.getOrNull()
+                // Capture the patched target class BEFORE deleting the work
+                // dir: PatchVerifier compares its method bytecode with the
+                // running original, so a same-body rewrite is rejected.
+                val patchedClass = try {
+                    File(File(work, "classes"), targetClass.replace('.', '/') + ".class")
+                        .takeIf { it.isFile }?.readBytes()
+                } catch (e: Exception) {
+                    Log.w(TAG, "could not read compiled patch class bytes: ${e.message}")
+                    null
+                }
                 runCatching { work.deleteRecursively() }
                 if (dex == null || dex.isEmpty()) {
                     failed("the compiler produced a dex that could not be read")
                 } else {
                     Log.i(TAG, "compile OK in $lastCompileDurationMs ms (${dex.size} bytes, ${result.classCount} classes)")
-                    CompiledPatch(dex, null, null, emptyList())
+                    CompiledPatch(dex, null, null, emptyList(), patchedClass)
                 }
             }
             is host.vorv.forge.ForgeCompiler.Result.Failed ->

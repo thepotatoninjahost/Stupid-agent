@@ -1840,8 +1840,9 @@ class AgentViewModel(
             runCatching { memoryLearner.ingestUserMessage(trimmed) }
         }
 
-        // One sentence that asks for an app is a job of its own: app code owns
-        // the loop, the model writes one file per call. A question never starts it.
+        // Only a clear request to build an app is a job of its own: app code
+        // owns the loop, the model writes one file per call. A message that
+        // merely mentions an app stays with the kernel.
         if (host.vorv.appbuild.AppRequest.isAppRequest(trimmed)) {
             startAppJob(trimmed)
             return
@@ -2158,10 +2159,11 @@ class AgentViewModel(
             return host.vorv.project.ProjectContext.build(null, message, computer = computer)
         }
         val section = host.vorv.tools.Attempt.of("index the open project for this prompt") {
-            host.vorv.project.ProjectIndexCache.section(appContext, uri, message)
+            host.vorv.project.ProjectIndexCache.section(appContext, uri, message, computer = computer)
         }
-        return section ?: ("## Project\nThe project folder could not be indexed, and the reason " +
-            "was written to the log. Do not guess what is in it; say the index failed.")
+        val fallback = "## Project\nThe project folder could not be indexed, and the reason " +
+            "was written to the log. Do not guess what is in it; say the index failed."
+        return section ?: host.vorv.project.ProjectContext.withComputer(fallback, computer)
     }
 
     /**

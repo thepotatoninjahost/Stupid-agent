@@ -24,4 +24,15 @@ class AppRequestTest {
         assertFalse(AppRequest.isAppRequest("hello"))
         assertFalse(AppRequest.isAppRequest(""))
     }
+
+    @Test
+    fun `a message that only mentions an app stays with the kernel`() {
+        assertFalse(AppRequest.isAppRequest("read this app's code and tell me what it does"))
+        assertFalse(AppRequest.isAppRequest("read this app code and tell me what it does"))
+    }
+
+    @Test
+    fun `a clear request to build a named app starts the job`() {
+        assertTrue(AppRequest.isAppRequest("build me a calculator app"))
+    }
 }
