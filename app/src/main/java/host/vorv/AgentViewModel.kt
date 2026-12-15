@@ -1074,6 +1074,7 @@ class AgentViewModel(
                 host.vorv.llm.provider.BrainTarget.baseFor(baseUrl, pid),
                 modelId,
             )
+            router.recordProbe(pid, probe.exceptionOrNull())
             _state.update {
                 it.copy(
                     keyTesting = false,
@@ -1158,11 +1159,7 @@ class AgentViewModel(
             var probe = CloudLlm.probeAnswerAt(normalized, base, model)
             val provider = host.vorv.llm.provider.ProviderRegistry.byId(id)
                 ?: host.vorv.llm.provider.ProviderRegistry.byIdOrCustom(id, base)
-            router.record(
-                id,
-                code = probe.exceptionOrNull()?.let { (it as? LlmHttpException)?.code },
-                errorText = probe.exceptionOrNull()?.message ?: "",
-            )
+            router.recordProbe(id, probe.exceptionOrNull())
             var usedModel = model
             var switched: host.vorv.llm.provider.ModelRescue.Healed? = null
             if (probe.isFailure && host.vorv.llm.provider.ModelRescue.isModelFault(probe.exceptionOrNull())) {
@@ -1171,6 +1168,7 @@ class AgentViewModel(
                     usedModel = switched.model
                     prefs.setCloudCustomModel(switched.model)
                     probe = Result.success(CloudLlm.Probe(switched.reply, switched.model))
+                    router.recordProbe(id, null)
                     _state.update { s -> refresh(s.copy(cloudCustomModel = switched.model)) }
                 }
             }
@@ -1246,7 +1244,7 @@ class AgentViewModel(
             val provider = host.vorv.llm.provider.ProviderRegistry.byId(id)
                 ?: host.vorv.llm.provider.ProviderRegistry.byIdOrCustom(id, s.cloudBaseUrl)
             var probe = CloudLlm.probeAnswerAt(key, base, model)
-            router.record(id, (probe.exceptionOrNull() as? LlmHttpException)?.code)
+            router.recordProbe(id, probe.exceptionOrNull())
             var usedModel = model
             var switched: host.vorv.llm.provider.ModelRescue.Healed? = null
             // An empty answer from one model is not a verdict on the key: ask

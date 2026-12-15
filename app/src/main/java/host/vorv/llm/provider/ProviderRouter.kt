@@ -53,6 +53,19 @@ class ProviderRouter(
     /** It refused the key it was given; only a new key clears this. */
     fun keyRefused(id: String): Boolean = state(id).health == Health.BROKEN_KEY
 
+    /**
+     * Records the outcome of one Setup probe. A passing probe is a real HTTP
+     * 200, not a transport failure: recording `code = null` here used to put
+     * the working door to rest for 60 seconds right after Setup said it works.
+     */
+    fun recordProbe(id: String, error: Throwable?) {
+        if (error == null) {
+            record(id, 200)
+        } else {
+            record(id, (error as? host.vorv.llm.LlmHttpException)?.code, error.message.orEmpty())
+        }
+    }
+
     /** A saved key is a new fact, so a refusal from the old one is forgotten. */
     fun forgetKeyRefusal(id: String) {
         if (keyRefused(id)) states.remove(id)
