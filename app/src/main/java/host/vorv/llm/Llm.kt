@@ -105,6 +105,14 @@ interface Llm {
      */
     val callBudgetMs: Long get() = 240_000L
 
+    companion object {
+        /**
+         * Internal stream marker: a retry after partial text resets the live
+         * bubble so two attempts' fragments never appear as one answer.
+         */
+        const val STREAM_RESET_MARKER: String = "\u0000VORV_STREAM_RESET\u0000"
+    }
+
     data class Message(
         val role: String,        // "system" | "user" | "assistant" | "tool"
         val content: String,
@@ -653,10 +661,21 @@ class CloudLlm(
         var lastErr: String? = null
         var lastCode = 0
 
+        suspend fun resetLiveIfPartial(partial: Boolean) {
+            if (partial) onDelta(Llm.STREAM_RESET_MARKER)
+        }
+
         for (attempt in 0 until maxAttempts) {
             val remaining = deadline - System.currentTimeMillis()
             if (remaining <= 0) break
             var retryDelay = false
+            var streamedThisAttempt = false
+            val attemptDelta: suspend (String) -> Unit = { text ->
+                if (text.isNotEmpty()) {
+                    streamedThisAttempt = true
+                    onDelta(text)
+                }
+            }
             try {
                 val payload = if (includeTools) bodyWithTools else bodyNoTools
                 val req = host.vorv.llm.provider.BrainHttp
@@ -729,12 +748,12 @@ class CloudLlm(
                                 }
                             } else {
                                 val response = if (isSse) {
-                                    readStreamResponse(res, tools, onDelta)
+                                    readStreamResponse(res, tools, attemptDelta)
                                 } else {
                                     val body = readBounded(res.body)
                                     parseStreamFallback(res.code, body, tools).also { parsed ->
                                         if (parsed is Llm.LlmResponse.Text && parsed.content.isNotBlank()) {
-                                            onDelta(parsed.content)
+                                            attemptDelta(parsed.content)
                                         }
                                     }
                                 }
@@ -768,6 +787,8 @@ class CloudLlm(
             } catch (e: TimeoutCancellationException) {
                 lastErr = "$model did not answer within ${requestBudgetMs / 1000}s"
                 if (attempt < maxAttempts - 1) {
+                    resetLiveIfPartial(streamedThisAttempt)
+                    streamedThisAttempt = false
                     val left = deadline - System.currentTimeMillis()
                     if (left > 0) delay(kotlin.math.min(backoffMs * (1L shl attempt), left))
                 }
@@ -784,7 +805,11 @@ class CloudLlm(
                 // user cancellation into a retry or a final error sentence.
                 currentCoroutineContext().ensureActive()
                 lastErr = e.message ?: e.javaClass.simpleName
-                if (attempt < maxAttempts - 1) delay(backoffMs * (1L shl attempt))
+                if (attempt < maxAttempts - 1) {
+                    resetLiveIfPartial(streamedThisAttempt)
+                    streamedThisAttempt = false
+                    delay(backoffMs * (1L shl attempt))
+                }
             }
         }
         throw if (lastCode != 0) {

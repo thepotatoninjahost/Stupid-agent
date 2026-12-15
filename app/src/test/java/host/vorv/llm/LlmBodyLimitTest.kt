@@ -190,4 +190,31 @@ class LlmBodyLimitTest {
         assertTrue("expected LlmHttpException(401), got ${e?.javaClass?.name}: ${e?.message}", e is LlmHttpException)
         assertEquals(401, (e as LlmHttpException).code)
     }
+
+    @Test
+    fun `a mid-stream retry resets the live bubble before the recovered answer`() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody("data: {\"choices\":[{\"delta\":{\"content\":\"FIRST-PART\"}}]}\n\n"),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"RECOVERED\"}}]}\n\n" +
+                        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+                        "data: [DONE]\n\n",
+                ),
+        )
+        val deltas = ArrayList<String>()
+        val response = llm(attempts = 2).stepStreaming(
+            listOf(Llm.Message("user", "hi")), emptyList(),
+        ) { deltas.add(it) }
+        assertEquals("RECOVERED", (response as Llm.LlmResponse.Text).content)
+        assertEquals(
+            listOf("FIRST-PART", Llm.STREAM_RESET_MARKER, "RECOVERED"),
+            deltas,
+        )
+    }
 }
