@@ -87,8 +87,36 @@ class ProviderPoolStatusTest {
         assertEquals(listOf("nvidia", "groq"), routes.map { it.providerId })
         // Each door carries its own model and address; no vendor is sent
         // another vendor's model id.
-        assertEquals("nvidia/nemotron-3.5-bolt-e4b", routes[0].modelId)
+        assertEquals("nvidia/nemotron-3-ultra-550b-a55b", routes[0].modelId)
         assertEquals("qwen/qwen3.8-27b", routes[1].modelId)
+    }
+
+    @Test
+    fun `routesFor upgrades the old small NVIDIA default and skips keyless doors`() {
+        val routes = ProviderPool.routesFor(
+            providerId = "nvidia",
+            cloudBaseUrl = "https://integrate.api.nvidia.com/v1",
+            cloudCustomModel = "nvidia/nemotron-3.5-bolt-e4b",
+            keys = mapOf("nvidia" to "nv-key"),
+        )
+        assertEquals(listOf("nvidia"), routes.map { it.providerId })
+        assertEquals("nvidia/nemotron-3-ultra-550b-a55b", routes.single().modelId)
+        assertTrue(
+            "no keyed door means no cloud route",
+            ProviderPool.routesFor("openrouter", "", "", emptyMap()).isEmpty(),
+        )
+    }
+
+    @Test
+    fun `only a keyed NVIDIA door is offered with its big model when the chosen door has no key`() {
+        val routes = ProviderChainLlm.routes(
+            chosen = ProviderRegistry.byId("openrouter")!!,
+            chosenBaseUrl = "https://openrouter.ai/api/v1",
+            chosenModelId = "openrouter/free",
+            keyFor = { p -> if (p.id == "nvidia") "nv-key" else "" },
+        )
+        assertEquals(listOf("nvidia"), routes.map { it.providerId })
+        assertEquals("nvidia/nemotron-3-ultra-550b-a55b", routes[0].modelId)
     }
 
     @Test

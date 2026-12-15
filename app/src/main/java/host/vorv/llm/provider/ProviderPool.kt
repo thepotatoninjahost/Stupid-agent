@@ -117,6 +117,34 @@ object ProviderPool {
         }
     }
 
+    /**
+     * The routes the app's own Setup, Brain health, header and send path all
+     * use for the saved provider/address/model and the keys on this phone.
+     *
+     * `routes` skips every door with no key and puts the keyed NVIDIA door in
+     * its pool position, so this is the true order the next request will try.
+     * The saved model is normalized first: an old small NVIDIA default is
+     * upgraded to the big free model, and a removed id becomes blank so the
+     * provider's own default takes over.
+     */
+    fun routesFor(
+        providerId: String,
+        cloudBaseUrl: String,
+        cloudCustomModel: String,
+        keys: Map<String, String>,
+    ): List<ProviderChainLlm.Route> {
+        val pid = if (ProviderRegistry.byId(providerId) == null) ProviderRegistry.DEFAULT_ID else providerId
+        val chosen = ProviderRegistry.byIdOrCustom(pid, cloudBaseUrl)
+        val saved = ProviderRegistry.normalizeSavedModel(pid, cloudCustomModel)
+        val target = BrainTarget.resolveFor(cloudBaseUrl, saved, pid)
+        return routes(
+            chosen = chosen,
+            chosenBaseUrl = target.baseUrl,
+            chosenModelId = target.modelId,
+            keyFor = { p -> keys[p.id]?.trim().orEmpty() },
+        )
+    }
+
     // ------------------------------------------------------------ the status line
 
     /** One door as Setup shows it. */

@@ -82,6 +82,20 @@ object ProviderRegistry {
     const val DEFAULT_ID = "openrouter"
 
     /**
+     * The big free NVIDIA model the owner asked for: 550B total, 55B active,
+     * 1M context. The free NVIDIA endpoint serves it with the same key
+     * (https://build.nvidia.com/nvidia/nemotron-3-ultra-550b-a55b/apireference).
+     */
+    const val NVIDIA_BIG_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+
+    /**
+     * The smaller E4B model that older builds saved automatically when the
+     * NVIDIA chip was picked. It is still a valid NVIDIA fallback, but it is
+     * not what the owner wants as the default.
+     */
+    const val NVIDIA_LEGACY_SMALL_MODEL = "nvidia/nemotron-3.5-bolt-e4b"
+
+    /**
      * Ids the owner does not want offered, whatever the provider's live list
      * says. GLM is a family (owner decision: "all of the GLM models need to be
      * removed"); the rest were named one by one in a screenshot of the model
@@ -118,6 +132,22 @@ object ProviderRegistry {
     fun hiddenModelCount(ids: List<String>): Int = ids.count { isRemovedModelId(it) }
 
     /**
+     * The model a saved value really means. Removed ids become blank, and the
+     * old small NVIDIA default is upgraded to the big free model so a saved
+     * value from an older build cannot keep the app on the small model or on a
+     * model the owner has no key for.
+     */
+    fun normalizeSavedModel(providerId: String, rawModel: String): String {
+        val trimmed = rawModel.trim()
+        val usable = if (isRemovedModelId(trimmed)) "" else trimmed
+        return if (providerId == "nvidia" && usable == NVIDIA_LEGACY_SMALL_MODEL) {
+            NVIDIA_BIG_MODEL
+        } else {
+            usable
+        }
+    }
+
+    /**
      * Every free door Vorv ships with, in the order he asked for: best
      * quality first, all free, none needing a card. The addresses, models and
      * limits were read from each vendor's own pages (2026-12-11).
@@ -131,9 +161,10 @@ object ProviderRegistry {
             baseUrl = "https://integrate.api.nvidia.com/v1",
             freeTier = true,
             capability = Provider.Capability.CODE,
-            defaultModel = "nvidia/nemotron-3.5-bolt-e4b",
+            defaultModel = NVIDIA_BIG_MODEL,
             suggestions = listOf(
-                "nvidia/nemotron-3.5-bolt-e4b",
+                NVIDIA_BIG_MODEL,
+                NVIDIA_LEGACY_SMALL_MODEL,
                 "nvidia/llama-3.3-nemotron-super-49b-v1",
             ),
             // Their own site: a free trial tier, no credit card, rate limited.

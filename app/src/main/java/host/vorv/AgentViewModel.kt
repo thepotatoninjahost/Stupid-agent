@@ -401,6 +401,18 @@ class AgentViewModel(
             runCatching { store.migrateLegacy(prefs) }
                 .onFailure { android.util.Log.w("VorvBrainFacts", "legacy brain-facts migration failed: ${it.message}") }
             host.vorv.llm.BrainState.attachStore(save = store::save, load = store::load)
+            // Upgrade the old small NVIDIA default that older builds saved
+            // automatically. Its stale test/request history belonged to a
+            // different model, so do not let it close the gate for the big
+            // free NVIDIA model.
+            val savedPid = prefs.cloudProviderId.first().let(::normalizeProviderId)
+            val savedCloudModel = prefs.cloudCustomModel.first().trim()
+            if (savedPid == "nvidia" &&
+                savedCloudModel == host.vorv.llm.provider.ProviderRegistry.NVIDIA_LEGACY_SMALL_MODEL
+            ) {
+                prefs.setCloudCustomModel(host.vorv.llm.provider.ProviderRegistry.NVIDIA_BIG_MODEL)
+                host.vorv.llm.BrainState.forgetFailures()
+            }
         }
         viewModelScope.launch {
             host.vorv.llm.BrainState.facts.collect {
@@ -922,15 +934,20 @@ class AgentViewModel(
      */
     fun setCloudProvider(baseUrl: String, model: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            prefs.setCloudBaseUrl(baseUrl)
-            prefs.setCloudCustomModel(model)
             val pid = prefs.cloudProviderId.first()
                 .let(::normalizeProviderId)
+            val normalizedModel = host.vorv.llm.provider.ProviderRegistry
+                .normalizeSavedModel(pid, model)
+            prefs.setCloudBaseUrl(baseUrl)
+            prefs.setCloudCustomModel(normalizedModel)
+            // A failure from the previous provider/model says nothing about
+            // the route the owner just saved.
+            host.vorv.llm.BrainState.forgetFailures()
             val key = secrets.keyFor(pid)
             // A blank name means the selected provider's own default (the
             // large Qwen3 Coder on OpenRouter); only a provider with none
             // left blank still needs the owner to name a model.
-            val modelId = host.vorv.llm.provider.BrainTarget.modelFor(model, pid)
+            val modelId = host.vorv.llm.provider.BrainTarget.modelFor(normalizedModel, pid)
             if (modelId.isBlank()) {
                 _state.update {
                     it.copy(keyTestResult = "✓ Address saved. No model name yet — type one or tap Refresh list.")
@@ -1194,13 +1211,11 @@ class AgentViewModel(
         val routes = host.vorv.tools.Attempt.of("list the providers this owner holds keys for") {
             val pid = prefs.cloudProviderId.first()
                 .let(::normalizeProviderId)
-            val chosen = host.vorv.llm.provider.ProviderRegistry.byIdOrCustom(pid, baseUrl)
-            val target = host.vorv.llm.provider.BrainTarget.resolveFor(baseUrl, customModel, pid)
-            host.vorv.llm.provider.ProviderChainLlm.routes(
-                chosen = chosen,
-                chosenBaseUrl = target.baseUrl,
-                chosenModelId = target.modelId,
-                keyFor = { p -> secrets.keyFor(p.id) },
+            host.vorv.llm.provider.ProviderPool.routesFor(
+                providerId = pid,
+                cloudBaseUrl = baseUrl,
+                cloudCustomModel = customModel,
+                keys = secrets.keys.value,
             )
         }
         return routes ?: emptyList()
@@ -1890,20 +1905,39 @@ class AgentViewModel(
                 // removed provider) before this task builds its route.
                 val savedBaseUrl = prefs.cloudBaseUrl.first()
                 val savedModel = prefs.cloudCustomModel.first()
-                val taskModel = usableSavedModel(savedModel)
-                if (taskModel != savedModel) {
+                val usableModel = usableSavedModel(savedModel)
+                if (usableModel != savedModel) {
                     prefs.setCloudCustomModel("")
                     prefs.setCloudBaseUrl("")
                 }
+                val taskModel = host.vorv.llm.provider.ProviderRegistry
+                    .normalizeSavedModel(providerId, usableModel)
+                if (taskModel != savedModel && usableModel == savedModel) {
+                    // The old small NVIDIA default is replaced in place; this
+                    // is not a removed id, so the owner's address is kept.
+                    prefs.setCloudCustomModel(taskModel)
+                }
+                val cloudBaseUrl = host.vorv.llm.provider.BrainTarget
+                    .baseFor(savedBaseUrl, providerId)
+                val customModel = host.vorv.llm.provider.BrainTarget
+                    .modelFor(taskModel, providerId)
+                val route = host.vorv.llm.provider.ProviderPool
+                    .routesFor(providerId, savedBaseUrl, taskModel, secrets.keys.value)
+                    .firstOrNull()
+                val effectiveProviderId = route?.providerId ?: providerId
+                val effectiveProvider = host.vorv.llm.provider.ProviderRegistry
+                    .byId(effectiveProviderId)
+                    ?: host.vorv.llm.provider.ProviderRegistry
+                        .byIdOrCustom(effectiveProviderId, route?.baseUrl ?: cloudBaseUrl)
                 val facts = brainFacts(_state.value).copy(
                     llmMode = chosenMode,
-                    providerId = providerId,
-                    keyPresent = key.isNotBlank(),
+                    providerId = effectiveProviderId,
+                    providerLabel = effectiveProvider.label,
+                    keyPresent = route?.apiKey?.isNotBlank() ?: key.isNotBlank(),
                     keyReadError = null,
-                    baseUrl = host.vorv.llm.provider.BrainTarget
-                        .baseFor(savedBaseUrl, providerId),
-                    modelId = host.vorv.llm.provider.BrainTarget
-                        .resolveFor(savedBaseUrl, taskModel, providerId).modelId,
+                    baseUrl = route?.baseUrl ?: cloudBaseUrl,
+                    modelId = route?.modelId ?: host.vorv.llm.provider.BrainTarget
+                        .resolveFor(savedBaseUrl, customModel, providerId).modelId,
                     localModelId = choice.id,
                     localDownloaded = ModelManager.isDownloaded(choice),
                 )
@@ -1923,10 +1957,6 @@ class AgentViewModel(
                     }
                 }
                 val autoFallback = prefs.autoFallback.first()
-                val cloudBaseUrl = host.vorv.llm.provider.BrainTarget
-                    .baseFor(prefs.cloudBaseUrl.first(), providerId)
-                val customModel = host.vorv.llm.provider.BrainTarget
-                    .modelFor(prefs.cloudCustomModel.first(), providerId)
                 val wsUri = _state.value.workspaceUri.ifBlank { null }
 
                 modelRepository.markBusy(true)
@@ -2330,10 +2360,40 @@ class AgentViewModel(
                     .let(::normalizeProviderId)
                 val key = secrets.keyFor(bootPid)
                 val choice = ModelChoice.fromId(prefs.localModelId.first())
-                // No cloud key but an on-phone coder in storage: the coder answers,
-                // and the header says so. Never a silent engine switch — the label
-                // and the episode log both name the brain that actually ran.
-                val mode = BrainChoice.mode(chosenMode, key.isNotBlank(), ModelManager.isDownloaded(choice))
+                val bootSavedBase = prefs.cloudBaseUrl.first()
+                val bootTaskModel = host.vorv.llm.provider.ProviderRegistry.normalizeSavedModel(
+                    bootPid,
+                    usableSavedModel(prefs.cloudCustomModel.first()),
+                )
+                val cloudBaseUrl = host.vorv.llm.provider.BrainTarget
+                    .baseFor(bootSavedBase, bootPid)
+                val customModel = host.vorv.llm.provider.BrainTarget
+                    .modelFor(bootTaskModel, bootPid)
+                val bootRoute = host.vorv.llm.provider.ProviderPool
+                    .routesFor(bootPid, bootSavedBase, bootTaskModel, secrets.keys.value)
+                    .firstOrNull()
+                val bootEffectivePid = bootRoute?.providerId ?: bootPid
+                val bootProvider = host.vorv.llm.provider.ProviderRegistry
+                    .byId(bootEffectivePid)
+                    ?: host.vorv.llm.provider.ProviderRegistry
+                        .byIdOrCustom(bootEffectivePid, bootRoute?.baseUrl ?: cloudBaseUrl)
+                val bootFacts = brainFacts(_state.value).copy(
+                    llmMode = chosenMode,
+                    providerId = bootEffectivePid,
+                    providerLabel = bootProvider.label,
+                    keyPresent = bootRoute?.apiKey?.isNotBlank() ?: key.isNotBlank(),
+                    keyReadError = null,
+                    baseUrl = bootRoute?.baseUrl ?: cloudBaseUrl,
+                    modelId = bootRoute?.modelId ?: host.vorv.llm.provider.BrainTarget
+                        .resolveFor(bootSavedBase, customModel, bootPid).modelId,
+                    localModelId = choice.id,
+                    localDownloaded = ModelManager.isDownloaded(choice),
+                )
+                val resolved = BrainChoice.resolve(bootFacts)
+                if (!resolved.usable) {
+                    throw IllegalStateException(resolved.reason ?: resolved.notice ?: "no brain can answer yet")
+                }
+                val mode = resolved.mode
                 if (mode != chosenMode) {
                     runCatching {
                         db.episodeDao().insert(
@@ -2345,10 +2405,6 @@ class AgentViewModel(
                     }
                 }
                 val autoFallback = prefs.autoFallback.first()
-                val cloudBaseUrl = host.vorv.llm.provider.BrainTarget
-                    .baseFor(prefs.cloudBaseUrl.first(), bootPid)
-                val customModel = host.vorv.llm.provider.BrainTarget
-                    .modelFor(prefs.cloudCustomModel.first(), bootPid)
                 val wsUri = _state.value.workspaceUri.ifBlank { null }
 
                 modelRepository.markBusy(true)
@@ -2700,15 +2756,26 @@ class AgentViewModel(
         val choice = ModelChoice.fromId(s.selectedModelId)
         val base = host.vorv.llm.BrainState.facts.value
         val providerId = s.providerId.let(::normalizeProviderId)
-        val provider = host.vorv.llm.provider.ProviderRegistry.byId(providerId)
+        val savedBase = host.vorv.llm.provider.BrainTarget.baseFor(s.cloudBaseUrl, providerId)
+        val savedModel = host.vorv.llm.provider.BrainTarget.modelFor(s.cloudCustomModel, providerId)
+        // The first keyed route is the door the next request will really try.
+        // It may be a different provider from the selected chip when only that
+        // door has a key, so every label reads this same answer.
+        val route = host.vorv.llm.provider.ProviderPool
+            .routesFor(providerId, s.cloudBaseUrl, s.cloudCustomModel, secrets.keys.value)
+            .firstOrNull()
+        val effectiveProviderId = route?.providerId ?: providerId
+        val provider = host.vorv.llm.provider.ProviderRegistry.byId(effectiveProviderId)
+            ?: host.vorv.llm.provider.ProviderRegistry
+                .byIdOrCustom(effectiveProviderId, route?.baseUrl ?: savedBase)
         return base.copy(
             llmMode = s.llmMode,
-            providerId = providerId,
-            providerLabel = provider?.label ?: "your provider",
+            providerId = effectiveProviderId,
+            providerLabel = provider.label,
             keyReadError = s.keyReadError,
-            baseUrl = host.vorv.llm.provider.BrainTarget.baseFor(s.cloudBaseUrl, providerId),
-            modelId = host.vorv.llm.provider.BrainTarget.resolveFor(s.cloudBaseUrl, s.cloudCustomModel, providerId).modelId,
-            keyPresent = s.hasApiKey,
+            baseUrl = route?.baseUrl ?: savedBase,
+            modelId = route?.modelId ?: savedModel,
+            keyPresent = route?.apiKey?.isNotBlank() ?: secrets.keyFor(providerId).isNotBlank(),
             buildLabel = "v${host.vorv.BuildConfig.VERSION_NAME}+${host.vorv.BuildConfig.GIT_SHA}",
             localModelId = choice.id,
             localModelName = choice.displayName.substringBefore("(").trim(),
@@ -2726,7 +2793,11 @@ class AgentViewModel(
         val r = BrainChoice.resolve(facts)
         // A-267: the facts emission that follows a failover must not put the
         // chosen provider's name back over the notice; only a new turn does.
-        val resolved = s.withResolvedLlmLabel(r.label)
+        val labelled = s.withResolvedLlmLabel(r.label)
+        val resolved = labelled.copy(
+            resolvedMode = r.mode,
+            engineSummary = BrainChoice.setupSummary(facts, r, labelled.currentLlmLabel, labelled.autoFallback),
+        )
         return resolved.copy(
             brainChecks = BrainDoctor.diagnose(facts),
             brainReport = BrainDoctor.report(facts),
@@ -2748,8 +2819,9 @@ class AgentViewModel(
                 restingUntil = router.restingUntil(p.id),
             )
         }
+        val current = if (s.resolvedMode == "local") s.currentLlmLabel else inUseLabel(s)
         return host.vorv.llm.provider.ProviderPool.statusText(
-            current = inUseLabel(s),
+            current = current,
             doors = doors,
             switchesToday = router.switchesToday(),
             now = System.currentTimeMillis(),
@@ -2759,8 +2831,13 @@ class AgentViewModel(
     /** "Groq · qwen/qwen3.8-27b", or the door that actually answered. */
     private fun inUseLabel(s: AgentState): String? {
         s.failoverLabel?.let { return it.removeSuffix(" (cloud)") }
-        val p = host.vorv.llm.provider.ProviderRegistry.byId(s.providerId) ?: return null
-        val model = s.cloudCustomModel.ifBlank { p.defaultModel }
+        val pid = s.providerId.let(::normalizeProviderId)
+        val route = host.vorv.llm.provider.ProviderPool
+            .routesFor(pid, s.cloudBaseUrl, s.cloudCustomModel, secrets.keys.value)
+            .firstOrNull()
+        if (route != null) return route.label
+        val p = host.vorv.llm.provider.ProviderRegistry.byId(pid) ?: return null
+        val model = host.vorv.llm.provider.BrainTarget.modelFor(s.cloudCustomModel, pid)
         return if (model.isBlank()) p.label else "${p.label} · $model"
     }
 

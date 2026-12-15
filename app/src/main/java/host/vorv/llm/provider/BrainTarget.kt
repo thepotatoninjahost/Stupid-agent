@@ -53,9 +53,17 @@ object BrainTarget {
                 .ifBlank { DEFAULT_BASE }
         }
 
-    /** The model a chosen provider serves when the owner typed none. */
-    fun modelFor(model: String, providerId: String): String =
-        model.trim().ifBlank { ProviderRegistry.orDefault(providerId).defaultModel }
+    /**
+     * The model a chosen provider serves when the owner typed none. A saved
+     * value from an older build is normalized here too: the old small NVIDIA
+     * default becomes the big free model, and a removed id becomes blank so the
+     * provider's own default takes over.
+     */
+    fun modelFor(model: String, providerId: String): String {
+        val provider = ProviderRegistry.orDefault(providerId)
+        val saved = ProviderRegistry.normalizeSavedModel(provider.id, model)
+        return saved.ifBlank { provider.defaultModel }
+    }
 
     /** [resolve] with the provider's own address and default model filled in. */
     fun resolveFor(baseUrl: String, model: String, providerId: String): Engine =

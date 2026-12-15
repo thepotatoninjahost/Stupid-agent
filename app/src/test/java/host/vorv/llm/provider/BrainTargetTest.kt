@@ -86,4 +86,16 @@ class BrainTargetTest {
         assertEquals("", BrainTarget.modelFor("", "huggingface"))
         assertNotNull(BrainTarget.refusal(BrainTarget.baseFor("", "huggingface"), ""))
     }
+
+    @Test
+    fun `the old small NVIDIA default is upgraded to the big free model`() {
+        assertEquals(
+            "nvidia/nemotron-3-ultra-550b-a55b",
+            BrainTarget.modelFor("nvidia/nemotron-3.5-bolt-e4b", "nvidia"),
+        )
+        assertEquals(
+            "nvidia/nemotron-3-ultra-550b-a55b",
+            BrainTarget.resolveFor("", "", "nvidia").modelId,
+        )
+    }
 }

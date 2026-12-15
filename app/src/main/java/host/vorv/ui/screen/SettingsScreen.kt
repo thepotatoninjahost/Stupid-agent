@@ -221,20 +221,8 @@ fun SettingsScreen(
                 label = { Text("Cloud", fontSize = 11.sp) },
             )
         }
-        val activeChoice = ModelChoice.fromId(state.selectedModelId)
         Text(
-            when {
-                state.llmMode == "local" && state.localModelReady ->
-                    "Active: ${activeChoice.displayName.substringBefore("(").trim()} on the Hexagon NPU via GenieX. " +
-                        "No network, no key. Tool calls are parsed from the model's chat template."
-                state.llmMode == "local" ->
-                    "Local selected, but ${activeChoice.displayName.substringBefore("(").trim()} isn't downloaded yet."
-                state.hasApiKey -> "Active: " + activeModelSentence(state) + " with native function calling." +
-                    if (state.autoFallback && state.localModelReady) " If the cloud fails mid-task, the offline engine finishes the job." else ""
-                // The model is named even before a key exists: "which cloud
-                // model am I on" must never be a question the screen dodges.
-                else -> "Cloud: " + activeModelSentence(state) + ". No key set yet — add one below, or download a local model."
-            },
+            state.engineSummary.ifBlank { "Checking which model will answer…" },
             color = OnSurfaceVariant,
             fontSize = 11.sp,
         )
@@ -943,13 +931,6 @@ fun SettingsScreen(
     }
 }
 
-/** The model the header and the gate will really use, for the Active line. */
-private fun activeModelName(state: host.vorv.AgentState): String {
-    val custom = state.cloudCustomModel.trim()
-    return custom.ifBlank { host.vorv.llm.provider.BrainTarget.modelFor("", state.providerId) }
-        .ifBlank { "your provider's model" }
-}
-
 private fun defaultModelName(state: host.vorv.AgentState): String =
     host.vorv.llm.provider.BrainTarget.modelFor("", state.providerId)
         .ifBlank { "a model you name" }
@@ -957,12 +938,3 @@ private fun defaultModelName(state: host.vorv.AgentState): String =
 private fun defaultProviderLabel(state: host.vorv.AgentState): String =
     host.vorv.llm.provider.ProviderRegistry.orDefault(state.providerId).label
 
-/** "qwen/qwen3-coder-next on OpenRouter (the default)" or "<id> on <provider>". */
-private fun activeModelSentence(state: host.vorv.AgentState): String {
-    val model = activeModelName(state)
-    val provider = defaultProviderLabel(state)
-    val isDefault = state.cloudCustomModel.isBlank() &&
-        state.cloudBaseUrl.isBlank() &&
-        model == host.vorv.llm.provider.BrainTarget.modelFor("", state.providerId)
-    return if (isDefault) "$model on $provider (the default)" else "$model on $provider"
-}

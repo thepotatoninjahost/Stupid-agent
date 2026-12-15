@@ -60,6 +60,39 @@ object BrainChoice {
         )
     }
 
+    /**
+     * The one plain line Setup's LLM Engine area shows. Built from the same
+     * [Resolved] and display label as the Chat header, so Setup and the header
+     * cannot name different models.
+     */
+    fun setupSummary(
+        f: BrainFacts,
+        r: Resolved,
+        displayLabel: String,
+        autoFallback: Boolean,
+    ): String {
+        val provider = f.providerLabel.ifBlank { f.providerId.ifBlank { "the cloud" } }
+        return when {
+            r.mode == "local" && r.usable -> buildString {
+                append("Active: ").append(displayLabel)
+                append(" via GenieX. No network, no key. ")
+                append("Tool calls are parsed from the model's chat template.")
+                if (f.llmMode != "local") r.notice?.let { append(" ").append(it).append(".") }
+            }
+            r.mode == "local" ->
+                "No model can answer yet: ${r.reason ?: "the on-phone coder is not downloaded yet."}"
+            r.usable -> buildString {
+                append("Active: ").append(displayLabel).append(" on ").append(provider)
+                append(" with native function calling.")
+                if (autoFallback && f.localDownloaded) {
+                    append(" If the cloud fails mid-task, the offline engine finishes the job.")
+                }
+            }
+            else -> "No model can answer yet: " +
+                (r.reason ?: r.notice ?: "no cloud model is configured")
+        }
+    }
+
     private fun localBrain(f: BrainFacts): Resolved {
         val name = f.localModelName.ifBlank { f.localModelId.ifBlank { "on-phone coder" } }
         val unit = f.localComputeUnit?.let { ", $it" } ?: ""

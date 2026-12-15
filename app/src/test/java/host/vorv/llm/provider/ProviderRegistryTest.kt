@@ -99,6 +99,13 @@ class ProviderRegistryTest {
     }
 
     @Test
+    fun `NVIDIA starts on the big free 550B model, not a small model`() {
+        val nvidia = ProviderRegistry.byId("nvidia")!!
+        assertEquals("nvidia/nemotron-3-ultra-550b-a55b", nvidia.defaultModel)
+        assertEquals("nvidia/nemotron-3-ultra-550b-a55b", nvidia.suggestions.first())
+    }
+
+    @Test
     fun `chat url is built once, without doubling the path`() {
         assertEquals(
             "https://openrouter.ai/api/v1/chat/completions",

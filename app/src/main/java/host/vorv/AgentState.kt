@@ -158,6 +158,17 @@ data class AgentState(
     val brainReport: String = "",
     val currentLlmLabel: String = host.vorv.llm.provider.BrainTarget.DEFAULT_MODEL + " (cloud)",
     /**
+     * Which engine the next chat request will really use: "local" or "cloud".
+     * Resolved once from the same facts as the send gate, so Setup and the
+     * header cannot disagree.
+     */
+    val resolvedMode: String = "cloud",
+    /**
+     * The one plain sentence Setup shows under LLM Engine. Built from the same
+     * resolution and label as [currentLlmLabel] and Brain health.
+     */
+    val engineSummary: String = "",
+    /**
      * A-267 — the provider that answered after the chosen one did not. The
      * brain-facts refresh keeps this label instead of recomputing the chosen
      * provider's, and a new turn clears it, so the notice lives exactly as
