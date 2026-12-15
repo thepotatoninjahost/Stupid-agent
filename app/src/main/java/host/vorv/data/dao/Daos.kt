@@ -32,6 +32,19 @@ interface KnowledgeDao {
     suspend fun get(id: String): KnowledgeEntry?
 
     /**
+     * Active row by id: not forgotten and not replaced by a correction.
+     * Finding 13: recall by id must use this, never the unfiltered [get].
+     */
+    @Query("""
+        SELECT k.* FROM knowledge k
+        WHERE k.id = :id
+          AND k.forgottenAt IS NULL
+          AND NOT EXISTS (SELECT 1 FROM knowledge s WHERE s.supersedesId = k.id)
+        LIMIT 1
+    """)
+    suspend fun getActive(id: String): KnowledgeEntry?
+
+    /**
      * FTS search across topic + content. Returns top-K by recency.
      * Used by memory_recall tool.
      */

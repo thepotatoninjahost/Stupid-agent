@@ -4,6 +4,7 @@ import com.google.gson.JsonObject
 import host.vorv.data.VorvDatabase
 import host.vorv.data.entity.KnowledgeEntry
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.isActive
 
 /**
  * memory_write - persist a fact for future sessions.
@@ -193,14 +194,40 @@ class MemoryRecallTool(
     }
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult {
+        val started = System.currentTimeMillis()
+        return try {
+            recall(input, ctx)
+        } catch (e: CancellationException) {
+            // A real STOP leaves the coroutine inactive and must propagate.
+            // Some database drivers surface a cancelled job as a
+            // JobCancellationException while this coroutine is still active;
+            // that is a store failure, reported honestly below.
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive) throw e
+            databaseFailure(e, started)
+        } catch (e: Exception) {
+            databaseFailure(e, started)
+        }
+    }
+
+    private fun databaseFailure(e: Throwable, started: Long): ToolResult = ToolResult(
+        ok = false,
+        output = "",
+        error = "memory_recall failed: could not read the memory database " +
+            "(${e.javaClass.simpleName}: ${e.message ?: "no message"}). Nothing was recalled.",
+        durationMs = System.currentTimeMillis() - started,
+    )
+
+    private suspend fun recall(input: JsonObject, ctx: ToolContext): ToolResult {
         val t0 = System.currentTimeMillis()
         val id = input.get("id")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
         if (id.isNotEmpty()) {
-            // A-79: fetch the exact row a preview named.
-            val row = db.knowledgeDao().get(id)
+            // A-79: fetch the exact row a preview named. Finding 13: only an
+            // active row may be returned; forgotten and superseded rows stay
+            // in the table for audit but are never handed back by recall.
+            val row = db.knowledgeDao().getActive(id)
                 ?: return ToolResult(
                     ok = false, output = "",
-                    error = "No memory with id '$id' — it may have been forgotten or replaced.",
+                    error = "No active memory with id '$id' — it does not exist, or it was forgotten or replaced.",
                     durationMs = System.currentTimeMillis() - t0,
                 )
             db.knowledgeDao().markRecalled(row.id)
@@ -251,7 +278,9 @@ class MemoryRecallTool(
         var active: List<KnowledgeEntry>? = null
         suspend fun activeRows(): List<KnowledgeEntry> {
             active?.let { return it }
-            val rows = runCatching { db.knowledgeDao().activeRecent(500) }.getOrDefault(emptyList())
+            // Finding 13: a database failure is not an empty memory store; let
+            // it reach the honest failure handler instead of saying "no match".
+            val rows = db.knowledgeDao().activeRecent(500)
             active = rows
             return rows
         }
