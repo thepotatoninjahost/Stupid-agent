@@ -1,6 +1,6 @@
 # Vorv
 
-An autonomous coding agent that runs **on the phone**, in a Linux system of its own.
+An autonomous coding agent that runs **on the phone**, in a Linux system of its own.vorv is capable of planning large complex app's and building large complex app's. vorv is able to handle any and all situations that arises through reasoning, logic and research. 
 
 Vorv is a native Android app (Kotlin, Jetpack Compose). Inside it lives a real Debian 12
 userland — its own filesystem, shell and package manager — executed under
