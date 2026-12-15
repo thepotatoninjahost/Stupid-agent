@@ -454,13 +454,7 @@ class CognitiveKernel(
                         // measured 7971 on an 8192 window.
                         compactHistoryIfNeeded(messages, promptBudget)
                         _trace.emit(TraceStep.Streaming("", reset = true))
-                        modelAnswer = withTimeoutOrNull(callBudget) {
-                            llm.stepStreaming(messages, toolSpecs) { delta ->
-                                if (delta.isNotEmpty()) {
-                                    _trace.emit(TraceStep.Streaming(delta))
-                                }
-                            }
-                        }
+                        modelAnswer = streamModel(llm, messages, toolSpecs, callBudget)
                         break
                     } catch (e: CancellationException) {
                         // v0.6.16: user pressed STOP mid-generation — propagate.
@@ -1103,16 +1097,11 @@ class CognitiveKernel(
             // pressed STOP. Cancellation must PROPAGATE — swallowing it into
             // a TaskResult would complete the coroutine "normally" and
             // defeat the ViewModel's stopped-by-user handling.
-            // A-53: this coroutine is already cancelled, and the production
-            // sink's logEpisode suspends on a Room insert. A suspend call in a
-            // cancelled coroutine resumes by throwing, so the promised episode
-            // was never written. NonCancellable lets the audit row land; the
-            // cancellation is still rethrown below.
-            withContext(kotlinx.coroutines.NonCancellable) {
-                eventSink.logEpisode("task_stopped", "cancelled by user",
-                    "{\"iterations\":$iterations,\"taskId\":\"$taskId\"}")
-            }
-            throw e
+            // 0.9.53 real-screen: keeping this NonCancellable block inline in
+            // the very large run() method crashed ART on the API 34 emulator
+            // (SIGSEGV in NterpGetStaticField -> DoResolveType) when STOP was
+            // pressed during a stream. It lives in a small helper now.
+            recordStopAndRethrow(taskId, iterations, e)
         } catch (e: Exception) {
             _trace.emit(TraceStep.Error("Kernel exception: ${e.message}"))
             eventSink.logEpisode("error", e.message ?: "unknown", "{\"taskId\":\"$taskId\"}")
@@ -1130,6 +1119,42 @@ class CognitiveKernel(
             }
             return KernelApi.TaskResult(false, "Error: $why", iterations, toolCitations, toolCallCount, error = why)
         }
+    }
+
+    /**
+     * One bounded streaming model call. Kept out of the large run() state
+     * machine so user STOP unwinds here instead of crashing ART while
+     * resuming run() on the API 34 emulator (0.9.53 real-screen finding).
+     */
+    private suspend fun streamModel(
+        llm: Llm,
+        messages: List<Llm.Message>,
+        toolSpecs: List<Llm.ToolSpec>,
+        callBudget: Long,
+    ): Llm.LlmResponse? = withTimeoutOrNull(callBudget) {
+        llm.stepStreaming(messages, toolSpecs) { delta ->
+            if (delta.isNotEmpty()) {
+                _trace.emit(TraceStep.Streaming(delta))
+            }
+        }
+    }
+
+    /** Records the STOP audit row outside a cancelled scope, then rethrows. */
+    private suspend fun recordStopAndRethrow(
+        taskId: String,
+        iterations: Int,
+        cancelled: CancellationException,
+    ): Nothing {
+        // A-53: this coroutine is already cancelled, and the production
+        // sink's logEpisode suspends on a Room insert. A suspend call in a
+        // cancelled coroutine resumes by throwing, so the promised episode
+        // was never written. NonCancellable lets the audit row land; the
+        // cancellation is still rethrown below.
+        withContext(kotlinx.coroutines.NonCancellable) {
+            eventSink.logEpisode("task_stopped", "cancelled by user",
+                "{\"iterations\":$iterations,\"taskId\":\"$taskId\"}")
+        }
+        throw cancelled
     }
 
     /**

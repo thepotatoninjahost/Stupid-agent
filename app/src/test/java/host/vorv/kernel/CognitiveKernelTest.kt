@@ -1078,6 +1078,49 @@ class CognitiveKernelTest {
         }
     }
 
+    /** Streams one delta, then hangs — the user presses STOP mid-reply. */
+    private class SlowStreamingLlm : Llm {
+        override val label = "slow-stream"
+        val deltas = mutableListOf<String>()
+        override suspend fun step(messages: List<Llm.Message>, tools: List<Llm.ToolSpec>): Llm.LlmResponse {
+            error("streaming path expected")
+        }
+        override suspend fun stepStreaming(
+            messages: List<Llm.Message>,
+            tools: List<Llm.ToolSpec>,
+            onDelta: suspend (String) -> Unit,
+        ): Llm.LlmResponse {
+            deltas.add("slow token 1 ")
+            onDelta("slow token 1 ")
+            delay(Long.MAX_VALUE)
+            error("unreachable")
+        }
+    }
+
+    @Test
+    fun `user stop during a streaming reply propagates and logs task_stopped`() = runTest {
+        val sink = FakeSink()
+        val llm = SlowStreamingLlm()
+        val kernel = kernel(sink, emptyList())
+
+        var rethrown = false
+        val job = launch {
+            try {
+                kernel.run("t-stream-stop", "Count slowly then STOP", llm, null)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                rethrown = true
+            }
+        }
+        runCurrent()
+        job.cancel()
+        joinAll(job)
+
+        assertEquals(listOf("slow token 1 "), llm.deltas)
+        assertTrue("STOP during a stream must propagate", rethrown)
+        assertTrue("stopped stream task is logged",
+            sink.episodes.any { it.first == "task_stopped" && it.second.contains("cancelled by user") })
+    }
+
     @Test
     fun `user stop propagates out of the kernel instead of being swallowed`() = runTest {
         val sink = FakeSink()
