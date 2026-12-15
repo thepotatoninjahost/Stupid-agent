@@ -72,6 +72,12 @@ class CognitiveKernel(
         /** 0.9.48: replies whose tool calls were all rejected before dispatch. */
         const val MAX_UNPRODUCTIVE_ROUNDS = 5
 
+        /** 0.9.51: calls to a tool whose per-task budget is already used up. */
+        const val MAX_EXHAUSTED_CALLS = 3
+
+        /** 0.9.51: the same exact call failing this many times anywhere in a task. */
+        const val MAX_FAILED_SIGNATURE = 3
+
         /** Consecutive timed-out model requests before the task stops and asks. */
         const val MAX_CALL_TIMEOUTS = 3
 
@@ -369,6 +375,13 @@ class CognitiveKernel(
         var lastCallSignature: String? = null
         var identicalCalls = 0
         var unproductiveRounds = 0
+        // 0.9.51: "why did you crash?" kept a task IN_PROGRESS because the
+        // breaker only counted IDENTICAL calls in a row. A model that changed
+        // one argument, or alternated two tools, reset the counter forever.
+        // These count the same exact call failing anywhere in the task, and
+        // calls to a tool whose per-task budget is already used up.
+        val failedSignatureCounts = HashMap<String, Int>()
+        var exhaustedCalls = 0
         var lastProgressRound = 0
         var lastProgressAt = startedAt
 
@@ -773,8 +786,27 @@ class CognitiveKernel(
                                     "(max ${tool.maxCallsPerTask}). Stop repeating it."
                                 _trace.emit(TraceStep.Error(errMsg))
                                 messages.add(Llm.Message("tool", "{\"error\":\"$errMsg\"}", toolCallId = tc.id))
+                                exhaustedCalls++
+                                if (exhaustedCalls >= MAX_EXHAUSTED_CALLS) {
+                                    val asked = "I stopped because I kept calling tools whose budget for " +
+                                        "this task was already used up ($exhaustedCalls calls in a row). " +
+                                        "Nothing was executed for those calls. I may be stuck. Do you want " +
+                                        "me to continue, or should I try a different way?"
+                                    _trace.emit(TraceStep.Done(asked.take(200), iterations))
+                                    eventSink.logEpisode(
+                                        "task_completed", "stuck on exhausted tools",
+                                        "{\"iterations\":$iterations,\"taskId\":\"$taskId\"}",
+                                    )
+                                    return KernelApi.TaskResult(
+                                        false, asked, iterations, toolCitations, toolCallCount,
+                                        error = "stuck_exhausted",
+                                    )
+                                }
                                 continue
                             }
+                            // A call that actually runs proves the model is not
+                            // merely repeating a closed door.
+                            exhaustedCalls = 0
 
                             val parsed = try {
                                 JsonParser.parseString(tc.arguments)
@@ -941,6 +973,28 @@ class CognitiveKernel(
                                 consecutiveFailTool == tc.name -> consecutiveFailCount++
                                 else -> { consecutiveFailTool = tc.name; consecutiveFailCount = 1 }
                             }
+                            // 0.9.51: the same exact call failing three times is
+                            // stuck even when other calls sit between them. The
+                            // old consecutive-only counter let an alternating
+                            // model spin forever.
+                            if (result.error != null) {
+                                val failures = (failedSignatureCounts[signature] ?: 0) + 1
+                                failedSignatureCounts[signature] = failures
+                                if (failures >= MAX_FAILED_SIGNATURE) {
+                                    val asked = "I stopped because '${tc.name}' failed $failures times " +
+                                        "with the same input. Last error: ${result.error}. I may be " +
+                                        "stuck. Do you want me to continue, or should I try a different way?"
+                                    _trace.emit(TraceStep.Done(asked.take(200), iterations))
+                                    eventSink.logEpisode(
+                                        "task_completed", "stuck repeating a failed call",
+                                        "{\"iterations\":$iterations,\"tool\":\"${tc.name}\",\"taskId\":\"$taskId\"}",
+                                    )
+                                    return KernelApi.TaskResult(
+                                        false, asked, iterations, toolCitations, toolCallCount,
+                                        error = "stuck_failed_call",
+                                    )
+                                }
+                            }
                         }
 
                         // 0.9.48: if every call in this reply was rejected
@@ -1043,6 +1097,18 @@ class CognitiveKernel(
             _trace.emit(TraceStep.Error("Kernel exception: ${e.message}"))
             eventSink.logEpisode("error", e.message ?: "unknown", "{\"taskId\":\"$taskId\"}")
             return KernelApi.TaskResult(false, "Error: ${e.message}", iterations, toolCitations, toolCallCount, error = e.message)
+        } catch (e: Throwable) {
+            // 0.9.51: an Error used to escape the kernel entirely, so the
+            // ViewModel's Exception handler never ran and the task row stayed
+            // IN_PROGRESS. Report it as a failed task instead.
+            val why = "${e.javaClass.simpleName}: ${e.message ?: "no message"}"
+            _trace.emit(TraceStep.Error("Kernel error: $why"))
+            try {
+                eventSink.logEpisode("error", why, "{\"taskId\":\"$taskId\"}")
+            } catch (inner: Throwable) {
+                host.vorv.tools.Attempt.note("log kernel error episode", inner)
+            }
+            return KernelApi.TaskResult(false, "Error: $why", iterations, toolCitations, toolCallCount, error = why)
         }
     }
 
