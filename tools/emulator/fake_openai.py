@@ -308,7 +308,7 @@ class Handler(BaseHTTPRequestHandler):
                     current = current[:cut]
             current = current.strip()
         if current and "RUN_TOOL::" in current and role == "user":
-            hit = re.search(r"RUN_TOOL::([A-Za-z0-9_]+)::(\{.*?\})(?:\s|$)", current)
+            hit = re.search(r"RUN_TOOL::([A-Za-z0-9_]+)::(\{.*\})(?:\s|$)", current)
             if hit:
                 name, args = hit.group(1), hit.group(2)
                 if not tools:
