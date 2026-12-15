@@ -210,6 +210,19 @@ class CognitiveKernel(
             return message.replace(Regex("\\s+"), " ").take(maxChars)
         }
 
+        /**
+         * Parses one tool-call argument string. Kept in its own small method:
+         * on API 34 ART, a JSON exception thrown inside the very large run()
+         * state machine aborted the process (throw_dex_pc past the code item).
+         * Catching it here keeps the exception out of run() entirely.
+         */
+        private fun parseToolArguments(raw: String): JsonObject? = try {
+            val parsed = JsonParser.parseString(raw)
+            if (parsed != null && parsed.isJsonObject) parsed.asJsonObject else null
+        } catch (e: Exception) {
+            null
+        }
+
         /** True when the model states plainly that it cannot continue the job. */
         fun statesCannotContinue(text: String): Boolean = CANNOT_CONTINUE_PATTERN.containsMatchIn(text.lowercase())
 
@@ -822,12 +835,8 @@ class CognitiveKernel(
                             // merely repeating a closed door.
                             exhaustedCalls = 0
 
-                            val parsed = try {
-                                JsonParser.parseString(tc.arguments)
-                            } catch (e: Exception) {
-                                null
-                            }
-                            if (parsed == null || !parsed.isJsonObject) {
+                            val parsed = parseToolArguments(tc.arguments)
+                            if (parsed == null) {
                                 val got = tc.arguments.trim().take(160).ifBlank { "(empty)" }
                                 val errMsg = "Invalid arguments for tool '${tool.name}': " +
                                     "the arguments must be a JSON object, but got: $got. " +

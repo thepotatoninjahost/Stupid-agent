@@ -91,6 +91,41 @@ class CloudLlmKernelSeamTest {
     }
 
     @Test
+    fun `a real SSE tool call with malformed arguments is rejected without crashing`() = runBlocking {
+        val sse = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"multiply\",\"arguments\":\"{\\\"a\\\":\"}}]}}]}\n\n" +
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+            "data: [DONE]\n\n"
+        repeat(8) {
+            server.enqueue(
+                MockResponse().setResponseCode(200)
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setBody(sse),
+            )
+        }
+
+        val chain = host.vorv.llm.provider.ProviderChainLlm(
+            routes = listOf(
+                host.vorv.llm.provider.ProviderChainLlm.Route(
+                    providerId = "custom", label = "Custom · multiply",
+                    baseUrl = server.url("/v1").toString().trimEnd('/'),
+                    apiKey = "k", modelId = "multiply",
+                ),
+            ),
+            engineFor = { engine() },
+        )
+        val kernel = CognitiveKernel(QuietSink(), listOf(MultiplyTool()), tmp.newFolder("badargs"))
+        val result = kernel.run(
+            "seam-badargs",
+            "MODE check bad_tool_arguments?",
+            chain,
+            null,
+        )
+
+        org.junit.Assert.assertFalse("must not report success", result.ok)
+        assertTrue("must explain that nothing ran: ${result.answer}", result.answer.contains("could not run") || result.answer.contains("stopped"))
+    }
+
+    @Test
     fun `a cloud tool call becomes a real tool run and the result goes back`() = runBlocking {
         val call = "<tool_call>\n<function=multiply>\n<parameter=a>\n17\n</parameter>\n" +
             "<parameter=b>\n23\n</parameter>\n</function>\n</tool_call>"
