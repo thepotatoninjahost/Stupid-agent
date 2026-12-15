@@ -101,7 +101,18 @@ class WebSearchTool(
                 durationMs = System.currentTimeMillis() - t0,
             )
         }
-        val hits = parseSearchResults(raw).distinctBy { it.url }.take(num)
+        val parsed = parseSearchResultsDetailed(raw)
+        if (parsed.error != null) {
+            return@withContext ToolResult(
+                ok = false,
+                output = "",
+                error = "web_search failed: the search page returned an unreadable result — " +
+                    "${parsed.error}. No results were read; the page may be a bot check or " +
+                    "the results scraper may have broken.",
+                durationMs = System.currentTimeMillis() - t0,
+            )
+        }
+        val hits = parsed.hits.distinctBy { it.url }.take(num)
         if (hits.isEmpty()) {
             return@withContext ToolResult(
                 ok = true,
@@ -141,23 +152,47 @@ internal fun buildSearchUrl(page: String, query: String): String? {
  * quoted string when the script returns a string, so both forms are accepted.
  * Bad entries are dropped; the caller sees only real http(s) links.
  */
-internal fun parseSearchResults(raw: String): List<SearchHit> {
+internal data class SearchParseResult(
+    val hits: List<SearchHit>,
+    /** Non-null when the browser reply was not readable scraper JSON. */
+    val error: String?,
+)
+
+/**
+ * Finding 12: separates a real empty list (`[]`) from a broken/blank reply.
+ * The latter is an error with its cause, never "the web had no results".
+ */
+internal fun parseSearchResultsDetailed(raw: String): SearchParseResult {
     val text = raw.trim()
-    if (text.isEmpty() || text == "null") return emptyList()
+    if (text.isEmpty()) return SearchParseResult(emptyList(), "the browser returned an empty reply")
+    if (text == "null") return SearchParseResult(emptyList(), "the browser returned null scraper data")
     val json = try {
         val e = JsonParser.parseString(text)
         if (e.isJsonPrimitive && e.asJsonPrimitive.isString) e.asString else text
     } catch (e: Exception) {
         Attempt.note("read the search page result", e)
-        text
+        return SearchParseResult(
+            emptyList(),
+            "the reply was not valid JSON (${e.javaClass.simpleName}: ${e.message ?: "no message"})",
+        )
     }
     val arr = try {
-        JsonParser.parseString(json).asJsonArray
+        val parsed = JsonParser.parseString(json)
+        if (!parsed.isJsonArray) {
+            return SearchParseResult(
+                emptyList(),
+                "the reply was JSON but not a list of results (${parsed.javaClass.simpleName})",
+            )
+        }
+        parsed.asJsonArray
     } catch (e: Exception) {
         Attempt.note("read the search page result", e)
-        return emptyList()
+        return SearchParseResult(
+            emptyList(),
+            "the reply could not be parsed (${e.javaClass.simpleName}: ${e.message ?: "no message"})",
+        )
     }
-    return arr.mapNotNull { el ->
+    val hits = arr.mapNotNull { el ->
         val o = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
         val u = o.get("u")?.takeIf { !it.isJsonNull }?.asString ?: return@mapNotNull null
         if (!u.startsWith("http://") && !u.startsWith("https://")) return@mapNotNull null
@@ -167,7 +202,11 @@ internal fun parseSearchResults(raw: String): List<SearchHit> {
             snippet = o.get("s")?.takeIf { !it.isJsonNull }?.asString.orEmpty(),
         )
     }
+    return SearchParseResult(hits, null)
 }
+
+internal fun parseSearchResults(raw: String): List<SearchHit> =
+    parseSearchResultsDetailed(raw).hits
 
 /**
  * Runs inside the loaded results page. Result containers of common engines
