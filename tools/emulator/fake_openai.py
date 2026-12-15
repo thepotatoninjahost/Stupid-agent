@@ -205,6 +205,19 @@ class Handler(BaseHTTPRequestHandler):
         if mode == "tool_400_retry" and tools:
             self._err(400, "tools are not supported by this endpoint")
             return
+        if mode == "python_tool" and tools and role == "user":
+            self._tool_call(
+                model, stream, "python_exec",
+                json.dumps({
+                    "code": "print(4)",
+                    "plan": {
+                        "what": "Print four", "why": "Check python", "touches": "Nothing",
+                        "can_go_wrong": "Nothing", "proof": "Prints four",
+                    },
+                }),
+                finish="tool_calls",
+            )
+            return
         if mode == "empty_body":
             self._raw(b"", ctype="application/json")
             return
