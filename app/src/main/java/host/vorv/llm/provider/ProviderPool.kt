@@ -178,7 +178,9 @@ object ProviderPool {
         }
         val parts = ArrayList<String>()
         parts += current?.takeIf { it.isNotBlank() }?.let { "Using $it now." } ?: "Ready to use ${usable.first().label}."
-        val resting = usable.filter { (it.restingUntil ?: 0L) > now }
+        // A refused key has its own line below; its 100-year sentinel is not a
+        // rest with an end time the owner should read.
+        val resting = usable.filter { !it.keyRefused && (it.restingUntil ?: 0L) > now }
         if (resting.isNotEmpty()) {
             val named = resting.take(4).joinToString("; ") { "${it.label} until ${whenText(it.restingUntil!!, now, zone)}" }
             val more = if (resting.size > 4) " and ${resting.size - 4} more" else ""

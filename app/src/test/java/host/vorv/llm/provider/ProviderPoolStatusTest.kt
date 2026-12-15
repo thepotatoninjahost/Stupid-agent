@@ -166,6 +166,30 @@ class ProviderPoolStatusTest {
     }
 
     @Test
+    fun `a refused key is not also shown as resting until a near date`() {
+        // 0.9.54 real screen: after NVIDIA refused a bad key the status read
+        // "Resting: NVIDIA build until 21 Nov 21:50. Needs a new key: NVIDIA
+        // build." The 100-year sentinel was formatted without its year, so it
+        // looked like a rest that ends soon; a refused key is not resting.
+        val line = ProviderPool.statusText(
+            current = null,
+            doors = listOf(
+                ProviderPool.Door(
+                    "NVIDIA build",
+                    hasKey = true,
+                    keyRefused = true,
+                    restingUntil = now + 100L * 365 * 24 * 60 * 60_000L,
+                ),
+            ),
+            switchesToday = 0,
+            now = now,
+            zone = utc,
+        )
+        assertTrue(line, line.contains("Needs a new key: NVIDIA build."))
+        assertFalse(line, line.contains("Resting:"))
+    }
+
+    @Test
     fun `a pool with no key at all says exactly that`() {
         val line = ProviderPool.statusText(
             current = null,
