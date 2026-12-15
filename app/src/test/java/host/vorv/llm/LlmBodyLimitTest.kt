@@ -157,4 +157,16 @@ class LlmBodyLimitTest {
             assertTrue("must not leak Gson class text: ${e.message}", !e.message!!.contains("JsonSyntaxException"))
         }
     }
+
+    @Test
+    fun `a Setup probe 401 is an HTTP failure, not a dead address`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("{\"error\":\"bad key\"}"))
+        val result = CloudLlm.probeAnswerAt(
+            "k", server.url("/v1").toString().trimEnd('/'), "m", client = OkHttpClient(),
+        )
+        assertTrue(result.isFailure)
+        val e = result.exceptionOrNull()
+        assertTrue("expected LlmHttpException(401), got ${e?.javaClass?.name}: ${e?.message}", e is LlmHttpException)
+        assertEquals(401, (e as LlmHttpException).code)
+    }
 }

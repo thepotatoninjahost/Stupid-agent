@@ -1302,11 +1302,20 @@ class CloudLlm(
                         BrainState.recordProbe(exchange)
                         if (!res.isSuccessful) {
                             return Result.failure(
-                                RuntimeException("HTTP ${res.code}: ${text.take(200)}"),
+                                LlmHttpException(res.code, text.take(300)),
                             )
                         }
-                        val json = JsonParser.parseString(text).asJsonObject
-                        val choices = json.getAsJsonArray("choices")
+                        val json = try {
+                            JsonParser.parseString(text).asJsonObject
+                        } catch (e: Exception) {
+                            return Result.failure(
+                                ModelReplyException(
+                                    "HTTP 200, but the reply was not valid JSON (${text.length} chars read). " +
+                                        "The key reached a server, but it did not answer like an OpenAI-compatible provider.",
+                                ),
+                            )
+                        }
+                        val choices = json.get("choices")?.takeIf { it.isJsonArray }?.asJsonArray
                         if (choices == null || choices.size() == 0) {
                             // A-182: ModelRescue only recognises ModelReplyException,
                             // so a 200 with no choices was never rescued. Name the
