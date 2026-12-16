@@ -188,6 +188,13 @@ fun Throwable.isPromptTooLargeError(): Boolean {
 open class ModelReplyException(message: String) : RuntimeException(message)
 
 /**
+ * HTTP 200 with finish_reason=length before the model wrote any visible text.
+ * This is an output-token limit, not a dead provider or a bad key: the kernel
+ * can tell the model to split the work and continue instead of ending the task.
+ */
+class OutputTruncatedException(message: String) : ModelReplyException(message)
+
+/**
  * A failure that came back from the provider with an HTTP status, so callers can tell
  * "the servers are busy" (429, 5xx — worth trying another model) from "this
  * key or request is wrong" (401/403/400 — trying another model is pointless).
@@ -482,7 +489,8 @@ class CloudLlm(
                         // put the reply text in reasoning/reasoning_content/
                         // reasoning_details. Reading only message.content made
                         // a real answer look empty (and retried four times).
-                        val content = CompletionText.of(msg)
+                        val rawContent = CompletionText.content(msg)
+                        val content = rawContent.ifBlank { CompletionText.reasoning(msg) }
                         val toolCallsEl = msg.get("tool_calls")
                         if (toolCallsEl != null && !toolCallsEl.isJsonNull && !toolCallsEl.isJsonArray) {
                             throw NonRetryableLlmException(
@@ -490,18 +498,21 @@ class CloudLlm(
                             )
                         }
                         val toolCallsArr = toolCallsEl?.takeIf { it.isJsonArray }?.asJsonArray
+                        if (finish == "length" && rawContent.isBlank() &&
+                            (toolCallsArr == null || toolCallsArr.size() == 0)
+                        ) {
+                            throw OutputTruncatedException(
+                                "HTTP ${res.code}, but model \"$model\" hit the $replyTokens-token output " +
+                                    "ceiling before saying anything (${CompletionText.emptyReplyReason(responseBody)}).",
+                            )
+                        }
                         if (content.isBlank() && (toolCallsArr == null || toolCallsArr.size() == 0)) {
                             // Never hand the kernel an empty answer as if it
                             // were one: name what the provider did. A blank
                             // bubble reads as "the agent is broken".
-                            val why = if (finish == "length") {
-                                "it hit the $replyTokens-token output ceiling before saying anything"
-                            } else {
-                                "the provider sent an empty message"
-                            }
                             throw ModelReplyException(
-                                "HTTP ${res.code}, but model \"$model\" returned no text: $why " +
-                                    "(${CompletionText.emptyReplyReason(responseBody)}).",
+                                "HTTP ${res.code}, but model \"$model\" returned no text: the provider sent " +
+                                    "an empty message (${CompletionText.emptyReplyReason(responseBody)}).",
                             )
                         }
 
@@ -577,6 +588,10 @@ class CloudLlm(
                     throw e
                 } catch (e: NonRetryableLlmException) {
                     // #91: a malformed 200 is equally deterministic.
+                    throw e
+                } catch (e: OutputTruncatedException) {
+                    // Keep the typed output-limit failure so the kernel can
+                    // tell the model to split the work instead of stopping.
                     throw e
                 } catch (e: Exception) {
                     lastErr = e.message
@@ -957,14 +972,16 @@ class CloudLlm(
                 truncated = finishReason == "length",
             )
         }
+        if (finishReason == "length" && content.isBlank()) {
+            throw OutputTruncatedException(
+                "HTTP 200, but model \"$model\" hit the $replyTokens-token output ceiling before saying anything.",
+            )
+        }
         val text = content.toString().ifBlank { reasoning.toString() }
         if (text.isBlank()) {
-            val why = if (finishReason == "length") {
-                "it hit the $replyTokens-token output ceiling before saying anything"
-            } else {
-                "the provider stream sent no text"
-            }
-            throw ModelReplyException("HTTP 200, but model \"$model\" returned no text: $why.")
+            throw ModelReplyException(
+                "HTTP 200, but model \"$model\" returned no text: the provider stream sent no text.",
+            )
         }
         return Llm.LlmResponse.Text(text, done = finishReason == null || finishReason == "stop")
     }
@@ -997,7 +1014,8 @@ class CloudLlm(
             ?: throw NonRetryableLlmException(
                 "HTTP $code without an assistant message (finish_reason=$finish): ${body.take(240)}",
             )
-        val content = CompletionText.of(msg)
+        val rawContent = CompletionText.content(msg)
+        val content = rawContent.ifBlank { CompletionText.reasoning(msg) }
         val toolCallsEl = msg.get("tool_calls")
         if (toolCallsEl != null && !toolCallsEl.isJsonNull && !toolCallsEl.isJsonArray) {
             throw NonRetryableLlmException(
@@ -1005,14 +1023,17 @@ class CloudLlm(
             )
         }
         val toolCallsArr = toolCallsEl?.takeIf { it.isJsonArray }?.asJsonArray
+        if (finish == "length" && rawContent.isBlank() &&
+            (toolCallsArr == null || toolCallsArr.size() == 0)
+        ) {
+            throw OutputTruncatedException(
+                "HTTP $code, but model \"$model\" hit the $replyTokens-token output ceiling before " +
+                    "saying anything (${CompletionText.emptyReplyReason(body)}).",
+            )
+        }
         if (content.isBlank() && (toolCallsArr == null || toolCallsArr.size() == 0)) {
-            val why = if (finish == "length") {
-                "it hit the $replyTokens-token output ceiling before saying anything"
-            } else {
-                "the provider sent an empty message"
-            }
             throw ModelReplyException(
-                "HTTP $code, but model \"$model\" returned no text: $why " +
+                "HTTP $code, but model \"$model\" returned no text: the provider sent an empty message " +
                     "(${CompletionText.emptyReplyReason(body)}).",
             )
         }

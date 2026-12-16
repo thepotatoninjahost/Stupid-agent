@@ -6,6 +6,7 @@ import host.vorv.llm.Llm
 import host.vorv.llm.LlmHttpException
 import host.vorv.llm.ModelReplyException
 import host.vorv.llm.NonRetryableLlmException
+import host.vorv.llm.OutputTruncatedException
 import host.vorv.llm.explainLlmFailure
 import host.vorv.llm.isPromptTooLargeError
 import host.vorv.llm.provider.AllProvidersRestingException
@@ -489,6 +490,39 @@ class CognitiveKernel(
                         // provider error, rate limit or network failure used to
                         // end the whole task; only exhaustion stops it now.
                         val engineSaid = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                        // An empty reply cut by the output ceiling is not a
+                        // dead provider: tell the model to split the work and
+                        // continue, with a cap so it cannot spin forever.
+                        if (e is OutputTruncatedException) {
+                            truncationsUsed++
+                            if (truncationsUsed > MAX_TRUNCATIONS) {
+                                val why = "The model hit the engine's ${llm.maxOutputTokens}-token " +
+                                    "output ceiling before writing anything $truncationsUsed times. " +
+                                    "Nothing was executed. Ask for the work in smaller pieces."
+                                _trace.emit(TraceStep.Error(why))
+                                eventSink.logEpisode(
+                                    "task_completed", "output truncated repeatedly",
+                                    "{\"iterations\":$iterations,\"taskId\":\"$taskId\"}",
+                                )
+                                return KernelApi.TaskResult(
+                                    false, why, iterations, toolCitations, toolCallCount,
+                                    error = "output_truncated",
+                                )
+                            }
+                            errorAttempts--
+                            messages.add(Llm.Message("user", buildString {
+                                appendLine("Your last reply hit the engine's ${llm.maxOutputTokens}-token " +
+                                    "output ceiling and ended before anything was shown. Nothing was executed.")
+                                appendLine("Split the work into smaller pieces (one file, one screen, or a shorter " +
+                                    "part per reply) and continue the task from where you were. Do not start over.")
+                            }))
+                            _trace.emit(TraceStep.Error("Reply hit the output ceiling before text; asking for smaller pieces"))
+                            eventSink.logEpisode(
+                                "nudge", "empty truncated reply",
+                                "{\"iteration\":$iterations,\"taskId\":\"$taskId\"}",
+                            )
+                            continue
+                        }
                         val honest = "iteration $iterations, prompt budget " +
                             "$promptBudget tokens for messages with ${toolSpecs.size} tools rendered, " +
                             "engine ${llm.label}: " +
