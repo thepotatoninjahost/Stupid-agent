@@ -346,6 +346,7 @@ class CloudLlm(
                             })
                         }
                     })
+                    nvidiaToolKwargs(model)?.let { add("chat_template_kwargs", it) }
                 }
             }.toString()
 
@@ -650,6 +651,7 @@ class CloudLlm(
                         })
                     }
                 })
+                nvidiaToolKwargs(model)?.let { add("chat_template_kwargs", it) }
             }
         }.toString()
 
@@ -1238,6 +1240,21 @@ class CloudLlm(
          * 4xx other than 429) that retrying cannot fix — [step] rethrows it
          * immediately instead of burning the retry budget on it.
          */
+        /**
+         * NVIDIA's Nemotron 3 Ultra page requires chat_template_kwargs with
+         * enable_thinking=true and force_nonempty_content=true when a request
+         * carries tools, or it can return empty content or no parsed tool call.
+         * Only NVIDIA's Nemotron 3 Ultra ids get this NVIDIA-specific field.
+         */
+        internal fun nvidiaToolKwargs(model: String): JsonObject? {
+            val id = model.trim().lowercase()
+            if (!id.startsWith("nvidia/nemotron-3-ultra")) return null
+            return JsonObject().apply {
+                addProperty("enable_thinking", true)
+                addProperty("force_nonempty_content", true)
+            }
+        }
+
         /** Shared client — one connection pool for every CloudLlm instance. */
         private val client: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
