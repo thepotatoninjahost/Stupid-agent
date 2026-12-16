@@ -226,6 +226,15 @@ class CognitiveKernel(
         /** True when the model states plainly that it cannot continue the job. */
         fun statesCannotContinue(text: String): Boolean = CANNOT_CONTINUE_PATTERN.containsMatchIn(text.lowercase())
 
+        /** True when the new message asks to build an APK or an Android app. */
+        fun asksForApk(prompt: String): Boolean {
+            val message = newMessageText(prompt).lowercase()
+            return Regex(
+                "\\b(?:build|make|create|compile|assemble|produce)\\b[^\\n]{0,120}" +
+                    "\\b(?:apk|android app|multi-screen app|multi screen app)\\b",
+            ).containsMatchIn(message)
+        }
+
         private val CANNOT_CONTINUE_PATTERN = Regex(
             "\\b(?:cannot|can't|can not|unable to)\\s+" +
                 "(?:continue|proceed|go on|complete|finish|do (?:this|that|it))\\b" +
@@ -342,6 +351,9 @@ class CognitiveKernel(
         var lastErrorDetail: String? = null
         var nudgesUsed = 0
         var truncationsUsed = 0
+        var lastToolOk: Boolean? = null
+        var lastToolName: String? = null
+        var sawSuccessfulBuildApp = false
         val rateCounts = HashMap<String, Int>()
 
         // Night session 2026-11-08 (acceptance-prep audit) — the citation
@@ -615,6 +627,40 @@ class CognitiveKernel(
                                 toolCallCount, error = "model_cannot_continue",
                             )
                         }
+                        when (val gate = actionTextGate(
+                            prompt = prompt,
+                            done = resp.done,
+                            lastToolOk = lastToolOk,
+                            lastToolName = lastToolName,
+                            lastToolError = lastToolError,
+                            sawSuccessfulBuildApp = sawSuccessfulBuildApp,
+                            nudgesUsed = nudgesUsed,
+                            maxOutputTokens = llm.maxOutputTokens,
+                        )) {
+                            is TextGate.Continue -> {
+                                nudgesUsed++
+                                messages.add(Llm.Message("assistant", resp.content))
+                                messages.add(Llm.Message("user", gate.correction))
+                                eventSink.logEpisode(
+                                    "nudge", gate.episode,
+                                    "{\"iteration\":$iterations,\"taskId\":\"$taskId\"}",
+                                )
+                                continue
+                            }
+                            is TextGate.Stop -> {
+                                _trace.emit(TraceStep.Done(gate.asked.take(200), iterations))
+                                eventSink.logEpisode(
+                                    "task_completed", gate.episode,
+                                    "{\"iterations\":$iterations,\"nudges\":$nudgesUsed,\"taskId\":\"$taskId\"}",
+                                )
+                                return KernelApi.TaskResult(
+                                    false, gate.asked, iterations, toolCitations, toolCallCount,
+                                    error = "not_done",
+                                )
+                            }
+                            TextGate.Accept -> Unit
+                        }
+
                         val proposesCode = resp.content.contains("```bash") ||
                             resp.content.contains("```python")
                         if ((taskNeedsWork || proposesCode) && toolCallCount == 0) {
@@ -901,6 +947,10 @@ class CognitiveKernel(
                             }
                             val actualMs = System.currentTimeMillis() - t0
                             toolCallCount++
+                            lastToolOk = result.ok
+                            lastToolName = tc.name
+                            lastToolError = result.error
+                            if (result.ok && tc.name == "build_app") sawSuccessfulBuildApp = true
 
                             // ---- full-output persistence (M-7) ----
                             // N-M2 (VRA-2026-1103): the per-task call index is part of the
@@ -1128,6 +1178,94 @@ class CognitiveKernel(
             }
             return KernelApi.TaskResult(false, "Error: $why", iterations, toolCitations, toolCallCount, error = why)
         }
+    }
+
+    sealed interface TextGate {
+        data object Accept : TextGate
+        data class Continue(val correction: String, val episode: String) : TextGate
+        data class Stop(val asked: String, val episode: String) : TextGate
+    }
+
+    /**
+     * Decides whether a text-only reply may end an action task. Kept outside
+     * run(): the giant state machine is near the JVM method-size limit, and
+     * an action request is not done after a failed tool, before build_app
+     * proves an APK exists, or when the reply was cut at the token limit.
+     */
+    internal fun actionTextGate(
+        prompt: String,
+        done: Boolean,
+        lastToolOk: Boolean?,
+        lastToolName: String?,
+        lastToolError: String?,
+        sawSuccessfulBuildApp: Boolean,
+        nudgesUsed: Int,
+        maxOutputTokens: Int,
+    ): TextGate {
+        if (!looksLikeActionRequest(prompt)) return TextGate.Accept
+        val job = jobSnippet(prompt)
+        val limit = "If you truly cannot continue, say plainly \"I cannot continue\" and why."
+        if (!done) {
+            if (nudgesUsed >= MAX_NUDGES) {
+                return TextGate.Stop(
+                    "The job is not done: the model reply hit the $maxOutputTokens-token output limit " +
+                        "$nudgesUsed times before finishing: \"$job\". Do you want me to continue?",
+                    "truncated answer on action request",
+                )
+            }
+            return TextGate.Continue(
+                buildString {
+                    appendLine("CORRECTION: your reply hit the engine's $maxOutputTokens-token output limit " +
+                        "before the job was done, and the job is not done: \"$job\".")
+                    appendLine("Continue from where you stopped. Do the remaining tool calls, or split long " +
+                        "content into smaller pieces and finish the job.")
+                    appendLine(limit)
+                },
+                "truncated-answer-on-action-request",
+            )
+        }
+        if (lastToolOk == false) {
+            val tool = lastToolName ?: "tool"
+            val why = lastToolError ?: "no error text"
+            if (nudgesUsed >= MAX_NUDGES) {
+                return TextGate.Stop(
+                    "The job is not done: the last tool call '$tool' failed ($why) and the model still " +
+                        "answered with text: \"$job\". Do you want me to continue?",
+                    "done claimed after failed tool",
+                )
+            }
+            return TextGate.Continue(
+                buildString {
+                    appendLine("CORRECTION: the job is not done: \"$job\".")
+                    appendLine("The last tool call '$tool' failed: $why.")
+                    appendLine("Read that error, fix the cause, and call the tool again. " +
+                        "Do not say it is done until the tool succeeds.")
+                    appendLine(limit)
+                },
+                "done-claimed-after-failed-tool",
+            )
+        }
+        if (asksForApk(prompt) && !sawSuccessfulBuildApp) {
+            if (nudgesUsed >= MAX_NUDGES) {
+                return TextGate.Stop(
+                    "The job is not done: no build_app call succeeded, so no APK is proven to exist " +
+                        "for: \"$job\". Do you want me to continue?",
+                    "apk not built",
+                )
+            }
+            return TextGate.Continue(
+                buildString {
+                    appendLine("CORRECTION: the job is not done: \"$job\".")
+                    appendLine("The job asks for an APK, and no build_app call has succeeded yet, so no " +
+                        "built APK is proven to exist.")
+                    appendLine("Call build_app with the project and the steps to prove it on the phone. " +
+                        "If the build fails, read its error and fix the file, then build again.")
+                    appendLine(limit)
+                },
+                "apk-not-built-yet",
+            )
+        }
+        return TextGate.Accept
     }
 
     /**
