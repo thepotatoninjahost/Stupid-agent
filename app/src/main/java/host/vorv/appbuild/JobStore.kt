@@ -56,6 +56,22 @@ object JobStore {
     }
 
     /**
+     * Every project folder with a job that is not finished, including one that
+     * stopped to ask the owner a question. A resend of the same sentence is the
+     * owner answering that question, so AppJob looks here and resumes the
+     * saved plan; boot auto-resume still uses [unfinished] so a waiting job
+     * never starts by itself.
+     */
+    fun allUnfinished(projectsRoot: File): List<Pair<File, JobState>> =
+        (projectsRoot.listFiles() ?: emptyArray())
+            .filter { it.isDirectory }
+            .mapNotNull { dir ->
+                val state = load(dir) ?: return@mapNotNull null
+                if (state.finished) null else dir to state
+            }
+            .sortedByDescending { it.first.lastModified() }
+
+    /**
      * Every project folder with a job that is not finished and is not waiting
      * on a question from the owner. A job that stopped to ask must not restart
      * by itself on the next app start: that would be a loop, not a resume.

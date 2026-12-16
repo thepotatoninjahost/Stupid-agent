@@ -112,7 +112,9 @@ class AppJob internal constructor(
         }
 
         // ---- resume: the same sentence, an unfinished job, the same folder.
-        val saved = JobStore.unfinished(projectsRoot).firstOrNull { it.second.sentence == sentence }
+        // Include a job waiting on a question: the owner sending the same
+        // sentence again is answering it, so resume the saved plan and steps.
+        val saved = JobStore.allUnfinished(projectsRoot).firstOrNull { it.second.sentence == sentence }
         var state = saved?.second ?: JobState(sentence = sentence)
         var plan: AppPlan? = state.planJson.takeIf { it.isNotBlank() }
             ?.let { (AppPlan.parse(it) as? AppPlan.Result.Ok)?.plan }
