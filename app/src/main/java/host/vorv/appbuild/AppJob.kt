@@ -530,10 +530,16 @@ class AppJob internal constructor(
                 build = attempt
                 if (attempt.ok && attempt.apk != null) break
                 val output = attempt.steps.joinToString("\n") + "\n" + (attempt.error ?: "")
-                val diagnostic = CompileError.first(output, planValue.files)
-                val scaffoldError = CompileError.first(output, AppScaffold.kotlinFiles(planValue))
+                // Include every file the model wrote, not only plan.files: a
+                // layout written in a screen step may not be listed there, and
+                // the resource error names its full path (res/layout/...).
+                val modelFiles = (planValue.files + cursor.state.modelFiles).distinct()
+                val scaffoldFiles = AppScaffold.kotlinFiles(planValue)
+                val diagnostic = CompileError.first(output, modelFiles)
+                val scaffoldError = CompileError.first(output, scaffoldFiles)
+                val reported = attempt.failureFile?.takeIf { it.isNotBlank() }
                 val failing = diagnostic?.name
-                    ?: attempt.failureFile?.substringAfterLast('/')
+                    ?: reported?.substringAfterLast('/')
                     ?: scaffoldError?.name
                 if (failing == null) {
                     cursor.park(
@@ -547,15 +553,17 @@ class AppJob internal constructor(
                         ask = true,
                     )
                 }
-                val isModelFile = planValue.files.any { File(it).name == failing || it == failing }
-                val isScaffold = AppScaffold.kotlinFiles(planValue).contains(failing)
+                val isModelFile = modelFiles.any { it == reported || File(it).name == failing }
+                val isScaffold = scaffoldFiles.any { it == reported || File(it).name == failing }
                 if (isScaffold && !isModelFile) {
                     return@withContext stopped(
                         "The app code I wrote failed to compile ($failing). That is my fault, not the model's. " +
                             "I stopped.",
                     )
                 }
-                val file = planValue.files.firstOrNull { File(it).name == failing || it == failing } ?: failing
+                val file = modelFiles.firstOrNull { it == reported || File(it).name == failing }
+                    ?: reported
+                    ?: failing
                 val attempts = rewrites[file] ?: 0
                 when (val next = AppJobPolicy.afterBuild(false, builds, failing, attempts)) {
                     is AppJobPolicy.Next.Test -> break
