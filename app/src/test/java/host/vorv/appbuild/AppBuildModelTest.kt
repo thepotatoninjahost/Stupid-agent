@@ -21,6 +21,18 @@ class AppBuildModelTest {
     }
 
     @Test
+    fun `the selected provider route is offered even when its key is saved under custom`() {
+        val chosen = AppBuildModel.Route(
+            label = "Custom / self-hosted · ${AppBuildModel.PRIMARY}",
+            baseUrl = "https://integrate.api.nvidia.com/v1",
+            model = AppBuildModel.PRIMARY,
+            key = "k",
+        )
+        val routes = AppBuildModel.routes(listOf(chosen)) { "" }
+        assertEquals("the selected custom route must be first", chosen, routes.first())
+    }
+
+    @Test
     fun `the free pool follows the NVIDIA routes, each with its own key`() {
         val routes = AppBuildModel.routes { id -> if (id == "nvidia" || id == "groq") "k" else "" }
         assertTrue(routes.size >= 4)

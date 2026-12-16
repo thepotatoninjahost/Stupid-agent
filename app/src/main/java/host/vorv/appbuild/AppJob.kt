@@ -57,6 +57,8 @@ class AppJob internal constructor(
      * production passes null and the real routes are proved first.
      */
     private val model: (suspend (String) -> String?)? = null,
+    /** The selected Setup route (including Custom); null/empty in tests. */
+    private val selectedRoutes: List<AppBuildModel.Route> = emptyList(),
     /** A builder instead of [PhoneBuilder]'s phone payload; null in production. */
     private val builder: (suspend (File, AppIdentity.Identity) -> PhoneBuilder.Build)? = null,
     /** A phone test instead of native_test; null in production. */
@@ -95,7 +97,7 @@ class AppJob internal constructor(
         // ---- which brain, proved before it is asked for a large app.
         val route: Route
         if (model == null) {
-            val routes = AppBuildModel.routes(keyFor)
+            val routes = AppBuildModel.routes(selectedRoutes, keyFor)
             if (routes.isEmpty()) {
                 return@withContext stopped("No free model key is saved, so no app can be written. Add one in Setup.")
             }

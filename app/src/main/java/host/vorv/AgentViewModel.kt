@@ -1946,11 +1946,28 @@ class AgentViewModel(
                     workspaceUri = _state.value.workspaceUri,
                     decidePlan = { request -> consent.request(request) },
                 )
+                val selectedRoutes = runCatching {
+                    val pid = prefs.cloudProviderId.first().let(::normalizeProviderId)
+                    host.vorv.llm.provider.ProviderPool.routesFor(
+                        pid,
+                        prefs.cloudBaseUrl.first(),
+                        prefs.cloudCustomModel.first(),
+                        secrets.keys.value,
+                    ).map { r ->
+                        host.vorv.appbuild.AppBuildModel.Route(
+                            label = r.label,
+                            baseUrl = r.baseUrl,
+                            model = r.modelId,
+                            key = r.apiKey,
+                        )
+                    }
+                }.getOrDefault(emptyList())
                 val job = host.vorv.appbuild.AppJob(
                     context = appContext,
                     projectsRoot = host.vorv.appbuild.AppJob.projectsRoot(appContext),
                     sentence = sentence,
                     keyFor = { id -> secrets.keyFor(id) },
+                    selectedRoutes = selectedRoutes,
                     ctx = ctx,
                     onCard = { card -> _state.update { it.copy(appBuild = card) } },
                 )

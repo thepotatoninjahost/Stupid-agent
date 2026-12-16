@@ -27,9 +27,18 @@ object AppBuildModel {
 
     data class Route(val label: String, val baseUrl: String, val model: String, val key: String)
 
-    /** The routes with a key, best first; NVIDIA's two fallbacks before the pool. */
-    fun routes(keyFor: (String) -> String): List<Route> {
+    /** The routes with a key, best first; the selected route first, then NVIDIA's
+     *  two fallbacks and the rest of the pool. */
+    fun routes(
+        selectedRoutes: List<Route> = emptyList(),
+        keyFor: (String) -> String,
+    ): List<Route> {
         val out = mutableListOf<Route>()
+        // The owner's selected provider may be Custom, whose key is saved under
+        // "custom", not a preset id. Include that real route first so an app
+        // request does not stop with "no free model key is saved" while the
+        // selected provider has a working key.
+        out += selectedRoutes
         val nvidia = ProviderRegistry.byId("nvidia")
         val nvidiaKey = keyFor("nvidia").trim()
         if (nvidia != null && nvidiaKey.isNotEmpty()) {
