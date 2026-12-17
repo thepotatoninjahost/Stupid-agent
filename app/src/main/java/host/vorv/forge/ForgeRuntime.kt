@@ -326,6 +326,7 @@ internal fun forgeJvmLayoutProblems(dir: File): String? {
     if (!File(dir, "lib/modules").isFile) return "payload incomplete: the JVM image (lib/modules) is missing"
     if (!File(dir, "lib/jvm.cfg").isFile) return "payload incomplete: lib/jvm.cfg is missing"
     if (!File(dir, "lib/jrt-fs.jar").isFile) return "payload incomplete: lib/jrt-fs.jar is missing"
+    if (!File(dir, "lib/tzdb.dat").isFile) return "payload incomplete: lib/tzdb.dat is missing"
     if (!File(dir, "bin/java").isFile) return "payload incomplete: bin/java is missing"
     return null
 }

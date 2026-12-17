@@ -18,6 +18,7 @@
         "lib/modules": "lib/modules",
         "lib/jvm.cfg": "lib/jvm.cfg",
         "lib/jrt-fs.jar": "lib/jrt-fs.jar",
+        "lib/tzdb.dat": "lib/tzdb.dat",
         "lib/libjimage.so": "libjimage.so",
         "lib/server/libjvm.so": "libjvm.so",
         "lib/libjava.so": "libjava.so",

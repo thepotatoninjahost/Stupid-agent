@@ -217,6 +217,7 @@ val requiredPayload = listOf(
     "src/main/assets/forge/jvm/lib/modules",
     "src/main/assets/forge/jvm/lib/jvm.cfg",
     "src/main/assets/forge/jvm/lib/jrt-fs.jar",
+    "src/main/assets/forge/jvm/lib/tzdb.dat",
 )
 
 /**

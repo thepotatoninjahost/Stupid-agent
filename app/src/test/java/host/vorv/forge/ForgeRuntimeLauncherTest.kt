@@ -83,6 +83,7 @@ class ForgeRuntimeLauncherTest {
         File(home, "lib/modules").writeText("image")
         File(home, "lib/jvm.cfg").writeText("-server KNOWN")
         File(home, "lib/jrt-fs.jar").writeText("jar")
+        File(home, "lib/tzdb.dat").writeText("tz")
         File(home, "bin").mkdirs()
         File(home, "bin/java").writeText("copy")
         assertNull(forgeJvmLayoutProblems(home))
@@ -94,6 +95,10 @@ class ForgeRuntimeLauncherTest {
         File(home, "lib/jrt-fs.jar").delete()
         assertTrue(forgeJvmLayoutProblems(home)!!.contains("jrt-fs.jar"))
         File(home, "lib/jrt-fs.jar").writeText("jar")
+
+        File(home, "lib/tzdb.dat").delete()
+        assertTrue(forgeJvmLayoutProblems(home)!!.contains("tzdb.dat"))
+        File(home, "lib/tzdb.dat").writeText("tz")
 
         File(home, "lib/jvm.cfg").delete()
         assertTrue(forgeJvmLayoutProblems(home)!!.contains("jvm.cfg"))
