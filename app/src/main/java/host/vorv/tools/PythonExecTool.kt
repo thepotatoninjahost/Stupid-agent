@@ -332,10 +332,10 @@ class PythonExecTool(private val appContext: android.content.Context) : Tool {
                         error = "no result returned",
                         durationMs = System.currentTimeMillis() - t0)
 
-                val ok = result["ok"]?.toBoolean() ?: false
-                val stdout = result["stdout"]?.toString() ?: ""
-                val stderr = result["stderr"]?.toString() ?: ""
-                val errorStr = result["error"]?.toString()
+                val ok = result.callAttr("get", "ok")?.toBoolean() ?: false
+                val stdout = result.callAttr("get", "stdout")?.toString() ?: ""
+                val stderr = result.callAttr("get", "stderr")?.toString() ?: ""
+                val errorStr = result.callAttr("get", "error")?.toString()
                 val error = errorStr?.takeIf { it != "None" && it.isNotBlank() }
 
                 ToolResult(
