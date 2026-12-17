@@ -34,7 +34,7 @@ class ForgeCompilerVerificationTest {
         val dir = populated()
         var asked: List<File> = emptyList()
         val compiler = ForgeCompiler(
-            javaExecutable = "/definitely/not/a/java",
+            javaCommand = listOf("/definitely/not/a/java"),
             toolchainLibDir = dir,
             androidJar = null,
             workRoot = dir,
@@ -59,7 +59,7 @@ class ForgeCompilerVerificationTest {
     @Test
     fun `a compiler with no pinned inventory refuses to run`() {
         val compiler = ForgeCompiler(
-            javaExecutable = "/definitely/not/a/java",
+            javaCommand = listOf("/definitely/not/a/java"),
             toolchainLibDir = populated(),
             androidJar = null,
             workRoot = tempDir(),
@@ -74,7 +74,7 @@ class ForgeCompilerVerificationTest {
         val dir = tempDir()
         var asked = false
         val compiler = ForgeCompiler(
-            javaExecutable = "/definitely/not/a/java",
+            javaCommand = listOf("/definitely/not/a/java"),
             toolchainLibDir = dir,
             androidJar = null,
             workRoot = dir,

@@ -607,7 +607,7 @@ class HealingAgent(
         source.writeText(fixedSource)
 
         val compiler = host.vorv.forge.ForgeCompiler(
-            javaExecutable = runtime.tool("java").first(),
+            javaCommand = runtime.tool("java"),
             toolchainLibDir = runtime.toolsDir,
             androidJar = runtime.androidJar,
             workRoot = paths.workRoot,

@@ -44,7 +44,7 @@ class ForgeCompilerDrainTest {
             setExecutable(true)
         }
         val compiler = ForgeCompiler(
-            javaExecutable = fakeJava.absolutePath,
+            javaCommand = listOf(fakeJava.absolutePath),
             toolchainLibDir = libs,
             androidJar = null,
             workRoot = tmp.newFolder("work"),

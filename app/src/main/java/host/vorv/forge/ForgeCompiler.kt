@@ -15,7 +15,8 @@ import java.util.concurrent.TimeUnit
  * same on a desktop JVM and on the phone's bundled runtime.
  */
 class ForgeCompiler(
-    private val javaExecutable: String,
+    /** Prefix that starts the bundled JVM (`java`, or the `/system/bin/sh -c exec -a ...` wrapper). */
+    private val javaCommand: List<String>,
     private val toolchainLibDir: File,
     private val androidJar: File?,
     private val workRoot: File,
@@ -91,7 +92,7 @@ class ForgeCompiler(
 
         val compile = exec(
             ToolchainArgs.kotlincCommand(
-                javaExecutable = javaExecutable,
+                javaCommand = javaCommand,
                 compilerClasspath = compilerClasspath,
                 targetClasspath = targetClasspathWithStdlib(targetClasspath),
                 outputDir = classesDir,
@@ -122,7 +123,7 @@ class ForgeCompiler(
 
         val dex = exec(
             ToolchainArgs.d8Command(
-                javaExecutable = javaExecutable,
+                javaCommand = javaCommand,
                 d8Jar = d8Jar,
                 classFiles = classFiles,
                 outputDir = dexDir,

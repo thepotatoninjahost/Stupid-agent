@@ -192,7 +192,7 @@ class PhoneBuilder internal constructor(
             // in this APK. The Debian guest has no android.jar and no dexer, so
             // it is deliberately not used here.
             val compiler = ForgeCompiler(
-                javaExecutable = runtime.tool("java").first(),
+                javaCommand = runtime.tool("java"),
                 toolchainLibDir = runtime.toolsDir,
                 androidJar = runtime.androidJar,
                 workRoot = work,
@@ -249,8 +249,8 @@ class PhoneBuilder internal constructor(
         val keystore = ensureKeystore() ?: return@withContext fail("sign", "could not create the signing key")
         val signed = File(work, "$outputName.apk")
         val sign = runtime.exec(
-            listOf(
-                runtime.tool("java").first(), "-Djava.home=${runtime.home.absolutePath}",
+            runtime.tool(
+                "java",
                 "-jar", runtime.apksignerJar.absolutePath,
                 "sign",
                 "--ks", keystore.file.absolutePath,
@@ -266,8 +266,8 @@ class PhoneBuilder internal constructor(
 
         // A signature that was not checked is a guess: ask apksigner itself.
         val verify = runtime.exec(
-            listOf(
-                runtime.tool("java").first(), "-Djava.home=${runtime.home.absolutePath}",
+            runtime.tool(
+                "java",
                 "-jar", runtime.apksignerJar.absolutePath,
                 "verify", "--print-certs", signed.absolutePath,
             ),

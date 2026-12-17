@@ -38,10 +38,9 @@ interface ForgeToolchain {
 }
 
 /**
- * The JVM image's module file. The payload layout used here keeps it at
- * `jvm/modules`; ForgeRuntime's provisioning used to copy it under `lib/`.
- * Both are accepted, because a build that refuses to run over a directory
- * name is not safer, only broken.
+ * The JVM image's module file. The shipped payload keeps it at
+ * `jvm/lib/modules`, the JDK home layout HotSpot reads; a flat `modules` at
+ * the home root is still accepted by old callers/tests.
  */
 internal fun jvmModules(dir: File): File? =
     File(dir, "lib/modules").takeIf { it.isFile } ?: File(dir, "modules").takeIf { it.isFile }
