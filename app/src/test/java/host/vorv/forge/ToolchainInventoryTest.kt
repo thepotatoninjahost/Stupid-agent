@@ -56,6 +56,30 @@ class ToolchainInventoryTest {
         }
     }
 
+    /**
+     * A JVM home that boots needs lib/modules, lib/jvm.cfg and libjimage.so;
+     * libandroid-spawn needs libc++_shared. A payload without them copies
+     * fine, passes every older check, then dies on the first build.
+     */
+    @Test
+    fun `the JVM payload ships every file needed to boot`() {
+        val packages = runtimeManifest()["packages"].asJsonArray.map { it.asJsonObject }
+        val jdk = packages.first { it["name"].asString == "openjdk-17" }
+        val jdkTake = jdk["take"].asJsonObject.keySet()
+        for (needed in listOf("lib/modules", "lib/jvm.cfg", "lib/libjimage.so")) {
+            assertTrue("openjdk-17 take is missing $needed", needed in jdkTake)
+        }
+        assertEquals(
+            "modules belongs under the JVM home's lib/",
+            "lib/modules",
+            jdk["take"].asJsonObject["lib/modules"].asString,
+        )
+        val cxx = packages.firstOrNull { it["name"].asString == "libc++" }
+        assertTrue("the payload has no libc++ package for libandroid-spawn", cxx != null)
+        val cxxTake = cxx!!["take"].asJsonObject
+        assertEquals("libc++_shared.so", cxxTake["lib/libc++_shared.so"].asString)
+    }
+
     /** A-257: the app's jar names are the manifest's jar names. */
     @Test
     fun `the compiler and tool jar names match the manifest`() {

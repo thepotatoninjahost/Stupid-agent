@@ -151,6 +151,23 @@ def main(argv: list[str]) -> int:
     patch(talloc, b"libtalloc.so.2", b"libtalloc.so", expect_at_least=0)
     print(f"soname   {talloc}: libtalloc.so.2 -> libtalloc.so")
 
+    # Android's bionic has no libz.so.1: the system zlib is libz.so. The Termux
+    # JDK was linked against the Termux zlib soname, so libjli (the launcher)
+    # and libzip (java.util.zip / the Kotlin compiler reading jars) could not
+    # load at all on a phone. Shorter name, same-length NUL-padded patch in
+    # the dynamic string table; the system libz.so exports every symbol they
+    # import (inflate*, deflate*, crc32).
+    zpatched = []
+    for name in sorted(os.listdir(jni)):
+        if not name.endswith(".so"):
+            continue
+        path = os.path.join(jni, name)
+        n = patch(path, b"libz.so.1", b"libz.so", expect_at_least=0)
+        if n:
+            zpatched.append(f"{name}({n})")
+    if zpatched:
+        print("needed   libz.so.1 -> libz.so (Android system zlib): " + ", ".join(zpatched))
+
     # A-254: every library that still names Termux in its runpath gets the two
     # directories it is actually loaded from. This includes libjvm, libjava,
     # libjli and the launchers, which the old script left alone.
@@ -181,7 +198,10 @@ def main(argv: list[str]) -> int:
     for name in sorted(os.listdir(jni)):
         if not name.endswith(".so"):
             continue
-        dyn = dt_strings(os.path.join(jni, name))
+        path = os.path.join(jni, name)
+        if b"libz.so.1\0" in open(path, "rb").read():
+            sys.exit(f"FAILED: {name} still needs libz.so.1, which Android does not provide")
+        dyn = dt_strings(path)
         for key in ("runpath", "rpath"):
             value = dyn.get(key)
             if value and "com.termux" in value:

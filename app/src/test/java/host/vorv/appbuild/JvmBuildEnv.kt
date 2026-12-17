@@ -32,13 +32,13 @@ internal class JvmToolchain(
 
     override suspend fun provision(): Result<File> = Result.success(home)
 
-    /** The real inventory check. The JVM image is the payload's `jvm/modules`. */
+    /** The real inventory check. The JVM image is the payload's `jvm/lib/modules`. */
     override fun verifyToolchain(files: List<File>): List<String> {
         val parsed = ToolchainManifest.parse(manifest.readText())
         if (parsed is ToolchainManifest.Parsed.Invalid) return listOf(parsed.reason)
         val entries = (parsed as ToolchainManifest.Parsed.Ok).entries
         val mapped = files.map { f ->
-            if (f.name == "modules") File(payloadRoot, "jvm/modules") else f
+            if (f.name == "modules") File(payloadRoot, "jvm/lib/modules") else f
         }
         return ToolchainManifest.verifyFiles(entries, payloadRoot, mapped, ToolchainManifest::sha256)
     }

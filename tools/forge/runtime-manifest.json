@@ -15,7 +15,9 @@
         "bin/javac": "libforge-javac.so",
         "bin/jar": "libforge-jar.so",
         "bin/keytool": "libforge-keytool.so",
-        "lib/modules": "modules",
+        "lib/modules": "lib/modules",
+        "lib/jvm.cfg": "lib/jvm.cfg",
+        "lib/libjimage.so": "libjimage.so",
         "lib/server/libjvm.so": "libjvm.so",
         "lib/libjava.so": "libjava.so",
         "lib/libjli.so": "libjli.so",
@@ -48,6 +50,17 @@
       "prefix": "data/data/com.termux/files/usr/lib",
       "take": {
         "libandroid-spawn.so": "libandroid-spawn.so"
+      }
+    },
+    {
+      "name": "libc++",
+      "url": "https://packages.termux.dev/apt/termux-main/pool/main/libc/libc++/libc++_30_aarch64.deb",
+      "sha256": "53d0b84a7ba7459024257cb94d5b136fe13ef858567f65a8064b35950799f2ca",
+      "bytes": 341604,
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "prefix": "data/data/com.termux/files/usr",
+      "take": {
+        "lib/libc++_shared.so": "libc++_shared.so"
       }
     }
   ],
