@@ -9,11 +9,10 @@ import kotlinx.coroutines.isActive
 /**
  * memory_write - persist a fact for future sessions.
  *
- * v0.5.0: removed the EmbeddingCache path. GenieX's LlmWrapper API does not
- * expose an embed() call (unlike the llama-android library we used in
- * v0.2.0-v0.4.0). memory_recall falls back to Room FTS4 + LIKE keyword
- * search, which is what we actually use today anyway — the vector path
- * was an optimization that never shipped end-to-end.
+ * A written note is stored in Room and, when the "Find my notes by meaning"
+ * setting is on, added to the meaning index right away (docs/RULES.md: memory
+ * is found by meaning, not only by shared words). FTS4 + LIKE words remain
+ * as a fallback for exact identifiers and for when no model key is present.
  */
 class MemoryWriteTool(
     private val db: VorvDatabase,
@@ -152,11 +151,8 @@ internal fun recallLimit(requested: Int?): Int =
     (requested ?: 5).coerceIn(1, MAX_RECALL_RESULTS)
 
 /**
- * memory_recall - search long-term memory by keyword (FTS4 + LIKE fallback).
- *
- * v0.5.0: vector path removed (GenieX doesn't expose embed() through
- * LlmWrapper). Keyword search is what's used — and it's plenty good for
- * a coding agent's small knowledge base.
+ * memory_recall - find long-term memories by meaning and by keyword (FTS4 +
+ * LIKE fallback), or fetch one memory in full by id.
  */
 class MemoryRecallTool(
     private val db: VorvDatabase,
@@ -169,7 +165,7 @@ class MemoryRecallTool(
     internal val maxResults: Int get() = MAX_RECALL_RESULTS
 
     override val name = "memory_recall"
-    override val description = "Search long-term memory by keyword, or fetch one memory in full by id. Returns top matches with their memory IDs. Use when the user asks about something you may have learned before, or when a truncated preview names an id."
+    override val description = "Search long-term memory by meaning (when the find-by-meaning setting is on) and by keyword, or fetch one memory in full by id. Returns top matches with their memory IDs. Use when the user asks about something you may have learned before, or when a truncated preview names an id."
 
     override fun schema() = JsonObject().apply {
         addProperty("type", "object")

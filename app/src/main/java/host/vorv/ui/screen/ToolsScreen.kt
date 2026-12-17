@@ -33,8 +33,8 @@ fun ToolsScreen(state: AgentState) {
     // while 24 were registered, and self_update was missing while 25 were
     // registered (#204). Register a tool and add it here in the same change.
     val ready = listOf(
-        "memory_write" to "Persist a fact for future sessions (Room + FTS4)",
-        "memory_recall" to "FTS4 keyword search + LIKE fallback",
+        "memory_write" to "Persist a fact for future sessions; it joins the meaning index when the find-by-meaning setting is on",
+        "memory_recall" to "Find memories by meaning (with FTS4 keyword fallback), or fetch one memory in full by id",
         "memory_web" to "Inspect the associative knowledge web: stats, keyword query, one node by id — the graph that grows from every chat and task",
         "js_exec" to "Rhino sandbox: ClassShutter, no Java interop, 5s budget",
         "computer_run" to "Run a program on the app's own computer: js (sandboxed JavaScript, no file/network) or python (the sandboxed interpreter); real output under a hard deadline",
