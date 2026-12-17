@@ -385,6 +385,7 @@ internal fun packApk(
     for ((path, bytes) in resources) entries += path to bytes
     entries.sortBy { it.first }
 
+    val overhead = zipExtraOverhead()
     BufferedOutputStream(FileOutputStream(out)).use { file ->
         val counting = CountingOutputStream(file)
         ZipOutputStream(counting).use { writer ->
@@ -395,7 +396,7 @@ internal fun packApk(
                     entry.size = bytes.size.toLong()
                     entry.compressedSize = bytes.size.toLong()
                     entry.crc = crc32(bytes)
-                    entry.extra = alignmentExtra(counting.count, name, 4)
+                    entry.extra = alignmentExtra(counting.count, name, 4, overhead)
                 } else {
                     entry.method = ZipEntry.DEFLATED
                 }
@@ -424,6 +425,7 @@ private fun crc32(bytes: ByteArray): Long {
 }
 
 internal fun packApkFrom(template: File, dex: File, out: File, manifest: ByteArray? = null) {
+    val overhead = zipExtraOverhead()
     BufferedOutputStream(FileOutputStream(out)).use { file ->
         val counting = CountingOutputStream(file)
         ZipOutputStream(counting).use { writer ->
@@ -442,7 +444,7 @@ internal fun packApkFrom(template: File, dex: File, out: File, manifest: ByteArr
                         writer.closeEntry()
                         return@forEach
                     }
-                    writer.putNextEntry(copyEntry(entry, counting.count))
+                    writer.putNextEntry(copyEntry(entry, counting.count, overhead))
                     zip.getInputStream(entry).use { it.copyTo(writer) }
                     writer.closeEntry()
                 }
@@ -461,7 +463,7 @@ internal fun packApkFrom(template: File, dex: File, out: File, manifest: ByteArr
     }
 }
 
-private fun copyEntry(entry: ZipEntry, offset: Long): ZipEntry {
+private fun copyEntry(entry: ZipEntry, offset: Long, extraOverhead: Int): ZipEntry {
     val copy = ZipEntry(entry.name).apply {
         method = entry.method
         time = entry.time
@@ -471,19 +473,50 @@ private fun copyEntry(entry: ZipEntry, offset: Long): ZipEntry {
         copy.size = entry.size
         copy.compressedSize = entry.size
         copy.crc = entry.crc
-        copy.extra = alignmentExtra(offset, entry.name, 4)
+        copy.extra = alignmentExtra(offset, entry.name, 4, extraOverhead)
     }
     return copy
 }
 
 /**
+ * Bytes the JDK's ZipOutputStream adds to every local header on its own.
+ *
+ * On the bundled JDK 17 it writes a 9-byte 0x5455 extended-timestamp field
+ * whenever the entry has a time, on top of `entry.extra`. The alignment
+ * padding was computed without those 9 bytes, so resources.arsc landed at
+ * offset 537 on the phone (odd, not 4-byte aligned) and the installer would
+ * refuse the APK. The host JVM did not add the field, so unit tests passed
+ * while the phone build failed. Measuring the overhead with the same JVM and
+ * the same entry time makes the padding right wherever the build runs.
+ */
+private fun zipExtraOverhead(): Int {
+    val bytes = java.io.ByteArrayOutputStream()
+    ZipOutputStream(bytes).use { z ->
+        z.putNextEntry(
+            ZipEntry("x").apply {
+                time = 315532800000L
+                method = ZipEntry.STORED
+                size = 0
+                compressedSize = 0
+                crc = 0
+            },
+        )
+        z.closeEntry()
+    }
+    val b = bytes.toByteArray()
+    if (b.size < 30 || le32(b, 0) != 0x04034b50) return 0
+    return le16(b, 28)
+}
+
+/**
  * The local file header is 30 bytes + name + extra and starts at [offset]. The
  * 0xD935 field is Android's alignment marker: u16 id, u16 data length, u16
- * alignment, then padding, so its total size is 6 + pad.
+ * alignment, then padding, so its total size is 6 + pad. [extraOverhead] is
+ * what ZipOutputStream appends beside it (see [zipExtraOverhead]).
  */
-private fun alignmentExtra(offset: Long, name: String, alignment: Int): ByteArray {
+private fun alignmentExtra(offset: Long, name: String, alignment: Int, extraOverhead: Int = 0): ByteArray {
     val nameLen = name.toByteArray(Charsets.UTF_8).size
-    val minimum = offset + 30 + nameLen + 6
+    val minimum = offset + 30 + nameLen + extraOverhead + 6
     val pad = ((alignment - (minimum % alignment)) % alignment).toInt()
     val dataLen = 2 + pad
     val extra = ByteArray(4 + dataLen)
