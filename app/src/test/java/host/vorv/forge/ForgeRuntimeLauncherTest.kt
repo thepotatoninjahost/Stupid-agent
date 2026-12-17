@@ -99,6 +99,29 @@ class ForgeRuntimeLauncherTest {
     }
 
     @Test
+    fun `provisioning copies the JVM libs into the home and leaves other native libs alone`() {
+        val f = fixture()
+        for (name in listOf("libforge-java.so", "libforge-javac.so", "libforge-proot.so",
+            "libjvm.so", "libjava.so", "libandroid-shmem.so", "libc++_shared.so", "libzip.so",
+            "libQnnHtpPrepare.so", "libgeniex.so")) {
+            File(f.native, name).writeText(name)
+        }
+        val copies = forgeJvmNativeCopies(f.native, f.home).map { (from, to) ->
+            from.name to to.relativeTo(f.home).invariantSeparatorsPath
+        }.toMap()
+        assertEquals("bin/java", copies["libforge-java.so"])
+        assertEquals("bin/javac", copies["libforge-javac.so"])
+        assertEquals("lib/server/libjvm.so", copies["libjvm.so"])
+        assertEquals("lib/libjava.so", copies["libjava.so"])
+        assertEquals("lib/libandroid-shmem.so", copies["libandroid-shmem.so"])
+        assertEquals("lib/libc++_shared.so", copies["libc++_shared.so"])
+        assertEquals("lib/libzip.so", copies["libzip.so"])
+        assertFalse(copies.containsKey("libQnnHtpPrepare.so"))
+        assertFalse(copies.containsKey("libgeniex.so"))
+        assertFalse(copies.containsKey("libforge-proot.so"))
+    }
+
+    @Test
     fun `kotlinc and d8 keep the whole java command prefix in order`() {
         val prefix = listOf(
             "/system/bin/sh", "-c", "script", "vorv-java",

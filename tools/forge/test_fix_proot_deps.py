@@ -17,7 +17,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "fix-proot-deps.py"
 TERMUX = "/data/data/com.termux/files/usr/lib"
-JVM_RUNPATH = "$ORIGIN:$ORIGIN/../lib"
+JVM_RUNPATH = "$ORIGIN:$ORIGIN/..:$ORIGIN/../lib"
 
 # (file name, SONAME, expected runpath after the patch)
 LIBS = [

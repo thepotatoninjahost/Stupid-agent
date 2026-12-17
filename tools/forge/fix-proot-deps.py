@@ -20,9 +20,11 @@ proot needs three in-place edits without touching link order or offsets:
                            that question entirely.
 
 The JVM libraries keep a Termux path too. Their runpath becomes
-$ORIGIN:$ORIGIN/../lib, which covers both places they are loaded from:
-nativeLibraryDir and filesDir/forge/jvm/lib/server (ForgeRuntime copies
-libjvm.so into lib/server there, and its dependencies live in ../lib).
+$ORIGIN:$ORIGIN/..:$ORIGIN/../lib, which covers every place they are loaded
+from: nativeLibraryDir (flat), filesDir/forge/jvm/lib, and
+filesDir/forge/jvm/lib/server — libjvm.so lives in lib/server and its
+dependencies (libjava, libandroid-shmem, libc++_shared, libzip, ...) live
+in ../lib, i.e. $ORIGIN/.. from lib/server.
 
 Every replacement is same-length-or-shorter and NUL padded, so the dynamic
 string table keeps its offsets. If a string is not there, or the result is not
@@ -36,7 +38,11 @@ import sys
 
 TERMUX_LIB = b"/data/data/com.termux/files/usr/lib"
 ORIGIN = b"$ORIGIN"
-JVM_RUNPATH = b"$ORIGIN:$ORIGIN/../lib"
+JVM_RUNPATH = b"$ORIGIN:$ORIGIN/..:$ORIGIN/../lib"
+# The runpath this script wrote before: a payload already carrying it must
+# still be upgraded, because the string sits in a fixed-size slot measured
+# from the original Termux path (35 bytes) and the new value is 29 bytes.
+OLD_JVM_RUNPATH = "$ORIGIN:$ORIGIN/../lib"
 
 
 def patch(path: str, old: bytes, new: bytes, expect_at_least: int = 1) -> int:
@@ -168,16 +174,19 @@ def main(argv: list[str]) -> int:
     if zpatched:
         print("needed   libz.so.1 -> libz.so (Android system zlib): " + ", ".join(zpatched))
 
-    # A-254: every library that still names Termux in its runpath gets the two
-    # directories it is actually loaded from. This includes libjvm, libjava,
-    # libjli and the launchers, which the old script left alone.
+    # A-254: every library that still names Termux in its runpath gets the
+    # directories it is actually loaded from. This includes libjvm, libjli and
+    # the launchers, which the old script left alone. A payload that already
+    # carries the previous shorter runpath is upgraded too.
     patched = []
     for name in sorted(os.listdir(jni)):
         if not name.endswith(".so") or name == "libforge-proot.so":
             continue
         path = os.path.join(jni, name)
         slot = _runpath_slot(path)
-        if slot is None or "com.termux" not in slot[2]:
+        if slot is None or ("com.termux" not in slot[2] and slot[2] != OLD_JVM_RUNPATH):
+            continue
+        if slot[2] == JVM_RUNPATH.decode():
             continue
         set_runpath(path, JVM_RUNPATH)
         patched.append(name)
@@ -206,6 +215,14 @@ def main(argv: list[str]) -> int:
             value = dyn.get(key)
             if value and "com.termux" in value:
                 sys.exit(f"FAILED: {name} {key} still points at Termux: {value}")
+    for name in sorted(os.listdir(jni)):
+        if not name.endswith(".so") or name.startswith("libforge-proot") or name in (
+            "libtalloc.so", "libandroid-shmem.so", "libc++_shared.so",
+        ):
+            continue
+        dyn = dt_strings(os.path.join(jni, name))
+        if dyn.get("runpath") != JVM_RUNPATH.decode():
+            sys.exit(f"FAILED: {name} runpath is {dyn.get('runpath')!r}, expected {JVM_RUNPATH.decode()!r}")
     print(
         "payload runpaths: no .so RUNPATH/RPATH references /data/data/com.termux "
         "(proot's compiled-in loader default remains; PROOT_LOADER overrides it)"

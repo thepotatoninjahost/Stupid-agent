@@ -76,25 +76,17 @@ class ForgeRuntime(private val context: Context) : ForgeToolchain {
                 stage = File(context.filesDir, "forge/jvm.new"),
                 populate = { dir ->
                     copyAssets("forge/jvm", dir)
-                    val libDir = File(dir, "lib").apply { mkdirs() }
-                    File(libDir, "server").mkdirs()
-                    val binDir = File(dir, "bin").apply { mkdirs() }
-                    val nativeDir = File(context.applicationInfo.nativeLibraryDir)
                     // The launchers stay in nativeLibraryDir (Android forbids
                     // executing app-home files) but libjli finds the JVM home
                     // from realpath(argv[0]): <home>/bin/<tool> must exist and
                     // be a real file, so a copy of each launcher lives here.
-                    for (tool in JVM_LAUNCHERS) {
-                        val lib = File(nativeDir, "libforge-$tool.so")
-                        if (lib.isFile) lib.copyTo(File(binDir, tool), overwrite = true)
+                    // Only the JVM's own libraries move into the home; the
+                    // APK's other native libs (GenieX/QNN, ~300 MB) have no
+                    // business there.
+                    for ((from, to) in forgeJvmNativeCopies(File(context.applicationInfo.nativeLibraryDir), dir)) {
+                        to.parentFile?.mkdirs()
+                        from.copyTo(to, overwrite = true)
                     }
-                    nativeDir.listFiles { f -> f.name.endsWith(".so") && !f.name.startsWith("libforge-") }
-                        ?.forEach { lib ->
-                            val target =
-                                if (lib.name == "libjvm.so") File(libDir, "server/${lib.name}")
-                                else File(libDir, lib.name)
-                            lib.copyTo(target, overwrite = true)
-                        }
                 },
                 verify = { dir -> forgeJvmLayoutProblems(dir) },
             )
@@ -292,6 +284,34 @@ internal fun forgeToolArgv(
         argv0.absolutePath,
         exe.absolutePath,
     ) + jvmOpts + args
+}
+
+/** Libraries in the payload that the bundled JDK loads at runtime. */
+private val JVM_NATIVE_LIBS = listOf(
+    "libjava.so", "libjimage.so", "libjli.so", "libnet.so", "libnio.so",
+    "libverify.so", "libzip.so", "libmanagement.so", "libextnet.so",
+    "libandroid-shmem.so", "libandroid-spawn.so", "libc++_shared.so",
+)
+
+/**
+ * Which file in nativeLibraryDir goes where in the JVM home. Pure, so the
+ * copy list can be pinned by a unit test. libjvm.so must sit in lib/server
+ * (jvm.cfg says `-server KNOWN` and libjli looks there); its dependencies sit
+ * in lib/, which libjvm reaches through its $ORIGIN/.. runpath.
+ */
+internal fun forgeJvmNativeCopies(nativeLibraryDir: File, home: File): List<Pair<File, File>> {
+    val out = ArrayList<Pair<File, File>>()
+    for (tool in JVM_LAUNCHERS) {
+        val lib = File(nativeLibraryDir, "libforge-$tool.so")
+        if (lib.isFile) out += lib to File(home, "bin/$tool")
+    }
+    for (name in JVM_NATIVE_LIBS) {
+        val lib = File(nativeLibraryDir, name)
+        if (lib.isFile) out += lib to File(home, "lib/$name")
+    }
+    val jvm = File(nativeLibraryDir, "libjvm.so")
+    if (jvm.isFile) out += jvm to File(home, "lib/server/libjvm.so")
+    return out
 }
 
 /**
