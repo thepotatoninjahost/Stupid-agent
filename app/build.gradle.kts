@@ -210,11 +210,13 @@ val requiredPayload = listOf(
     "src/main/jniLibs/arm64-v8a/libandroid-shmem.so",
     "src/main/jniLibs/arm64-v8a/libjvm.so",
     "src/main/jniLibs/arm64-v8a/libjimage.so",
+    "src/main/jniLibs/arm64-v8a/libmanagement_ext.so",
     "src/main/jniLibs/arm64-v8a/libc++_shared.so",
     "src/main/assets/forge/linux/rootfs.tar",
     "src/main/assets/forge/linux/toolchain.json",
     "src/main/assets/forge/jvm/lib/modules",
     "src/main/assets/forge/jvm/lib/jvm.cfg",
+    "src/main/assets/forge/jvm/lib/jrt-fs.jar",
 )
 
 /**

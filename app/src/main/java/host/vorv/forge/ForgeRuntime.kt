@@ -289,7 +289,9 @@ internal fun forgeToolArgv(
 /** Libraries in the payload that the bundled JDK loads at runtime. */
 private val JVM_NATIVE_LIBS = listOf(
     "libjava.so", "libjimage.so", "libjli.so", "libnet.so", "libnio.so",
-    "libverify.so", "libzip.so", "libmanagement.so", "libextnet.so",
+    "libverify.so", "libzip.so", "libmanagement.so", "libmanagement_ext.so",
+    "libmanagement_agent.so", "libinstrument.so", "libattach.so", "librmi.so",
+    "libprefs.so", "libjaas.so", "libj2pkcs11.so", "libsyslookup.so", "libextnet.so",
     "libandroid-shmem.so", "libandroid-spawn.so", "libc++_shared.so",
 )
 
@@ -323,6 +325,7 @@ internal fun forgeJvmNativeCopies(nativeLibraryDir: File, home: File): List<Pair
 internal fun forgeJvmLayoutProblems(dir: File): String? {
     if (!File(dir, "lib/modules").isFile) return "payload incomplete: the JVM image (lib/modules) is missing"
     if (!File(dir, "lib/jvm.cfg").isFile) return "payload incomplete: lib/jvm.cfg is missing"
+    if (!File(dir, "lib/jrt-fs.jar").isFile) return "payload incomplete: lib/jrt-fs.jar is missing"
     if (!File(dir, "bin/java").isFile) return "payload incomplete: bin/java is missing"
     return null
 }

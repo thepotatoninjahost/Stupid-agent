@@ -82,6 +82,7 @@ class ForgeRuntimeLauncherTest {
         File(home, "lib").mkdirs()
         File(home, "lib/modules").writeText("image")
         File(home, "lib/jvm.cfg").writeText("-server KNOWN")
+        File(home, "lib/jrt-fs.jar").writeText("jar")
         File(home, "bin").mkdirs()
         File(home, "bin/java").writeText("copy")
         assertNull(forgeJvmLayoutProblems(home))
@@ -89,6 +90,10 @@ class ForgeRuntimeLauncherTest {
         File(home, "bin/java").delete()
         assertTrue(forgeJvmLayoutProblems(home)!!.contains("bin/java"))
         File(home, "bin/java").writeText("copy")
+
+        File(home, "lib/jrt-fs.jar").delete()
+        assertTrue(forgeJvmLayoutProblems(home)!!.contains("jrt-fs.jar"))
+        File(home, "lib/jrt-fs.jar").writeText("jar")
 
         File(home, "lib/jvm.cfg").delete()
         assertTrue(forgeJvmLayoutProblems(home)!!.contains("jvm.cfg"))
@@ -102,7 +107,7 @@ class ForgeRuntimeLauncherTest {
     fun `provisioning copies the JVM libs into the home and leaves other native libs alone`() {
         val f = fixture()
         for (name in listOf("libforge-java.so", "libforge-javac.so", "libforge-proot.so",
-            "libjvm.so", "libjava.so", "libandroid-shmem.so", "libc++_shared.so", "libzip.so",
+            "libjvm.so", "libjava.so", "libmanagement_ext.so", "libandroid-shmem.so", "libc++_shared.so", "libzip.so",
             "libQnnHtpPrepare.so", "libgeniex.so")) {
             File(f.native, name).writeText(name)
         }
@@ -116,6 +121,7 @@ class ForgeRuntimeLauncherTest {
         assertEquals("lib/libandroid-shmem.so", copies["libandroid-shmem.so"])
         assertEquals("lib/libc++_shared.so", copies["libc++_shared.so"])
         assertEquals("lib/libzip.so", copies["libzip.so"])
+        assertEquals("lib/libmanagement_ext.so", copies["libmanagement_ext.so"])
         assertFalse(copies.containsKey("libQnnHtpPrepare.so"))
         assertFalse(copies.containsKey("libgeniex.so"))
         assertFalse(copies.containsKey("libforge-proot.so"))
