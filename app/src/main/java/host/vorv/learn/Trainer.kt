@@ -155,17 +155,21 @@ class Trainer(private val brainDir: File) {
             val batch = List(settings.batchSequences) {
                 examples.train[weightedIndex(examples.trainWeights, rng)]
             }
-            // One forward pass per sequence. The old loop computed every loss
-            // once just to read its value, threw the graph away, then computed
-            // the same batch a second time for backward(): every step did twice
-            // the work and held both passes' activations at once.
-            val losses = batch.map { core.loss(it) }
-            var summed = losses.first()
-            for (i in 1 until losses.size) summed = Tensor.add(summed, losses[i])
-            val averaged = Tensor.mul(summed, 1f / batch.size)
-            averaged.backward()
+            // One graph at a time: forward, read the loss, backpropagate this
+            // sequence's share into the parameter gradients, then let the graph
+            // go before the next sequence starts. Building the whole batch
+            // first (even after removing the old double pass) kept two full
+            // forward+backward graphs alive and ran the app out of heap on a
+            // 192 MB phone with the SMALL rung. Tensor.backward(seed) adds into
+            // the existing gradients, which AdamW zeroes after its step.
+            var trainSum = 0.0
+            for (seq in batch) {
+                val loss = core.loss(seq)
+                trainSum += loss.data[0]
+                loss.backward(seed = 1f / batch.size)
+            }
             optimiser.step()
-            lastTrain = averaged.data[0].toDouble()
+            lastTrain = trainSum / batch.size
             steps++
             tokens += batch.sumOf { it.size }
             val perStep = (System.nanoTime() - stepStarted) / 1_000_000_000.0

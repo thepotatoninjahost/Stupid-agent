@@ -92,6 +92,40 @@ class VorvCoreTest {
         )
     }
 
+    /**
+     * A batch trained one graph at a time with a per-graph seed must give the
+     * same gradient as building every graph at once and averaging. This is the
+     * arithmetic the trainer relies on to stop holding two full graphs (the
+     * cause of the 261 KB OutOfMemoryError on the 192 MB emulator heap).
+     */
+    @Test
+    fun sequentialSeededBackwardMatchesAveragedBatchBackward() {
+        val batch = listOf(intArrayOf(1, 2, 3, 4, 5), intArrayOf(6, 7, 8))
+        val together = VorvCore(tiny, seed = 77)
+        val losses = batch.map { together.loss(it) }
+        var summed = losses.first()
+        for (i in 1 until losses.size) summed = Tensor.add(summed, losses[i])
+        val averaged = Tensor.mul(summed, 1f / batch.size)
+        averaged.backward()
+        val expectedLoss = averaged.data[0]
+
+        val oneAtATime = VorvCore(tiny, seed = 77)
+        var sum = 0f
+        for (seq in batch) {
+            val loss = oneAtATime.loss(seq)
+            sum += loss.data[0]
+            loss.backward(seed = 1f / batch.size)
+        }
+        assertEquals(expectedLoss, sum / batch.size, 1e-6f)
+        for ((p, q) in together.params.zip(oneAtATime.params)) {
+            val pg = p.grad ?: FloatArray(p.size)
+            val qg = q.grad ?: FloatArray(q.size)
+            for (j in pg.indices) {
+                assertEquals("gradient mismatch at $j", pg[j], qg[j], 1e-4f + 1e-3f * kotlin.math.abs(pg[j]))
+            }
+        }
+    }
+
     @Test
     fun gradientsMatchFiniteDifferencesThroughTheWholeBlock() {
         val core = VorvCore(tiny, seed = 42)
