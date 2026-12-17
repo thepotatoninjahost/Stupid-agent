@@ -1715,6 +1715,7 @@ class AgentViewModel(
             _state.update {
                 it.copy(
                     linuxAvailable = status.available,
+                    linuxTranslationBlocked = linuxSystem.translationBlocked(),
                     linuxPayloadInApk = status.payloadInApk,
                     linuxProvisioned = status.provisioned,
                     linuxDiagnostics = status.diagnostics,
@@ -1761,7 +1762,10 @@ class AgentViewModel(
                     shell.timedOut -> "FAILED — the guest did not answer within 180s. " +
                         (shell.error ?: "No output.") + loaderTail(guest)
                     shell.exitCode != 0 -> "FAILED — the guest answered with exit ${shell.exitCode}:\n" +
-                        shell.output.takeLast(2_000) + loaderTail(guest)
+                        listOf(shell.output, shell.error.orEmpty())
+                            .filter { it.isNotBlank() }
+                            .joinToString("\n")
+                            .takeLast(2_000) + loaderTail(guest)
                     else -> "ALL GOOD — a real command ran inside Vorv's Linux system:\n" +
                         shell.output.trim().takeLast(2_000)
                 }
@@ -1772,6 +1776,7 @@ class AgentViewModel(
                     linuxTesting = false,
                     linuxTestResult = verdict,
                     linuxAvailable = guest.isAvailable(),
+                    linuxTranslationBlocked = guest.translationBlocked(),
                     linuxPayloadInApk = guest.inspectPayload().payloadInApk,
                     linuxProvisioned = guest.isProvisioned(),
                     linuxDiagnostics = guest.diagnose(),

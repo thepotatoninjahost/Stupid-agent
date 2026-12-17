@@ -19,9 +19,13 @@ import host.vorv.ui.theme.*
  * so instead of a hardcoded READY. Every other tool in this inventory has no
  * build-time system behind it.
  */
-internal fun toolBadge(name: String, linuxAvailable: Boolean): Pair<String, Boolean> =
+internal fun toolBadge(name: String, linuxAvailable: Boolean, linuxBlocked: Boolean = false): Pair<String, Boolean> =
     when {
         name != "shell" && name != "linux_run" -> "READY" to true
+        // The payload is in the APK, but this x86_64 phone runs it through ARM
+        // translation, where proot aborts before the guest starts. Saying
+        // READY here would be a claim the phone cannot keep.
+        linuxBlocked -> "CANNOT RUN" to false
         linuxAvailable -> "READY" to true
         else -> "NO SYSTEM" to false
     }
@@ -86,7 +90,7 @@ fun ToolsScreen(state: AgentState) {
 
         item { Text("Registered", color = Success, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
         items(ready) { (name, desc) ->
-            val (badge, readyNow) = toolBadge(name, state.linuxAvailable)
+            val (badge, readyNow) = toolBadge(name, state.linuxAvailable, state.linuxTranslationBlocked)
             Surface(shape = RoundedCornerShape(10.dp), color = SurfaceVariant, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(10.dp)) {
                     Row {

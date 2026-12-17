@@ -52,6 +52,16 @@ class LinuxSystemArgvTest {
     }
 
     @Test
+    fun `arm translation on an x86_64 phone is detected so proot fails fast`() {
+        // Measured on the x86_64 Android 14 emulator (ABIs x86_64,arm64-v8a):
+        // the translated proot hung and the translator aborted it with
+        // guest_signal_handling.cc:145 CHECK failed. A real ARM64 phone is fine.
+        assertTrue(LinuxSystem.armTranslationBlocksProot("aarch64", listOf("x86_64", "arm64-v8a")))
+        assertFalse(LinuxSystem.armTranslationBlocksProot("aarch64", listOf("arm64-v8a", "armeabi-v7a", "armeabi")))
+        assertFalse(LinuxSystem.armTranslationBlocksProot("x86_64", listOf("x86_64", "arm64-v8a")))
+    }
+
+    @Test
     fun `a package full of hard links must be able to unpack`() {
         // libgl1-mesa-dri ships twelve drivers hard-linked to armada-drm_dri.so.
         // Without --link2symlink every one of them fails with "Permission denied"

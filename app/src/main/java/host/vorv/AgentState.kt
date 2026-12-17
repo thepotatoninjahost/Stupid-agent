@@ -190,6 +190,8 @@ data class AgentState(
     val pendingConfirmation: PendingConfirmation? = null,
     /** The app carries the Linux payload (proot + Debian rootfs). */
     val linuxAvailable: Boolean = false,
+    /** True when an x86_64 phone runs the ARM64 payload through ARM translation: proot cannot run there. */
+    val linuxTranslationBlocked: Boolean = false,
     /** The guest filesystem has been unpacked and stamped. */
     val linuxProvisioned: Boolean = false,
     /** A Linux-system test is running (Setup tab). */

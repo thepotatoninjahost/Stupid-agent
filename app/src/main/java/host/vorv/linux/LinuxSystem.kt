@@ -81,6 +81,12 @@ class LinuxSystem(private val context: Context) : GuestShell {
                 "is there but not executable — reinstall the APK."
             else "is missing from it — uninstall Vorv and install this APK again.")
 
+    /** True when this x86_64 phone runs the ARM64 payload through ARM translation (proot cannot run). */
+    fun translationBlocked(): Boolean = armTranslationBlocksProot(
+        System.getProperty("os.arch"),
+        android.os.Build.SUPPORTED_ABIS?.toList().orEmpty(),
+    )
+
     fun inspectPayload(): LinuxPayload.State = payload.inspect()
 
     fun payloadReport(): LinuxPayload.State = payload.payloadReport()
@@ -138,6 +144,10 @@ class LinuxSystem(private val context: Context) : GuestShell {
             context.packageManager.getPackageInfo(context.packageName, 0).let { "${it.versionName} (${it.longVersionCode})" }
         }.getOrElse { "unknown" }
         lines += "ABIs " + android.os.Build.SUPPORTED_ABIS.joinToString(",")
+        if (translationBlocked()) {
+            lines += "ABI translation: this x86_64 phone runs the ARM64 payload through ARM " +
+                "translation; proot cannot run under it"
+        }
         lines += "nativeLibraryDir " + nativeDir.absolutePath
 
         val state = inspectPayload()
@@ -225,6 +235,13 @@ class LinuxSystem(private val context: Context) : GuestShell {
         binds: List<Pair<String, String>>,
         workDir: String,
     ): Shell = withContext(Dispatchers.IO) {
+        // An x86_64 phone running this ARM64 payload through ARM translation
+        // cannot run proot: the translator hangs on proot's ptrace and aborts
+        // it before the guest starts. Fail at once with the reason instead of
+        // waiting out the whole timeout.
+        if (translationBlocked()) {
+            return@withContext missingPiece(TRANSLATION_REFUSAL)
+        }
         // A provisioning failure is NOT a timeout. The flag is what the tools
         // print, and calling it a timeout sent the owner looking at slow
         // commands instead of at the rootfs that never unpacked.
@@ -598,6 +615,33 @@ class LinuxSystem(private val context: Context) : GuestShell {
 
         /** Bumped when the payload layout changes, so provision() re-extracts. */
         internal const val STAMP = "debian-12-bookworm-arm64-proot-5.1.107"
+
+        /**
+         * Plain-language refusal for an x86_64 phone that runs this ARM64
+         * payload through ARM translation. Measured on the x86_64 Android 14
+         * emulator (ABIs x86_64,arm64-v8a): proot started and hung before the
+         * guest ran; 180 s later the app reported "the guest did not answer",
+         * and the tombstone was libndk_translation.so
+         * GuestThread::ProcessPendingSignalsImpl -> guest_signal_handling.cc:145:
+         * CHECK failed: 1 != 1 (SIGABRT) inside the binfmt_misc ARM64 runner.
+         * proot works on ARM64 phones; the translator cannot trace the guest.
+         */
+        internal const val TRANSLATION_REFUSAL =
+            "Vorv's Linux system cannot run on this phone: it is an x86_64 device running " +
+                "Vorv's ARM64 Linux binaries through ARM translation, and proot (the engine of " +
+                "the Linux system) does not work under that translation — the translator aborts " +
+                "proot with SIGABRT before the guest starts. It works on ARM64 phones."
+
+        /**
+         * True when this x86_64 host runs the ARM64 payload through ARM
+         * translation. The app process itself is ARM64 there (os.arch is
+         * aarch64) while the device's supported ABIs lead with x86_64.
+         */
+        internal fun armTranslationBlocksProot(processArch: String?, supportedAbis: List<String>): Boolean =
+            (processArch == "aarch64" || processArch == "arm64" || processArch?.startsWith("arm") == true) &&
+                supportedAbis.any { it == "x86_64" || it == "x86" }
+
+
 
         /**
          * Output kept in memory per command. 12k chars cut real compiler logs
