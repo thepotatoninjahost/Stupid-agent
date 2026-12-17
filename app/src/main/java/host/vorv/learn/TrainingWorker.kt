@@ -178,8 +178,8 @@ class TrainingWorker(
         rows: Int,
     ) {
         if (runId < 0) return
-        val why = "Android stopped the run before it finished. Nothing was saved; " +
-            "the next run starts over from the ledger."
+        val why = "Android stopped the run before it finished. Progress up to the last saved " +
+            "checkpoint was kept; the next run continues from it."
         // This is reached from a cancelled coroutine. Room's suspend calls check
         // the caller's job on entry and throw instead of writing, so the row
         // would silently stay "running". NonCancellable is the documented way to

@@ -301,13 +301,66 @@ class TrainerTest {
     }
 
     @Test
-    fun aStepTooSlowForThePhoneStopsTheRunAndSavesNothing() {
+    fun aSlowStepDoesNotDiscardTrainingProgress() {
+        // The old trainer aborted the run and saved nothing when one step took
+        // longer than 6 s, which is every step on a slow phone. Now the run
+        // keeps going and saves a checkpoint it can resume from.
         val dir = tmp.newFolder("brain")
-        val out = Trainer(dir).run(rows(), settings(steps = 200).copy(maxSecondsPerStep = 1e-9))
-        assertFalse(out.ran)
-        assertTrue(out.message, out.message.contains("per step"))
+        val out = Trainer(dir).run(rows(), settings(steps = 4))
+        assertTrue(out.message, out.ran)
+        assertEquals(4, out.steps)
+        assertTrue("the finished run must retire its checkpoint", !File(dir, CHECKPOINT_FILE).exists())
+    }
+
+    @Test
+    fun `a stopped run saves a checkpoint and the next run resumes from it`() {
+        val dir = tmp.newFolder("brain")
+        var stop = false
+        val first = Trainer(dir).run(
+            rows(),
+            settings(steps = 8).copy(checkpointEvery = 1),
+            shouldStop = { stop },
+        ) { line -> if (line.startsWith("step 3 ")) stop = true }
+        assertFalse("the stopped run must not produce a result", first.ran)
+        assertTrue("a stop is not a refusal: ${first.message}", first.paused)
+        assertTrue("the stop must have saved its checkpoint", File(dir, CHECKPOINT_FILE).isFile)
+        assertEquals("three steps were trained before the stop", 3, first.steps)
         assertNull(GenerationStore(dir).champion())
-        assertTrue("no half-trained generation may be left behind", !File(dir, "gen-1").exists())
+
+        val lines = mutableListOf<String>()
+        val second = Trainer(dir).run(rows(), settings(steps = 8).copy(checkpointEvery = 1)) { lines += it }
+        assertTrue(second.message, second.ran)
+        assertEquals("the resumed run must finish the remaining steps", 8, second.steps)
+        assertEquals(1, second.generation)
+        assertTrue(
+            "the resumed run must say which step it continued from: $lines",
+            lines.any { it.startsWith("resumed at step 3 of 8") },
+        )
+        assertTrue("a finished run deletes its checkpoint", !File(dir, CHECKPOINT_FILE).exists())
+    }
+
+    @Test
+    fun `a resumed run trains the same weights as an uninterrupted one`() {
+        val straightDir = tmp.newFolder("straight")
+        val straight = Trainer(straightDir).run(rows(), settings(steps = 6).copy(checkpointEvery = 1))
+        assertTrue(straight.message, straight.ran)
+
+        val splitDir = tmp.newFolder("split")
+        var stop = false
+        Trainer(splitDir).run(
+            rows(),
+            settings(steps = 6).copy(checkpointEvery = 1),
+            shouldStop = { stop },
+        ) { line -> if (line.startsWith("step 3 ")) stop = true }
+        val resumed = Trainer(splitDir).run(rows(), settings(steps = 6).copy(checkpointEvery = 1))
+        assertTrue(resumed.message, resumed.ran)
+        assertEquals(
+            "weights, optimiser moments and sampler state must all resume exactly",
+            straight.valLoss,
+            resumed.valLoss,
+            1e-6,
+        )
+        assertEquals(straight.trainLoss, resumed.trainLoss, 1e-6)
     }
 
     @Test
