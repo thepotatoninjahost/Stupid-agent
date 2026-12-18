@@ -101,6 +101,17 @@ class BigAppEndToEndTest {
         assertEquals("bytes on the build are not the file's", apk.length(), result.bytes)
         assertEquals("sha256 on the build is not the file's", sha256(apk), result.sha256)
         val entries = ZipFile(apk).use { zip -> zip.entries().toList().map { it.name } }
+        // A standalone app must carry the Kotlin runtime inside its own dex.
+        // Without it the APK installs and crashes on first open with
+        // ClassNotFoundException: kotlin.jvm.internal.Intrinsics.
+        val dexBytes = ZipFile(apk).use { zip ->
+            requireNotNull(zip.getEntry("classes.dex")) { "APK has no classes.dex" }
+            zip.getInputStream(zip.getEntry("classes.dex")).use { it.readBytes() }
+        }
+        assertTrue(
+            "the APK's dex must carry the Kotlin runtime (kotlin.jvm.internal.Intrinsics)",
+            String(dexBytes, Charsets.ISO_8859_1).contains("Lkotlin/jvm/internal/Intrinsics;"),
+        )
         for (name in listOf(
             "AndroidManifest.xml", "resources.arsc", "classes.dex",
             "res/layout/activity_home.xml", "res/layout/activity_detail.xml",

@@ -203,6 +203,7 @@ class PhoneBuilder internal constructor(
                 sources = kotlinSources + rClassFile,
                 targetClasspath = listOf(runtime.androidJar),
                 minApi = 24,
+                runtimeJarsInDex = listOf(File(runtime.toolsDir, ForgeJars.KOTLIN_STDLIB)),
             )
             when (compiled) {
                 is ForgeCompiler.Result.Failed ->

@@ -76,6 +76,15 @@ class ForgeCompiler(
         sources: List<File>,
         targetClasspath: List<File>,
         minApi: Int,
+        /**
+         * Jars whose classes go into the same dex as the compiled classes.
+         * A standalone APK needs the Kotlin runtime inside its own classes.dex:
+         * without it the app installs and crashes on first open with
+         * ClassNotFoundException: kotlin.jvm.internal.Intrinsics. A patch for
+         * this app's own process already has Kotlin from the host, so it leaves
+         * this empty.
+         */
+        runtimeJarsInDex: List<File> = emptyList(),
     ): Result {
         if (sources.isEmpty()) return Result.Failed(Stage.COMPILE, "no source files")
         val missing = toolchainProblems()
@@ -121,11 +130,19 @@ class ForgeCompiler(
             return Result.Failed(Stage.COMPILE, "kotlinc produced no .class files")
         }
 
+        val missingRuntime = runtimeJarsInDex.filterNot { it.isFile }
+        if (missingRuntime.isNotEmpty()) {
+            return Result.Failed(
+                Stage.DEX,
+                "runtime jar missing from the dex: ${missingRuntime.joinToString { it.name }}",
+            )
+        }
+        val runtimeJars = runtimeJarsInDex
         val dex = exec(
             ToolchainArgs.d8Command(
                 javaCommand = javaCommand,
                 d8Jar = d8Jar,
-                classFiles = classFiles,
+                classFiles = classFiles + runtimeJars,
                 outputDir = dexDir,
                 minApi = minApi,
                 androidJar = androidJar,
