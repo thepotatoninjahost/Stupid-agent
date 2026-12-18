@@ -26,7 +26,8 @@ class ToolchainInventoryTest {
         val recorded = recordedClosure()
         val asset = packages(assetToolchain())
 
-        assertTrue("the closure is suspiciously small: ${runtime.size()}", runtime.size() > 100)
+        assertTrue("the closure is suspiciously small: ${runtime.size()}", runtime.size() >= 80)
+        assertTrue("the old GUI/JRE closure is back: ${runtime.size()}", runtime.size() < 120)
         assertEquals("runtime-manifest and the asset disagree", rows(runtime), rows(asset))
         assertEquals("runtime-manifest and the recorded closure disagree", rows(runtime), rows(recorded["packages"].asJsonArray))
         assertEquals("the recorded total must count its own rows", recorded["total"].asInt, runtime.size())

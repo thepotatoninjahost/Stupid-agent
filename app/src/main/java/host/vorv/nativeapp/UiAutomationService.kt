@@ -163,8 +163,8 @@ class UiAutomationService : AccessibilityService() {
             val t = node.text?.toString()
             val d = node.contentDescription?.toString()
             when {
-                lookup.text != null && lookup.exact -> t == lookup.text || d == lookup.text
-                lookup.text != null -> (t?.contains(lookup.text) == true) || (d?.contains(lookup.text) == true)
+                lookup.text != null && lookup.exact -> labelMatches(t, lookup.text, true) || labelMatches(d, lookup.text, true)
+                lookup.text != null -> labelMatches(t, lookup.text, false) || labelMatches(d, lookup.text, false)
                 else -> false
             }
         }
@@ -183,7 +183,7 @@ class UiAutomationService : AccessibilityService() {
             val t = node.text?.toString().orEmpty()
             val d = node.contentDescription?.toString().orEmpty()
             val needle = lookup.text ?: ""
-            val hit = if (lookup.exact) t == needle || d == needle else t.contains(needle) || d.contains(needle)
+            val hit = labelMatches(t, needle, lookup.exact) || labelMatches(d, needle, lookup.exact)
             if (hit) return node
         }
         for (i in 0 until node.childCount) {
@@ -212,6 +212,16 @@ class UiAutomationService : AccessibilityService() {
         private val session = AtomicReference<String?>(null)
 
         val isEnabled: Boolean get() = instance.get() != null
+
+        /**
+         * Android button themes can upper-case a label on screen ("New note"
+         * is drawn as "NEW NOTE"). Screen matching ignores case so a test
+         * step named from the app's own title still finds that label.
+         */
+        internal fun labelMatches(actual: String?, wanted: String, exact: Boolean): Boolean {
+            if (actual == null) return false
+            return if (exact) actual.equals(wanted, ignoreCase = true) else actual.contains(wanted, ignoreCase = true)
+        }
 
         fun foregroundPackage(): String? = currentPackage.get()
 

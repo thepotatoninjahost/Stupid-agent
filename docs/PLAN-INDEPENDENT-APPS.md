@@ -1,7 +1,9 @@
 # Independent apps: per-app package names and labels
 
-**Status: plan. None of this is implemented.** Written 2026-11-28, before any
-code, because installing app #2 currently replaces app #1 and that has to stop
+**Status: Stage 1 is implemented** — `AppIdentity.kt`, `Axml.kt`, manifest
+rewriting in `PhoneBuilder`, and the `apps.json` identity claim in `AppJob` are
+in the tree; stages 2–4 (richer identity, icon, Kotlin) are not implemented.
+Written 2026-11-28, before any code, because installing app #2 currently replaces app #1 and that has to stop
 in a way that does not break the working build.
 
 ## 1. What a build produces today (measured, not assumed)

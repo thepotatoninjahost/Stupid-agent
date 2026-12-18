@@ -263,7 +263,11 @@ class NativeTestTool(private val appContext: Context) : Tool {
         val deadline = System.currentTimeMillis() + budget
         while (System.currentTimeMillis() < deadline) {
             val nodes = service.snapshot()
-            if (nodes.any { it.text.contains(text) || it.description.contains(text) }) return true
+            if (nodes.any {
+                    UiAutomationService.labelMatches(it.text, text, false) ||
+                        UiAutomationService.labelMatches(it.description, text, false)
+                }
+            ) return true
             delay(300)
         }
         return false

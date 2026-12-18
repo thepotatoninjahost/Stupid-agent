@@ -1,6 +1,11 @@
 # Plan: a custom reasoning core for Vorv
 
-**Status:** proposed. No code has been changed for this plan.
+**Status:** core pieces implemented and wired into `AgentViewModel` — `Truth`, `Belief`, `Evidence`,
+`InMemoryBeliefStore`, `WorkingMemory`, `Rules`, `InferenceEngine`, `TruthMaintenance`, `Controller`,
+`Extract`, `ReasoningCore` and `ReasoningPrompt` live in `app/src/main/java/host/vorv/reason/` with
+40 passing tests. Still not implemented: Room belief/evidence tables and migration, `ReasoningKernel`,
+`ToolExecutor`, belief tools, `SkillLibrary`/procedures; the belief store is in-process memory, and the
+36-case benchmark still measures the retrieval path, not this core.
 **Written:** 2026-12-05, by reading the current source (not the older docs).
 **Scope:** memory, inference, control, evidence revision — a reasoning core that
 runs beside the language model, not another prompt around it.

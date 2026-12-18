@@ -21,7 +21,7 @@ class ForgeCompiler(
     private val androidJar: File?,
     private val workRoot: File,
     private val compileTimeoutMs: Long = 300_000,
-    private val dexTimeoutMs: Long = 120_000,
+    private val dexTimeoutMs: Long = 300_000,
     /**
      * A-46: the bytes about to be executed must match the APK's pinned
      * inventory. The default refuses everything, because a compiler that has

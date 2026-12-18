@@ -120,6 +120,13 @@ class AgentViewModel(
         db.knowledgeDao(),
     )
 
+    /**
+     * docs/PLAN-REASONING-CORE.md — task-scoped working memory, evidence-backed
+     * beliefs, inference and the controller. It is used by send()/promptSection
+     * on every real task, not a side module.
+     */
+    internal val reasoningCore = host.vorv.reason.ReasoningCore()
+
     /** Once-per-process guard for the 0.9.60 knowledge-web repair. */
     @Volatile private var knowledgeWebRepairDone = false
 
@@ -2137,9 +2144,91 @@ class AgentViewModel(
             activeTaskState = started
             runCatching { taskStateStore.checkpoint(started) }
 
-            host.vorv.service.AgentService.start(appContext, "Working: ${trimmed.take(40)}")
-
             try {
+                // Reasoning core: ingest user statements/corrections before the
+                // controller or model sees the turn. Failure to learn must not
+                // stop the task.
+                host.vorv.tools.Attempt.of("learn user statement with reasoning core") {
+                    reasoningCore.ingestUserMessage(trimmed, taskId = task.id)
+                }
+                val early = host.vorv.tools.Attempt.of("ask reasoning controller") {
+                    reasoningCore.decide(
+                        trimmed,
+                        reasoningCore.workingMemory,
+                        host.vorv.reason.Controller.Budget(),
+                    )
+                }
+                when (early) {
+                    is host.vorv.reason.Controller.Action.Answer -> {
+                        val answerMsg = ChatMessage(
+                            role = "assistant",
+                            content = early.text,
+                            citations = early.derivation.evidenceIds.distinct().take(4).map {
+                                host.vorv.tools.Citation("memory", it, "reasoning evidence")
+                            },
+                            replyTo = trimmed,
+                        )
+                        _state.update {
+                            it.copy(
+                                messages = it.messages + answerMsg,
+                                busy = if (currentTaskJob === self) false else it.busy,
+                                liveTrace = if (currentTaskJob === self) emptyList() else it.liveTrace,
+                                liveStream = if (currentTaskJob === self) "" else it.liveStream,
+                            )
+                        }
+                        persistChat(answerMsg)
+                        db.taskDao().complete(task.id, early.text.take(500), "completed")
+                        tellHim(task.id, trimmed, true, early.text)
+                        host.vorv.tools.Attempt.of("record reasoning answer episode") {
+                            db.episodeDao().insert(
+                                Episode(
+                                    kind = "reasoning",
+                                    summary = "Answered from proof: ${early.term.key} " +
+                                        "confidence ${host.vorv.reason.Controller.format(early.confidence)} " +
+                                        "evidence ${early.derivation.evidenceIds.joinToString(",")}",
+                                ),
+                            )
+                        }
+                        host.vorv.tools.Attempt.of("clear task checkpoint after reasoning answer") {
+                            taskStateStore.clearCurrent()
+                        }
+                        return@launch
+                    }
+                    is host.vorv.reason.Controller.Action.Stop -> {
+                        val stopText = "Stopped: ${early.reason}"
+                        val stopMsg = ChatMessage(
+                            role = "assistant",
+                            content = stopText,
+                            learnable = false,
+                            replyTo = trimmed,
+                        )
+                        _state.update {
+                            it.copy(
+                                messages = it.messages + stopMsg,
+                                busy = if (currentTaskJob === self) false else it.busy,
+                                liveTrace = if (currentTaskJob === self) emptyList() else it.liveTrace,
+                                liveStream = if (currentTaskJob === self) "" else it.liveStream,
+                            )
+                        }
+                        persistChat(stopMsg)
+                        db.taskDao().fail(task.id, early.reason.take(300))
+                        tellHimFailed(task.id, trimmed, early.reason)
+                        host.vorv.tools.Attempt.of("record reasoning stop episode") {
+                            db.episodeDao().insert(
+                                Episode(kind = "reasoning", summary = "Stopped by controller: ${early.reason}"),
+                            )
+                        }
+                        return@launch
+                    }
+                    else -> Unit
+                }
+
+                // Start the foreground service only on the model/kernel path.
+                // A fast controller answer finishes here, and starting then
+                // stopping a foreground service before startForeground() makes
+                // Android throw ForegroundServiceDidNotStartInTimeException.
+                host.vorv.service.AgentService.start(appContext, "Working: ${trimmed.take(40)}")
+
                 val chosenMode = prefs.llmMode.first()
                 // 0.9.18 — the key belongs to the SELECTED provider.
                 val providerId = prefs.cloudProviderId.first()
@@ -2311,6 +2400,23 @@ class AgentViewModel(
                     }
                 }
 
+                // Reasoning core: completed tool calls that wrote memory become
+                // tool-weighted evidence (0.9), stronger than a casual assertion.
+                host.vorv.tools.Attempt.of("observe task tool results with reasoning core") {
+                    val calls = db.toolCallDao().forTask(task.id)
+                    for (call in calls) {
+                        reasoningCore.observeToolResult(
+                            toolName = call.toolName,
+                            inputJson = call.inputJson,
+                            output = call.outputJson,
+                            ok = call.exitCode == 0,
+                            taskId = task.id,
+                            citationRef = call.id,
+                            now = call.ts,
+                        )
+                    }
+                }
+
                 // v0.8.0 — the task's outcome becomes a lesson node wired
                 // into the knowledge web, with the REAL tool roster.
                 runCatching {
@@ -2462,7 +2568,11 @@ class AgentViewModel(
         } else {
             withWeb
         }
-        return "$withTask\n\n${projectSection(newMessage)}"
+        val reasoning = host.vorv.tools.Attempt.orDefault("build reasoning prompt section", "") {
+            reasoningCore.promptSection(newMessage, localEngine)
+        }
+        val withReasoning = if (reasoning.isBlank()) withTask else "$withTask\n\n$reasoning"
+        return "$withReasoning\n\n${projectSection(newMessage)}"
     }
 
     /**
