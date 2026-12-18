@@ -91,11 +91,22 @@ class MainActivity : ComponentActivity() {
      * never called bindService at all, so the documented binder-death signal
      * did not exist; stale heartbeats were the only (self-poisoned) signal.
      */
+    /**
+     * #177: the death token must stay strongly reachable for as long as the
+     * connection lives. It used to be a local in onServiceConnected, so the
+     * garbage collector could finalize it and release its binder node while
+     * the main process was alive — the watchdog then saw "binder died" and
+     * falsely recorded a crash. Holding it here keeps the node alive until
+     * the activity is destroyed or the service disconnects.
+     */
+    private var watchdogDeathToken: Binder? = null
+
     private val watchdogConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             runCatching {
                 // Register our death token via the binder protocol (code 1).
                 val token = Binder()
+                watchdogDeathToken = token
                 val data = Parcel.obtain()
                 val reply = Parcel.obtain()
                 try {
@@ -107,6 +118,7 @@ class MainActivity : ComponentActivity() {
                 }
                 Log.i(TAG, "Registered death token with the watchdog")
             }.onFailure {
+                watchdogDeathToken = null
                 Log.w(TAG, "Watchdog registration failed: ${it.message} — " +
                     "stale-heartbeat fallback remains active")
             }
@@ -114,6 +126,7 @@ class MainActivity : ComponentActivity() {
 
         override fun onServiceDisconnected(name: ComponentName?) {
             // The watchdog process died; Android will restart it (START_STICKY).
+            watchdogDeathToken = null
             Log.w(TAG, "Watchdog service disconnected (it will restart)")
         }
     }
@@ -375,6 +388,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         PatchApprovalBroker.detach()
         runCatching { unbindService(watchdogConnection) }
+        watchdogDeathToken = null
         super.onDestroy()
     }
 
