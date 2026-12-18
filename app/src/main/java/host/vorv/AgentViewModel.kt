@@ -1951,7 +1951,10 @@ class AgentViewModel(
                     workspaceUri = _state.value.workspaceUri,
                     decidePlan = { request -> consent.request(request) },
                 )
-                val selectedRoutes = runCatching {
+                val selectedRoutes = host.vorv.tools.Attempt.orDefault(
+                    "reading the app-build route list",
+                    emptyList(),
+                ) {
                     val pid = prefs.cloudProviderId.first().let(::normalizeProviderId)
                     host.vorv.llm.provider.ProviderPool.routesFor(
                         pid,
@@ -1966,7 +1969,7 @@ class AgentViewModel(
                             key = r.apiKey,
                         )
                     }
-                }.getOrDefault(emptyList())
+                }
                 val job = host.vorv.appbuild.AppJob(
                     context = appContext,
                     projectsRoot = host.vorv.appbuild.AppJob.projectsRoot(appContext),

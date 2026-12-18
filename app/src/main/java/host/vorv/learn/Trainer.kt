@@ -511,7 +511,9 @@ class Trainer(private val brainDir: File) {
         // The old check looked at the vocabulary size alone, so a tokenizer
         // from another corpus encoded this one and the generation's recorded
         // corpus hash did not describe the tokens that were trained.
-        val sameCorpus = runCatching { hashFile.readText().trim() }.getOrNull() == corpusHash
+        val sameCorpus = host.vorv.tools.Attempt.of("reading the corpus hash at ${hashFile.path}") {
+            hashFile.readText().trim()
+        } == corpusHash
         if (existing != null && existing.vocabSize in 257..modelVocab && sameCorpus) return existing
         val tok = Tokenizer.train(
             corpus,
