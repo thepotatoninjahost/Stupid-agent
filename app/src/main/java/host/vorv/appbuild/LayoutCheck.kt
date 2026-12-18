@@ -120,14 +120,19 @@ object LayoutCheck {
             out += "theme attribute ?${m.groupValues[1]}/${m.groupValues[2]} is not available"
         }
         val strings = allowedStrings(plan)
+        // When the plan names res/values/model.xml, the model will write its
+        // own strings, colors, dimens and styles there after the layout steps.
+        // Their exact names are not in the plan yet, so the build's resource
+        // compiler is the judge of those names; other reference types stay closed.
+        val modelValues = AppPlan.VALUES_FILE in plan.files
         for (m in RES_REF.findAll(body)) {
             val type = m.groupValues[1]
             val name = m.groupValues[2]
             val ok = when (type) {
-                "string" -> name in strings
-                "color" -> name in ALLOWED_COLORS
-                "dimen" -> name in ALLOWED_DIMENS
-                "style" -> name in ALLOWED_STYLES
+                "string" -> modelValues || name in strings
+                "color" -> modelValues || name in ALLOWED_COLORS
+                "dimen" -> modelValues || name in ALLOWED_DIMENS
+                "style" -> modelValues || name in ALLOWED_STYLES
                 else -> false
             }
             if (ok) continue

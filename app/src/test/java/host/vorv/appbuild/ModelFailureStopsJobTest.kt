@@ -181,13 +181,13 @@ class ModelFailureStopsJobTest {
             }
         }
         return """
-            <?xml version="1.0\" encoding=\"utf-8\"?>
-            <LinearLayout xmlns:android=\"http://schemas.android.com/apk/res/android\"
-                android:orientation=\"vertical\" android:layout_width=\"match_parent\" android:layout_height=\"match_parent\">
-                <TextView android:id=\"@+id/title\" android:layout_width=\"wrap_content\" android:layout_height=\"wrap_content\"/>
+            <?xml version="1.0" encoding="utf-8"?>
+            <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+                android:orientation="vertical" android:layout_width="match_parent" android:layout_height="match_parent">
+                <TextView android:id="@+id/title" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
                 $editable
-                <LinearLayout android:id=\"@+id/nav\" android:layout_width=\"match_parent\" android:layout_height=\"wrap_content\" android:orientation=\"vertical\"/>
-                <LinearLayout android:id=\"@+id/list\" android:layout_width=\"match_parent\" android:layout_height=\"0dp\" android:layout_weight=\"1\" android:orientation=\"vertical\"/>
+                <LinearLayout android:id="@+id/nav" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"/>
+                <LinearLayout android:id="@+id/list" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="vertical"/>
             </LinearLayout>
         """.trimIndent()
     }
