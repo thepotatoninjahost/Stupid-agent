@@ -119,6 +119,15 @@ interface KnowledgeDao {
     """)
     suspend fun activeRecent(limit: Int = 200): List<KnowledgeEntry>
 
+    /** Every active row, with no window: the upgrade repair mirrors all of them. */
+    @Query("""
+        SELECT k.* FROM knowledge k
+        WHERE k.forgottenAt IS NULL
+          AND NOT EXISTS (SELECT 1 FROM knowledge s WHERE s.supersedesId = k.id)
+        ORDER BY k.ts DESC
+    """)
+    suspend fun activeAll(): List<KnowledgeEntry>
+
     /**
      * Explicit forget. The row stays for audit; every active query excludes it.
      * Returns the number of rows changed (0 when already forgotten or absent).

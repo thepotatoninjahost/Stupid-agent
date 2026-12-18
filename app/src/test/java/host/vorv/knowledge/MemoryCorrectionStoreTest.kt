@@ -136,6 +136,124 @@ class MemoryCorrectionStoreTest {
     }
 
     @Test
+    fun `the exact kayak case - a question after an opener never becomes a memory`() = runBlocking {
+        val w = MemoryWriteTool(db).run(
+            JsonObject().apply {
+                addProperty("topic", "kayak")
+                addProperty("content", "my kayak is kept in the boathouse.")
+            },
+            ctx,
+        )
+        assertTrue(w.output, w.ok)
+
+        // A pointed follow-up question must not write a "correction" note.
+        val written = learner.ingestUserMessage("No, where is my kayak stored?")
+        assertEquals(emptyList<String>(), written)
+        assertEquals(1, db.knowledgeDao().count())
+
+        val r = recall("where is my kayak stored")
+        assertTrue(r.output, r.output.contains("my kayak is kept in the boathouse."))
+        assertTrue(r.output, r.output.contains("boathouse"))
+        assertTrue("a question must not be a memory: ${r.output}", !r.output.contains("kayak-stored"))
+        val firstHit = r.output.lines().firstOrNull { it.startsWith("[id=") }.orEmpty()
+        assertTrue("the real note must be the top hit: ${r.output}", firstHit.startsWith("[id=" + w.citation!!.ref.take(8)))
+    }
+
+    @Test
+    fun `an already stored question is never recalled as a fact`() = runBlocking {
+        val w = MemoryWriteTool(db).run(
+            JsonObject().apply {
+                addProperty("topic", "kayak")
+                addProperty("content", "my kayak is kept in the boathouse.")
+            },
+            ctx,
+        )
+        assertTrue(w.output, w.ok)
+        // The fake row an older build already wrote on the phone.
+        db.knowledgeDao().upsert(
+            KnowledgeEntry(
+                id = "fake-question",
+                ts = System.currentTimeMillis() + 1_000,
+                topic = "kayak-stored",
+                content = "Where is my kayak stored?.",
+                source = "user-correction",
+                citationType = "memory",
+                confidence = 0.95f,
+            ),
+        )
+        val r = recall("where is my kayak stored")
+        assertTrue(r.output, r.output.contains("my kayak is kept in the boathouse."))
+        assertTrue("a stored question is not an answer: ${r.output}", !r.output.contains("kayak-stored"))
+        assertTrue("a topic label must not prefix the memory: ${r.output}", !r.output.contains("kayak:"))
+        val firstHit = r.output.lines().firstOrNull { it.startsWith("[id=") }.orEmpty()
+        assertTrue("the real note must be the top hit: ${r.output}", firstHit.startsWith("[id=" + w.citation!!.ref.take(8)))
+        assertTrue(
+            "the hit must be the plain sentence: $firstHit",
+            firstHit.endsWith("my kayak is kept in the boathouse."),
+        )
+        assertEquals(
+            "the citation must point to the real fact, never the stored question",
+            w.citation!!.ref,
+            r.citation?.ref,
+        )
+    }
+
+    @Test
+    fun `a stored question with no real fact is never cited`() = runBlocking {
+        db.knowledgeDao().upsert(
+            KnowledgeEntry(
+                id = "only-question",
+                ts = System.currentTimeMillis(),
+                topic = "kayak-stored",
+                content = "Where is my kayak stored?.",
+                source = "user-correction",
+                citationType = "memory",
+                confidence = 0.95f,
+            ),
+        )
+        val r = recall("where is my kayak stored")
+        assertTrue(r.ok)
+        assertTrue("the question must not be printed: ${r.output}", !r.output.contains("Where is my kayak"))
+        assertNull("a stored question must never get the citation", r.citation)
+    }
+
+    @Test
+    fun `recall prints a memory as a plain sentence, not topic colon content`() = runBlocking {
+        seedOld()
+        val r = recall("deployment key")
+        assertTrue(r.output, r.output.contains("The deployment key is old.keystore."))
+        assertTrue(
+            "the topic label must not prefix the memory sentence: ${r.output}",
+            !r.output.contains("deployment-key:"),
+        )
+    }
+
+    @Test
+    fun `memory_write mirrors the note into the knowledge web under the same id`() = runBlocking {
+        val w = MemoryWriteTool(db).run(
+            JsonObject().apply {
+                addProperty("topic", "kayak")
+                addProperty("content", "my kayak is kept in the boathouse.")
+            },
+            ctx,
+        )
+        assertTrue(w.output, w.ok)
+        val node = db.knowledgeGraphDao().nodeById(w.citation!!.ref)
+        assertNotNull("a taught fact must be visible to the chat prompt", node)
+        assertEquals("fact", node!!.kind)
+        assertEquals("my kayak is kept in the boathouse.", node.content)
+        // Re-teaching the same fact does not stack a duplicate node.
+        MemoryWriteTool(db).run(
+            JsonObject().apply {
+                addProperty("topic", "kayak")
+                addProperty("content", "my kayak is kept in the boathouse.")
+            },
+            ctx,
+        )
+        assertEquals(1, db.knowledgeGraphDao().nodeCount())
+    }
+
+    @Test
     fun `an ordinary message is still learned and changes nothing`() = runBlocking {
         val oldId = seedOld()
         val written = learner.ingestUserMessage("Remember that the porch light timer is 7:15pm")

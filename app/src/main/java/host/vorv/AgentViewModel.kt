@@ -120,6 +120,9 @@ class AgentViewModel(
         db.knowledgeDao(),
     )
 
+    /** Once-per-process guard for the 0.9.60 knowledge-web repair. */
+    @Volatile private var knowledgeWebRepairDone = false
+
     // Persistent task checkpoint: the running task's completed tool steps are
     // written after every call, so a process death leaves a resume point
     // instead of a lost task.
@@ -404,6 +407,14 @@ class AgentViewModel(
             }
         }
         refreshLinuxStatus()
+
+        // 0.9.60: repair memory written by older builds — retire stored
+        // questions and mirror active facts that are missing from the
+        // knowledge web. Idempotent; a failure never blocks the app (the
+        // prompt's read-time filters still protect it).
+        viewModelScope.launch(Dispatchers.IO) {
+            repairKnowledgeWebOnce()
+        }
 
         // 0.9.18 — Brain health survives a restart, and every fact a brain
         // publishes re-renders the header through the ONE resolution.
@@ -2480,9 +2491,31 @@ class AgentViewModel(
      * Wake the knowledge web for [message]: activate, strengthen the woken
      * nodes, format the section. Blank when nothing associates.
      */
+    /**
+     * Runs the idempotent upgrade repair once per process. Called at start and
+     * before the first prompt, so a fact taught on an older build is in the
+     * web even if the user sends a message before the boot coroutine finishes.
+     */
+    private suspend fun repairKnowledgeWebOnce() {
+        if (knowledgeWebRepairDone) return
+        val ok = runCatching {
+            host.vorv.knowledge.KnowledgeWebRepair.run(db)
+        }.onFailure {
+            android.util.Log.w("Vorv/Memory", "knowledge web repair failed: ${it.message}")
+        }.isSuccess
+        if (ok) knowledgeWebRepairDone = true
+    }
+
     private suspend fun knowledgeSection(message: String, localEngine: Boolean): String {
+        repairKnowledgeWebOnce()
         val dao = db.knowledgeGraphDao()
-        val nodeRows = dao.recentNodes(500)
+        // Prompt filter only: a stored question is not a fact, and a lesson
+        // node repeats the task prompt. Lesson rows stay saved and active;
+        // they are just not woken into the prompt.
+        val nodeRows = dao.recentNodes(500).filterNot {
+            it.kind == "lesson" || it.source == "task-outcome" ||
+                host.vorv.knowledge.MemoryCorrections.looksLikeQuestion(it.content)
+        }
         if (nodeRows.isEmpty()) return ""
         val edgeRows = dao.recentEdges(1000)
         val activation = host.vorv.knowledge.KnowledgeGraph.activate(

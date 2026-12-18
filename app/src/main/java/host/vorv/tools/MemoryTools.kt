@@ -3,6 +3,8 @@ package host.vorv.tools
 import com.google.gson.JsonObject
 import host.vorv.data.VorvDatabase
 import host.vorv.data.entity.KnowledgeEntry
+import host.vorv.data.entity.KnowledgeNodeEntity
+import host.vorv.knowledge.MemoryCorrections
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.isActive
 
@@ -71,6 +73,33 @@ class MemoryWriteTool(
                 ?.takeIf { it.isNotBlank() },
         )
         db.knowledgeDao().upsert(entry)
+        // The knowledge web is what the chat prompt shows; the flat table alone
+        // was invisible to the model, so a taught fact could not be answered
+        // without a memory_recall call. Mirror the note into the web under the
+        // SAME id: the prompt shows it, and memory_recall(id=...) or a citation
+        // resolves to the real flat row. A web failure never fails the write.
+        runCatching {
+            val graph = db.knowledgeGraphDao()
+            val dup = (graph.search(topic, 50) + graph.recentNodes(200)).any {
+                it.kind == "fact" && it.topic == topic && it.content == content
+            }
+            if (!dup) {
+                graph.upsertNode(
+                    KnowledgeNodeEntity(
+                        id = id,
+                        kind = "fact",
+                        topic = topic,
+                        content = content,
+                        source = "memory_write",
+                        citationType = "memory",
+                        citationRef = id,
+                        salience = 0.9f,
+                        accessCount = 0,
+                        lastAccessedAt = System.currentTimeMillis(),
+                    )
+                )
+            }
+        }
         // docs/RULES.md: a note must be findable by meaning, so it joins the
         // meaning index when it is written (one request). A cloud failure is
         // NOT a write failure: the note is stored, and the next lookup catches
@@ -242,10 +271,19 @@ class MemoryRecallTool(
                 error = "No memory with id '$id' is active — it does not exist, or it was forgotten or replaced.",
                 durationMs = System.currentTimeMillis() - t0,
             )
+            // A stored question is not a fact: older builds wrote pointed
+            // questions as "correction" notes ("Where is my kayak stored?.").
+            if (MemoryCorrections.looksLikeQuestion(resolved.content)) {
+                return ToolResult(
+                    ok = false, output = "",
+                    error = "Memory id '$id' holds a question, not a stored fact.",
+                    durationMs = System.currentTimeMillis() - t0,
+                )
+            }
             db.knowledgeDao().markRecalled(resolved.id)
             return ToolResult(
                 ok = true,
-                output = "[id=${resolved.id}] ${resolved.topic}:\n${resolved.content}",
+                output = "[id=${resolved.id}] ${resolved.content}",
                 durationMs = System.currentTimeMillis() - t0,
                 citation = Citation("memory", resolved.id, "memory #${resolved.id.take(8)}"),
             )
@@ -270,7 +308,7 @@ class MemoryRecallTool(
         // Candidates are fetched wider than the answer so the ranker, not
         // insertion time, chooses the order. A correction's predecessor and an
         // explicitly forgotten row are already excluded by the ACTIVE queries.
-        val strict = if (fts == null) {
+        val strictRaw = if (fts == null) {
             emptyList()
         } else {
             try {
@@ -283,6 +321,10 @@ class MemoryRecallTool(
                 db.knowledgeDao().searchLikeActive(query, 50)
             }
         }
+        // A stored question is not an answer. It used to match every word of
+        // the question that created it and outrank the real note (score 1.07
+        // above the real note's meaning 0.65). Never return one as a memory.
+        val strict = strictRaw.filterNot { MemoryCorrections.looksLikeQuestion(it.content) }
         // Fetched at most once, and only when the partial tier's FTS query
         // failed and its candidates have to come from the active store. A
         // correction's predecessor and an explicitly forgotten row are
@@ -293,6 +335,7 @@ class MemoryRecallTool(
             // Finding 13: a database failure is not an empty memory store; let
             // it reach the honest failure handler instead of saying "no match".
             val rows = db.knowledgeDao().activeRecent(500)
+                .filterNot { MemoryCorrections.looksLikeQuestion(it.content) }
             active = rows
             return rows
         }
@@ -323,7 +366,11 @@ class MemoryRecallTool(
                     }
                 }
                 runCatching {
-                    host.vorv.knowledge.MemoryLooseMatch.candidates(partial, query, 50)
+                    host.vorv.knowledge.MemoryLooseMatch.candidates(
+                        partial.filterNot { MemoryCorrections.looksLikeQuestion(it.content) },
+                        query,
+                        50,
+                    )
                 }.getOrDefault(emptyList())
             }
         }
@@ -348,6 +395,7 @@ class MemoryRecallTool(
             } else {
                 try {
                     meaningHits = meaning.search(query, limit)
+                        .filterNot { MemoryCorrections.looksLikeQuestion(it.first.content) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -375,6 +423,7 @@ class MemoryRecallTool(
         suspend fun chainRows(entity: String): List<KnowledgeEntry> {
             val match = ftsQuery(entity) ?: return emptyList()
             return db.knowledgeDao().searchFtsActiveAll(match)
+                .filterNot { MemoryCorrections.looksLikeQuestion(it.content) }
         }
         val chain = try {
             host.vorv.knowledge.MemoryChainWalk.walk(query) { entity -> chainRows(entity) }
@@ -416,10 +465,12 @@ class MemoryRecallTool(
                 if (loose && ranked.isNotEmpty()) {
                     appendLine("(partial match: no memory contains every query word)")
                 }
+                // Memories print as plain sentences, never "topic: content":
+                // a topic label ("kayak") must not read as the answer.
                 ranked.forEach { r ->
                     val m = r.entry
                     appendLine(
-                        "[id=${m.id.take(8)} · score ${String.format(java.util.Locale.US, "%.2f", r.score)}] ${m.topic}: ${preview(m)}",
+                        "[id=${m.id.take(8)} · score ${String.format(java.util.Locale.US, "%.2f", r.score)}] ${preview(m)}",
                     )
                 }
                 if (meaningExtra.isNotEmpty()) {
@@ -428,7 +479,7 @@ class MemoryRecallTool(
                     }
                     meaningExtra.forEach { (m, closeness) ->
                         appendLine(
-                            "[id=${m.id.take(8)} · meaning ${String.format(java.util.Locale.US, "%.2f", closeness)}] ${m.topic}: ${preview(m)}",
+                            "[id=${m.id.take(8)} · meaning ${String.format(java.util.Locale.US, "%.2f", closeness)}] ${preview(m)}",
                         )
                     }
                 }
@@ -437,7 +488,7 @@ class MemoryRecallTool(
                     chainSteps.forEachIndexed { i, s ->
                         if (s.entry.id in emitted) return@forEachIndexed
                         appendLine(
-                            "[id=${s.entry.id.take(8)} · chain ${i + 1}/${chainSteps.size}] ${s.entry.topic}: ${preview(s.entry)}",
+                            "[id=${s.entry.id.take(8)} · chain ${i + 1}/${chainSteps.size}] ${preview(s.entry)}",
                         )
                     }
                 }
@@ -445,24 +496,16 @@ class MemoryRecallTool(
                 wordOnlyLine?.let { appendLine(it) }
             }.trimEnd()
         }
+        // Never attach the citation to a stored question: pick the first real
+        // memory in the same order the output printed them.
+        val cited = results.firstOrNull { !MemoryCorrections.looksLikeQuestion(it.content) }
+            ?: meaningExtra.firstOrNull { !MemoryCorrections.looksLikeQuestion(it.first.content) }?.first
+            ?: chainSteps.firstOrNull { !MemoryCorrections.looksLikeQuestion(it.entry.content) }?.entry
         return ToolResult(
             ok = true,
             output = output,
             durationMs = System.currentTimeMillis() - t0,
-            citation = when {
-                results.isNotEmpty() -> Citation("memory", results.first().id, "memory #${results.first().id.take(8)}")
-                meaningExtra.isNotEmpty() -> Citation(
-                    "memory",
-                    meaningExtra.first().first.id,
-                    "memory #${meaningExtra.first().first.id.take(8)}",
-                )
-                chainSteps.isNotEmpty() -> Citation(
-                    "memory",
-                    chainSteps.first().entry.id,
-                    "memory #${chainSteps.first().entry.id.take(8)}",
-                )
-                else -> null
-            },
+            citation = cited?.let { Citation("memory", it.id, "memory #${it.id.take(8)}") },
         )
     }
 }

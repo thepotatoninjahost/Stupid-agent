@@ -76,6 +76,10 @@ interface KnowledgeGraphDao {
     )
     suspend fun touch(id: String, salience: Float, ts: Long)
 
+    /** Every node that is not forgotten: used by the upgrade repair. */
+    @Query("SELECT * FROM knowledge_nodes WHERE forgottenAt IS NULL ORDER BY ts DESC")
+    suspend fun activeNodes(): List<KnowledgeNodeEntity>
+
     @Query("SELECT * FROM knowledge_nodes WHERE kind = 'operator' ORDER BY ts DESC LIMIT 1")
     suspend fun operatorNode(): KnowledgeNodeEntity?
 

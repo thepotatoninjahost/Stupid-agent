@@ -58,6 +58,36 @@ class KnowledgePromptTest {
     }
 
     @Test
+    fun `lessons and questions stay out and memories print as plain sentences`() {
+        val act = activation(
+            listOf(
+                KnowledgeGraph.Node(
+                    "lesson01", "lesson", "kayak-stored",
+                    "Task \"Where is my kayak stored?\" completed after 1 iteration(s), tools: no tools.",
+                    0.9f, 0,
+                ),
+                KnowledgeGraph.Node(
+                    "question", "correction", "kayak-stored",
+                    "Where is my kayak stored?.", 0.95f, 0,
+                ),
+                KnowledgeGraph.Node(
+                    "realfact", "fact", "kayak",
+                    "My kayak is kept in the boathouse.", 0.9f, 0,
+                ),
+            ),
+        )
+        val s = KnowledgePrompt.section(act, null, false)
+        assertFalse("a lesson node must not enter the prompt: $s", s.contains("Task \""))
+        assertFalse("a stored question must not enter the prompt: $s", s.contains("Where is my kayak"))
+        assertTrue(s.contains("My kayak is kept in the boathouse."))
+        assertFalse(
+            "the topic label must not be printed as a prefix to the fact: $s",
+            s.contains("kayak: My kayak"),
+        )
+        assertFalse("the raw question topic must not appear: $s", s.contains("kayak-stored"))
+    }
+
+    @Test
     fun `edges render as typed weighted associations`() {
         val act = activation(
             listOf(
@@ -86,8 +116,8 @@ class KnowledgePromptTest {
         assertTrue("cloud node budget", count(cloud) <= 12)
         // 4 local lines (~137 chars each) fit 550; the 5th would exceed it.
         assertEquals("the 550-char budget must decide the local count", 4, count(local))
-        // 7 cloud lines (~207 chars each) fit 1600; the 8th would exceed it.
-        assertEquals("the 1600-char budget must decide the cloud count", 7, count(cloud))
+        // 8 cloud lines (~186 chars each) fit 1600; the 9th would exceed it.
+        assertEquals("the 1600-char budget must decide the cloud count", 8, count(cloud))
         assertTrue(count(cloud) > count(local))
         assertTrue("omission must be announced", local.contains("omitted for budget"))
         assertTrue("cloud must also announce its omissions honestly", cloud.contains("omitted for budget"))

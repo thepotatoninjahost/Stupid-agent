@@ -71,6 +71,23 @@ class MemoryCorrectionsTest {
     }
 
     @Test
+    fun `a question is never a correction`() {
+        // Real app: "No, where is my kayak stored?" was stored as the fact
+        // "Where is my kayak stored?." with topic "kayak-stored", and that
+        // fake note outranked the real note in memory_recall.
+        for (text in listOf(
+            "No, where is my kayak stored?",
+            "No, where is my kayak stored",
+            "Actually, what is the wifi password?",
+            "Wrong, where is my kayak kept?",
+            "No, is the porch light on?",
+            "Correction: where is the key?",
+        )) {
+            assertNull("'$text' is a question, not a fact", MemoryCorrections.parse(text))
+        }
+    }
+
+    @Test
     fun `ordinary prose is not a correction`() {
         for (text in listOf(
             "I am trying to build it",

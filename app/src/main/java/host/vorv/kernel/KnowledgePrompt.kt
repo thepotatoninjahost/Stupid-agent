@@ -26,7 +26,15 @@ object KnowledgePrompt {
         operatorName: String?,
         localEngine: Boolean,
     ): String {
-        if (activation.nodes.isEmpty()) return ""
+        // Prompt filter only: a stored question is never a fact, and a lesson
+        // node repeats the task prompt. Lesson rows stay saved and active in
+        // the web (they are written after every task as before); they are
+        // just not woken into this prompt.
+        val visible = activation.nodes.filter { n ->
+            n.kind != "lesson" &&
+                !host.vorv.knowledge.MemoryCorrections.looksLikeQuestion(n.content)
+        }
+        if (visible.isEmpty()) return ""
 
         val nodeBudget = if (localEngine) 6 else 12
         val charBudget = if (localEngine) 550 else 1600
@@ -34,18 +42,20 @@ object KnowledgePrompt {
 
         val keptLines = mutableListOf<String>()
         var used = 0
-        for (n in activation.nodes) {
+        for (n in visible) {
             if (keptLines.size >= nodeBudget) break
             val content = n.content.replace("\n", " ")
             val body =
                 if (content.length > maxNodeChars) content.take(maxNodeChars) + "…(truncated)"
                 else content
-            val line = "- ${n.id.take(8)} | ${n.kind} | ${n.topic}: $body"
+            // Plain sentence, never "topic: content": a topic label must not
+            // read as the answer (a label like "kayak" beside the real fact).
+            val line = "- ${n.id.take(8)} | ${n.kind} | $body"
             if (keptLines.isNotEmpty() && used + line.length > charBudget) break
             used += line.length
             keptLines.add(line)
         }
-        val omitted = activation.nodes.size - keptLines.size
+        val omitted = visible.size - keptLines.size
 
         val sb = StringBuilder()
         sb.appendLine("[Knowledge web — associative memory, auto-learned; NOT a linear history]")
@@ -58,13 +68,20 @@ object KnowledgePrompt {
                     "Honesty rules are absolute: cite evidence or say you don't know."
             }
         )
-        sb.appendLine("Nodes (id | kind | topic: content; cite by id, verify with memory_recall/memory_web):")
+        // Spell out the citation type and the verification step: the app's
+        // citation gate accepts a memory citation only when a memory tool
+        // returned that id in this task. "cite by id" alone made the model
+        // type [cite:memory_web:<id>] straight from the prompt and the app
+        // marked a true answer [uncited].
+        sb.appendLine("Nodes (id | kind | content; call memory_recall id=<id> to verify, then cite as [cite:memory:<id>]):")
         keptLines.forEach { sb.appendLine(it) }
         if (omitted > 0) sb.appendLine("…($omitted node(s) omitted for budget)")
 
-        if (activation.edges.isNotEmpty()) {
+        val visibleIds = visible.mapTo(HashSet()) { it.id }
+        val shownEdges = activation.edges.filter { it.from in visibleIds && it.to in visibleIds }
+        if (shownEdges.isNotEmpty()) {
             sb.appendLine("Associations:")
-            for (e in activation.edges.take(6)) {
+            for (e in shownEdges.take(6)) {
                 sb.appendLine("  ${e.from.take(8)} --${e.relation}(${"%.2f".format(e.weight)})--> ${e.to.take(8)}")
             }
         }
