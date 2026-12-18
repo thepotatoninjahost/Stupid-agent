@@ -2498,11 +2498,9 @@ class AgentViewModel(
      */
     private suspend fun repairKnowledgeWebOnce() {
         if (knowledgeWebRepairDone) return
-        val ok = runCatching {
+        val ok = host.vorv.tools.Attempt.of("repair the knowledge web once at start or before the first prompt") {
             host.vorv.knowledge.KnowledgeWebRepair.run(db)
-        }.onFailure {
-            android.util.Log.w("Vorv/Memory", "knowledge web repair failed: ${it.message}")
-        }.isSuccess
+        } != null
         if (ok) knowledgeWebRepairDone = true
     }
 
