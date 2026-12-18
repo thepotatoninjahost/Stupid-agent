@@ -2,6 +2,8 @@ package host.vorv.ui.screen
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -105,12 +107,17 @@ fun ChatScreen(state: AgentState, onSend: (String) -> Unit) {
  */
 @Composable
 private fun AppBuildCard(card: host.vorv.appbuild.AppBuildCard) {
+    // The card sits above the composer, not in the scrolling transcript. A
+    // tall card (many steps) plus an open keyboard used to take the whole
+    // column and squeeze the input row to a strip, so the owner could not
+    // send the next message. The card now scrolls inside a capped height.
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = SurfaceVariant,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+            .heightIn(max = 220.dp),
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(12.dp).verticalScroll(rememberScrollState())) {
             Text("App build", color = Primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
             card.lines().forEach { (label, value) ->

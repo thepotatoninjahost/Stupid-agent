@@ -94,7 +94,7 @@ object AppScaffold {
         appendLine("- The activities are already written and call " +
             "`Screens.show(this, \"<screen id>\", list, store.all()) { id -> ... }`. Only fill `list`.")
         appendLine("- No other imports besides android.app.Activity, android.widget.* and android.view.View if needed.")
-        append("- Return the file content only. No markdown fence, no explanation.")
+        append("- Put the Kotlin file content right after the === FILE: Screens.kt === line. No markdown fence, no explanation.")
     }
 
     // ---- the app code ---------------------------------------------------------

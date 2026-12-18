@@ -128,6 +128,71 @@ class ModelFailureStopsJobTest {
     }
 
     @Test
+    fun `the content prompt asks for the marker line the parser requires`() = runBlocking {
+        val projects = Files.createTempDirectory("content-prompt").toFile()
+        val prompts = mutableListOf<String>()
+
+        val job = AppJob(
+            context = context,
+            projectsRoot = projects,
+            sentence = "make me a notes app",
+            keyFor = { "" },
+            ctx = ToolContext(taskId = "content-prompt", iteration = 0, workspaceUri = null) { ConsentDecision.ALLOWED },
+            onCard = { },
+            model = { prompt ->
+                prompts += prompt
+                when {
+                    prompt.contains("Return ONLY this JSON shape") -> planJson
+                    prompt.contains("Step: screen:") -> {
+                        val path = Regex("=== FILE: (res/layout/activity_[a-z0-9_]+\\.xml) ===")
+                            .find(prompt)!!.groupValues[1]
+                        "=== FILE: $path ===\n" + layoutStub()
+                    }
+                    prompt.contains(AppJob.WRITE_MARKER) -> screensReply
+                    else -> null
+                }
+            },
+            builder = { folder, id ->
+                PhoneBuilder.Build(true, File(folder, "app.apk"), listOf("build: stub"), null, id.packageName, id.label)
+            },
+            tester = { _, _ -> AppJob.Tested(true, "1 of 1 steps passed on host.vorv.app.fail_notes") },
+        )
+        job.run()
+
+        val contentPrompt = prompts.firstOrNull { it.contains("Step: content:Screens.kt") }
+            ?: error("the content step was never asked: ${prompts.map { it.take(40) }}")
+        assertTrue(
+            "the content prompt must name the exact marker line the parser needs: $contentPrompt",
+            contentPrompt.contains("=== FILE: Screens.kt ==="),
+        )
+        assertFalse(
+            "the content prompt must not tell the model to return bare content while the parser needs a marker",
+            contentPrompt.contains("Return the file content only"),
+        )
+    }
+
+    private fun layoutStub(): String {
+        val fields = listOf("input_title", "input_body", "save", "back")
+        val editable = fields.joinToString("\n") { id ->
+            if (id.startsWith("input_")) {
+                "<EditText android:id=\"@+id/$id\" android:layout_width=\"match_parent\" android:layout_height=\"wrap_content\"/>"
+            } else {
+                "<Button android:id=\"@+id/$id\" android:layout_width=\"wrap_content\" android:layout_height=\"wrap_content\"/>"
+            }
+        }
+        return """
+            <?xml version="1.0\" encoding=\"utf-8\"?>
+            <LinearLayout xmlns:android=\"http://schemas.android.com/apk/res/android\"
+                android:orientation=\"vertical\" android:layout_width=\"match_parent\" android:layout_height=\"match_parent\">
+                <TextView android:id=\"@+id/title\" android:layout_width=\"wrap_content\" android:layout_height=\"wrap_content\"/>
+                $editable
+                <LinearLayout android:id=\"@+id/nav\" android:layout_width=\"match_parent\" android:layout_height=\"wrap_content\" android:orientation=\"vertical\"/>
+                <LinearLayout android:id=\"@+id/list\" android:layout_width=\"match_parent\" android:layout_height=\"0dp\" android:layout_weight=\"1\" android:orientation=\"vertical\"/>
+            </LinearLayout>
+        """.trimIndent()
+    }
+
+    @Test
     fun `a step left TAKEN by an older job is not finished`() {
         val step = JobStep("screen:home", "its layout", StepStatus.TAKEN, 2, "app code wrote it")
         assertFalse("TAKEN never means the work is done", step.complete)

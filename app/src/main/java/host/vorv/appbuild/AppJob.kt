@@ -368,9 +368,18 @@ class AppJob internal constructor(
                     continue
                 }
                 val missing = LayoutCheck.missing(content, AppScaffold.requiredIds(planValue, screen))
-                if (missing.isNotEmpty()) {
-                    error = "$path does not declare id(s) ${missing.joinToString()}, " +
-                        "so ${screen.title} would crash when it opens"
+                val problems = LayoutCheck.problems(content, planValue)
+                if (missing.isNotEmpty() || problems.isNotEmpty()) {
+                    error = buildString {
+                        if (missing.isNotEmpty()) {
+                            append("$path does not declare id(s) ${missing.joinToString()}, " +
+                                "so ${screen.title} would crash when it opens")
+                        }
+                        if (problems.isNotEmpty()) {
+                            if (isNotEmpty()) append("; ")
+                            append("$path uses things this app does not have: ${problems.joinToString("; ")}")
+                        }
+                    }
                     cursor.note(open, error)
                     continue
                 }
@@ -688,7 +697,17 @@ class AppJob internal constructor(
         appendLine("=== FILE: ${plan.layoutFor(screen)} ===")
         appendLine("The layout MUST declare these ids with @+id/ : " +
             AppScaffold.requiredIds(plan, screen).joinToString(", "))
-        appendLine("Use real Android views and real dimens and strings that exist. Write no Kotlin here.")
+        appendLine("Write no Kotlin here. The app has NO support or Material libraries, so use ONLY:")
+        appendLine("- Views: ${LayoutCheck.ALLOWED_VIEWS.joinToString()}. No androidx.*, no com.google.android.material.*.")
+        appendLine("- The root element MUST declare xmlns:android=\"http://schemas.android.com/apk/res/android\".")
+        appendLine("- EVERY attribute must be in the android: namespace, like android:textSize=\"18sp\".")
+        appendLine("  No style= attribute, no app: or tools: attributes, no theme attributes (?attr/...).")
+        appendLine("- Allowed android attributes: " + LayoutCheck.ALLOWED_ANDROID_ATTRS.sorted().joinToString(", ") { "android:$it" })
+        appendLine("- Strings: " + LayoutCheck.allowedStrings(plan).joinToString(", ") { "@string/$it" })
+        appendLine("- Colors: " + LayoutCheck.ALLOWED_COLORS.joinToString(", ") { "@color/$it" })
+        appendLine("- Dimens: " + LayoutCheck.ALLOWED_DIMENS.joinToString(", ") { "@dimen/$it" })
+        appendLine("- No @style/, @layout/, @menu/, @drawable/, @android:... or any other resource reference.")
+        appendLine("- Use literal sizes and colors when needed (for example android:padding=\"16dp\", android:textSize=\"18sp\", android:textColor=\"#FF102A43\").")
         if (error != null) {
             appendLine()
             appendLine("Your last reply was refused: $error")
@@ -709,6 +728,8 @@ class AppJob internal constructor(
         appendLine("Write the files for an Android app. They must compile and link on the phone.")
         appendLine("App name: ${plan.name}. Package: host.vorv.app.")
         appendLine("Screen titles: ${plan.screens.joinToString(", ") { it.title }}.")
+        appendLine("Return exactly one file, and start with a line exactly like this:")
+        appendLine("=== FILE: ${AppPlan.REQUIRED_FILE} ===")
         appendLine()
         appendLine(AppScaffold.spec(plan))
         if (error != null) {
