@@ -73,7 +73,7 @@ class MemoryMeaningIndex(
             stored = db.memoryVectorDao().byModel(model).associateBy { it.memoryId }
         }
 
-        val queryVector = embedder.embed(listOf(query)).singleOrNull()
+        val queryVector = embedder.embed(listOf(query), query = true).singleOrNull()
             ?: throw MeaningUnavailable("the provider returned no vector for the question")
 
         return active

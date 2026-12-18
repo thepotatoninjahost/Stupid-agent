@@ -29,15 +29,16 @@ interface Embedder {
     /** Names the vector space. Vectors from different models are never mixed. */
     suspend fun model(): String
 
-    /** One list of numbers per input, in the same order. */
-    suspend fun embed(texts: List<String>): List<FloatArray>
+    /** One list of numbers per input, in the same order. [query] marks a search question for asymmetric models. */
+    suspend fun embed(texts: List<String>, query: Boolean = false): List<FloatArray>
 }
 
 /** The embedding model each shipped route serves. */
 fun embeddingModelFor(providerId: String): String = when (providerId) {
-    // 0.9.51: the default route is NVIDIA now. Its build API serves this
-    // embedding model; OpenRouter keeps the OpenAI one it already served.
-    "nvidia" -> "nvidia/llama-3.2-nv-embedqa-1b-v2"
+    // The default route is NVIDIA. Its previous embedding model reached end
+    // of life on 2026-05-18 (HTTP 410 Gone); this is the one its build API
+    // lists now. OpenRouter keeps the OpenAI one it already served.
+    "nvidia" -> "nvidia/nemotron-3.5-embed-1b"
     "openrouter" -> "openai/text-embedding-3-small"
     "huggingface" -> "BAAI/bge-m3"
     // A custom address that speaks the OpenAI format usually serves this name
@@ -49,9 +50,9 @@ fun embeddingModelFor(providerId: String): String = when (providerId) {
 /**
  * [Embedder] over the owner's provider's `/embeddings` endpoint.
  *
- * [resolve] is called once per process and returns the route to use, or null
- * when no key is saved. Resolving lazily matters because the tool roster is
- * built before the owner's settings have been read.
+ * [resolve] is called for every [model] and [embed] call so a provider or
+ * key change in Setup takes effect at once; a cached route kept the previous
+ * provider's key, address and embedding model until the process restarted.
  *
  * Cost: one HTTP request per [embed] call. The index batches notes, so writing
  * a note costs one request and a lookup costs one request.
@@ -68,15 +69,12 @@ class CloudEmbedder(
         val model: String,
     )
 
-    @Volatile
-    private var cached: Route? = null
-
-    private suspend fun route(): Route? = cached ?: resolve()?.also { cached = it }
+    private suspend fun route(): Route? = resolve()
 
     override suspend fun model(): String =
         route()?.model ?: throw MeaningUnavailable("no cloud key is saved")
 
-    override suspend fun embed(texts: List<String>): List<FloatArray> =
+    override suspend fun embed(texts: List<String>, query: Boolean): List<FloatArray> =
         withContext(Dispatchers.IO) {
             if (texts.isEmpty()) return@withContext emptyList()
             val route = route() ?: throw MeaningUnavailable("no cloud key is saved")
@@ -84,6 +82,12 @@ class CloudEmbedder(
             val body = JsonObject().apply {
                 addProperty("model", route.model)
                 addProperty("encoding_format", "float")
+                if (route.provider.id == "nvidia") {
+                    // NVIDIA's embedqa models are asymmetric and refuse a
+                    // request without this: 400 "'input_type' parameter is
+                    // required for asymmetric models".
+                    addProperty("input_type", if (query) "query" else "passage")
+                }
                 add("input", JsonArray().apply { texts.forEach { add(it) } })
             }.toString()
             val request = BrainHttp.applyAuth(
