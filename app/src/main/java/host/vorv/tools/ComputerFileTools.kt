@@ -92,13 +92,21 @@ internal fun computerReadResult(
             durationMs = System.currentTimeMillis() - t0,
         )
     }
-    val content = files.read(path)
-        ?: return ToolResult(
+    val content = when (val outcome = files.readOutcome(path)) {
+        is ComputerFiles.ReadOutcome.Text -> outcome.text
+        ComputerFiles.ReadOutcome.NotFound -> return ToolResult(
             ok = false,
             output = "",
             error = "File not found in Vorv's computer: $path",
             durationMs = System.currentTimeMillis() - t0,
         )
+        is ComputerFiles.ReadOutcome.Failed -> return ToolResult(
+            ok = false,
+            output = "",
+            error = "Could not read ${files.label(path)}: ${outcome.reason}",
+            durationMs = System.currentTimeMillis() - t0,
+        )
+    }
     val output = if (content.length > MAX_COMPUTER_OUTPUT_CHARS) {
         content.take(MAX_COMPUTER_OUTPUT_CHARS) +
             "\n…(truncated at $MAX_COMPUTER_OUTPUT_CHARS chars — file_read caps single reads)"

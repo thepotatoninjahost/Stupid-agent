@@ -38,15 +38,13 @@ fun MemoryScreen(
 ) {
     var topic by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
-    // #203: the fields used to clear the instant Store was tapped, while
-    // teach() ran asynchronously and could fail with no message — the typed
-    // text was gone either way. Keep it until the stored count actually moves.
-    var awaitingTeach by remember { mutableStateOf(false) }
-    LaunchedEffect(state.memoryCount) {
-        if (awaitingTeach) {
+    // #203: only this teach's own success clears the fields. An unrelated
+    // memory-count change must not wipe typed text, and a failure keeps it
+    // with the reason shown below the button.
+    LaunchedEffect(state.teachAttempt) {
+        if (state.teachAttempt > 0 && state.teachOk == true) {
             topic = ""
             content = ""
-            awaitingTeach = false
         }
     }
     LazyColumn(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -79,13 +77,21 @@ fun MemoryScreen(
                 onClick = {
                     if (topic.isNotBlank() && content.isNotBlank()) {
                         onTeach(topic, content)
-                        awaitingTeach = true
                     }
                 },
-                enabled = topic.isNotBlank() && content.isNotBlank(),
+                enabled = topic.isNotBlank() && content.isNotBlank() && !state.teachRunning,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(50),
-            ) { Text("Store") }
+            ) { Text(if (state.teachRunning) "Storing…" else "Store") }
+        }
+        if (state.teachNote.isNotBlank()) {
+            item {
+                Text(
+                    state.teachNote,
+                    color = if (state.teachOk == false) MaterialTheme.colorScheme.error else OnSurfaceVariant,
+                    fontSize = 11.sp,
+                )
+            }
         }
         item { Spacer(Modifier.height(8.dp)) }
         item { Text("Vorv's brain — what it is learning", color = OnBackground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }

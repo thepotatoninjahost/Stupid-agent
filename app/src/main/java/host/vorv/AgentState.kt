@@ -78,6 +78,14 @@ data class AgentState(
     /** 0.9.49: model text arriving token by token for the live bubble. */
     val liveStream: String = "",
     val memoryCount: Int = 0,
+    /** A direct "Teach Vorv" write is running; the button waits for it. */
+    val teachRunning: Boolean = false,
+    /** The last teach finished: true saved, false failed, null none yet. */
+    val teachOk: Boolean? = null,
+    /** Plain result of the last teach; failure keeps the typed fields. */
+    val teachNote: String = "",
+    /** Changes once per finished teach, so only that success clears the fields. */
+    val teachAttempt: Int = 0,
     /** Step 9 — what the Brain screen shows: champion, generations, runs. */
     val brain: host.vorv.learn.BrainReport.View? = null,
     /** The running or last app build, in the five lines the owner reads. */

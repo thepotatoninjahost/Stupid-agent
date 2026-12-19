@@ -46,20 +46,28 @@ that reports nothing is how a broken app gets handed over.
 
 ## The honest limit
 
-This proves **web apps** (HTML/CSS/JS/PWA). It does **not** prove a native
-Android app, because:
+`web_test` proves **web apps** (HTML/CSS/JS/PWA). Native Android apps have a
+separate path (`BuildAppTool` → `NativeTestTool`, and the app-build tab
+`AppJob.testOnPhone`):
 
-- building an APK on the phone needs `aapt2` + `d8` on a JVM the phone can
-  load. The APK ships that JVM and `PhoneBuilder`, but a complete
-  build → install → drive run has not been observed on a phone yet (see
-  `OWN-COMPUTER.md`);
-- driving another app's UI needs accessibility privileges, which the user has
-  to grant and which this app does not request.
+- `PhoneBuilder` and the scaffold now build Kotlin, Java, resources, layouts,
+  values and adaptive/PNG icons on the phone; `ResCompiler`/`ResTableWriter`
+  pack the resource table and `d8`/the packaged JVM compile the code.
+- `build_app` requires non-empty `steps` and always runs `native_test` on the
+  exact built APK; it returns `BUILD OK` only when that phone test passed and
+  `BUILD NOT PROVEN` when it failed.
+- Driving another app's UI needs accessibility privileges. Vorv's manifest
+  declares `.nativeapp.UiAutomationService` with `BIND_ACCESSIBILITY_SERVICE`;
+  the user must switch on "Vorv app testing" in Android Settings →
+  Accessibility. `native_test` refuses to run (and says why) while it is off.
+- What is **not yet observed** is a complete build → install → launch → tap →
+  assert run of a built native app on a phone (or on the emulator with the
+  accessibility service enabled by hand). The JVM tests pin the builder,
+  packaging and verdict rules; the full device drive remains the owner/phone
+  check.
 
-So the app must not claim "tested" for a native Android build. For those, the
-project is produced with a GitHub Actions workflow that builds and runs the
-tests on a real runner, and the user gets the artifact — that is a server, not
-the phone, and it is said plainly rather than implied.
+So the app must not claim a native Android build "tested" before that device
+run passes; unit tests and a signed APK alone are not proof.
 
 ## Why unit tests are not enough on their own
 

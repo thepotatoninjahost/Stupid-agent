@@ -1,9 +1,10 @@
 # Vorv changing and repairing itself
 
-**Status 2026-11-28: the code exists and is compiled; no push, download or
-install has been run yet, because the one-time GitHub key does not exist and
-the phone has not been touched.** Nothing here is claimed as working on the
-device.
+**Status (updated 2026-12-19): the code exists and is compiled; the offline
+checks and unit tests pass, but a real push, release download and install have
+still not been run because the one-time GitHub key and the owner's phone step
+are not present here.** Nothing about the live loop is claimed as working on
+the device; that part is NEEDS MR.ZEDMIN (his token and phone).
 
 ## Why it carries a copy of its own code — and why it still reads GitHub
 
@@ -47,13 +48,14 @@ wrong, and it is worth saying exactly what the copy is for:
    for them would compile, be signed, and never run. `self_fix` refuses them
    instead of pretending.
 
-3. **Build other apps.** `build_app` compiles Java projects on the phone into a
-   signed APK, and `native_test` is built to install and drive them. The APK
-   packaging rules (stored, aligned `resources.arsc`; the launcher class must be
-   `host.vorv.app.Main`) have unit coverage, but a full build → install → drive
-   run has not been observed on a phone yet. That pipeline cannot build Vorv
-   itself: Vorv needs Compose, Kotlin resources and a resource table, and the
-   arm64 `aapt2` builds that exist are host binaries that need glibc.
+3. **Build other apps.** `build_app` and the app-build tab build independent
+   apps on the phone: `AppScaffold`/`AppJob` generate Kotlin, layouts, values
+   and adaptive/PNG icons, `PhoneBuilder`/`ResCompiler` compile and pack them
+   into a signed APK, and `build_app` requires `steps` and always runs
+   `native_test` on that APK. It still cannot build Vorv itself (Vorv needs
+   Compose and its full dependency graph). Unit tests cover the scaffold,
+   resources, packaging and launcher rules; a full build → install → drive run
+   has not been observed on a phone yet.
 
 ## What only the owner can do (one time)
 

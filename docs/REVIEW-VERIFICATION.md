@@ -1,7 +1,9 @@
 # Review verification — what was actually checked, and what is still open
 
 **Checked:** 2026-12-09, against HEAD `57f39e0` plus the working tree (third
-pass).
+pass). **Final sweep: 2026-12-19, against the 0.9.65-beta tree on
+`freebuff/93c451558b9d00f37dc655bf`** — the two items still open below were
+rechecked and fixed; see "Still true" and "Fixed in the final sweep".
 **Scope:** every finding in `docs/CODE-REVIEW.md` — Part I 1–240 and Part II
 A-1..A-272, 512 in total.
 **Method:** read each finding's own text, then read the current source or test
@@ -14,8 +16,8 @@ run is possible here.
 
 | Verdict | At the recheck | After the first pass | Now |
 |---|---:|---:|---:|
-| Confirmed fixed (the defect's mechanism is gone) | 476 | 479 | 504 |
-| Still true | 30 | 27 | 2 |
+| Confirmed fixed (the defect's mechanism is gone) | 476 | 479 | 506 |
+| Still true | 30 | 27 | 0 |
 | Withdrawn / obsolete (code or test deleted, no equivalent defect) | 5 | 5 | 5 |
 | Reclassified as not a defect after reading the code | 1 | 1 | 1 |
 
@@ -25,8 +27,9 @@ seven test gaps whose test was already in the tree — A-106, A-123, A-148,
 A-155, A-159, A-172 and A-214 — so those are counted as fixed now.
 
 The document's previous sentence — "Part I findings 1–240 are closed" and
-"A-265..A-272 were already fixed" — was a claim, and it was too broad. What
-remains is listed below in full.
+"A-265..A-272 were already fixed" — was a claim, and it was too broad. The
+final sweep closed the last two items (16 and A-258); nothing in the review
+remains confirmed open now.
 
 ## Fixed in the first pass
 
@@ -73,10 +76,12 @@ remains is listed below in full.
 
 ## Still true
 
-| Finding | Current evidence | Why it is open |
+None. Both items that were open here are now fixed:
+
+| Finding | Change | Evidence |
 |---|---|---|
-| 16 | `JsEngine.kt:96-107` | A script stuck in a long native call cannot be interrupted from Java. The engine keeps one stuck worker instead of spawning one per call, which bounds the damage; it does not stop the call. The real fix is process isolation, the same class of change `CHANGES.md` defers for `python_exec`. Not attempted here: it is a new process, an IPC contract and a device-only failure mode. |
-| A-258 | `tools/forge/toolchain-packages.json` (and the two matching lists) | The apt closure still pulls `default-jre`, `openjdk-17-jre`, the GTK/X11 subtree and the unused `zipalign`. Removing them needs the Debian dependency closure resolved against the roots actually used (`aapt`, `openjdk-17-jdk-headless`) and a rebuilt payload; a blind deletion could break a working toolchain, and only the phone can prove the guest still runs. What is now pinned is that the three lists agree, so the drift this finding also names cannot happen. |
+| 16 | `JsEngine` runs in the killable `:js` sandbox process (`AndroidJsSandbox`, `JsSandboxService`, manifest `android:process=":js"`); a deadline sends `MSG_KILL` and ends a stuck native call, and the next call starts a fresh process. | `JsEngineInterruptTest` / `JsEngineTest` (the stuck script is killed and a later call still runs). |
+| A-258 | The recorded apt closure is the trimmed 87-package set with no `default-jre`, `openjdk-17-jre`, GTK/X11 subtree or `zipalign`; `runtime-manifest.json`, `toolchain-packages.json` and the shipped asset `toolchain.json` are equal. | `ToolchainInventoryTest` (inventories equal, no unwanted packages). |
 
 ## Reclassified as not a defect
 
@@ -94,7 +99,8 @@ remains is listed below in full.
 ## Limits of this verification
 
 - Static reading for the verdicts; the test runs below are the evidence for the
-  fixes. No on-device run took place.
+  fixes. No owner S25 phone run took place; the final sweep used JVM tests and
+  the workspace's Android emulator for the app launch check.
 - A-254 now runs on every build (`patchPayloadRunpaths`), and
   `tools/forge/test_fix_proot_deps.py` pins the script on synthetic ELFs. The
   real payload was also patched and read with `readelf` here. Whether `$ORIGIN`
@@ -115,8 +121,11 @@ remains is listed below in full.
 - `FileWriteAtomicTest` (84) still uses `DocumentFile.fromFile`; it proves the
   staging/swap protocol, not a real SAF provider's rename rules or a device
   crash.
-- Full suite after the last change:
-  `./gradlew test` ran **1643 tests, 0 failures, 0 errors, 2 skipped** in
-  each of debug and release. Python: `test_make_bundle` + `test_prepare_corpus`
-  ran 27 tests OK; `test_fix_proot_deps` ran 1, OK; `test_fetch_maven` ran 2, OK;
+- Full suite after the final-sweep change (2026-12-19):
+  `gradle --no-daemon test` ran **2,102 tests, 0 failures, 0 errors, 2 skipped**
+  in each of debug and release, BUILD SUCCESSFUL. Earlier historical runs:
+  `./gradlew test` ran 1643 tests on 2026-12-09; later Order 3 ran 2,092 tests
+  on each build with 0 failures, 0 errors, 2 skipped. Python:
+  `test_make_bundle` + `test_prepare_corpus` ran 27 tests OK;
+  `test_fix_proot_deps` ran 1, OK; `test_fetch_maven` ran 2, OK;
   `test_verify_apk_signing` ran 7, OK.

@@ -3076,39 +3076,83 @@ class AgentViewModel(
      */
     fun teach(topic: String, content: String) {
         if (topic.isBlank() || content.isBlank()) return
+        if (_state.value.teachRunning) return
+        _state.update { it.copy(teachRunning = true, teachOk = null, teachNote = "") }
         viewModelScope.launch(Dispatchers.IO) {
             val t0 = System.currentTimeMillis()
-            val tool = tools.firstOrNull { it.name == "memory_write" } ?: return@launch
-            val input = com.google.gson.JsonObject().apply {
-                addProperty("topic", topic)
-                addProperty("content", content)
+            var ok = false
+            var error: String? = null
+            try {
+                val tool = tools.firstOrNull { it.name == "memory_write" }
+                if (tool == null) {
+                    error = "memory storage is not available"
+                } else {
+                    val input = com.google.gson.JsonObject().apply {
+                        addProperty("topic", topic)
+                        addProperty("content", content)
+                    }
+                    val teachTaskId = "teach-${java.util.UUID.randomUUID()}"
+                    val result = tool.run(
+                        input,
+                        host.vorv.tools.ToolContext(teachTaskId, 0, _state.value.workspaceUri)
+                    )
+                    ok = result.ok
+                    error = result.error
+                    try {
+                        db.toolCallDao().insert(ToolCall(
+                            taskId = teachTaskId,
+                            iteration = 0,
+                            toolName = "memory_write",
+                            inputJson = input.toString(),
+                            outputJson = result.output.take(2000),
+                            exitCode = if (result.ok) 0 else 1,
+                            durationMs = System.currentTimeMillis() - t0,
+                            errorMessage = result.error,
+                        ))
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // The memory row itself is already saved or failed; the
+                        // result below reports the write, not the log row.
+                    }
+                    // #173: a lesson is only recorded when the write actually
+                    // landed; a failed one is recorded as an error.
+                    try {
+                        if (result.ok) {
+                            db.episodeDao().insert(Episode(kind = "lesson", summary = "User taught: $topic"))
+                        } else {
+                            db.episodeDao().insert(
+                                Episode(
+                                    kind = "error",
+                                    summary = "Could not save what the owner taught about $topic — " +
+                                        (result.error ?: "memory_write failed"),
+                                ),
+                            )
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Same: never change a saved/failed write into the other.
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _state.update { it.copy(teachRunning = false) }
+                throw e
+            } catch (e: Exception) {
+                ok = false
+                error = e.message ?: e.javaClass.simpleName
             }
-            val teachTaskId = "teach-${java.util.UUID.randomUUID()}"
-            val result = tool.run(
-                input,
-                host.vorv.tools.ToolContext(teachTaskId, 0, _state.value.workspaceUri)
-            )
-            db.toolCallDao().insert(ToolCall(
-                taskId = teachTaskId,
-                iteration = 0,
-                toolName = "memory_write",
-                inputJson = input.toString(),
-                outputJson = result.output.take(2000),
-                exitCode = if (result.ok) 0 else 1,
-                durationMs = System.currentTimeMillis() - t0,
-                errorMessage = result.error,
-            ))
-            // #173: a lesson is only recorded when the write actually landed;
-            // a failed one is recorded as an error, not as a taught lesson.
-            if (result.ok) {
-                db.episodeDao().insert(Episode(kind = "lesson", summary = "User taught: $topic"))
+            val note = if (ok) {
+                "Saved \"$topic\"."
             } else {
-                db.episodeDao().insert(
-                    Episode(
-                        kind = "error",
-                        summary = "Could not save what the owner taught about $topic — " +
-                            (result.error ?: "memory_write failed"),
-                    ),
+                "Could not save \"$topic\": ${error ?: "memory_write failed"}"
+            }
+            _state.update {
+                it.copy(
+                    teachRunning = false,
+                    teachOk = ok,
+                    teachNote = note,
+                    teachAttempt = it.teachAttempt + 1,
                 )
             }
         }

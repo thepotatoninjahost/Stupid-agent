@@ -403,11 +403,18 @@ class MemoryRecallTool(
                 }
             }
         }
-        val wordIds = results.mapTo(mutableSetOf()) { it.id }
-        val meaningExtra = meaningHits
-            .filter { it.first.id !in wordIds }
-            .distinctBy { it.first.id }
-            .take((limit - results.size).coerceAtLeast(0))
+        val meaningPrimary = if (meaningOn && wordOnlyLine == null) {
+            meaningHits
+                .filterNot { MemoryCorrections.looksLikeQuestion(it.first.content) }
+                .distinctBy { it.first.id }
+                .take(limit)
+        } else {
+            emptyList()
+        }
+        val meaningIds = meaningPrimary.mapTo(mutableSetOf()) { it.first.id }
+        val wordExtra = results
+            .filter { it.id !in meaningIds }
+            .take((limit - meaningPrimary.size).coerceAtLeast(0))
 
         // A multi-hop question has no row that answers it: "where is the key"
         // with "the key is in the bag" and "the bag is in the car" stored.
@@ -435,7 +442,7 @@ class MemoryRecallTool(
             null
         }
         val chainSteps = chain?.steps.orEmpty()
-        val emitted = results.mapTo(mutableSetOf()) { it.id }
+        val emitted = (meaningPrimary.map { it.first.id } + wordExtra.map { it.id }).toMutableSet()
         val chainExtra = chainSteps.filter { it.entry.id !in emitted }.distinctBy { it.entry.id }
 
         fun preview(m: KnowledgeEntry): String =
@@ -448,12 +455,13 @@ class MemoryRecallTool(
                     "memory_recall id='${m.id}')"
             } else m.content
 
-        results.forEach { db.knowledgeDao().markRecalled(it.id) }
-        meaningExtra.forEach { db.knowledgeDao().markRecalled(it.first.id) }
+        meaningPrimary.forEach { db.knowledgeDao().markRecalled(it.first.id) }
+        wordExtra.forEach { db.knowledgeDao().markRecalled(it.id) }
         chainExtra.forEach { db.knowledgeDao().markRecalled(it.entry.id) }
 
+        val scoreById = ranked.associate { it.entry.id to it.score }
         val output = if (
-            ranked.isEmpty() && meaningExtra.isEmpty() &&
+            meaningPrimary.isEmpty() && wordExtra.isEmpty() &&
             chainExtra.isEmpty() && chain?.conclusion == null
         ) {
             buildString {
@@ -462,26 +470,26 @@ class MemoryRecallTool(
             }
         } else {
             buildString {
-                if (loose && ranked.isNotEmpty()) {
-                    appendLine("(partial match: no memory contains every query word)")
-                }
-                // Memories print as plain sentences, never "topic: content":
-                // a topic label ("kayak") must not read as the answer.
-                ranked.forEach { r ->
-                    val m = r.entry
-                    appendLine(
-                        "[id=${m.id.take(8)} · score ${String.format(java.util.Locale.US, "%.2f", r.score)}] ${preview(m)}",
-                    )
-                }
-                if (meaningExtra.isNotEmpty()) {
-                    if (ranked.isNotEmpty()) {
-                        appendLine("(also found by meaning, not by matching words)")
-                    }
-                    meaningExtra.forEach { (m, closeness) ->
+                if (meaningPrimary.isNotEmpty()) {
+                    meaningPrimary.forEach { (m, closeness) ->
                         appendLine(
                             "[id=${m.id.take(8)} · meaning ${String.format(java.util.Locale.US, "%.2f", closeness)}] ${preview(m)}",
                         )
                     }
+                    if (wordExtra.isNotEmpty()) {
+                        appendLine("(also found by matching words)")
+                    }
+                }
+                if (loose && wordExtra.isNotEmpty()) {
+                    appendLine("(partial match: no memory contains every query word)")
+                }
+                // Memories print as plain sentences, never "topic: content":
+                // a topic label ("kayak") must not read as the answer.
+                wordExtra.forEach { m ->
+                    val score = scoreById[m.id] ?: 0f
+                    appendLine(
+                        "[id=${m.id.take(8)} · score ${String.format(java.util.Locale.US, "%.2f", score)}] ${preview(m)}",
+                    )
                 }
                 if (chainExtra.isNotEmpty()) {
                     appendLine("Chained evidence for '$query':")
@@ -498,8 +506,8 @@ class MemoryRecallTool(
         }
         // Never attach the citation to a stored question: pick the first real
         // memory in the same order the output printed them.
-        val cited = results.firstOrNull { !MemoryCorrections.looksLikeQuestion(it.content) }
-            ?: meaningExtra.firstOrNull { !MemoryCorrections.looksLikeQuestion(it.first.content) }?.first
+        val cited = meaningPrimary.firstOrNull { !MemoryCorrections.looksLikeQuestion(it.first.content) }?.first
+            ?: wordExtra.firstOrNull { !MemoryCorrections.looksLikeQuestion(it.content) }
             ?: chainSteps.firstOrNull { !MemoryCorrections.looksLikeQuestion(it.entry.content) }?.entry
         return ToolResult(
             ok = true,

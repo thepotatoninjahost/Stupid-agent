@@ -81,6 +81,15 @@ class LinuxRunTool(private val guest: GuestShell) : Tool {
                 return@withContext fail(ShellTool.blockedShellMessage(reason))
             }
 
+            // #74: a build with no Linux system can never run the command, so
+            // check availability BEFORE the consent dialog or session grant.
+            if (!guest.isAvailable()) {
+                return@withContext fail(
+                    "This build carries no Linux system, so there is nothing to run the command on. " +
+                        "Do not claim the command ran.",
+                )
+            }
+
             val budget = (input.get("timeout_ms")?.asLong ?: DEFAULT_TIMEOUT_MS)
                 .coerceIn(1_000L, MAX_TIMEOUT_MS)
 
