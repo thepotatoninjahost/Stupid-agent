@@ -1,0 +1,1006 @@
+{
+ "subject": "Knowledge webs",
+ "distinct_sources": 100,
+ "entries": [
+  {
+   "number": 1,
+   "title": "A spreading-activation theory of semantic processing.",
+   "authors": "Allan M. Collins; Elizabeth F. Loftus",
+   "year": "1975",
+   "venue": "Psychological Review",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1037/0033-295x.82.6.407",
+   "notes": "The paper presents a spreading-activation theory of human semantic processing, building on Quillian's idea that memory search spreads activation from concept nodes in a semantic network until an intersection is found. It extends the theory with added assumptions and shows how it accounts for priming, sentence verification, categorization and typicality results. It supports the view that search in a semantic web is activation-based and graded rather than a single lookup."
+  },
+  {
+   "number": 2,
+   "title": "Search of associative memory.",
+   "authors": "Jeroen G. W. Raaijmakers; Richard M. Shiffrin",
+   "year": "1981",
+   "venue": "Psychological Review",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1037/0033-295x.88.2.93",
+   "notes": "The paper describes Search of Associative Memory (SAM), a theory of long-term retrieval that combines associative-network features with probabilistic random search. The network is specified as a retrieval structure rather than as a storage structure, and cue-dependent sampling and recovery explain part-list cuing effects in free recall. It supports the distinction between what is stored and the cue-driven process that searches it."
+  },
+  {
+   "number": 3,
+   "title": "The Large-Scale Structure of Semantic Networks: Statistical Analyses and a Model of Semantic Growth.",
+   "authors": "Mark Steyvers; Joshua B. Tenenbaum",
+   "year": "2005",
+   "venue": "Cognitive Science",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1207/s15516709cog2901_3",
+   "notes": "The authors analyse word-association networks, WordNet and Roget's Thesaurus and find sparse small-world connectivity, short average path lengths, strong local clustering and power-law degree distributions with a few hubs. They propose a growth model in which a new concept attaches by differentiating the connectivity pattern of an existing node. It supports the claim that semantic webs have scale-free, small-world structure and that their growth history shapes that structure."
+  },
+  {
+   "number": 4,
+   "title": "Pathfinder associative networks: studies in knowledge organizations.",
+   "authors": "Roger W. Schvaneveldt",
+   "year": "1990",
+   "venue": "Ablex Publishing",
+   "type": "Book",
+   "link": "https://ci.nii.ac.jp/ncid/BA11174404",
+   "notes": "This volume presents the theory and applications of Pathfinder networks, which are associative networks derived from proximity or similarity data. It describes uses in cognitive modelling, user-computer interface design and knowledge engineering. It supports the use of data-derived associative networks as a way to organize knowledge for people and machines."
+  },
+  {
+   "number": 5,
+   "title": "Investigating the structure of semantic networks in low and high creative persons.",
+   "authors": "Yoed Nissan Kenett; David Anaki; Miriam Faust",
+   "year": "2014",
+   "venue": "Frontiers in Human Neuroscience",
+   "type": "Journal article",
+   "link": "https://doi.org/10.3389/fnhum.2014.00407",
+   "notes": "The study builds semantic networks from free-association responses and compares people with low and high creative ability. The network of low-creativity participants is described as more rigid, more spread out and more broken into sub-parts, while high-creativity participants show a more flexible associative structure. It supports the idea that individual differences in thinking are reflected in measurable network topology."
+  },
+  {
+   "number": 6,
+   "title": "Longitudinal Analysis of Early Semantic Networks: Preferential Attachment or Preferential Acquisition?",
+   "authors": "Thomas Trenholm Hills; Mounir Maouene; Josita Maouene; Adam Sheya; Linda B. Smith",
+   "year": "2009",
+   "venue": "Psychological Science",
+   "type": "Journal Article",
+   "link": "https://doi.org/10.1111/j.1467-9280.2009.02365.x",
+   "notes": "The authors test whether early semantic networks grow by preferential attachment or by preferential acquisition, using longitudinal data on 130 nouns learned by children before 30 months. Feature networks did not predict age of acquisition, while associative networks grew by preferential acquisition, with word frequency, phonological neighbours and connectedness to the learning environment contributing. It supports a growth mechanism in which new words attach because they connect well to the words already available in the child's environment."
+  },
+  {
+   "number": 7,
+   "title": "Global organization of the WordNet lexicon.",
+   "authors": "Mariano Sigman; Guillermo A. Cecchi",
+   "year": "2002",
+   "venue": "Proceedings of the National Academy of Sciences",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1073/pnas.022341799",
+   "notes": "This quantitative study of the WordNet graph finds power-law, scale-invariant semantic links and shows that polysemy links help form a small-world structure with hubs around abstract concepts. The authors argue that polysemy organizes the lexicon into a compact, categorical representation. It supports the structural analysis of lexical semantic networks and the role of ambiguous words as connectors."
+  },
+  {
+   "number": 8,
+   "title": "Spreading activation versus compound cue accounts of priming: Mediated priming revisited.",
+   "authors": "Gail McKoon; Roger Ratcliff",
+   "year": "1992",
+   "venue": "Journal of Experimental Psychology: Learning, Memory, and Cognition",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1037/0278-7393.18.6.1155",
+   "notes": "The authors contrast spreading-activation theories, in which activation depends on mediating links in a semantic network, with compound-cue theories, in which priming depends on the familiarity of prime and target as a compound in short-term memory. Across three experiments they report priming effects that free-association production probabilities cannot easily predict. The paper supports compound-cue accounts and is a direct source of disagreement about whether associative spreading is the right search mechanism."
+  },
+  {
+   "number": 9,
+   "title": "English Verbs as a Semantic Net.",
+   "authors": "Christiane D. Fellbaum",
+   "year": "1990",
+   "venue": "International Journal of Lexicography",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1093/ijl/3.4.278",
+   "notes": "This paper describes the semantic network of English verbs in WordNet and explains why relations built for nouns and adjectives must be adapted for verb semantics. It discusses how relations are distributed across verb groups and distinguishes four variants of lexical entailment. It supports the design point that a semantic net must use category-specific link types rather than one universal association."
+  },
+  {
+   "number": 10,
+   "title": "Small Worlds and Semantic Network Growth in Typical and Late Talkers.",
+   "authors": "Nicole Beckage; Linda B. Smith; Thomas Trenholm Hills",
+   "year": "2011",
+   "venue": "PLoS ONE",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1371/journal.pone.0019348",
+   "notes": "The study finds that typically developing children show small-world structure in their early semantic networks as early as 15 months and with as few as 55 words, while late talkers show this structure to a smaller degree. The authors interpret the difference as a possible maladaptive bias in word acquisition. It supports the link between small-world network growth and early language development."
+  },
+  {
+   "number": 11,
+   "title": "Semantic Networks: Structure and Dynamics.",
+   "authors": "Javier Borge-Holthoefer; Àlex Arenas",
+   "year": "2010",
+   "venue": "Entropy",
+   "type": "Review article",
+   "link": "https://doi.org/10.3390/e12051264",
+   "notes": "This review summarizes the methodological and formal foundations of complex networks and then surveys research on language from a complex-network perspective. It emphasizes the shift from abstract language graphs toward cognitively motivated questions about how network structure relates to human processing. It supports the use of network science as a framework for structure and dynamics in semantic webs."
+  },
+  {
+   "number": 12,
+   "title": "Prototypes, Location, and Associative Networks (PLAN): Towards a Unified Theory of Cognitive Mapping.",
+   "authors": "Eric Chown; Stephen Kaplan; David Kortenkamp",
+   "year": "1995",
+   "venue": "Cognitive Science",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1207/s15516709cog1901_1",
+   "notes": "The paper presents PLAN, an integrated connectionist model of large-scale space that combines prototypes, associative networks and location information. It is scene-based and aims to integrate wayfinding with general cognition rather than treating it as an isolated process. It supports the use of associative networks inside broader cognitive architectures, here for spatial knowledge."
+  },
+  {
+   "number": 13,
+   "title": "Semantic networks in artificial intelligence.",
+   "authors": "Fritz Lehmann; Ervin Y. Rodin",
+   "year": "1992",
+   "venue": "Pergamon Press",
+   "type": "Edited book",
+   "link": "https://ci.nii.ac.jp/ncid/BA19862262",
+   "notes": "This collection surveys semantic-network research in artificial intelligence, with contributions on conceptual dependency, conceptual graphs, the KL-ONE, NETL, SNePS and ECO families, marker-passing, inheritance theories, structured connectionist models and knowledge-representation languages. Its table of contents maps a wide range of network formalisms and operations. It supports the historical claim that semantic networks were a central, diverse knowledge-representation paradigm in AI."
+  },
+  {
+   "number": 14,
+   "title": "Random walks on semantic networks can resemble optimal foraging.",
+   "authors": "Joshua T. Abbott; Joseph L. Austerweil; Thomas L. Griffiths",
+   "year": "2015",
+   "venue": "Psychological Review",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1037/a0038693",
+   "notes": "The paper asks why people retrieve clusters of semantically related items together and shows that a random walk on a semantic network derived from word associations can reproduce patterns previously interpreted as optimal foraging. The resemblance depends on related items being close together in the network. It supports a search account in which network structure, not only strategic control, produces foraging-like retrieval."
+  },
+  {
+   "number": 15,
+   "title": "Only connections: A critique of semantic networks.",
+   "authors": "Philip Nicholas Johnson-Laird; Douglas J. Herrmann; Roger J. S. Chaffin",
+   "year": "1984",
+   "venue": "Psychological Bulletin",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1037/0033-2909.96.2.292",
+   "notes": "The authors examine semantic-network theories as a class and argue that they are too powerful to be refuted by empirical evidence. They identify problems that arise because networks model connections between concepts rather than connections to the world, and suggest that a better network would need a different structure and function. It supports a key limitation of associative-network explanations of meaning."
+  },
+  {
+   "number": 16,
+   "title": "Linked Data - The Story So Far.",
+   "authors": "Christian Bizer; Tom Heath; Tim Berners-Lee",
+   "year": "2009",
+   "venue": "International Journal on Semantic Web and Information Systems",
+   "type": "Journal article",
+   "link": "https://doi.org/10.4018/jswis.2009081901",
+   "notes": "The article presents the concept and technical principles of Linked Data as best practices for publishing and connecting structured data on the Web. It reviews early publishing progress, applications built on the resulting Web of Data and a research agenda. It supports the technical basis for building open knowledge webs from interlinked RDF resources."
+  },
+  {
+   "number": 17,
+   "title": "Ontology Development 101: A Guide to Creating Your First Ontology.",
+   "authors": "Natalya F. Noy; Deborah L. McGuinness",
+   "year": "2001",
+   "venue": "Stanford Knowledge Systems Laboratory Technical Report KSL-01-05 / Stanford Medical Informatics Technical Report SMI-2001-0880",
+   "type": "University technical report and guide",
+   "link": "https://protege.stanford.edu/publications/ontology_development/ontology101.pdf",
+   "notes": "This widely used guide explains why and when to build an ontology and presents a step-by-step methodology for creating one in a declarative knowledge-representation system. It uses a wines knowledge base and frame-based tools to illustrate classes, slots, facets and design choices. It supports the practical construction of the schemas that sit above semantic webs and knowledge graphs."
+  },
+  {
+   "number": 18,
+   "title": "Semantics and complexity of SPARQL.",
+   "authors": "Jorge Pérez; Marcelo Arenas; Claudio Gutiérrez",
+   "year": "2009",
+   "venue": "ACM Transactions on Database Systems",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1145/1567274.1567278",
+   "notes": "The paper gives a compositional semantics for the core of SPARQL and studies the complexity of evaluating its graph-pattern-matching fragment. It shows that general SPARQL pattern evaluation is PSPACE-complete, identifies the syntactically restricted class of well-designed patterns and shows that this class is coNP-complete. It supports the analysis of query power, cost and rewrite opportunities for RDF knowledge graphs."
+  },
+  {
+   "number": 19,
+   "title": "Quality assessment for Linked Data: A Survey.",
+   "authors": "Amrapali J. Zaveri; Anisa Rula; Andrea Maurino; Ricardo S. Pietrobon; Jens Lehmann; Sören Auer",
+   "year": "2015",
+   "venue": "Semantic Web",
+   "type": "Survey article",
+   "link": "https://doi.org/10.3233/sw-150175",
+   "notes": "This systematic review unifies terminology for Linked Data quality and collects 18 quality dimensions and 69 metrics. It analyses 30 core approaches and 12 tools against a common set of attributes. It supports the point that quality assessment is multi-dimensional and that measurements and tools must be chosen with the dimension in mind."
+  },
+  {
+   "number": 20,
+   "title": "Linked data quality of DBpedia, Freebase, OpenCyc, Wikidata, and YAGO.",
+   "authors": "Michael Färber; Frederic Bartscherer; Carsten Menne; Achim Rettinger",
+   "year": "2017",
+   "venue": "Semantic Web",
+   "type": "Journal article",
+   "link": "https://doi.org/10.3233/sw-170275",
+   "notes": "The authors define data-quality criteria for comparing large cross-domain knowledge graphs and apply them to DBpedia, Freebase, OpenCyc, Wikidata and YAGO. They also propose a framework for choosing the most suitable KG for a given setting. It supports the claim that major open knowledge graphs differ substantially in quality and that selection needs explicit criteria."
+  },
+  {
+   "number": 21,
+   "title": "The Emerging Web of Linked Data.",
+   "authors": "Christian Bizer",
+   "year": "2009",
+   "venue": "IEEE Intelligent Systems",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1109/mis.2009.102",
+   "notes": "The article explains the Linked Data idea of using HTTP URLs to identify arbitrary real-world entities and serving RDF descriptions when those URLs are resolved. It describes links between descriptions from different sources, forming a Web of Linked Data layered over the document Web, and lists application domains. It supports the architecture and vision of a global, machine-readable knowledge web."
+  },
+  {
+   "number": 22,
+   "title": "The Semanticscience Integrated Ontology (SIO) for biomedical research and knowledge discovery.",
+   "authors": "Michel Dumontier; Christopher J. O. Baker; Joachim Baran; Alison Callahan; Leonid L. Chepelev; José Cruz-Toledo; Nicholas Ricky Del Rio; Geraint Duck; et al.",
+   "year": "2014",
+   "venue": "Journal of Biomedical Semantics",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1186/2041-1480-5-14",
+   "notes": "SIO is an ontology with a simple upper level of types and relations for describing objects, processes and attributes, plus design patterns for qualities, capabilities, functions and quantities. It provides domain extensions and serves as an ontological foundation for Bio2RDF and SADI semantic web services. It supports reusable upper-level design for integrating heterogeneous scientific knowledge graphs."
+  },
+  {
+   "number": 23,
+   "title": "An upper-level ontology for the biomedical domain.",
+   "authors": "Alexa T. McCray",
+   "year": "2003",
+   "venue": "Comparative and Functional Genomics",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1002/cfg.255",
+   "notes": "The paper describes the Unified Medical Language System (UMLS) semantic network, which interrelates about 60 controlled vocabularies and classifies UMLS concepts with 134 semantic types and 54 links. It explains how this upper-level network gives an overarching conceptual framework and supports integration of additional standard ontologies. It supports the use of compact upper ontologies as the organizing layer of a large biomedical knowledge web."
+  },
+  {
+   "number": 24,
+   "title": "Knowledge Graphs: New Directions for Knowledge Representation on the Semantic Web (Dagstuhl Seminar 18371).",
+   "authors": "Piero Andrea Bonatti; Stefan Decker; Axel Polleres; Valentina Presutti",
+   "year": "2019",
+   "venue": "Dagstuhl Reports (Schloss Dagstuhl — Leibniz Center for Informatics)",
+   "type": "Seminar report",
+   "link": "https://drops.dagstuhl.de/entities/document/10.4230/DagRep.8.9.29",
+   "notes": "This report documents a Dagstuhl seminar in which academic and industry experts discussed what knowledge graphs are, which applications are emerging and which research questions and technology gaps remain. It situates knowledge graphs within two decades of Semantic Web research and standards while noting that practice extends beyond Linked Open Data. It supports the view that the field still lacks a single settled definition and research agenda."
+  },
+  {
+   "number": 25,
+   "title": "Ologs: A Categorical Framework for Knowledge Representation.",
+   "authors": "David I. Spivak; Robert E. Kent",
+   "year": "2012",
+   "venue": "PLoS ONE",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1371/journal.pone.0024274",
+   "notes": "The paper introduces the olog, a category-theoretic model of knowledge representation that resembles a relational database schema but is intended to be easier to author and reconfigure. Ologs can be aligned into larger networks using functors, and any primitive recursive function can be described by one. It supports formal, composable knowledge representation as an alternative to informal semantic networks."
+  },
+  {
+   "number": 26,
+   "title": "Ontobee: A linked ontology data server to support ontology term dereferencing, linkage, query and integration.",
+   "authors": "Edison Ong; Zuoshuang Xiang; Bin Zhao; Yue Liu; Yu Lin; Jie Zheng; Chris Mungall; Mélanie Courtot; et al.",
+   "year": "2016",
+   "venue": "Nucleic Acids Research",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1093/nar/gkw918",
+   "notes": "Ontobee is a linked ontology data server that stores ontology information in an RDF triple store and supports query, visualization and linkage of ontology terms. At the time of publication it hosted more than 180 ontologies and over four million terms, with URI dereferencing and a SPARQL interface. It supports the storage and retrieval side of ontology-based knowledge webs."
+  },
+  {
+   "number": 27,
+   "title": "PG-Schema: Schemas for Property Graphs.",
+   "authors": "Renzo Angles; Angela Bonifati; Stefania Dumbrava; George H. L. Fletcher; Alastair Green; Jan Hidders; Bei Li; Leonid Libkin; et al.",
+   "year": "2023",
+   "venue": "Proceedings of the ACM on Management of Data (SIGMOD)",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1145/3589778",
+   "notes": "The authors propose PG-Schema, a formalism for specifying property-graph schemas with flexible type definitions, multi-inheritance and expressive constraints. They give formal syntax and semantics and compare its features with existing schema languages and graph database systems. It supports the need for explicit schemas even in property-graph stores that are often described as schema-flexible."
+  },
+  {
+   "number": 28,
+   "title": "Ontology Integration for Linked Data.",
+   "authors": "Lihua Zhao; Ryutaro Ichise",
+   "year": "2014",
+   "venue": "Journal on Data Semantics",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1007/s13740-014-0041-9",
+   "notes": "The paper proposes a semi-automatic framework for integrating heterogeneous linked-data ontologies. It combines graph-based ontology integration, machine learning to find core classes and properties, and construction of an integrated ontology that supports simple SPARQL queries across datasets. It supports the problem that open knowledge webs are heterogeneous and need integration before search is practical."
+  },
+  {
+   "number": 29,
+   "title": "Optimizing SPARQL Query Answering over OWL Ontologies.",
+   "authors": "Ilianna Kollia; Birte Glimm",
+   "year": "2013",
+   "venue": "Journal of Artificial Intelligence Research",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1613/jair.3872",
+   "notes": "This paper describes a sound and complete algorithm for the OWL Direct Semantics entailment regime under SPARQL and proposes query-ordering and rewriting optimizations that use OWL reasoning and the concept/role hierarchy. It reports improvements of up to three orders of magnitude for some queries and compares static and dynamic ordering. It supports the interaction between expressive reasoning and practical query evaluation over ontologies."
+  },
+  {
+   "number": 30,
+   "title": "Survey of graph database models.",
+   "authors": "Renzo Angles; Claudio Gutiérrez",
+   "year": "2008",
+   "venue": "ACM Computing Surveys",
+   "type": "Survey article",
+   "link": "https://doi.org/10.1145/1322432.1322433",
+   "notes": "This survey defines graph database models as models in which schema and instance data are represented as graphs and manipulated by graph-oriented operations. It reviews the earlier wave of graph models alongside object-oriented models and explains how the need to manage graph-like information revived the area. It supports the analysis of graph databases through data structures, query languages and integrity constraints."
+  },
+  {
+   "number": 31,
+   "title": "Ontop: Answering SPARQL queries over relational databases.",
+   "authors": "Diego Calvanese; Benjamin Cogrel; Sarah Komla-Ebri; Roman Kontchakov; Davide Lanti; Martín Rezk; Mariano Rodríguez-Muro; Guohui Xiao",
+   "year": "2016",
+   "venue": "Semantic Web",
+   "type": "Journal article",
+   "link": "https://doi.org/10.3233/sw-160217",
+   "notes": "The paper presents Ontop, an open-source ontology-based data access system that lets users query relational data through a conceptual ontology and mappings. It uses a virtual approach based on query rewriting, avoiding materialization of triples, and supports SPARQL, R2RML, OWL 2 QL and RDFS. It supports the architecture in which a knowledge graph is kept virtual over existing data stores."
+  },
+  {
+   "number": 32,
+   "title": "Foundations of Modern Query Languages for Graph Databases.",
+   "authors": "Renzo Angles; Marcelo Arenas; Pablo Barceló; Aidan Hogan; Juan L. Reutter; Domagoj Vrgoč",
+   "year": "2017",
+   "venue": "ACM Computing Surveys",
+   "type": "Survey article",
+   "link": "https://doi.org/10.1145/3104031",
+   "notes": "This survey compares edge-labelled graphs and property graphs and explains the two central querying mechanisms: graph pattern matching and navigational expressions that match paths of arbitrary length. It discusses query semantics and complexity and shows how these features appear in SPARQL, Cypher and Gremlin. It supports a formal understanding of how graph search is expressed and what it costs."
+  },
+  {
+   "number": 33,
+   "title": "Finding Regular Simple Paths in Graph Databases.",
+   "authors": "Alberto O. Mendelzon; Peter T. Wood",
+   "year": "1995",
+   "venue": "SIAM Journal on Computing",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1137/s009753979122370x",
+   "notes": "The paper studies the problem of finding simple paths in a labelled directed graph whose edge labels match a regular expression. It shows that the problem is intractable in general but gives a polynomial-time algorithm when the graph and expression are free of conflicts, and identifies a class of expressions that can always be evaluated in polynomial time. It supports the design and complexity limits of navigational query languages for graph databases."
+  },
+  {
+   "number": 34,
+   "title": "A distributed graph engine for web scale RDF data.",
+   "authors": "Kai Zeng; Jiacheng Yang; Haixun Wang; Bin Shao; Zhongyuan Wang",
+   "year": "2013",
+   "venue": "Proceedings of the VLDB Endowment",
+   "type": "Conference paper",
+   "link": "https://doi.org/10.14778/2535570.2488333",
+   "notes": "The authors introduce Trinity.RDF, a distributed memory-based graph engine that stores RDF in its native graph form instead of as relational tables or a bitmap matrix. It reports large performance gains for SPARQL queries and also supports general graph operations such as random walks and reachability. It supports native graph storage as an alternative for web-scale RDF knowledge graphs."
+  },
+  {
+   "number": 35,
+   "title": "An in-depth comparison of subgraph isomorphism algorithms in graph databases.",
+   "authors": "Jin-Soo Lee; Wook-Shin Han; Romāns Kasperovičs; Jeong-Hoon Lee",
+   "year": "2012",
+   "venue": "Proceedings of the VLDB Endowment",
+   "type": "Conference paper",
+   "link": "https://doi.org/10.14778/2535568.2448946",
+   "notes": "The authors re-implement five state-of-the-art subgraph isomorphism algorithms in one code base and compare them on real-world datasets and query loads. They report that earlier and later algorithms do not always rank as their original papers suggest. It supports the need for common implementations and fair benchmarks when evaluating graph-pattern search."
+  },
+  {
+   "number": 36,
+   "title": "Query languages for graph databases.",
+   "authors": "Peter T. Wood",
+   "year": "2012",
+   "venue": "ACM SIGMOD Record",
+   "type": "Survey article",
+   "link": "https://doi.org/10.1145/2206869.2206879",
+   "notes": "This brief survey reviews many proposed graph query languages and focuses on their core functionality. It also discusses expressive power and the computational complexity of query evaluation. It supports the view that graph querying is a mature but diverse area whose languages trade expressiveness against cost."
+  },
+  {
+   "number": 37,
+   "title": "gStore: answering SPARQL queries via subgraph matching.",
+   "authors": "Lei Zou; Jinghui Mo; Lei Chen; M. Tamer Özsu; Dongyan Zhao",
+   "year": "2011",
+   "venue": "Proceedings of the VLDB Endowment",
+   "type": "Conference paper",
+   "link": "https://doi.org/10.14778/2002974.2002976",
+   "notes": "gStore stores RDF data as one large graph rather than mapping triples into relational tables and converts a SPARQL query into a subgraph-matching query. It introduces an index, pruning rules and search algorithms for exact queries and wildcards, plus maintenance for online updates. It supports native graph matching as a practical route for SPARQL search and highlights pruning during query execution."
+  },
+  {
+   "number": 38,
+   "title": "Demystifying Graph Databases: Analysis and Taxonomy of Data Organization, System Designs, and Graph Queries.",
+   "authors": "Maciej Besta; Robert Gerstenberger; Emanuel Peter; Marc Fischer; Michał Podstawski; Claude Barthels; Gustavo Alonso; Torsten Hoefler",
+   "year": "2023",
+   "venue": "ACM Computing Surveys",
+   "type": "Survey article",
+   "link": "https://doi.org/10.1145/3604932",
+   "notes": "This survey and taxonomy analyses graph database systems by data model, data organization, distribution and query execution. It compares 51 systems, including Neo4j, OrientDB and Virtuoso, and relates graph databases to NoSQL stores, graph streaming and dynamic graph algorithms. It supports a structured map of the storage and processing design space for large evolving knowledge graphs."
+  },
+  {
+   "number": 39,
+   "title": "Virtual Knowledge Graphs: An Overview of Systems and Use Cases.",
+   "authors": "Guohui Xiao; Linfang Ding; Benjamin Cogrel; Diego Calvanese",
+   "year": "2019",
+   "venue": "Data Intelligence",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1162/dint_a_00011",
+   "notes": "The paper presents the virtual knowledge graph paradigm, also known as ontology-based data access, in which integration is expressed as a graph of domain knowledge kept virtual over data sources. It explains the paradigm, its tooling ecosystem and significant use cases, and discusses future directions. It supports a storage-light approach in which the knowledge web is a queryable conceptual layer rather than a separately materialized graph."
+  },
+  {
+   "number": 40,
+   "title": "gMark: Schema-Driven Generation of Graphs and Queries.",
+   "authors": "Guillaume Bagan; Angela Bonifati; Radu Ciucanu; George H. L. Fletcher; Aurélien Lemay; Nicky Advokaat",
+   "year": "2016",
+   "venue": "IEEE Transactions on Knowledge and Data Engineering",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1109/tkde.2016.2633993",
+   "notes": "gMark is a domain- and query-language-independent generator of graph instances and query workloads with controllable properties. It supports regular path queries and schema-driven selectivity estimation so that benchmarks can target workload chokepoints. It supports reproducible performance evaluation of graph databases and of query-processing strategies."
+  },
+  {
+   "number": 41,
+   "title": "Mapping RDF Databases to Property Graph Databases.",
+   "authors": "Renzo Angles; Harsh Thakkar; Dominik Tomaszuk",
+   "year": "2020",
+   "venue": "IEEE Access",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1109/access.2020.2993117",
+   "notes": "The paper presents three direct mappings from RDF databases to property graph databases, covering data and schema. It shows that two mappings preserve semantics and information, and concludes that the property graph model subsumes the information capacity of the RDF model. It supports interoperability and migration between the two main graph storage families."
+  },
+  {
+   "number": 42,
+   "title": "Property Graph vs RDF Triple Store: A Comparison on Glycan Substructure Search.",
+   "authors": "Davide Alocci; Julien Mariethoz; Oliver Horlacher; Jerven Bolleman; Matthew P. Campbell; Frédérique Lisacek",
+   "year": "2015",
+   "venue": "PLoS ONE",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1371/journal.pone.0144578",
+   "notes": "The authors compare RDF and property-graph storage on 19,404 glycan structures using substructure search with SPARQL and Cypher. Both implementations returned the same results but differed in query response time, and the paper also considers qualitative criteria such as portability. It supports the point that storage choice is a performance and usability trade-off rather than a difference in expressive result for this task."
+  },
+  {
+   "number": 43,
+   "title": "Schemaless and structureless graph querying.",
+   "authors": "Shengqi Yang; Yinghui Wu; Huan Sun; Xifeng Yan",
+   "year": "2014",
+   "venue": "Proceedings of the VLDB Endowment",
+   "type": "Conference paper",
+   "link": "https://doi.org/10.14778/2732286.2732293",
+   "notes": "The paper introduces SLQ, a framework for querying complex graph databases such as knowledge graphs without requiring users to describe queries precisely or know a fixed schema. It uses transformation functions for synonyms, abbreviations and ontology links, learns a ranking model without manual labels, and returns top matches with graph sketches and belief propagation. It supports user-friendly search over heterogeneous knowledge webs."
+  },
+  {
+   "number": 44,
+   "title": "An overview of graph databases and their applications in the biomedical domain.",
+   "authors": "Santiago Timón Reina; M. Rincón; Rafael Martínez-Tomás",
+   "year": "2021",
+   "venue": "Database",
+   "type": "Review article",
+   "link": "https://doi.org/10.1093/database/baab026",
+   "notes": "This review surveys the evolution, performance and use of graph database solutions in the biomedical domain. It compiles a range of use cases and concludes that current graph database management systems are fit for data-intensive, integrative applications in basic research and clinical settings. It supports graph storage as a practical choice for densely interconnected scientific knowledge."
+  },
+  {
+   "number": 45,
+   "title": "When Subgraph Isomorphism is Really Hard, and Why This Matters for Graph Databases.",
+   "authors": "Ciaran McCreesh; Patrick Prosser; Christine Solnon; James Trimble",
+   "year": "2018",
+   "venue": "Journal of Artificial Intelligence Research",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1613/jair.5768",
+   "notes": "The paper constructs hard random instances of subgraph isomorphism and analyses where search becomes difficult, including a satisfiable/unsatisfiable phase transition for the non-induced version. It argues that the widely used filter/verify indexing technique rests on a misunderstanding of empirical NP-complete hardness and cannot help with a reasonable subgraph-isomorphism solver. It supports caution about claimed worst-case benefits of indexing and pruning in graph search."
+  },
+  {
+   "number": 46,
+   "title": "Experimental Evaluation of Graph Databases: JanusGraph, Nebula Graph, Neo4j, and TigerGraph.",
+   "authors": "Jéssica Monteiro; Filipe Sá; Jorge Bernardino",
+   "year": "2023",
+   "venue": "Applied Sciences",
+   "type": "Journal article",
+   "link": "https://doi.org/10.3390/app13095770",
+   "notes": "The authors benchmark JanusGraph, Nebula Graph, Neo4j and TigerGraph using the LDBC Social Network Benchmark, measuring query time, load time, RAM and CPU. Neo4j performs best across all metrics in this study. It supports practical selection of graph databases while also showing that results depend on the chosen benchmark and workload."
+  },
+  {
+   "number": 47,
+   "title": "The complexity of regular expressions and property paths in SPARQL.",
+   "authors": "Katja Losemann; Wim Martens",
+   "year": "2013",
+   "venue": "ACM Transactions on Database Systems",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1145/2494529",
+   "notes": "The paper formalizes the W3C semantics for SPARQL 1.1 property paths and studies the complexity of path existence and path counting under regular expressions on edge-labelled graphs. It shows that the W3C semantics makes central problems intractable almost immediately for large expression fragments, unlike an alternative semantics. It supports complexity-aware design of navigational search in knowledge graphs."
+  },
+  {
+   "number": 48,
+   "title": "Which Category Is Better: Benchmarking Relational and Graph Database Management Systems.",
+   "authors": "Yijian Cheng; Pengjie Ding; Tongtong Wang; Wei Lu; Xiaoyong Du",
+   "year": "2019",
+   "venue": "Data Science and Engineering",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1007/s41019-019-00110-3",
+   "notes": "The authors run a unified benchmark of relational and graph database management systems on the same data, workloads and metrics. Relational systems win on workloads dominated by grouping, sorting and aggregation, while graph systems win on multi-table joins, pattern matching and path identification. It supports the view that the right storage engine depends on the query mix, not on a universal ranking."
+  },
+  {
+   "number": 49,
+   "title": "Weaver: a high-performance, transactional graph database based on refinable timestamps.",
+   "authors": "Ayush Dubey; Greg D. Hill; Robert Escriva; Emin Gün Sirer",
+   "year": "2016",
+   "venue": "Proceedings of the VLDB Endowment",
+   "type": "Conference paper",
+   "link": "https://doi.org/10.14778/2983200.2983202",
+   "notes": "Weaver is a distributed graph database that supports strictly serializable ACID transactions on dynamic graphs while aiming for horizontal scalability. It uses a request-ordering mechanism called refinable timestamps to pay strong-consistency costs only when needed. It supports the claim that transactional graph storage can be built without giving up performance for dynamic knowledge graphs."
+  },
+  {
+   "number": 50,
+   "title": "DBpedia – A large-scale, multilingual knowledge base extracted from Wikipedia.",
+   "authors": "Jens Lehmann; Robert Isele; Max Jakob; Anja Jentzsch; Dimitris Kontokostas; Pablo N. Mendes; Sebastian Hellmann; Mohamed Morsey; et al.",
+   "year": "2015",
+   "venue": "Semantic Web",
+   "type": "Journal article",
+   "link": "https://doi.org/10.3233/sw-140134",
+   "notes": "DBpedia extracts structured multilingual knowledge from 111 Wikipedia editions and publishes it using Semantic Web and Linked Data technologies. The English edition alone has over 400 million facts about 3.7 million things, and mappings connect infoboxes to a shared ontology while a live version updates when Wikipedia changes. It supports a real-world model of scalable extraction, ontology mapping, interlinking and maintenance."
+  },
+  {
+   "number": 51,
+   "title": "A Comprehensive Survey on Automatic Knowledge Graph Construction.",
+   "authors": "Lingfeng Zhong; Jia Xin Wu; Qian Li; Hao Peng; Xindong Wu",
+   "year": "2023",
+   "venue": "ACM Computing Surveys",
+   "type": "Survey article",
+   "link": "https://doi.org/10.1145/3618295",
+   "notes": "This survey reviews more than 300 methods and organizes automatic KG construction into knowledge acquisition, knowledge refinement and knowledge evolution. It covers typed entities, coreference, relation extraction, completion, fusion, conditional knowledge acquisition and dynamic knowledge. It supports a three-stage view of construction and shows that construction is a life-cycle process rather than one extraction pass."
+  },
+  {
+   "number": 52,
+   "title": "Multi-Modal Knowledge Graph Construction and Application: A Survey.",
+   "authors": "Xiangru Zhu; Zhixu Li; Xiaodan Wang; Xueyao Jiang; Penglei Sun; Xuwu Wang; Yanghua Xiao; Nicholas Jing Yuan",
+   "year": "2022",
+   "venue": "IEEE Transactions on Knowledge and Data Engineering",
+   "type": "Survey article",
+   "link": "https://doi.org/10.1109/tkde.2022.3224228",
+   "notes": "This survey defines multi-modal knowledge graphs built from text and images, reviews the techniques used to construct and apply them, and analyses the strengths and weaknesses of different solutions. It argues that pure-symbol knowledge graphs limit machine understanding of the real world. It supports extending knowledge webs beyond text triples to include visual and other modalities."
+  },
+  {
+   "number": 53,
+   "title": "Constructing knowledge graphs and their biomedical applications.",
+   "authors": "David N. Nicholson; Casey S. Greene",
+   "year": "2020",
+   "venue": "Computational and Structural Biotechnology Journal",
+   "type": "Review article",
+   "link": "https://doi.org/10.1016/j.csbj.2020.05.017",
+   "notes": "This review discusses how biomedical knowledge graphs are constructed and applied, with particular attention to machine-learning representation learning. It notes a shift from expert-curated graphs to more automated construction and argues that low-dimensional representations preserving local and global structure support genomic, pharmaceutical and clinical predictions. It supports the construction-to-embedding-to-application pipeline in a high-stakes domain."
+  },
+  {
+   "number": 54,
+   "title": "Large Language Models and Knowledge Graphs: Opportunities and Challenges.",
+   "authors": "Jeff Z. Pan; Simon Razniewski; Jan-Christoph Kalo; Sneha Singhania; Jiaoyan Chen; Stefan Dietze; Hajira Jabeen; Janna Omeliyanenko; et al.",
+   "year": "2023",
+   "venue": "Transactions on Graph Data and Knowledge",
+   "type": "Position paper",
+   "link": "https://doi.org/10.4230/tgdk.1.1.2",
+   "notes": "This position paper discusses the shift from explicit knowledge representation to hybrid representation that combines explicit knowledge graphs with parametric knowledge in large language models. It reviews community debate points and speculates on opportunities and visions for combining the two. It supports the view that knowledge graphs and LLMs are complementary rather than simple substitutes."
+  },
+  {
+   "number": 55,
+   "title": "A benchmarking study of embedding-based entity alignment for knowledge graphs.",
+   "authors": "Zequn Sun; Qinghe Zhang; Wei Hu; Chengming Wang; Muhao Chen; Farahnaz Akrami; Chengkai Li",
+   "year": "2020",
+   "venue": "Proceedings of the VLDB Endowment",
+   "type": "Conference paper",
+   "link": "https://doi.org/10.14778/3407790.3407828",
+   "notes": "The authors survey 23 embedding-based entity-alignment approaches, propose a KG sampling algorithm and generate benchmark datasets with varied heterogeneity. They release a library with 12 representative approaches and evaluate their strengths and weaknesses. It supports entity alignment as a core operation when knowledge webs from different sources are merged."
+  },
+  {
+   "number": 56,
+   "title": "A systematic literature review of knowledge graph construction and application in education.",
+   "authors": "Bilal Abu-Salih; Salihah Alotaibi",
+   "year": "2024",
+   "venue": "Heliyon",
+   "type": "Systematic review",
+   "link": "https://doi.org/10.1016/j.heliyon.2024.e25383",
+   "notes": "This systematic review examines KG construction methodologies and applications across five areas of education, including personalised learning and curriculum design. For each study it highlights KG functionality, extraction techniques, knowledge-base characteristics, evaluation criteria and limitations. It supports domain-specific construction choices and identifies gaps in evaluation."
+  },
+  {
+   "number": 57,
+   "title": "Named Entity Extraction for Knowledge Graphs: A Literature Overview.",
+   "authors": "Tareq Al-Moslmi; Marc Gallofré Ocaña; Andreas Lothe Opdahl; Csaba Veres",
+   "year": "2020",
+   "venue": "IEEE Access",
+   "type": "Review article",
+   "link": "https://doi.org/10.1109/access.2020.2973928",
+   "notes": "This overview covers named entity recognition, disambiguation and linking as steps for lifting knowledge graphs from natural-language text. It observes that entity linking has moved from isolated, stepwise pipelines toward integrated end-to-end and context-aware processes, with deep learning producing promising results. It supports the entity-acquisition stage of building a knowledge web from text."
+  },
+  {
+   "number": 58,
+   "title": "A Comprehensive Survey on Relation Extraction: Recent Advances and New Frontiers.",
+   "authors": "Xiaoyan Zhao; Yang Deng; Min Yang; Lingzhi Wang; Rui Zhang; Hong Cheng; Wai Pang Lam; Ying Shen; et al.",
+   "year": "2024",
+   "venue": "ACM Computing Surveys",
+   "type": "Survey article",
+   "link": "https://doi.org/10.1145/3674501",
+   "notes": "This survey reviews deep-learning and pre-trained-language-model methods for relation extraction, which it treats as a foundation for tasks such as knowledge-graph completion and question answering. It introduces datasets and metrics and proposes a taxonomy based on text representation, context encoding and triplet prediction. It supports relation extraction as a core link-building step in knowledge-graph construction."
+  },
+  {
+   "number": 59,
+   "title": "Construction of Knowledge Graphs: Current State and Challenges.",
+   "authors": "Marvin Hofer; Daniel Obraczka; Alieh Saeedi; Hanna Köpcke; Erhard Rahm",
+   "year": "2024",
+   "venue": "Information",
+   "type": "Review article",
+   "link": "https://doi.org/10.3390/info15080509",
+   "notes": "The authors review the requirements and steps for building high-quality knowledge graphs from structured and unstructured sources, including ontology development, metadata management and quality assurance. They examine the state of the art for popular KGs and recent tools, with attention to incremental updates and the interplay among steps. It supports treating KG construction as a continuous pipeline with quality controls."
+  },
+  {
+   "number": 60,
+   "title": "Machine Knowledge: Creation and Curation of Comprehensive Knowledge Bases.",
+   "authors": "Gerhard Weikum; Xin Luna Dong; Simon Razniewski; Fabian M. Suchanek",
+   "year": "2021",
+   "venue": "Foundations and Trends in Databases",
+   "type": "Monograph-length survey",
+   "link": "https://doi.org/10.1561/1900000064",
+   "notes": "This survey covers concepts and methods for creating and curating large knowledge bases, including discovering and canonicalizing entities, types and taxonomies, extracting properties, open schemas and long-term quality assurance. It includes case studies from academic projects and industrial knowledge graphs. It supports curation as a continuing life-cycle task that keeps a knowledge web usable as it grows."
+  },
+  {
+   "number": 61,
+   "title": "Defining a Knowledge Graph Development Process Through a Systematic Review.",
+   "authors": "Gytė Tamašauskaitė; Paul Groth",
+   "year": "2023",
+   "venue": "ACM Transactions on Software Engineering and Methodology",
+   "type": "Systematic review",
+   "link": "https://doi.org/10.1145/3522586",
+   "notes": "This systematic review and conceptual analysis synthesizes commonly used approaches into a unified knowledge-graph development process with constituent steps. The proposed process is compared with case studies to test its applicability. It supports a process-oriented view that can guide both constructing and managing knowledge graphs."
+  },
+  {
+   "number": 62,
+   "title": "PharmKG: a dedicated knowledge graph benchmark for bomedical data mining.",
+   "authors": "Shuangjia Zheng; Jiahua Rao; Ying Song; Jixian Zhang; Xianglu Xiao; Evandro Fei Fang; Yuedong Yang; Zhangming Niu",
+   "year": "2021",
+   "venue": "Briefings in Bioinformatics",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1093/bib/bbaa344",
+   "notes": "PharmKG is a multi-relational, attributed biomedical knowledge graph with more than 500,000 interconnections between genes, drugs and diseases, 29 relation types and about 8,000 disambiguated entities. Each entity carries heterogeneous domain features, and the authors benchmark nine KG-embedding approaches plus a graph-neural-network method. It supports the construction of dedicated, benchmarked KGs where domain attributes matter for embedding and prediction."
+  },
+  {
+   "number": 63,
+   "title": "Knowledge graph embedding methods for entity alignment: experimental review.",
+   "authors": "Nikolaos Fanourakis; Vasilis Efthymiou; Dimitris Kotzinos; Vassilis Christophides",
+   "year": "2023",
+   "venue": "Data Mining and Knowledge Discovery",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1007/s10618-023-00941-9",
+   "notes": "This meta-level analysis studies supervised, unsupervised and semi-supervised embedding methods for entity alignment across real-world KGs. It finds statistically significant correlations between methods and KG meta-features, ranks methods by effectiveness and examines effectiveness/efficiency trade-offs. It supports evidence-based selection of alignment methods when integrating separate knowledge webs."
+  },
+  {
+   "number": 64,
+   "title": "A Survey on Knowledge Graphs: Representation, Acquisition, and Applications.",
+   "authors": "Shaoxiong Ji; Shirui Pan; Erik Cambria; Pekka Marttinen; Philip S. Yu",
+   "year": "2021",
+   "venue": "IEEE Transactions on Neural Networks and Learning Systems",
+   "type": "Survey article",
+   "link": "https://doi.org/10.1109/tnnls.2021.3070843",
+   "notes": "This comprehensive survey organizes knowledge-graph research around representation learning, acquisition and completion, temporal knowledge graphs, and knowledge-aware applications. It proposes taxonomies for embedding models and reviews embedding, path-inference and logical-rule approaches to completion, along with datasets and libraries. It supports an integrated map of how knowledge webs are represented, extended and queried for downstream tasks."
+  },
+  {
+   "number": 65,
+   "title": "Knowledge Graphs.",
+   "authors": "Aidan Hogan; Eva Blomqvist; Michael Cochez; Claudia d’Amato; Gerard de Melo; Claudio Gutiérrez; Sabrina Kirrane; José Emilio Labra Gayo; et al.",
+   "year": "2021",
+   "venue": "ACM Computing Surveys",
+   "type": "Survey article",
+   "link": "https://doi.org/10.1145/3447772",
+   "notes": "This broad introduction contrasts graph-based data models and the languages used to query and validate knowledge graphs. It explains how knowledge can be represented and extracted through a combination of deductive and inductive techniques, and it closes with high-level research directions. It supports conceptual clarity about what a knowledge graph is and how models, querying and inference fit together."
+  },
+  {
+   "number": 66,
+   "title": "Knowledge Graph Embedding: A Survey of Approaches and Applications.",
+   "authors": "Quan Wang; Zhendong Mao; Bin Wang; Li Guo",
+   "year": "2017",
+   "venue": "IEEE Transactions on Knowledge and Data Engineering",
+   "type": "Survey article",
+   "link": "https://doi.org/10.1109/tkde.2017.2754499",
+   "notes": "This survey reviews KG embedding techniques by the information they use, starting with facts observed in the graph and then adding entity types, relation paths, textual descriptions and logical rules. It describes model designs, training and trade-offs, and connects embeddings to completion, relation extraction and question answering. It supports the view that embedding is a family of structure-preserving vector representations rather than one method."
+  },
+  {
+   "number": 67,
+   "title": "A Review of Relational Machine Learning for Knowledge Graphs.",
+   "authors": "Maximilian Nickel; Kevin P. Murphy; Volker Tresp; Evgeniy Gabrilovich",
+   "year": "2015",
+   "venue": "Proceedings of the IEEE",
+   "type": "Review article",
+   "link": "https://doi.org/10.1109/jproc.2015.2483592",
+   "notes": "This review explains how statistical relational models can be trained on large knowledge graphs and used to predict new edges. It contrasts latent-feature models such as tensor factorization and multiway neural networks with models that mine observable graph patterns, and discusses combining them with text extraction and Google's Knowledge Vault. It supports link prediction and knowledge fusion as ways to extend an incomplete knowledge web."
+  },
+  {
+   "number": 68,
+   "title": "Knowledge Graphs: Opportunities and Challenges.",
+   "authors": "Ciyuan Peng; Feng Xia; Mehdi Naseriparsa; Francesco Osborne",
+   "year": "2023",
+   "venue": "Artificial Intelligence Review",
+   "type": "Survey article",
+   "link": "https://doi.org/10.1007/s10462-023-10465-9",
+   "notes": "This systematic overview examines opportunities for knowledge graphs in AI systems and application fields, and then discusses technical challenges in embedding, acquisition, completion, fusion and reasoning. It is organized around what knowledge graphs enable and what remains difficult. It supports a balanced view of the field's promise and bottlenecks."
+  },
+  {
+   "number": 69,
+   "title": "KEPLER: A Unified Model for Knowledge Embedding and Pre-trained Language Representation.",
+   "authors": "Xiaozhi Wang; Tianyu Gao; Zhaocheng Zhu; Zhengyan Zhang; Zhiyuan Liu; Juanzi Li; Jian Tang",
+   "year": "2021",
+   "venue": "Transactions of the Association for Computational Linguistics",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1162/tacl_a_00360",
+   "notes": "KEPLER encodes textual entity descriptions with a pre-trained language model and jointly optimizes knowledge-embedding and language-modeling objectives. It reports state-of-the-art results on several NLP tasks, works as an inductive knowledge-embedding model for link prediction, and introduces the Wikidata5M benchmark. It supports combining text and graph facts in one representation rather than treating them as separate stores."
+  },
+  {
+   "number": 70,
+   "title": "Knowledge Graph Embedding for Link Prediction: A Comparative Analysis.",
+   "authors": "Andrea Rossi; Denilson Barbosa; Donatella Firmani; Antonio Matinata; Paolo Merialdo",
+   "year": "2021",
+   "venue": "ACM Transactions on Knowledge Discovery from Data",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1145/3424672",
+   "notes": "The authors compare 18 embedding-based link-prediction methods plus a rule-based baseline beyond standard aggregate metrics. They warn that evaluation sets in which some entities dominate can let methods appear strong by exploiting structural properties while ignoring most of the graph. It supports more careful, entity-aware evaluation of how well a knowledge web predicts missing links."
+  },
+  {
+   "number": 71,
+   "title": "A Survey of Knowledge Graph Reasoning on Graph Types: Static, Dynamic, and Multi-Modal.",
+   "authors": "Ke Liang; Lingyuan Meng; Meng Liu; Yue Liu; Wenxuan Tu; Siwei Wang; Sihang Zhou; Xinwang Liu; et al.",
+   "year": "2024",
+   "venue": "IEEE Transactions on Pattern Analysis and Machine Intelligence",
+   "type": "Survey article",
+   "link": "https://doi.org/10.1109/tpami.2024.3417451",
+   "notes": "This survey reviews knowledge-graph reasoning across static, temporal and multi-modal graph types using a two-level taxonomy of graph type and technique. It summarizes performance, datasets and challenges, and argues that temporal and multi-modal information is more practical and closer to the real world. It supports a graph-type-aware account of reasoning over knowledge webs."
+  },
+  {
+   "number": 72,
+   "title": "Knowledge Graph Completion: A Review.",
+   "authors": "Zhe Chen; Yuehan Wang; Bin Zhao; Jing Cheng; Xin Zhao; Zongtao Duan",
+   "year": "2020",
+   "venue": "IEEE Access",
+   "type": "Review article",
+   "link": "https://doi.org/10.1109/access.2020.3030076",
+   "notes": "This review divides knowledge-graph completion into traditional methods such as rule-based reasoning, probabilistic graph models and graph computation, and representation-learning methods such as translation, semantic matching and other neural models. It discusses advantages, disadvantages and applicable fields for each family. It supports a method-family view of how missing entities or relations are predicted."
+  },
+  {
+   "number": 73,
+   "title": "Give us the Facts: Enhancing Large Language Models With Knowledge Graphs for Fact-Aware Language Modeling.",
+   "authors": "Linyao Yang; Hongyang Chen; Zhao Li; Xiao Ding; Xindong Wu",
+   "year": "2024",
+   "venue": "IEEE Transactions on Knowledge and Data Engineering",
+   "type": "Survey and position article",
+   "link": "https://doi.org/10.1109/tkde.2024.3360454",
+   "notes": "This article reviews work that enhances pre-trained language models with knowledge graphs to improve factual recall and knowledge-grounded generation. Inspired by those studies, it proposes a research direction for knowledge-graph-enhanced large language models. It supports the argument that LLMs still struggle to recall facts and can benefit from explicit graph knowledge during training or inference."
+  },
+  {
+   "number": 74,
+   "title": "Holographic Embeddings of Knowledge Graphs.",
+   "authors": "Maximilian Nickel; Lorenzo Rosasco; Tomaso A. Poggio",
+   "year": "2016",
+   "venue": "Proceedings of the AAAI Conference on Artificial Intelligence",
+   "type": "Conference paper",
+   "link": "https://ojs.aaai.org/index.php/AAAI/article/view/10314",
+   "notes": "Holographic embeddings (HolE) use circular correlation to compose entity and relation representations, a method the authors relate to holographic models of associative memory. The representation captures rich interactions while remaining efficient and scalable. It supports the point that associative-memory algebra can be used directly as a knowledge-graph embedding mechanism, and it reports improvements for link prediction."
+  },
+  {
+   "number": 75,
+   "title": "A Survey on Knowledge Graph Embedding: Approaches, Applications and Benchmarks.",
+   "authors": "Yuanfei Dai; Shiping Wang; Neal N. Xiong; Wenzhong Guo",
+   "year": "2020",
+   "venue": "Electronics",
+   "type": "Survey article",
+   "link": "https://doi.org/10.3390/electronics9050750",
+   "notes": "This survey introduces embedding models that use only observed triplets and then advanced models that add textual descriptions or relation paths. It compares the advantages and disadvantages of these approaches and summarizes applications such as question answering and recommender systems. It supports a practical taxonomy of embedding choices for reducing sparsity in large knowledge graphs."
+  },
+  {
+   "number": 76,
+   "title": "Answering Natural Language Questions by Subgraph Matching over Knowledge Graphs.",
+   "authors": "Sen Hu; Lei Zou; Jeffrey Xu Yu; Haixun Wang; Dongyan Zhao",
+   "year": "2017",
+   "venue": "IEEE Transactions on Knowledge and Data Engineering",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1109/tkde.2017.2766634",
+   "notes": "The authors build a semantic query graph from a natural-language question and reduce RDF question answering to subgraph matching. Ambiguity is resolved when matches are found, and they propose edge-first and node-first frameworks for building the query graph. It supports structural search as a way to answer questions over knowledge graphs while containing disambiguation cost."
+  },
+  {
+   "number": 77,
+   "title": "Computing Semantic Similarity of Concepts in Knowledge Graphs.",
+   "authors": "Ganggao Zhu; Carlos Á. Iglesias",
+   "year": "2016",
+   "venue": "IEEE Transactions on Knowledge and Data Engineering",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1109/tkde.2016.2610428",
+   "notes": "The paper introduces wpath, a semantic-similarity method that weights the shortest path between concepts by information content and computes graph-based information content from how instances are distributed over concepts. It reports statistically significant improvements over other similarity methods on word-similarity datasets and in category classification. It supports path-based and information-weighted search for related concepts in a knowledge web."
+  },
+  {
+   "number": 78,
+   "title": "Knowledge Graph Embedding: A Survey from the Perspective of Representation Spaces.",
+   "authors": "Jiahang Cao; Jinyuan Fang; Zaiqiao Meng; Shangsong Liang",
+   "year": "2024",
+   "venue": "ACM Computing Surveys",
+   "type": "Survey article",
+   "link": "https://doi.org/10.1145/3643806",
+   "notes": "This survey classifies knowledge-graph embedding models by the mathematical properties of their representation spaces: algebraic, geometric and analytical. It defines the underlying spaces, reviews models and their properties, and relates experimental results on downstream tasks to those design choices. It supports a principled understanding of how embedding geometry and algebra shape reasoning behaviour."
+  },
+  {
+   "number": 79,
+   "title": "OWL2Vec*: embedding of OWL ontologies.",
+   "authors": "Jiaoyan Chen; Pan Hu; Ernesto Jiménez-Ruiz; Ole Magnus Holter; Denvar Antonyrajah; Ian R. Horrocks",
+   "year": "2021",
+   "venue": "Machine Learning",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1007/s10994-021-05997-6",
+   "notes": "OWL2Vec* embeds OWL ontologies by combining random walks and word embeddings that capture graph structure, lexical information and logical constructors. It evaluates class-membership and class-subsumption prediction on three real-world datasets and reports benefits from using all three aspects. It supports embedding methods that respect the richer semantics of ontologies rather than treating them as plain triples."
+  },
+  {
+   "number": 80,
+   "title": "A Comprehensive Survey of Graph Neural Networks for Knowledge Graphs.",
+   "authors": "Zi Ye; Yogan Jaya Kumar; Ong Sing Goh; Fengyan Song; Junsong Wang",
+   "year": "2022",
+   "venue": "IEEE Access",
+   "type": "Survey article",
+   "link": "https://doi.org/10.1109/access.2022.3191784",
+   "notes": "This survey reviews graph-neural-network methods for four KG tasks: link prediction, knowledge-graph alignment, knowledge-graph reasoning and node classification. It also covers applications such as recommender systems, question answering and drug-drug interaction prediction. It supports GNNs as a general family for learning over graph-structured knowledge."
+  },
+  {
+   "number": 81,
+   "title": "RDF2Vec: RDF graph embeddings and their applications.",
+   "authors": "Petar Ristoski; Jessica Rosati; Tommaso Di Noia; Renato De Leone; Heiko Paulheim",
+   "year": "2018",
+   "venue": "Semantic Web",
+   "type": "Journal article",
+   "link": "https://doi.org/10.3233/sw-180317",
+   "notes": "RDF2Vec adapts language-model-style unsupervised feature extraction to RDF graphs by generating sequences from graph sub-structures and graph walks and then learning latent entity representations. It is evaluated on standard machine-learning tasks, entity and document modelling and content-based recommendation, with pre-computed vectors for DBpedia and Wikidata that can be reused. It supports turning graph structure into reusable feature vectors for many downstream tasks."
+  },
+  {
+   "number": 82,
+   "title": "Bringing Light Into the Dark: A Large-Scale Evaluation of Knowledge Graph Embedding Models Under a Unified Framework.",
+   "authors": "Mehdi Ali; Max Berrendorf; Charles Tapley Hoyt; Laurent Vermue; Mikhail Galkin; Sahand Sharifzadeh; Asja Fischer; Volker Tresp; et al.",
+   "year": "2021",
+   "venue": "IEEE Transactions on Pattern Analysis and Machine Intelligence",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1109/tpami.2021.3124805",
+   "notes": "The authors re-implemented 21 knowledge-graph embedding models in the PyKEEN framework and attempted to reproduce published results, then ran a large benchmark over four datasets. They report that model architecture, training approach, loss function and explicit inverse-relation modeling jointly determine performance, and that several architectures are competitive when configured carefully. It supports reproducibility, fair comparison and caution about reading architecture-only claims from prior papers."
+  },
+  {
+   "number": 83,
+   "title": "Neural, symbolic and neural-symbolic reasoning on knowledge graphs.",
+   "authors": "Jing Zhang; Bo Chen; Lingxi Zhang; Xirui Ke; Haipeng Ding",
+   "year": "2021",
+   "venue": "AI Open",
+   "type": "Survey article",
+   "link": "https://doi.org/10.1016/j.aiopen.2021.03.001",
+   "notes": "This survey contrasts symbolic reasoning, which is interpretable but intolerant of noisy or ambiguous data, with neural reasoning, which is robust but lacks interpretability, and then reviews hybrid methods. It examines knowledge-graph completion and question answering within a unified reasoning framework. It supports neural-symbolic integration as a response to the complementary weaknesses of both families."
+  },
+  {
+   "number": 84,
+   "title": "Unifying Large Language Models and Knowledge Graphs: A Roadmap.",
+   "authors": "Shirui Pan; Linhao Luo; Yufei Wang; Chen Chen; Jiapu Wang; Xindong Wu",
+   "year": "2024",
+   "venue": "IEEE Transactions on Knowledge and Data Engineering",
+   "type": "Survey and roadmap article",
+   "link": "https://doi.org/10.1109/tkde.2024.3352100",
+   "notes": "The authors propose a roadmap with three frameworks: KG-enhanced LLMs, LLM-augmented KGs and synergized LLMs plus KGs. They argue that LLMs lack explicit factual access while KGs are hard to construct and evolve, making the two complementary. It supports bidirectional integration in which each side helps build, query or validate the other."
+  },
+  {
+   "number": 85,
+   "title": "Knowledge graph refinement: A survey of approaches and evaluation methods.",
+   "authors": "Heiko Paulheim",
+   "year": "2016",
+   "venue": "Semantic Web",
+   "type": "Survey article",
+   "link": "https://doi.org/10.3233/sw-160218",
+   "notes": "This survey defines knowledge-graph refinement as inferring and adding missing knowledge or identifying erroneous information in a graph. It reviews proposed refinement methods together with the evaluation methodologies used to assess them, noting that large web-derived graphs trade completeness against correctness. It supports refinement as a distinct maintenance task with its own evaluation problem."
+  },
+  {
+   "number": 86,
+   "title": "Computational Fact Checking from Knowledge Networks.",
+   "authors": "Giovanni Luca Ciampaglia; Prashant Shiralkar; Luis Mateus Rocha; Johan Bollen; Filippo Menczer; Alessandro Flammini",
+   "year": "2015",
+   "venue": "PLoS ONE",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1371/journal.pone.0128193",
+   "notes": "The authors approximate fact checking by finding the shortest path between concept nodes under semantic proximity metrics on a knowledge graph extracted from Wikipedia. Across tens of thousands of claims about history, entertainment, geography and biography, statements independently known to be true receive higher support than false ones. It supports path-based network analysis as a scalable check on assertions in a knowledge web."
+  },
+  {
+   "number": 87,
+   "title": "Knowledge graphs as tools for explainable machine learning: A survey.",
+   "authors": "Ilaria Tiddi; Stefan Schlobach",
+   "year": "2021",
+   "venue": "Artificial Intelligence",
+   "type": "Survey article",
+   "link": "https://doi.org/10.1016/j.artint.2021.103627",
+   "notes": "This systematic review uses an analytical framework to examine how knowledge graphs are integrated into explainable machine learning. It identifies strengths of hybrid systems such as improved understandability, reactivity and accuracy, and limitations such as handling noise and extracting knowledge efficiently. It supports knowledge graphs as a source of background knowledge for explanations."
+  },
+  {
+   "number": 88,
+   "title": "Knowledge Graph Quality Management: a Comprehensive Survey.",
+   "authors": "Bingcong Xue; Lei Zou",
+   "year": "2022",
+   "venue": "IEEE Transactions on Knowledge and Data Engineering",
+   "type": "Survey article",
+   "link": "https://doi.org/10.1109/tkde.2022.3150080",
+   "notes": "This survey reviews quality issues, dimensions and metrics for knowledge graphs, and the processes of quality assessment, error detection, error correction and completion. It organizes existing work by target goals and methods and discusses open directions. It supports quality management as a full process rather than a single metric or a clean-up step."
+  },
+  {
+   "number": 89,
+   "title": "On the role of knowledge graphs in explainable AI.",
+   "authors": "Freddy Lécué",
+   "year": "2019",
+   "venue": "Semantic Web",
+   "type": "Journal article",
+   "link": "https://doi.org/10.3233/sw-190374",
+   "notes": "This paper reviews explainable AI not only from machine learning but also from planning, constraint satisfaction and search, and then examines opportunities and limitations for knowledge graphs and their underlying technologies. It argues that knowledge representation and reasoning must be combined with learning to reach the intelligence originally envisioned for AI. It supports a broader XAI role for explicit knowledge webs."
+  },
+  {
+   "number": 90,
+   "title": "A survey on augmenting knowledge graphs (KGs) with large language models (LLMs): models, evaluation metrics, benchmarks, and challenges.",
+   "authors": "Nourhan Ibrahim; Samar AboulEla; Ahmed A. Ibrahim; Rasha F. Kashef",
+   "year": "2024",
+   "venue": "Discover Artificial Intelligence",
+   "type": "Survey article",
+   "link": "https://doi.org/10.1007/s44163-024-00175-8",
+   "notes": "This survey classifies LLM–KG integration into KG-augmented LLMs, LLM-augmented KGs and synergized frameworks, and compares methodologies, strengths, drawbacks and applications. It also describes evaluation metrics and benchmarks and discusses scalability and computational overhead. It supports the three-paradigm framing while flagging evaluation and cost as open challenges."
+  },
+  {
+   "number": 91,
+   "title": "Knowledge Graphs, Large Language Models, and Hallucinations: An NLP Perspective.",
+   "authors": "Ernests Lavrinovics; Russa Biswas; Johannes Bjerva; Katja Hose",
+   "year": "2024",
+   "venue": "Journal of Web Semantics",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1016/j.websem.2024.100844",
+   "notes": "The authors discuss using knowledge graphs as context to reduce LLM hallucinations, and they review datasets, benchmarks, knowledge-integration methods and hallucination evaluation. They stress that many problems remain unresolved. It supports the promise of KG grounding while cautioning that the evidence base is still active and incomplete."
+  },
+  {
+   "number": 92,
+   "title": "Anytime bottom-up rule learning for large-scale knowledge graph completion.",
+   "authors": "Christian Meilicke; Melisachew Wudage Chekol; Patrick Betz; Manuel Fink; Heiner Stuckenschmidt",
+   "year": "2023",
+   "venue": "The VLDB Journal",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1007/s00778-023-00800-5",
+   "notes": "This paper extends AnyBURL, a symbolic rule learner that samples paths and generalizes them into Horn rules for knowledge-graph completion. It adds pairwise inequality constraints, reinforcement-learning-guided path sampling, approximate confidence estimation and multithreaded execution. It reports better prediction quality and lower time and resource use than symbolic and sub-symbolic baselines on large-scale completion, and it preserves explanations for predicted facts."
+  },
+  {
+   "number": 93,
+   "title": "Knowledge Graph Pruning for Recommendation.",
+   "authors": "Fake Lin; Xi Zhu; Ziwei Zhao; Deqiang Huang; Yu Yu; Xueying Li; Zhi Zheng; Tong Xu; et al.",
+   "year": "2025",
+   "venue": "ACM Transactions on Information Systems",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1145/3769107",
+   "notes": "The authors propose KGTrimmer, which scores node importance from a collective view based on collaborative signals and a holistic view based on inherent properties or popularity. It trains an importance-aware graph neural network and prunes unessential nodes for recommendation. They report reducing the number of triplets in the KG by up to 90% without compromising recommendation performance, which supports task-specific pruning while showing that value depends on the downstream task."
+  },
+  {
+   "number": 94,
+   "title": "Continuous Knowledge Graph Refinement With Confidence Propagation.",
+   "authors": "Alisettar Hüseynli; Muhammet Ali Akcayol",
+   "year": "2023",
+   "venue": "IEEE Access",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1109/access.2023.3283925",
+   "notes": "The paper proposes propagating triple confidence through a knowledge graph so that refinement is not limited to one triple, strengthening strong relationships and eliminating weak ones. It treats refinement as a continuous process suited to live, evolving KGs and tests it on FB15K, NELL, WN18 and YAGO3-10 with varying data sizes and false-triple rates. It reports average accuracy of 90% and precision of 98%, supporting confidence-based, ongoing pruning and repair."
+  },
+  {
+   "number": 95,
+   "title": "Efficient Pruning of Large Knowledge Graphs.",
+   "authors": "Stefano Faralli; Irene Finocchi; Simone Paolo Ponzetto; Paola Velardi",
+   "year": "2018",
+   "venue": "Proceedings of the Twenty-Seventh International Joint Conference on Artificial Intelligence (IJCAI)",
+   "type": "Conference paper",
+   "link": "https://doi.org/10.24963/ijcai.2018/564",
+   "notes": "The authors present an algorithm that prunes a noisy or over-ambiguous knowledge graph given a set of seed instances or concepts for a domain of interest. It climbs the graph bottom-up, layers it iteratively and removes nodes and edges while preserving connectivity among the input nodes, extracting a semantically coherent DAG without losing information. It is evaluated on pruning automatically acquired taxonomies and extracting a domain taxonomy from Wikipedia categories, supporting structure-preserving pruning."
+  },
+  {
+   "number": 96,
+   "title": "Task-driven cleaning and pruning of noisy knowledge graph.",
+   "authors": "Chao Wu; Zeyu Zeng; Yajing Yang; Mao Chen; Xicheng Peng; Sannyuya Liu",
+   "year": "2023",
+   "venue": "Information Sciences",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1016/j.ins.2023.119406",
+   "notes": "The paper introduces KGPruning, a task-driven method that takes seed concepts and a root concept and produces a clean, domain-specific taxonomy from a noisy graph. It uses an Agony-model-based hierarchy inference to locate and break incorrect cycles, then combines semantic relations and structural features to remove out-of-domain information and multiple inheritance. The authors argue that topological pruning alone can discard logical structure and semantics, and report gains on open benchmarks and large real-world tasks."
+  },
+  {
+   "number": 97,
+   "title": "A Comprehensive Survey on Graph Reduction: Sparsification, Coarsening, and Condensation.",
+   "authors": "Mohammad Hashemi; Shengbo Gong; Juntong Ni; Wenqi Fan; B. Aditya Prakash; Wei Jin",
+   "year": "2024",
+   "venue": "Proceedings of the Thirty-Third International Joint Conference on Artificial Intelligence (IJCAI), Survey Track",
+   "type": "Survey paper",
+   "link": "https://doi.org/10.24963/ijcai.2024/891",
+   "notes": "This survey unifies graph-reduction methods under three strategies: sparsification, which selects significant nodes and edges; coarsening, which groups similar nodes; and condensation, which learns a smaller synthetic graph. It establishes a hierarchical taxonomy of the challenges these methods address and reviews their applications. It supports the general point that pruning is one choice within a broader space of graph-size reduction, each with different preservation guarantees."
+  },
+  {
+   "number": 98,
+   "title": "Machine Learning for Refining Knowledge Graphs: A Survey.",
+   "authors": "Budhitama Subagdja; D. Shanthoshigaa; Zhaoxia Wang; Ah-Hwee Tan",
+   "year": "2024",
+   "venue": "ACM Computing Surveys",
+   "type": "Survey article",
+   "link": "https://doi.org/10.1145/3640313",
+   "notes": "This survey defines KG refinement as filling missing information, removing redundancies and resolving inconsistencies, and reviews machine-learning approaches according to refinement operations, training data, learning mode and process multiplicity. It covers encoding, error correction, type and attribute completion, instance matching and relation completion. It supports automated refinement as a multi-operation pipeline and notes the goal of fully automated refinement remains open."
+  },
+  {
+   "number": 99,
+   "title": "Completeness, Recall, and Negation in Open-world Knowledge Bases: A Survey.",
+   "authors": "Simon Razniewski; Hiba Arnaout; Shrestha Ghosh; Fabian Suchanek",
+   "year": "2024",
+   "venue": "ACM Computing Surveys",
+   "type": "Survey article",
+   "link": "https://doi.org/10.1145/3639563",
+   "notes": "This survey argues that before completing a knowledge base one must know whether, where and to what degree it is incomplete. It covers logical foundations under partial closed-world semantics, statistical estimation of recall, extraction of recall information from text, identification of salient negative statements and relative recall. It supports the point that pruning or completing a knowledge web requires explicit reasoning about what is missing, not only about what is present."
+  },
+  {
+   "number": 100,
+   "title": "Fact Checking Knowledge Graphs - A Survey.",
+   "authors": "Umair Qudus; Michael Röder; Muhammad Saleem; Axel-Cyrille Ngonga Ngomo",
+   "year": "2025",
+   "venue": "ACM Computing Surveys",
+   "type": "Systematic survey",
+   "link": "https://doi.org/10.1145/3749838",
+   "notes": "This systematic survey reviews automatic fact-checking approaches for assertions in knowledge graphs, including the background knowledge sources and features they use. It observes that manual checking is impractical at KG scale and maps the space of textual, structured and hybrid evidence. It supports validation as a prerequisite for deciding what to correct, keep or prune in a knowledge web."
+  }
+ ]
+}

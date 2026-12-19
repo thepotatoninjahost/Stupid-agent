@@ -1,0 +1,781 @@
+{
+ "0": {
+  "doi": "10.1037/0033-295x.82.6.407",
+  "urls": []
+ },
+ "1": {
+  "doi": "10.1037/0033-295x.88.2.93",
+  "urls": []
+ },
+ "2": {
+  "doi": "10.1207/s15516709cog2901_3",
+  "urls": [
+   "https://arxiv.org/pdf/cond-mat/0110012",
+   "http://arxiv.org/abs/cond-mat/0110012"
+  ]
+ },
+ "3": {
+  "doi": "",
+  "urls": [
+   "https://ci.nii.ac.jp/ncid/BA11174404"
+  ]
+ },
+ "4": {
+  "doi": "10.3389/fnhum.2014.00407",
+  "urls": [
+   "https://www.frontiersin.org/articles/10.3389/fnhum.2014.00407/pdf",
+   "https://doi.org/10.3389/fnhum.2014.00407",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC4051268/"
+  ]
+ },
+ "5": {
+  "doi": "10.1111/j.1467-9280.2009.02365.x",
+  "urls": [
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC4216730/"
+  ]
+ },
+ "6": {
+  "doi": "10.1073/pnas.022341799",
+  "urls": [
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC122261/pdf/pq0302001742.pdf",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC122261/",
+   "https://arxiv.org/pdf/cond-mat/0106509",
+   "http://arxiv.org/abs/cond-mat/0106509"
+  ]
+ },
+ "7": {
+  "doi": "10.1037/0278-7393.18.6.1155",
+  "urls": []
+ },
+ "8": {
+  "doi": "10.1093/ijl/3.4.278",
+  "urls": []
+ },
+ "9": {
+  "doi": "10.1371/journal.pone.0019348",
+  "urls": [
+   "https://journals.plos.org/plosone/article/file?id=10.1371/journal.pone.0019348&type=printable",
+   "https://doi.org/10.1371/journal.pone.0019348",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC3092758/",
+   "https://escholarship.org/uc/item/76h4q16n"
+  ]
+ },
+ "10": {
+  "doi": "10.3390/e12051264",
+  "urls": [
+   "https://www.mdpi.com/1099-4300/12/5/1264/pdf?version=1424784735",
+   "https://doi.org/10.3390/e12051264"
+  ]
+ },
+ "11": {
+  "doi": "10.1207/s15516709cog1901_1",
+  "urls": [
+   "https://onlinelibrary.wiley.com/doi/pdfdirect/10.1207/s15516709cog1901_1",
+   "https://doi.org/10.1207/s15516709cog1901_1",
+   "https://deepblue.lib.umich.edu/bitstream/2027.42/98111/1/s15516709cog1901_1.pdf",
+   "https://hdl.handle.net/2027.42/98111"
+  ]
+ },
+ "12": {
+  "doi": "",
+  "urls": [
+   "https://ci.nii.ac.jp/ncid/BA19862262"
+  ]
+ },
+ "13": {
+  "doi": "10.1037/a0038693",
+  "urls": [
+   "https://doi.org/10.1037/a0038693"
+  ]
+ },
+ "14": {
+  "doi": "10.1037/0033-2909.96.2.292",
+  "urls": []
+ },
+ "15": {
+  "doi": "10.4018/jswis.2009081901",
+  "urls": []
+ },
+ "16": {
+  "doi": "",
+  "urls": [
+   "https://protege.stanford.edu/publications/ontology_development/ontology101.pdf"
+  ]
+ },
+ "17": {
+  "doi": "10.1145/1567274.1567278",
+  "urls": [
+   "http://americanae.aecid.es/americanae/es/registros/registro.do?tipoRegistro=MTD&idBib=3268000",
+   "http://americanae.aecid.es/americanae/es/registros/registro.do?tipoRegistro=MTD&idBib=3268002",
+   "http://hdl.handle.net/10533/141027",
+   "http://hdl.handle.net/10533/141029",
+   "https://repositorio.uchile.cl/handle/2250/125956"
+  ]
+ },
+ "18": {
+  "doi": "10.3233/sw-150175",
+  "urls": [
+   "https://content.iospress.com:443/download/semantic-web/sw175?id=semantic-web%2Fsw175",
+   "https://doi.org/10.3233/sw-150175",
+   "https://boa.unimib.it/bitstream/10281/96841/5/DQ_Survey.pdf",
+   "http://hdl.handle.net/10281/96841"
+  ]
+ },
+ "19": {
+  "doi": "10.3233/sw-170275",
+  "urls": [
+   "https://publikationen.bibliothek.kit.edu/1000091279/149935259",
+   "https://publikationen.bibliothek.kit.edu/1000091279",
+   "https://doi.org/10.5445/ir/1000091279"
+  ]
+ },
+ "20": {
+  "doi": "10.1109/mis.2009.102",
+  "urls": []
+ },
+ "21": {
+  "doi": "10.1186/2041-1480-5-14",
+  "urls": [
+   "https://jbiomedsem.biomedcentral.com/counter/pdf/10.1186/2041-1480-5-14",
+   "https://doi.org/10.1186/2041-1480-5-14",
+   "https://repositori.upf.edu/bitstreams/16851ac0-dece-4f95-92c5-992877a2046a/download",
+   "http://hdl.handle.net/10230/58541",
+   "http://europepmc.org/articles/PMC4015691",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC4015691/",
+   "https://cris.maastrichtuniversity.nl/en/publications/7f1d8010-39c5-4b36-af6e-6b3e6ef8c7bc",
+   "http://hdl.handle.net/10379/11293",
+   "https://doi.org/10.13025/28409"
+  ]
+ },
+ "22": {
+  "doi": "10.1002/cfg.255",
+  "urls": [
+   "https://downloads.hindawi.com/journals/ijg/2003/106579.pdf",
+   "https://doi.org/10.1002/cfg.255",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC2447396/"
+  ]
+ },
+ "23": {
+  "doi": "10.4230/DagRep.8.9.29",
+  "urls": [
+   "https://drops.dagstuhl.de/entities/document/10.4230/DagRep.8.9.29"
+  ]
+ },
+ "24": {
+  "doi": "10.1371/journal.pone.0024274",
+  "urls": [
+   "https://journals.plos.org/plosone/article/file?id=10.1371/journal.pone.0024274&type=printable",
+   "https://doi.org/10.1371/journal.pone.0024274",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC3269434/",
+   "https://arxiv.org/pdf/1102.1889",
+   "http://arxiv.org/abs/1102.1889",
+   "http://hdl.handle.net/1721.1/70469"
+  ]
+ },
+ "25": {
+  "doi": "10.1093/nar/gkw918",
+  "urls": [
+   "https://academic.oup.com/nar/article-pdf/45/D1/D347/8847158/gkw918.pdf",
+   "https://doi.org/10.1093/nar/gkw918",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC5210626/",
+   "https://escholarship.org/content/qt9p44r1t0/qt9p44r1t0.pdf",
+   "https://escholarship.org/uc/item/9p44r1t0",
+   "https://www.osti.gov/servlets/purl/1625557",
+   "https://www.osti.gov/biblio/1625557"
+  ]
+ },
+ "26": {
+  "doi": "10.1145/3589778",
+  "urls": [
+   "https://dl.acm.org/doi/pdf/10.1145/3589778",
+   "https://doi.org/10.1145/3589778",
+   "https://www.research.ed.ac.uk/en/publications/e941255e-c5b2-4a8b-935a-84ef8a8d2783",
+   "https://eprints.bbk.ac.uk/id/eprint/53498/1/pg-schema.pdf",
+   "https://arxiv.org/pdf/2211.10962",
+   "https://hal.science/hal-04224583",
+   "http://arxiv.org/abs/2211.10962"
+  ]
+ },
+ "27": {
+  "doi": "10.1007/s13740-014-0041-9",
+  "urls": [
+   "https://link.springer.com/content/pdf/10.1007/s13740-014-0041-9.pdf",
+   "https://doi.org/10.1007/s13740-014-0041-9"
+  ]
+ },
+ "28": {
+  "doi": "10.1613/jair.3872",
+  "urls": [
+   "https://www.jair.org/index.php/jair/article/download/10840/25872",
+   "https://doi.org/10.1613/jair.3872",
+   "https://arxiv.org/pdf/1402.0576",
+   "http://arxiv.org/abs/1402.0576"
+  ]
+ },
+ "29": {
+  "doi": "10.1145/1322432.1322433",
+  "urls": []
+ },
+ "30": {
+  "doi": "10.3233/sw-160217",
+  "urls": [
+   "https://content.iospress.com:443/download/semantic-web/sw217?id=semantic-web%2Fsw217",
+   "https://doi.org/10.3233/sw-160217"
+  ]
+ },
+ "31": {
+  "doi": "10.1145/3104031",
+  "urls": [
+   "https://arxiv.org/pdf/1610.06264",
+   "http://arxiv.org/abs/1610.06264",
+   "http://repositorio.uchile.cl/handle/2250/148542"
+  ]
+ },
+ "32": {
+  "doi": "10.1137/s009753979122370x",
+  "urls": [
+   "https://www.vldb.org/conf/1989/P185.PDF",
+   "https://eprints.bbk.ac.uk/id/eprint/46467/"
+  ]
+ },
+ "33": {
+  "doi": "10.14778/2535570.2488333",
+  "urls": []
+ },
+ "34": {
+  "doi": "10.14778/2535568.2448946",
+  "urls": []
+ },
+ "35": {
+  "doi": "10.1145/2206869.2206879",
+  "urls": []
+ },
+ "36": {
+  "doi": "10.14778/2002974.2002976",
+  "urls": []
+ },
+ "37": {
+  "doi": "10.1145/3604932",
+  "urls": [
+   "https://dl.acm.org/doi/pdf/10.1145/3604932",
+   "https://doi.org/10.1145/3604932",
+   "https://arxiv.org/pdf/1910.09017",
+   "http://arxiv.org/abs/1910.09017"
+  ]
+ },
+ "38": {
+  "doi": "10.1162/dint_a_00011",
+  "urls": [
+   "https://www.mitpressjournals.org/doi/pdf/10.1162/dint_a_00011",
+   "https://doi.org/10.1162/dint_a_00011",
+   "https://www.openaccessrepository.it/record/49788"
+  ]
+ },
+ "39": {
+  "doi": "10.1109/tkde.2016.2633993",
+  "urls": [
+   "https://arxiv.org/pdf/1511.08386",
+   "http://arxiv.org/abs/1511.08386",
+   "http://hdl.handle.net/20.500.12210/23995"
+  ]
+ },
+ "40": {
+  "doi": "10.1109/access.2020.2993117",
+  "urls": [
+   "https://ieeexplore.ieee.org/ielx7/6287639/8948470/09088985.pdf",
+   "https://doi.org/10.1109/access.2020.2993117",
+   "https://arxiv.org/pdf/1912.02127",
+   "http://arxiv.org/abs/1912.02127"
+  ]
+ },
+ "41": {
+  "doi": "10.1371/journal.pone.0144578",
+  "urls": [
+   "https://journals.plos.org/plosone/article/file?id=10.1371/journal.pone.0144578&type=printable",
+   "https://doi.org/10.1371/journal.pone.0144578",
+   "https://researchers.mq.edu.au/files/62462048/Publisher%20version%20(open%20access).pdf",
+   "https://researchers.mq.edu.au/en/publications/b50381ab-436d-46cb-9344-405c59648692",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC4684231/",
+   "https://archive-ouverte.unige.ch/unige:159526",
+   "https://figshare.com/articles/dataset/_Property_Graph_vs_RDF_Triple_Store_A_Comparison_on_Glycan_Substructure_Search_/1623934",
+   "http://hdl.handle.net/10072/342829"
+  ]
+ },
+ "42": {
+  "doi": "10.14778/2732286.2732293",
+  "urls": []
+ },
+ "43": {
+  "doi": "10.1093/database/baab026",
+  "urls": [
+   "https://academic.oup.com/database/article-pdf/doi/10.1093/database/baab026/37952095/baab026.pdf",
+   "https://doi.org/10.1093/database/baab026",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC8130509/",
+   "http://e-spacio.uned.es/fez/view/bibliuned:95-Rmartinez-0004",
+   "https://e-spacio.uned.es/bitstreams/30ba1a6c-e7f1-488b-96cc-633469d4395b/download",
+   "https://hdl.handle.net/20.500.14468/12449"
+  ]
+ },
+ "44": {
+  "doi": "10.1613/jair.5768",
+  "urls": [
+   "https://jair.org/index.php/jair/article/download/11187/26395",
+   "https://doi.org/10.1613/jair.5768",
+   "https://hal.science/hal-01741928"
+  ]
+ },
+ "45": {
+  "doi": "10.3390/app13095770",
+  "urls": [
+   "https://www.mdpi.com/2076-3417/13/9/5770/pdf?version=1683513793",
+   "https://doi.org/10.3390/app13095770",
+   "https://hdl.handle.net/10316/113292"
+  ]
+ },
+ "46": {
+  "doi": "10.1145/2494529",
+  "urls": []
+ },
+ "47": {
+  "doi": "10.1007/s41019-019-00110-3",
+  "urls": [
+   "https://link.springer.com/content/pdf/10.1007/s41019-019-00110-3.pdf",
+   "https://doi.org/10.1007/s41019-019-00110-3"
+  ]
+ },
+ "48": {
+  "doi": "10.14778/2983200.2983202",
+  "urls": [
+   "https://arxiv.org/pdf/1509.08443",
+   "http://arxiv.org/abs/1509.08443"
+  ]
+ },
+ "49": {
+  "doi": "10.3233/sw-140134",
+  "urls": [
+   "https://content.iospress.com:443/download/semantic-web/sw134?id=semantic-web%2Fsw134",
+   "https://doi.org/10.3233/sw-140134"
+  ]
+ },
+ "50": {
+  "doi": "10.1145/3618295",
+  "urls": [
+   "https://dl.acm.org/doi/pdf/10.1145/3618295",
+   "https://doi.org/10.1145/3618295",
+   "https://arxiv.org/pdf/2302.05019",
+   "http://arxiv.org/abs/2302.05019"
+  ]
+ },
+ "51": {
+  "doi": "10.1109/tkde.2022.3224228",
+  "urls": [
+   "https://arxiv.org/pdf/2202.05786",
+   "http://arxiv.org/abs/2202.05786"
+  ]
+ },
+ "52": {
+  "doi": "10.1016/j.csbj.2020.05.017",
+  "urls": [
+   "https://doi.org/10.1016/j.csbj.2020.05.017",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC7327409/pdf/",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC7327409/"
+  ]
+ },
+ "53": {
+  "doi": "10.4230/tgdk.1.1.2",
+  "urls": []
+ },
+ "54": {
+  "doi": "10.14778/3407790.3407828",
+  "urls": [
+   "https://arxiv.org/pdf/2003.07743",
+   "http://arxiv.org/abs/2003.07743"
+  ]
+ },
+ "55": {
+  "doi": "10.1016/j.heliyon.2024.e25383",
+  "urls": [
+   "https://doi.org/10.1016/j.heliyon.2024.e25383",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC10847940/pdf/main.pdf",
+   "https://www.ncbi.nlm.nih.gov/pmc/articles/10847940",
+   "https://doi.org/10.60692/da9em-jyj98",
+   "https://doi.org/10.60692/e8ycb-5h503",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC10847940/"
+  ]
+ },
+ "56": {
+  "doi": "10.1109/access.2020.2973928",
+  "urls": [
+   "https://ieeexplore.ieee.org/ielx7/6287639/8948470/08999622.pdf",
+   "https://doi.org/10.1109/access.2020.2973928",
+   "https://nva.sikt.no/registration/0198cc3d9e55-3a4dce40-da30-437f-8f30-8fae0c7020bd"
+  ]
+ },
+ "57": {
+  "doi": "10.1145/3674501",
+  "urls": [
+   "https://arxiv.org/pdf/2306.02051",
+   "http://arxiv.org/abs/2306.02051",
+   "https://ink.library.smu.edu.sg/sis_research/9098"
+  ]
+ },
+ "58": {
+  "doi": "10.3390/info15080509",
+  "urls": [
+   "https://www.mdpi.com/2078-2489/15/8/509/pdf?version=1724391830",
+   "https://doi.org/10.3390/info15080509",
+   "https://doi.org/10.2139/ssrn.4605059",
+   "https://ul.qucosa.de/id/qucosa%3A102513",
+   "https://arxiv.org/pdf/2302.11509",
+   "http://arxiv.org/abs/2302.11509"
+  ]
+ },
+ "59": {
+  "doi": "10.1561/1900000064",
+  "urls": [
+   "https://arxiv.org/pdf/2009.11564",
+   "http://arxiv.org/abs/2009.11564",
+   "https://pure.mpg.de/pubman/item/item_3285365_1/component/file_3285366/arXiv%3A2009.11564.pdf",
+   "http://hdl.handle.net/21.11116/0000-0007-F1A6-D",
+   "https://telecom-paris.hal.science/hal-04456662"
+  ]
+ },
+ "60": {
+  "doi": "10.1145/3522586",
+  "urls": [
+   "https://dl.acm.org/doi/pdf/10.1145/3522586",
+   "https://doi.org/10.1145/3522586",
+   "https://handle.uba.uva.nl/personal/pure/en/publications/defining-a-knowledge-graph-development-process-through-a-systematic-review(c7fb855f-3e0b-4a96-bb67-3a3fe33ed2a5).html"
+  ]
+ },
+ "61": {
+  "doi": "10.1093/bib/bbaa344",
+  "urls": [
+   "http://hdl.handle.net/10072/407465"
+  ]
+ },
+ "62": {
+  "doi": "10.1007/s10618-023-00941-9",
+  "urls": [
+   "https://link.springer.com/content/pdf/10.1007/s10618-023-00941-9.pdf",
+   "https://doi.org/10.1007/s10618-023-00941-9",
+   "https://arxiv.org/pdf/2203.09280",
+   "http://arxiv.org/abs/2203.09280",
+   "https://hal.science/hal-04319674v1/file/s10618-023-00941-9.pdf",
+   "https://hal.science/hal-04319674"
+  ]
+ },
+ "63": {
+  "doi": "10.1109/tnnls.2021.3070843",
+  "urls": [
+   "https://arxiv.org/pdf/2002.00388",
+   "http://arxiv.org/abs/2002.00388",
+   "https://arxiv.org/abs/2002.00388"
+  ]
+ },
+ "64": {
+  "doi": "10.1145/3447772",
+  "urls": [
+   "https://dl.acm.org/doi/pdf/10.1145/3447772",
+   "https://doi.org/10.1145/3447772",
+   "https://research.wu.ac.at/de/publications/b7feecc2-3a20-4fdf-ab11-82b6fc6289c1",
+   "https://arxiv.org/pdf/2003.02320",
+   "http://arxiv.org/abs/2003.02320",
+   "https://arxiv.org/abs/2003.02320v3",
+   "http://hdl.handle.net/11586/286628",
+   "https://eprints.soton.ac.uk/446623/1/ACM_CSUR_crc20210122.pdf",
+   "https://eprints.soton.ac.uk/id/eprint/446623/1/ACM_CSUR_crc20210122.pdf",
+   "https://epub.wu.ac.at/8214/1/3447772.pdf",
+   "http://urn.kb.se/resolve?urn=urn:nbn:se:liu:diva-179959",
+   "https://hdl.handle.net/11379/551223",
+   "http://hdl.handle.net/11573/1589077",
+   "https://dl.acm.org/doi/epdf/10.1145/3447772"
+  ]
+ },
+ "65": {
+  "doi": "10.1109/tkde.2017.2754499",
+  "urls": []
+ },
+ "66": {
+  "doi": "10.1109/jproc.2015.2483592",
+  "urls": [
+   "https://arxiv.org/pdf/1503.00759",
+   "http://arxiv.org/abs/1503.00759",
+   "https://www.dbs.ifi.lmu.de/%7Etresp/papers/1503.00759v1.pdf",
+   "http://hdl.handle.net/1721.1/100193"
+  ]
+ },
+ "67": {
+  "doi": "10.1007/s10462-023-10465-9",
+  "urls": [
+   "https://link.springer.com/content/pdf/10.1007/s10462-023-10465-9.pdf",
+   "https://doi.org/10.1007/s10462-023-10465-9",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC10068207/pdf/10462_2023_Article_10465.pdf",
+   "https://www.ncbi.nlm.nih.gov/pmc/articles/10068207",
+   "https://arxiv.org/pdf/2303.13948",
+   "http://arxiv.org/abs/2303.13948",
+   "https://researchonline.federation.edu.au/vital/access/services/Download/vital:19121/SOURCE1",
+   "http://researchonline.federation.edu.au/vital/access/HandleResolver/1959.17/198869",
+   "https://boa.unimib.it/bitstream/10281/412276/1/Peng-2023-AI%20Rev-VoR.pdf",
+   "https://hdl.handle.net/10281/412276",
+   "https://oro.open.ac.uk/88618/8/88618.pdf",
+   "https://oro.open.ac.uk/88618/1/s10462-023-10465-9.pdf",
+   "https://research-repository.rmit.edu.au/articles/journal_contribution/Knowledge_Graphs_Opportunities_and_Challenges/27568779",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC10068207/"
+  ]
+ },
+ "68": {
+  "doi": "10.1162/tacl_a_00360",
+  "urls": [
+   "https://doi.org/10.1162/tacl_a_00360",
+   "https://arxiv.org/pdf/1911.06136",
+   "http://arxiv.org/abs/1911.06136"
+  ]
+ },
+ "69": {
+  "doi": "10.1145/3424672",
+  "urls": [
+   "https://arxiv.org/pdf/2002.00819",
+   "http://arxiv.org/abs/2002.00819",
+   "https://iris.uniroma1.it/bitstream/11573/1638610/4/Rossi_Knowledge-graph-embedding_2020..pdf.pdf",
+   "https://hdl.handle.net/11573/1638610"
+  ]
+ },
+ "70": {
+  "doi": "10.1109/tpami.2024.3417451",
+  "urls": [
+   "https://arxiv.org/pdf/2212.05767",
+   "http://arxiv.org/abs/2212.05767"
+  ]
+ },
+ "71": {
+  "doi": "10.1109/access.2020.3030076",
+  "urls": [
+   "https://ieeexplore.ieee.org/ielx7/6287639/8948470/09220143.pdf",
+   "https://doi.org/10.1109/access.2020.3030076"
+  ]
+ },
+ "72": {
+  "doi": "10.1109/tkde.2024.3360454",
+  "urls": [
+   "https://arxiv.org/pdf/2306.11489",
+   "http://arxiv.org/abs/2306.11489"
+  ]
+ },
+ "73": {
+  "doi": "",
+  "urls": [
+   "https://ojs.aaai.org/index.php/AAAI/article/view/10314"
+  ]
+ },
+ "74": {
+  "doi": "10.3390/electronics9050750",
+  "urls": [
+   "https://www.mdpi.com/2079-9292/9/5/750/pdf?version=1589736704",
+   "http://dx.doi.org/10.3390/electronics9050750"
+  ]
+ },
+ "75": {
+  "doi": "10.1109/tkde.2017.2766634",
+  "urls": []
+ },
+ "76": {
+  "doi": "10.1109/tkde.2016.2610428",
+  "urls": [
+   "https://doi.org/10.1109/tkde.2016.2610428",
+   "https://oa.upm.es/43462/1/TKDE2610428.pdf",
+   "https://oa.upm.es/43462/"
+  ]
+ },
+ "77": {
+  "doi": "10.1145/3643806",
+  "urls": [
+   "https://arxiv.org/pdf/2211.03536",
+   "http://arxiv.org/abs/2211.03536"
+  ]
+ },
+ "78": {
+  "doi": "10.1007/s10994-021-05997-6",
+  "urls": [
+   "https://link.springer.com/content/pdf/10.1007/s10994-021-05997-6.pdf",
+   "https://doi.org/10.1007/s10994-021-05997-6",
+   "https://ora.ox.ac.uk/objects/uuid:f993a116-69c3-4cca-8f82-3f8c006d3c9c/files/sw37638022",
+   "https://ora.ox.ac.uk/objects/uuid:f993a116-69c3-4cca-8f82-3f8c006d3c9c",
+   "https://research.manchester.ac.uk/en/publications/63581e95-4f37-4738-84e8-677348e848a4",
+   "https://arxiv.org/pdf/2009.14654",
+   "http://arxiv.org/abs/2009.14654",
+   "https://openaccess.city.ac.uk/id/eprint/25129/8/Chen2021_Article_OWL2VecEmbeddingOfOWLOntologie.pdf",
+   "https://openaccess.city.ac.uk/id/eprint/25129/"
+  ]
+ },
+ "79": {
+  "doi": "10.1109/access.2022.3191784",
+  "urls": [
+   "https://ieeexplore.ieee.org/ielx7/6287639/6514899/09831453.pdf",
+   "https://doi.org/10.1109/access.2022.3191784",
+   "https://doi.org/10.60692/bn6mk-yrc32",
+   "https://doi.org/10.60692/qydbc-vtr09"
+  ]
+ },
+ "80": {
+  "doi": "10.3233/sw-180317",
+  "urls": [
+   "https://iris.poliba.it/bitstream/11589/203371/2/swj1738-4.pdf",
+   "http://hdl.handle.net/11589/203371",
+   "https://pubblicazioni.unicam.it/bitstream/11581/431555/2/ristoski2018.pdf",
+   "http://hdl.handle.net/11581/431555"
+  ]
+ },
+ "81": {
+  "doi": "10.1109/tpami.2021.3124805",
+  "urls": [
+   "https://arxiv.org/pdf/2006.13365",
+   "http://arxiv.org/abs/2006.13365",
+   "https://orbit.dtu.dk/en/publications/60ad149b-7808-4fd4-b82f-ae41e3c0c0e9"
+  ]
+ },
+ "82": {
+  "doi": "10.1016/j.aiopen.2021.03.001",
+  "urls": [
+   "https://www.sciencedirect.com/science/article/pii/S2666651021000061/pdf",
+   "https://doi.org/10.1016/j.aiopen.2021.03.001",
+   "https://arxiv.org/pdf/2010.05446",
+   "http://arxiv.org/abs/2010.05446"
+  ]
+ },
+ "83": {
+  "doi": "10.1109/tkde.2024.3352100",
+  "urls": [
+   "https://arxiv.org/pdf/2306.08302",
+   "http://arxiv.org/abs/2306.08302"
+  ]
+ },
+ "84": {
+  "doi": "10.3233/sw-160218",
+  "urls": [
+   "https://content.iospress.com:443/download/semantic-web/sw218?id=semantic-web%2Fsw218",
+   "https://doi.org/10.3233/sw-160218"
+  ]
+ },
+ "85": {
+  "doi": "10.1371/journal.pone.0128193",
+  "urls": [
+   "https://journals.plos.org/plosone/article/file?id=10.1371/journal.pone.0128193&type=printable",
+   "https://doi.org/10.1371/journal.pone.0128193",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC4471100/",
+   "https://arxiv.org/pdf/1501.03471",
+   "http://arxiv.org/abs/1501.03471",
+   "http://hdl.handle.net/10400.7/393"
+  ]
+ },
+ "86": {
+  "doi": "10.1016/j.artint.2021.103627",
+  "urls": [
+   "https://www.sciencedirect.com/science/article/pii/S0004370221001788/pdf",
+   "https://doi.org/10.1016/j.artint.2021.103627",
+   "https://research.vu.nl/en/publications/cfe1a0c4-8639-4f76-91d1-10e22028cc14"
+  ]
+ },
+ "87": {
+  "doi": "10.1109/tkde.2022.3150080",
+  "urls": []
+ },
+ "88": {
+  "doi": "10.3233/sw-190374",
+  "urls": [
+   "http://ceur-ws.org/Vol-2465/semex_short1.pdf"
+  ]
+ },
+ "89": {
+  "doi": "10.1007/s44163-024-00175-8",
+  "urls": [
+   "https://link.springer.com/content/pdf/10.1007/s44163-024-00175-8.pdf",
+   "https://doi.org/10.1007/s44163-024-00175-8"
+  ]
+ },
+ "90": {
+  "doi": "10.1016/j.websem.2024.100844",
+  "urls": [
+   "https://doi.org/10.1016/j.websem.2024.100844",
+   "https://vbn.aau.dk/da/publications/b7b84d5a-efc5-439a-9653-3ce49f65e05b",
+   "https://arxiv.org/pdf/2411.14258",
+   "http://arxiv.org/abs/2411.14258",
+   "https://repositum.tuwien.at/bitstream/20.500.12708/216177/1/Lavrinovics-2025-Journal%20of%20Web%20Semantics-vor.pdf",
+   "http://hdl.handle.net/20.500.12708/216177"
+  ]
+ },
+ "91": {
+  "doi": "10.1007/s00778-023-00800-5",
+  "urls": [
+   "https://link.springer.com/content/pdf/10.1007/s00778-023-00800-5.pdf",
+   "https://doi.org/10.1007/s00778-023-00800-5",
+   "https://madoc.bib.uni-mannheim.de/64673/1/s00778-023-00800-5-1.pdf",
+   "https://dspace.library.uu.nl/handle/1874/438022"
+  ]
+ },
+ "92": {
+  "doi": "10.1145/3769107",
+  "urls": [
+   "https://dl.acm.org/doi/pdf/10.1145/3769107",
+   "https://doi.org/10.1145/3769107",
+   "https://arxiv.org/pdf/2405.11531",
+   "http://arxiv.org/abs/2405.11531"
+  ]
+ },
+ "93": {
+  "doi": "10.1109/access.2023.3283925",
+  "urls": [
+   "https://ieeexplore.ieee.org/ielx7/6287639/10005208/10145589.pdf",
+   "https://doi.org/10.1109/access.2023.3283925"
+  ]
+ },
+ "94": {
+  "doi": "10.24963/ijcai.2018/564",
+  "urls": [
+   "https://www.ijcai.org/proceedings/2018/0564.pdf",
+   "https://doi.org/10.24963/ijcai.2018/564",
+   "https://iris.uniroma1.it/bitstream/11573/1112858/4/Velardi_Efficient_2018.pdf",
+   "http://hdl.handle.net/11573/1112858",
+   "http://hdl.handle.net/11385/192579"
+  ]
+ },
+ "95": {
+  "doi": "10.1016/j.ins.2023.119406",
+  "urls": []
+ },
+ "96": {
+  "doi": "10.24963/ijcai.2024/891",
+  "urls": [
+   "https://www.ijcai.org/proceedings/2024/0891.pdf",
+   "https://doi.org/10.24963/ijcai.2024/891",
+   "https://arxiv.org/pdf/2402.03358",
+   "http://arxiv.org/abs/2402.03358"
+  ]
+ },
+ "97": {
+  "doi": "10.1145/3640313",
+  "urls": [
+   "https://dl.acm.org/doi/pdf/10.1145/3640313",
+   "https://doi.org/10.1145/3640313",
+   "https://ink.library.smu.edu.sg/sis_research/8552"
+  ]
+ },
+ "98": {
+  "doi": "10.1145/3639563",
+  "urls": [
+   "https://dl.acm.org/doi/pdf/10.1145/3639563",
+   "https://doi.org/10.1145/3639563",
+   "https://arxiv.org/pdf/2305.05403",
+   "http://arxiv.org/abs/2305.05403",
+   "https://telecom-paris.hal.science/hal-04461994/document",
+   "https://hal.science/hal-04461994v1"
+  ]
+ },
+ "99": {
+  "doi": "10.1145/3749838",
+  "urls": [
+   "https://dl.acm.org/doi/pdf/10.1145/3749838",
+   "https://doi.org/10.1145/3749838"
+  ]
+ }
+}

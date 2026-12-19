@@ -1,0 +1,1869 @@
+{
+ "subject": "Memory: Human and Machine",
+ "subject_number": 5,
+ "generated_at": "2026-12-19T05:26:26Z",
+ "source_count": 100,
+ "method": "Selected 100 distinct peer-reviewed or academic-press sources. Metadata and abstracts were opened and read from OpenAlex records (72 entries) and from publisher/PubMed/DOI/arXiv/proceedings pages for foundational and machine-learning sources (28 entries). Notes are based on the abstracts/record summaries actually read; full texts were consulted where open access or previews allowed.",
+ "entries": [
+  {
+   "number": 1,
+   "title": "Elements of episodic memory",
+   "authors": [
+    "Endel Tulving"
+   ],
+   "year": 1985,
+   "venue": "Clarendon Press / Oxford University Press",
+   "type": "Book",
+   "link": "https://ci.nii.ac.jp/ncid/BA13824329",
+   "doi": "",
+   "notes": "Tulving's book develops the distinction between episodic and semantic memory and organizes the argument around three parts: the episodic/semantic distinction, a general abstract processing system, and synergistic ecphory. The retrieval process is treated as an interaction between a memory trace and a cue rather than as a simple read-out. Point supported: memory is not one system, and retrieval depends on trace-cue interaction.",
+   "openalex_id": "https://openalex.org/W1519522181",
+   "section": "Foundations and taxonomy of memory"
+  },
+  {
+   "number": 2,
+   "title": "Episodic Memory: From Mind to Brain",
+   "authors": [
+    "Endel Tulving"
+   ],
+   "year": 2002,
+   "venue": "Annual Review of Psychology",
+   "type": "Review article",
+   "link": "https://doi.org/10.1146/annurev.psych.53.100901.135114",
+   "doi": "10.1146/annurev.psych.53.100901.135114",
+   "notes": "Tulving reviews how the concept of episodic memory changed from a definition based on materials and tasks to one centered on self, subjective time, and autonoetic consciousness. He answers criticisms and cites neuropsychological dissociations and functional neuroimaging as support for a distinct episodic system. Point supported: episodic memory is a separable neurocognitive system for remembering past experiences.",
+   "openalex_id": "https://openalex.org/W2144225695",
+   "section": "Foundations and taxonomy of memory"
+  },
+  {
+   "number": 3,
+   "title": "How many memory systems are there?",
+   "authors": [
+    "Endel Tulving"
+   ],
+   "year": 1985,
+   "venue": "American Psychologist",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1037/0003-066x.40.4.385",
+   "doi": "10.1037/0003-066x.40.4.385",
+   "notes": "Tulving proposes a ternary, monohierarchical scheme in which procedural, semantic, and episodic memory are nested systems that differ in the kind of consciousness they involve. He notes overlap with earlier dichotomies and cites functional and stochastic independence between priming and recognition as evidence for multiple systems. Point supported: memory can be partitioned into distinct but related systems.",
+   "openalex_id": "https://openalex.org/W2073667556",
+   "section": "Foundations and taxonomy of memory"
+  },
+  {
+   "number": 4,
+   "title": "The Cognitive Neuroscience of Human Memory Since H.M.",
+   "authors": [
+    "Larry R. Squire",
+    "John T. Wixted"
+   ],
+   "year": 2011,
+   "venue": "Annual Review of Neuroscience",
+   "type": "Review article",
+   "link": "https://doi.org/10.1146/annurev-neuro-061010-113720",
+   "doi": "10.1146/annurev-neuro-061010-113720",
+   "notes": "Squire and Wixted review the principles established by patient H.M. and later work on the medial temporal lobe and diencephalon. They cover multiple memory systems, immediate memory, consolidation, the locus of long-term storage, and recollection versus familiarity. Point supported: human memory is organized into multiple systems with distinct medial temporal contributions, and consolidation remains a central explanatory problem.",
+   "openalex_id": "https://openalex.org/W2139676310",
+   "section": "Foundations and taxonomy of memory"
+  },
+  {
+   "number": 5,
+   "title": "Episodic memory, semantic memory, and amnesia",
+   "authors": [
+    "Larry R. Squire",
+    "Stuart M. Zola"
+   ],
+   "year": 1998,
+   "venue": "Hippocampus",
+   "type": "Review article",
+   "link": "https://doi.org/10.1002/(sici)1098-1063(1998)8:3<205::aid-hipo3>3.0.co;2-i",
+   "doi": "10.1002/(sici)1098-1063(1998)8:3<205::aid-hipo3>3.0.co;2-i",
+   "notes": "Squire and Zola examine two views of how episodic and semantic memory are organized in the brain and test them against early-childhood amnesia and experimental studies of amnesic patients. They find no compelling support for the claim that medial temporal or diencephalic amnesia spares semantic memory relative to episodic memory, although the two can dissociate when frontal damage is severe. Point supported: episodic and semantic memory are both declarative and usually depend on the same medial temporal/diencephalic system, with frontal damage adding a distinct source of episodic impairment.",
+   "openalex_id": "https://openalex.org/W2007316548",
+   "section": "Foundations and taxonomy of memory"
+  },
+  {
+   "number": 6,
+   "title": "Priming and Human Memory Systems",
+   "authors": [
+    "Endel Tulving",
+    "Daniel L. Schacter"
+   ],
+   "year": 1990,
+   "venue": "Science",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1126/science.2296719",
+   "doi": "10.1126/science.2296719",
+   "notes": "Tulving and Schacter describe priming as a nonconscious form of memory expressed in perceptual identification and argue that it reflects a presemantic perceptual representation system. They note that this system emerges early in development and lacks the flexibility of other memory systems, while conceptual priming draws on semantic memory. Point supported: perceptual priming is a separate memory system, not a weak form of explicit recall.",
+   "openalex_id": "https://openalex.org/W2047431989",
+   "section": "Foundations and taxonomy of memory"
+  },
+  {
+   "number": 7,
+   "title": "Working memory",
+   "authors": [
+    "Alan D. Baddeley",
+    "Graham Hitch"
+   ],
+   "year": 1974,
+   "venue": "Recent Advances in Learning and Motivation, Vol. 8 (Academic Press)",
+   "type": "Book chapter",
+   "link": "https://doi.org/10.1016/S0079-7421(08)60452-1",
+   "doi": "10.1016/S0079-7421(08)60452-1",
+   "notes": "Baddeley and Hitch challenged the idea of a single short-term store by testing verbal reasoning, comprehension, and free recall under concurrent memory load. They proposed a working memory system with an attentional central executive and separate short-term buffers, including a phonological loop and a visuospatial sketchpad. Point supported: working memory is an active, multicomponent system for maintaining and manipulating information during complex tasks.",
+   "openalex_id": null,
+   "section": "Working memory"
+  },
+  {
+   "number": 8,
+   "title": "Working Memory",
+   "authors": [
+    "Alan Baddeley"
+   ],
+   "year": 1992,
+   "venue": "Science",
+   "type": "Review article",
+   "link": "https://doi.org/10.1126/science.1736359",
+   "doi": "10.1126/science.1736359",
+   "notes": "Baddeley reviews evidence that working memory supports temporary storage and manipulation during language comprehension, learning, and reasoning. He divides it into an attention-controlling central executive, a visuospatial sketchpad, and a phonological loop that supports speech rehearsal and vocabulary learning. Point supported: the multicomponent model explains how storage and processing are coordinated in cognition.",
+   "openalex_id": "https://openalex.org/W4213346165",
+   "section": "Working memory"
+  },
+  {
+   "number": 9,
+   "title": "Working Memory: Theories, Models, and Controversies",
+   "authors": [
+    "Alan Baddeley"
+   ],
+   "year": 2011,
+   "venue": "Annual Review of Psychology",
+   "type": "Review article",
+   "link": "https://doi.org/10.1146/annurev-psych-120710-100422",
+   "doi": "10.1146/annurev-psych-120710-100422",
+   "notes": "Baddeley traces the origins and development of the multicomponent approach and separates the stable theoretical framework from specific models built within it. He compares alternative accounts and discusses how the framework can be applied beyond laboratory tasks. Point supported: the multicomponent framework has remained influential while particular submodels have changed.",
+   "openalex_id": "https://openalex.org/W2096707172",
+   "section": "Working memory"
+  },
+  {
+   "number": 10,
+   "title": "Working Memory: The Multiple-Component Model",
+   "authors": [
+    "Alan Baddeley",
+    "Robert H. Logie"
+   ],
+   "year": 1999,
+   "venue": "Cambridge University Press",
+   "type": "Book chapter",
+   "link": "https://doi.org/10.1017/cbo9781139174909.005",
+   "doi": "10.1017/cbo9781139174909.005",
+   "notes": "Baddeley and Logie describe working memory as multiple specialized components that allow people to represent their immediate environment, retain recent experience, acquire new knowledge, solve problems, and act on goals. The chapter treats storage and executive control as distinct but coordinated functions. Point supported: working memory is a set of specialized components rather than a single unitary capacity.",
+   "openalex_id": "https://openalex.org/W1827015254",
+   "section": "Working memory"
+  },
+  {
+   "number": 11,
+   "title": "The Magical Mystery Four: How Is Working Memory Capacity Limited, and Why?",
+   "authors": [
+    "Nelson Cowan"
+   ],
+   "year": 2010,
+   "venue": "Current Directions in Psychological Science",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1177/0963721409359277",
+   "doi": "10.1177/0963721409359277",
+   "notes": "Cowan argues that a central working-memory store is limited to about three to five meaningful items in young adults, even though task demands can change how much people appear to remember. He discusses how the limit is measured, how it varies across individuals, and why it may occur. Point supported: working-memory capacity is a small, central limit that constrains performance.",
+   "openalex_id": "https://openalex.org/W2134598164",
+   "section": "Working memory"
+  },
+  {
+   "number": 12,
+   "title": "An Embedded-Processes Model of Working Memory",
+   "authors": [
+    "Nelson Cowan"
+   ],
+   "year": 1999,
+   "venue": "Cambridge University Press",
+   "type": "Book chapter",
+   "link": "https://doi.org/10.1017/cbo9781139174909.006",
+   "doi": "10.1017/cbo9781139174909.006",
+   "notes": "Cowan presents the embedded-processes model, which treats working memory as part of the broader memory system and links it closely to attention. The model is organized around five principles about how information enters and stays in the focus of attention. Point supported: working memory is an attention-based, embedded process rather than a separate box.",
+   "openalex_id": "https://openalex.org/W47851333",
+   "section": "Working memory"
+  },
+  {
+   "number": 13,
+   "title": "Models of Working Memory: Mechanisms of Active Maintenance and Executive Control",
+   "authors": [
+    "Akira Miyake",
+    "Priti Shah"
+   ],
+   "year": 1999,
+   "venue": "Cambridge University Press",
+   "type": "Book",
+   "link": "https://doi.org/10.1017/cbo9781139174909",
+   "doi": "10.1017/cbo9781139174909",
+   "notes": "Miyake and Shah bring together contributors who answer the same set of questions about working memory, making it possible to compare competing models directly. The volume identifies areas of emerging consensus and incompatible theoretical claims that need resolution. Point supported: working-memory research is organized around shared questions about active maintenance, executive control, and capacity.",
+   "openalex_id": "https://openalex.org/W4247487452",
+   "section": "Working memory"
+  },
+  {
+   "number": 14,
+   "title": "Working Memory Capacity as Executive Attention",
+   "authors": [
+    "Randall W Engle"
+   ],
+   "year": 2002,
+   "venue": "Current Directions in Psychological Science",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1111/1467-8721.00160",
+   "doi": "10.1111/1467-8721.00160",
+   "notes": "Engle argues that working-memory capacity is separable from short-term memory, is part of general fluid intelligence, and reflects a domain-free ability to control attention. Individual differences appear in antisaccade, Stroop, and dichotic-listening tasks, especially when interference activates competing responses. Point supported: working-memory capacity is best understood as executive attention under interference.",
+   "openalex_id": "https://openalex.org/W2153432403",
+   "section": "Working memory"
+  },
+  {
+   "number": 15,
+   "title": "The Cognitive Neuroscience of Working Memory",
+   "authors": [
+    "Mark T. D’Esposito",
+    "Bradley R. Postle"
+   ],
+   "year": 2014,
+   "venue": "Annual Review of Psychology",
+   "type": "Review article",
+   "link": "https://doi.org/10.1146/annurev-psych-010814-015031",
+   "doi": "10.1146/annurev-psych-010814-015031",
+   "notes": "D'Esposito and Postle review evidence that working memory encodes information by allocating attention to internal representations, including semantic, sensory, and motor representations. Multivariate fMRI shows temporary representations in regions that also process the same information outside working memory, while prefrontal cortex biases and adjudicates competing rules through interactions with striatal and dopaminergic systems. Point supported: working memory is an attention-driven, distributed process, not storage confined to prefrontal cortex.",
+   "openalex_id": "https://openalex.org/W2162809807",
+   "section": "Working memory"
+  },
+  {
+   "number": 16,
+   "title": "The evolution of foresight: What is mental time travel, and is it unique to humans?",
+   "authors": [
+    "Thomas Suddendorf",
+    "Michael C. Corballis"
+   ],
+   "year": 2007,
+   "venue": "Behavioral and Brain Sciences",
+   "type": "Review article",
+   "link": "https://doi.org/10.1017/s0140525x07001975",
+   "doi": "10.1017/s0140525x07001975",
+   "notes": "Suddendorf and Corballis place episodic memory within a broader faculty of mental time travel that allows people to revisit the past and to imagine, plan, and shape specific future events. They review comparative evidence and find no convincing evidence for mental time travel in nonhuman animals, and they treat it as a set of subsidiary mechanisms rather than an encapsulated system. Point supported: episodic memory is closely tied to future-oriented simulation and may be distinctive in humans.",
+   "openalex_id": "https://openalex.org/W2165108227",
+   "section": "Episodic and autobiographical memory"
+  },
+  {
+   "number": 17,
+   "title": "Toward a theory of episodic memory: The frontal lobes and autonoetic consciousness.",
+   "authors": [
+    "Mark A. Wheeler",
+    "Donald T. Stuss",
+    "Endel Tulving"
+   ],
+   "year": 1997,
+   "venue": "Psychological Bulletin",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1037/0033-2909.121.3.331",
+   "doi": "10.1037/0033-2909.121.3.331",
+   "notes": "Wheeler, Stuss, and Tulving review imaging, neuropsychological, clinical, and developmental evidence to build a theory of episodic remembering centered on autonoetic consciousness. They propose that prefrontal cortex plays a critical supervisory role in allowing healthy adults to become aware of subjective experiences across past, present, and future. Point supported: episodic memory depends on self-aware, autonoetic recollection supported by prefrontal control.",
+   "openalex_id": "https://openalex.org/W2125216599",
+   "section": "Episodic and autobiographical memory"
+  },
+  {
+   "number": 18,
+   "title": "Episodic memory, amnesia, and the hippocampal–anterior thalamic axis",
+   "authors": [
+    "John P. Aggleton",
+    "Malcolm W. Brown"
+   ],
+   "year": 1999,
+   "venue": "Behavioral and Brain Sciences",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1017/s0140525x99002034",
+   "doi": "10.1017/s0140525x99002034",
+   "notes": "Aggleton and Brown reformulate the anatomy of anterograde amnesia around an extended hippocampal system comprising the hippocampus, fornix, mammillary bodies, and anterior thalamic nuclei. They argue that this system is needed for episodic recall, whereas item recognition and familiarity depend on a separate perirhinal–mediodorsal thalamic system. Point supported: recall and familiarity are dissociable memory processes with distinct anatomical substrates.",
+   "openalex_id": "https://openalex.org/W2154521931",
+   "section": "Episodic and autobiographical memory"
+  },
+  {
+   "number": 19,
+   "title": "Episodic and declarative memory: Role of the hippocampus",
+   "authors": [
+    "Endel Tulving",
+    "Hans Joachim Markowitsch"
+   ],
+   "year": 1998,
+   "venue": "Hippocampus",
+   "type": "Review article",
+   "link": "https://doi.org/10.1002/(sici)1098-1063(1998)8:3<198::aid-hipo2>3.0.co;2-g",
+   "doi": "10.1002/(sici)1098-1063(1998)8:3<198::aid-hipo2>3.0.co;2-g",
+   "notes": "Tulving and Markowitsch evaluate the proposal, based on patients with early hippocampal pathology, that the hippocampus is necessary for episodic memory but not for acquiring semantic facts. They compare declarative and episodic theories of amnesia and argue that the findings fit an episodic theory in which episodic memory can be more severely impaired than semantic memory. Point supported: episodic and semantic memory can dissociate after hippocampal damage, which challenges accounts that treat them as uniformly dependent on the same system.",
+   "openalex_id": "https://openalex.org/W2124190705",
+   "section": "Episodic and autobiographical memory"
+  },
+  {
+   "number": 20,
+   "title": "Episodic Memory and Beyond: The Hippocampus and Neocortex in Transformation",
+   "authors": [
+    "Morris Moscovitch",
+    "Roberto Eduardo Luis Cabeza",
+    "Gordon Winocur",
+    "Lynn Nadel"
+   ],
+   "year": 2016,
+   "venue": "Annual Review of Psychology",
+   "type": "Review article",
+   "link": "https://doi.org/10.1146/annurev-psych-113011-143733",
+   "doi": "10.1146/annurev-psych-113011-143733",
+   "notes": "Moscovitch and colleagues review how episodic memory is transformed across the lifespan and how the hippocampus, its subfields, and its longitudinal axis interact with neocortex. They use a component-process model to connect episodic memory to perception, language, empathy, and problem solving. Point supported: episodic memory is dynamic and distributed, with the hippocampus participating in transformations rather than acting as a temporary store that simply hands memory off.",
+   "openalex_id": "https://openalex.org/W1702555102",
+   "section": "Episodic and autobiographical memory"
+  },
+  {
+   "number": 21,
+   "title": "The Common Neural Basis of Autobiographical Memory, Prospection, Navigation, Theory of Mind, and the Default Mode: A Quantitative Meta-analysis",
+   "authors": [
+    "R. Nathan Spreng",
+    "Raymond A. Mar",
+    "Alice S. N. Kim"
+   ],
+   "year": 2009,
+   "venue": "Journal of Cognitive Neuroscience",
+   "type": "Review article",
+   "link": "https://doi.org/10.1162/jocn.2008.21029",
+   "doi": "10.1162/jocn.2008.21029",
+   "notes": "Spreng, Mar, and Kim use activation likelihood estimation to meta-analyze neuroimaging studies of autobiographical memory, navigation, theory of mind, prospection, and the default mode. A conjunction analysis finds shared recruitment of medial temporal, medial prefrontal, medial and lateral parietal, precuneus, posterior cingulate, retrosplenial, and temporo-parietal regions. Point supported: remembering the past, imagining the future, navigating, and social cognition share a core self-projection/construction network.",
+   "openalex_id": "https://openalex.org/W2144421443",
+   "section": "Episodic and autobiographical memory"
+  },
+  {
+   "number": 22,
+   "title": "The cognitive neuroscience of constructive memory: remembering the past and imagining the future",
+   "authors": [
+    "Daniel L. Schacter",
+    "Donna Rose Addis"
+   ],
+   "year": 2007,
+   "venue": "Philosophical Transactions of the Royal Society B: Biological Sciences",
+   "type": "Review article",
+   "link": "https://doi.org/10.1098/rstb.2007.2087",
+   "doi": "10.1098/rstb.2007.2087",
+   "notes": "Schacter and Addis argue that episodic memory is constructive rather than reproductive and that memory distortions can reflect adaptive processes. They review neuropsychological and neuroimaging evidence that remembering the past and imagining the future overlap because both flexibly extract and recombine elements of prior experience. Point supported: reconstruction and future simulation are core functions of episodic memory, and memory errors are a by-product of that flexibility.",
+   "openalex_id": "https://openalex.org/W2160623437",
+   "section": "Episodic and autobiographical memory"
+  },
+  {
+   "number": 23,
+   "title": "Patients with hippocampal amnesia cannot imagine new experiences",
+   "authors": [
+    "Demis Hassabis",
+    "Dharshan Kumaran",
+    "Seralynne D. Vann",
+    "Eleanor A. Maguire"
+   ],
+   "year": 2007,
+   "venue": "Proceedings of the National Academy of Sciences",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1073/pnas.0610561104",
+   "doi": "10.1073/pnas.0610561104",
+   "notes": "Hassabis and colleagues tested patients with bilateral hippocampal damage on imagining new experiences from short verbal cues. The patients were markedly impaired and produced fragmented images without spatial coherence, suggesting that the hippocampus provides the spatial context into which elements of an experience are bound. Point supported: the hippocampus contributes to constructive simulation as well as to remembering the past.",
+   "openalex_id": "https://openalex.org/W2114786345",
+   "section": "Episodic and autobiographical memory"
+  },
+  {
+   "number": 24,
+   "title": "Multiple trace theory of human memory: Computational, neuroimaging, and neuropsychological results",
+   "authors": [
+    "Lynn Nadel",
+    "Alexei V. Samsonovich",
+    "Lee Ryan",
+    "Morris Moscovitch"
+   ],
+   "year": 2000,
+   "venue": "Hippocampus",
+   "type": "Review article",
+   "link": "https://doi.org/10.1002/1098-1063(2000)10:4<352::aid-hipo2>3.0.co;2-d",
+   "doi": "10.1002/1098-1063(2000)10:4<352::aid-hipo2>3.0.co;2-d",
+   "notes": "Nadel and colleagues contrast the standard model of systems consolidation with multiple trace theory (MMT). In MMT, hippocampal ensembles remain involved in storing and retrieving episodic information, while semantic gist can be established in neocortex and survive hippocampal damage after enough time. They support this with connectionist simulations, neuroimaging of very remote memories, and sensitive measures in temporal-lobe patients. Point supported: systems consolidation may transform detail while leaving episodic traces hippocampus-dependent, which challenges the standard model.",
+   "openalex_id": "https://openalex.org/W2084669703",
+   "section": "Episodic and autobiographical memory"
+  },
+  {
+   "number": 25,
+   "title": "Episodic Memory and Autonoesis: Uniquely Human?",
+   "authors": [
+    "Endel Tulving"
+   ],
+   "year": 2005,
+   "venue": "Oxford University Press",
+   "type": "Book chapter",
+   "link": "https://doi.org/10.1093/acprof:oso/9780195161564.003.0001",
+   "doi": "10.1093/acprof:oso/9780195161564.003.0001",
+   "notes": "Tulving asks whether autonoetic consciousness, the capacity to reflect on subjective experiences, is uniquely human and discusses the debate in relation to Descartes and animal cognition. He argues that self-reflective consciousness involves more fundamental capacities than language alone. Point supported: episodic memory's autonoetic quality is central to debates about human uniqueness and animal cognition.",
+   "openalex_id": "https://openalex.org/W2502971911",
+   "section": "Episodic and autobiographical memory"
+  },
+  {
+   "number": 26,
+   "title": "A spreading-activation theory of semantic processing.",
+   "authors": [
+    "Allan M. Collins",
+    "Elizabeth F. Loftus"
+   ],
+   "year": 1975,
+   "venue": "Psychological Review",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1037/0033-295x.82.6.407",
+   "doi": "10.1037/0033-295x.82.6.407",
+   "notes": "Collins and Loftus extend Quillian's model into a spreading-activation theory of semantic processing in which search begins at concept nodes and activation spreads through a semantic network. They show how the theory accounts for priming, production, multiple-category search, sentence verification, semantic relatedness, and typicality effects, and they critique a feature-comparison model. Point supported: semantic memory can be modeled as a network in which activation spreads and produces associative priming.",
+   "openalex_id": "https://openalex.org/W2135255848",
+   "section": "Semantic memory and schemas"
+  },
+  {
+   "number": 27,
+   "title": "The Selective Impairment of Semantic Memory",
+   "authors": [
+    "Elizabeth K. Warrington"
+   ],
+   "year": 1975,
+   "venue": "Quarterly Journal of Experimental Psychology",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1080/14640747508400525",
+   "doi": "10.1080/14640747508400525",
+   "notes": "Warrington describes three patients with diffuse cerebral lesions who had object agnosia and impaired knowledge of pictures and words. Knowledge of subordinate categories was more vulnerable than knowledge of superordinate categories, and the deficit could not be explained by intellectual, sensory, or expressive-language problems. Point supported: semantic memory has an organized structure and can be damaged selectively.",
+   "openalex_id": "https://openalex.org/W2024904317",
+   "section": "Semantic memory and schemas"
+  },
+  {
+   "number": 28,
+   "title": "Structure and Deterioration of Semantic Memory: A Neuropsychological and Computational Investigation.",
+   "authors": [
+    "Timothy Thomas Rogers",
+    "Matthew A. Lambon Ralph",
+    "Peter Garrard",
+    "Sasha Bozeat",
+    "James L. McClelland",
+    "John R. Hodges",
+    "Karalyn E. Patterson"
+   ],
+   "year": 2004,
+   "venue": "Psychological Review",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1037/0033-295x.111.1.205",
+   "doi": "10.1037/0033-295x.111.1.205",
+   "notes": "Rogers and colleagues implement a parallel distributed processing theory in which semantic knowledge emerges from mappings between visual representations and verbal descriptions. The model captures structure seen in attribute-norming data and explains performance across four semantic tasks in patients with progressive conceptual impairment. Point supported: semantic memory can be understood as a distributed, learned mapping system rather than a store of isolated facts.",
+   "openalex_id": "https://openalex.org/W2126278534",
+   "section": "Semantic memory and schemas"
+  },
+  {
+   "number": 29,
+   "title": "Schemas and Memory Consolidation",
+   "authors": [
+    "Dorothy Tse",
+    "Rosamund F. Langston",
+    "Masaki Kakeyama",
+    "Ingrid Bethus",
+    "Patrick A. Spooner",
+    "Emma R. Wood",
+    "Menno P. Witter",
+    "Richard G. M. Morris"
+   ],
+   "year": 2007,
+   "venue": "Science",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1126/science.1135935",
+   "doi": "10.1126/science.1135935",
+   "notes": "Tse and colleagues report that systems consolidation in rats can occur very rapidly when new flavor-place associations are incorporated into a previously established neocortical schema. One-trial learning then becomes hippocampal-independent, and schemas appear to play a causal role in forming lasting associative representations. Point supported: prior knowledge structures can speed systems consolidation and change how new associations are stored.",
+   "openalex_id": "https://openalex.org/W2067765425",
+   "section": "Semantic memory and schemas"
+  },
+  {
+   "number": 30,
+   "title": "Schema-Dependent Gene Activation and Memory Encoding in Neocortex",
+   "authors": [
+    "Dorothy Tse",
+    "Tomonori Takeuchi",
+    "Masaki Kakeyama",
+    "Yasushi Kajii",
+    "Hiroyuki Okuno",
+    "Chiharu Tohyama",
+    "Haruhiko Bito",
+    "Richard G. M. Morris"
+   ],
+   "year": 2011,
+   "venue": "Science",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1126/science.1205274",
+   "doi": "10.1126/science.1205274",
+   "notes": "Tse and colleagues show that new paired-associate learning in rats up-regulates immediate early genes in the prelimbic medial prefrontal cortex, and that pharmacological manipulation there prevents new learning and recall of both recent and remote information. The findings challenge the idea of strictly separate fast hippocampal and slow cortical learning systems. Point supported: schema-related neocortical circuits can be engaged rapidly in memory encoding and consolidation.",
+   "openalex_id": "https://openalex.org/W1973490159",
+   "section": "Semantic memory and schemas"
+  },
+  {
+   "number": 31,
+   "title": "\"Schema abstraction\" in a multiple-trace memory model.",
+   "authors": [
+    "Douglas L. Hintzman"
+   ],
+   "year": 1986,
+   "venue": "Psychological Review",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1037/0033-295x.93.4.411",
+   "doi": "10.1037/0033-295x.93.4.411",
+   "notes": "Hintzman's MINERVA 2 model assumes that each experience leaves a separate memory trace and that a retrieval cue activates all traces in parallel according to similarity. Summed activation of those traces yields schema-like abstraction, allowing the model to predict prototype formation, typicality, differential forgetting, and category-size effects. Point supported: semantic schemas can arise from accumulated episodic traces without a separate abstraction mechanism.",
+   "openalex_id": "https://openalex.org/W2082385556",
+   "section": "Semantic memory and schemas"
+  },
+  {
+   "number": 32,
+   "title": "Considering the role of semantic memory in episodic future thinking: evidence from semantic dementia",
+   "authors": [
+    "Muireann Irish",
+    "Donna Rose Addis",
+    "John R. Hodges",
+    "Olivier Piguet"
+   ],
+   "year": 2012,
+   "venue": "Brain",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1093/brain/aws119",
+   "doi": "10.1093/brain/aws119",
+   "notes": "Irish and colleagues compared episodic future thinking in semantic dementia and Alzheimer's disease. Despite relatively intact recent episodic retrieval, patients with semantic dementia were impaired at imagining future events, while Alzheimer's patients showed parallel past and future deficits. Point supported: semantic memory contributes to episodic future simulation, weakening the idea that future thinking depends only on episodic retrieval.",
+   "openalex_id": "https://openalex.org/W2136646528",
+   "section": "Semantic memory and schemas"
+  },
+  {
+   "number": 33,
+   "title": "Procedural memory in Parkinson's disease: Impaired motor but not visuoperceptual learning",
+   "authors": [
+    "Deborah L. Harrington",
+    "Kathleen York Haaland",
+    "Ronald A. Yeo",
+    "Ellen Marder"
+   ],
+   "year": 1990,
+   "venue": "Journal of Clinical and Experimental Neuropsychology",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1080/01688639008400978",
+   "doi": "10.1080/01688639008400978",
+   "notes": "Harrington and colleagues compared 20 patients with Parkinson's disease and 20 controls on rotary pursuit, mirror reading, and paired-associate learning. Patients were impaired on rotary pursuit learning only at more advanced symptom levels, while mirror reading and paired associates were intact. Point supported: basal ganglia involvement in procedural learning is task-specific and does not extend to all skills.",
+   "openalex_id": "https://openalex.org/W2077614198",
+   "section": "Procedural memory and skill"
+  },
+  {
+   "number": 34,
+   "title": "Neurochemical dissociation of memory systems",
+   "authors": [
+    "Mary Jo Nissen",
+    "David S. Knopman",
+    "Daniel L. Schacter"
+   ],
+   "year": 1987,
+   "venue": "Neurology",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1212/wnl.37.5.789",
+   "doi": "10.1212/wnl.37.5.789",
+   "notes": "Nissen, Knopman, and Schacter gave scopolamine, an anticholinergic drug, and measured declarative recall/recognition and procedural serial reaction time learning. Scopolamine reduced declarative memory but left acquisition and retention of the repeated sequence unaffected. Point supported: the cholinergic system is needed for declarative memory but not for this form of procedural sequence learning.",
+   "openalex_id": "https://openalex.org/W2052779118",
+   "section": "Procedural memory and skill"
+  },
+  {
+   "number": 35,
+   "title": "Off-line learning of motor skill memory: A double dissociation of goal and movement",
+   "authors": [
+    "Daniel A. Cohen",
+    "Álvaro Pascual‐Leone",
+    "Daniel Zvi Press",
+    "Edwin M. Robertson"
+   ],
+   "year": 2005,
+   "venue": "Proceedings of the National Academy of Sciences",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1073/pnas.0506072102",
+   "doi": "10.1073/pnas.0506072102",
+   "notes": "Cohen and colleagues studied off-line consolidation of a motor skill after practice and found a double dissociation: the movement sequence improved over the day, whereas the goal improved only over a night of sleep. They conclude that different systems enhance different aspects of a procedural memory during consolidation. Point supported: procedural consolidation is not one process; the mechanisms engaged depend on the aspect of the skill and on when consolidation occurs.",
+   "openalex_id": "https://openalex.org/W2060755194",
+   "section": "Procedural memory and skill"
+  },
+  {
+   "number": 36,
+   "title": "Theoretical and computational analysis of skill learning, repetition priming, and procedural memory.",
+   "authors": [
+    "Prahlad Gupta",
+    "Neal J. Cohen"
+   ],
+   "year": 2002,
+   "venue": "Psychological Review",
+   "type": "Review article",
+   "link": "https://doi.org/10.1037/0033-295x.109.2.401",
+   "doi": "10.1037/0033-295x.109.2.401",
+   "notes": "Gupta and Cohen analyze whether skill learning and repetition priming reflect one mechanism or separate ones. They argue that earlier dissociation evidence is not decisive and present a single-mechanism computational model that produces both skill learning and repetition priming as well as apparent dissociations. Point supported: procedural memory may underlie both skill learning and priming, against a strong dual-mechanism reading.",
+   "openalex_id": "https://openalex.org/W2108915251",
+   "section": "Procedural memory and skill"
+  },
+  {
+   "number": 37,
+   "title": "The Hippocampus and Cerebellum in Adaptively Timed Learning, Recognition, and Movement",
+   "authors": [
+    "Stephen Grossberg",
+    "John W.L. Merrill"
+   ],
+   "year": 1996,
+   "venue": "Journal of Cognitive Neuroscience",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1162/jocn.1996.8.3.257",
+   "doi": "10.1162/jocn.1996.8.3.257",
+   "notes": "Grossberg and Merrill present a neural network model in which hippocampal and cerebellar circuits both learn adaptive timing but serve different roles. Hippocampal timing maintains attention to motivationally salient cues during delays, while cerebellar timing controls release of conditioned responses. Point supported: declarative and procedural learning interact through timing circuits in hippocampus and cerebellum.",
+   "openalex_id": "https://openalex.org/W1965701039",
+   "section": "Procedural memory and skill"
+  },
+  {
+   "number": 38,
+   "title": "Strengthening Procedural Memories by Reactivation in Sleep",
+   "authors": [
+    "Monika Schönauer",
+    "Teresa Geisler",
+    "Steffen Gais"
+   ],
+   "year": 2014,
+   "venue": "Journal of Cognitive Neuroscience",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1162/jocn_a_00471",
+   "doi": "10.1162/jocn_a_00471",
+   "notes": "Schönauer, Geisler, and Gais trained participants on a finger-tapping task with tone cues and then reactivated part of the sequence during sleep or wakefulness. Cued reactivation improved procedural memory only during sleep and only for cued transitions; sleep stage per se did not explain the effect. Point supported: active reactivation during sleep, not passive sleep timing, strengthens specific procedural memories.",
+   "openalex_id": "https://openalex.org/W2151120048",
+   "section": "Procedural memory and skill"
+  },
+  {
+   "number": 39,
+   "title": "Neural Correlates of Motor Memory Consolidation",
+   "authors": [
+    "Reza Shadmehr",
+    "Henry H. Holcomb"
+   ],
+   "year": 1997,
+   "venue": "Science",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1126/science.277.5327.821",
+   "doi": "10.1126/science.277.5327.821",
+   "notes": "Shadmehr and Holcomb used functional imaging to study a motor skill after practice, when performance had stabilized but the internal model was still changing. Within six hours the brain shifted from prefrontal to premotor, posterior parietal, and cerebellar cortex during recall. Point supported: motor memory consolidation involves a time-dependent reorganization of neural representation.",
+   "openalex_id": "https://openalex.org/W1987938015",
+   "section": "Procedural memory and skill"
+  },
+  {
+   "number": 40,
+   "title": "Memory--a Century of Consolidation",
+   "authors": [
+    "James Lafayette McGaugh"
+   ],
+   "year": 2000,
+   "venue": "Science",
+   "type": "Review article",
+   "link": "https://doi.org/10.1126/science.287.5451.248",
+   "doi": "10.1126/science.287.5451.248",
+   "notes": "McGaugh reviews a century of research on memory consolidation, the process by which newly acquired memory becomes stable over time. The review covers cellular and systems levels and the modulation of consolidation by emotion and arousal. Point supported: consolidation is a foundational and multilevel concept in memory research.",
+   "openalex_id": "https://openalex.org/W2104643304",
+   "section": "Consolidation, sleep, and replay"
+  },
+  {
+   "number": 41,
+   "title": "Long-Term Potentiation and Memory",
+   "authors": [
+    "Marina A. Lynch"
+   ],
+   "year": 2004,
+   "venue": "Physiological Reviews",
+   "type": "Review article",
+   "link": "https://doi.org/10.1152/physrev.00014.2003",
+   "doi": "10.1152/physrev.00014.2003",
+   "notes": "Lynch reviews long-term potentiation (LTP) as the leading cellular model of synaptic plasticity and memory formation, including signaling, gene transcription, and stress effects. He emphasizes that it is not yet clear whether the maintenance of LTP underlies memory consolidation. Point supported: LTP provides strong evidence for synaptic mechanisms of memory but the link to consolidation is not fully settled.",
+   "openalex_id": "https://openalex.org/W2141998004",
+   "section": "Consolidation, sleep, and replay"
+  },
+  {
+   "number": 42,
+   "title": "The Neurobiology of Consolidations, Or, How Stable is the Engram?",
+   "authors": [
+    "Yadin Dudai"
+   ],
+   "year": 2004,
+   "venue": "Annual Review of Psychology",
+   "type": "Review article",
+   "link": "https://doi.org/10.1146/annurev.psych.55.090902.142050",
+   "doi": "10.1146/annurev.psych.55.090902.142050",
+   "notes": "Dudai distinguishes synaptic consolidation, which occurs within minutes to hours, from system consolidation, in which hippocampus-dependent memories reorganize over longer periods. He notes that the textbook view gives each memory a single consolidation episode, while recent evidence suggests reactivation can make memories labile again. Point supported: consolidation has two levels and may recur after retrieval, which sets up the reconsolidation debate.",
+   "openalex_id": "https://openalex.org/W2027731726",
+   "section": "Consolidation, sleep, and replay"
+  },
+  {
+   "number": 43,
+   "title": "THE AMYGDALA MODULATES THE CONSOLIDATION OF MEMORIES OF EMOTIONALLY AROUSING EXPERIENCES",
+   "authors": [
+    "James Lafayette McGaugh"
+   ],
+   "year": 2004,
+   "venue": "Annual Review of Neuroscience",
+   "type": "Review article",
+   "link": "https://doi.org/10.1146/annurev.neuro.27.070203.144157",
+   "doi": "10.1146/annurev.neuro.27.070203.144157",
+   "notes": "McGaugh reviews animal and human evidence that the amygdala modulates consolidation of emotionally arousing memories. The basolateral complex responds to stress hormones and neurotransmitters and influences consolidation in cortex, caudate, and nucleus accumbens, and human imaging is consistent with this account. Point supported: emotional arousal modulates memory strength through amygdala interactions with other brain regions.",
+   "openalex_id": "https://openalex.org/W2107069925",
+   "section": "Consolidation, sleep, and replay"
+  },
+  {
+   "number": 44,
+   "title": "About Sleep's Role in Memory",
+   "authors": [
+    "Björn Rasch",
+    "Jan Born"
+   ],
+   "year": 2013,
+   "venue": "Physiological Reviews",
+   "type": "Review article",
+   "link": "https://doi.org/10.1152/physrev.00032.2012",
+   "doi": "10.1152/physrev.00032.2012",
+   "notes": "Rasch and Born review over a century of work on sleep and memory and describe a shift from passive-protection and REM-centered accounts to active system consolidation during sleep. They argue that slow-wave sleep reactivates recent representations and transforms them for integration into long-term memory, with REM sleep stabilizing the transformed memories. Point supported: sleep actively reorganizes memory, especially during slow-wave sleep.",
+   "openalex_id": "https://openalex.org/W2102656701",
+   "section": "Consolidation, sleep, and replay"
+  },
+  {
+   "number": 45,
+   "title": "Reactivation of Hippocampal Ensemble Memories During Sleep",
+   "authors": [
+    "Matthew A. Wilson",
+    "Bruce L. McNaughton"
+   ],
+   "year": 1994,
+   "venue": "Science",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1126/science.8036517",
+   "doi": "10.1126/science.8036517",
+   "notes": "Wilson and McNaughton recorded place-cell ensembles in rats during spatial behavior and during sleep before and after the experience. Cells that fired together during behavior were more likely to fire together in subsequent slow-wave sleep, an effect that declined over the sleep session. Point supported: waking experience is re-expressed in hippocampal circuits during sleep, supporting replay-based consolidation.",
+   "openalex_id": "https://openalex.org/W2071290167",
+   "section": "Consolidation, sleep, and replay"
+  },
+  {
+   "number": 46,
+   "title": "Engrams and circuits crucial for systems consolidation of a memory",
+   "authors": [
+    "Takashi Kitamura",
+    "Sachie K. Ogawa",
+    "Dheeraj S. Roy",
+    "Teruhiro Okuyama",
+    "Mark D. Morrissey",
+    "Lillian M. Smith",
+    "Roger L. Redondo",
+    "Susumu Tonegawa"
+   ],
+   "year": 2017,
+   "venue": "Science",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1126/science.aam6808",
+   "doi": "10.1126/science.aam6808",
+   "notes": "Kitamura and colleagues tracked engram cells for contextual fear memory and found that prefrontal engram cells are generated rapidly during learning through hippocampal-entorhinal and basolateral amygdala inputs. Prefrontal engrams mature over time with hippocampal engram support, while hippocampal engrams become silent and amygdala engrams persist. Point supported: systems consolidation involves a time-dependent reorganization of connected engrams across hippocampus, prefrontal cortex, and amygdala.",
+   "openalex_id": "https://openalex.org/W2604988916",
+   "section": "Consolidation, sleep, and replay"
+  },
+  {
+   "number": 47,
+   "title": "Engram cells retain memory under retrograde amnesia",
+   "authors": [
+    "Tomás J. Ryan",
+    "Dheeraj S. Roy",
+    "Michele Pignatelli",
+    "Autumn L. Arons",
+    "Susumu Tonegawa"
+   ],
+   "year": 2015,
+   "venue": "Science",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1126/science.aaa5542",
+   "doi": "10.1126/science.aaa5542",
+   "notes": "Ryan and colleagues show that consolidated engram cells have increased synaptic strength and dendritic spine density, whereas engram cells from protein-synthesis-inhibited amnesic animals lack these changes. Direct optogenetic activation of those amnesic engram cells still retrieves memory and correlates with retained engram-specific connectivity. Point supported: memory storage and retrieval can be dissociated, and engram connectivity may preserve information even when synaptic strengthening is absent.",
+   "openalex_id": "https://openalex.org/W1937980604",
+   "section": "Consolidation, sleep, and replay"
+  },
+  {
+   "number": 48,
+   "title": "The Restless Engram: Consolidations Never End",
+   "authors": [
+    "Yadin Dudai"
+   ],
+   "year": 2012,
+   "venue": "Annual Review of Neuroscience",
+   "type": "Review article",
+   "link": "https://doi.org/10.1146/annurev-neuro-062111-150500",
+   "doi": "10.1146/annurev-neuro-062111-150500",
+   "notes": "Dudai argues that consolidation is not a one-time event: engrams are formed, modified, and remodified over time using synaptic consolidation as a subroutine. He points to reconsolidation, changes in cue dependence, and rest/sleep as evidence that consolidation may never truly end. Point supported: long-term memory is dynamic and continually reshaped.",
+   "openalex_id": "https://openalex.org/W2113948963",
+   "section": "Consolidation, sleep, and replay"
+  },
+  {
+   "number": 49,
+   "title": "The REM Sleep-Memory Consolidation Hypothesis",
+   "authors": [
+    "Jerome M. Siegel"
+   ],
+   "year": 2001,
+   "venue": "Science",
+   "type": "Review article",
+   "link": "https://doi.org/10.1126/science.1063049",
+   "doi": "10.1126/science.1063049",
+   "notes": "Siegel reviews evidence for the hypothesis that REM sleep is important for memory consolidation and finds it weak and contradictory. Animal correlations are confounded by stress, humans with pharmacological or lesion-induced REM suppression do not show memory deficits, and REM time does not track learning ability across species. Point supported: sleep is important, but a major causal role for REM sleep in consolidation remains unproven, a counterpoint to stronger sleep-memory claims.",
+   "openalex_id": "https://openalex.org/W2017389675",
+   "section": "Consolidation, sleep, and replay"
+  },
+  {
+   "number": 50,
+   "title": "Memory: A Contribution to Experimental Psychology",
+   "authors": [
+    "Hermann Ebbinghaus"
+   ],
+   "year": 1885,
+   "venue": "Teachers College, Columbia University (English translation 1913; original Leipzig: Duncker & Humblot, 1885)",
+   "type": "Book",
+   "link": "https://doi.org/10.1037/10011-000",
+   "doi": "10.1037/10011-000",
+   "notes": "Ebbinghaus's monograph founded the experimental study of memory using nonsense syllables and the savings method, which measures retention by the reduction in trials or time needed to relearn material. He described the learning curve, the advantage of distributed practice, and a forgetting curve in which retention drops quickly and then declines more slowly. Point supported: forgetting can be measured experimentally and follows a systematic, decelerating time course.",
+   "openalex_id": null,
+   "section": "Forgetting, decay, interference, and adaptive transience"
+  },
+  {
+   "number": 51,
+   "title": "Replication and Analysis of Ebbinghaus' Forgetting Curve",
+   "authors": [
+    "Jaap M. J. Murre",
+    "Joeri Dros"
+   ],
+   "year": 2015,
+   "venue": "PLOS ONE, 10(7), e0120644",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1371/journal.pone.0120644",
+   "doi": "10.1371/journal.pone.0120644",
+   "notes": "Murre and Dros replicate Ebbinghaus's classic savings experiment with one participant who spent 70 hours learning and relearning lists after intervals from 20 minutes to 31 days. The results resemble Ebbinghaus's original data, and the authors analyze serial-position effects and candidate mathematical functions for the forgetting curve. Point supported: the shape of Ebbinghaus's forgetting curve is reproducible and provides a quantitative benchmark for forgetting.",
+   "openalex_id": null,
+   "section": "Forgetting, decay, interference, and adaptive transience"
+  },
+  {
+   "number": 52,
+   "title": "The Psychology and Neuroscience of Forgetting",
+   "authors": [
+    "John T. Wixted"
+   ],
+   "year": 2004,
+   "venue": "Annual Review of Psychology, 55, 235–269",
+   "type": "Review article",
+   "link": "https://doi.org/10.1146/annurev.psych.55.090902.141555",
+   "doi": "10.1146/annurev.psych.55.090902.141555",
+   "notes": "Wixted contrasts traditional cue-overload interference accounts of forgetting with evidence from psychology, psychopharmacology, and neuroscience. He argues that everyday forgetting largely reflects interference from mental activity and new learning on memories that have not yet consolidated, which helps explain why sleep, alcohol, and benzodiazepines can improve retention of a recent list. Point supported: consolidation-based interference is a major alternative to simple decay or classic A-B/A-C interference.",
+   "openalex_id": null,
+   "section": "Forgetting, decay, interference, and adaptive transience"
+  },
+  {
+   "number": 53,
+   "title": "Decay happens: the role of active forgetting in memory",
+   "authors": [
+    "Oliver Hardt",
+    "Karim Nader",
+    "Lynn Nadel"
+   ],
+   "year": 2013,
+   "venue": "Trends in Cognitive Sciences, 17(3), 111–120",
+   "type": "Review article",
+   "link": "https://doi.org/10.1016/j.tics.2013.01.001",
+   "doi": "10.1016/j.tics.2013.01.001",
+   "notes": "Hardt, Nader, and Nadel note that cognitive psychology has generally favored interference over decay, but they argue for a regulated decay process that is most active during sleep. They propose that decay removes selected memories and that down-regulating decay can extend a memory's life, while interference is stronger in areas with less pattern separation. Point supported: decay can be an active, biologically regulated form of forgetting, especially in the hippocampus.",
+   "openalex_id": null,
+   "section": "Forgetting, decay, interference, and adaptive transience"
+  },
+  {
+   "number": 54,
+   "title": "The Persistence and Transience of Memory",
+   "authors": [
+    "Blake A. Richards",
+    "Paul W. Frankland"
+   ],
+   "year": 2017,
+   "venue": "Neuron, 94(6), 1071–1084",
+   "type": "Review article",
+   "link": "https://doi.org/10.1016/j.neuron.2017.04.037",
+   "doi": "10.1016/j.neuron.2017.04.037",
+   "notes": "Richards and Frankland argue that forgetting is not merely a failure of memory but part of an adaptive system. They propose that transience enhances flexibility by reducing the influence of outdated information and prevents overfitting to past events, thereby promoting generalization. Point supported: forgetting is functionally important for decision-making and is as important as persistence.",
+   "openalex_id": null,
+   "section": "Forgetting, decay, interference, and adaptive transience"
+  },
+  {
+   "number": 55,
+   "title": "Remembering can cause forgetting: Retrieval dynamics in long-term memory",
+   "authors": [
+    "Michael C. Anderson",
+    "Robert A. Bjork",
+    "Elizabeth L. Bjork"
+   ],
+   "year": 1994,
+   "venue": "Journal of Experimental Psychology: Learning, Memory, and Cognition, 20(5), 1063–1087",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1037/0278-7393.20.5.1063",
+   "doi": "10.1037/0278-7393.20.5.1063",
+   "notes": "Anderson, Bjork, and Bjork report three studies in which retrieving some category members impaired later recall of unpracticed members of the same categories. The impairment persisted when output interference was controlled, lasted at least 20 minutes, and was strongest for high-frequency members. Point supported: retrieval itself can cause lasting forgetting of competing memories, which supports retrieval-induced forgetting and inhibitory accounts.",
+   "openalex_id": null,
+   "section": "Forgetting, decay, interference, and adaptive transience"
+  },
+  {
+   "number": 56,
+   "title": "Adaptation to Visuomotor Transformations: Consolidation, Interference, and Forgetting",
+   "authors": [
+    "John W. Krakauer",
+    "Claude P. Ghez",
+    "Maria Felice Ghilardi"
+   ],
+   "year": 2005,
+   "venue": "Journal of Neuroscience",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1523/jneurosci.4218-04.2005",
+   "doi": "10.1523/jneurosci.4218-04.2005",
+   "notes": "Krakauer, Ghez, and Ghilardi used an A–B–A motor learning design to examine when visuomotor adaptation becomes resistant to interference. Interference persisted after 24 hours when anterograde interference was present, but after washout blocks the learning became resistant to a counter-rotation at 24 hours, and doubling initial training produced resistance even after five minutes. Point supported: consolidation of visuomotor learning depends on the amount of practice and on whether anterograde interference is removed, which complicates simple consolidation claims.",
+   "openalex_id": "https://openalex.org/W2012026952",
+   "section": "Forgetting, decay, interference, and adaptive transience"
+  },
+  {
+   "number": 57,
+   "title": "Encoding specificity and retrieval processes in episodic memory",
+   "authors": [
+    "Endel Tulving",
+    "Donald M. Thomson"
+   ],
+   "year": 1973,
+   "venue": "Psychological Review, 80(5), 352–373",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1037/h0020071",
+   "doi": "10.1037/h0020071",
+   "notes": "Tulving and Thomson challenge generation-recognition accounts of retrieval using extralist cuing experiments in which some recallable words were not recognized. They argue that retrieval depends on the specific match between the encoded memory trace and the retrieval cue, not merely on the availability or familiarity of the item. Point supported: encoding specificity is a core principle of episodic retrieval.",
+   "openalex_id": null,
+   "section": "Retrieval, reconstruction, and source monitoring"
+  },
+  {
+   "number": 58,
+   "title": "A theory of memory retrieval.",
+   "authors": [
+    "Roger Ratcliff"
+   ],
+   "year": 1978,
+   "venue": "Psychological Review",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1037/0033-295x.85.2.59",
+   "doi": "10.1037/0033-295x.85.2.59",
+   "notes": "Ratcliff develops a theory of memory retrieval in which a probe evokes related memory traces and evidence accumulates in parallel through a continuous random walk. The model predicts accuracy, mean reaction time, error latency, and reaction-time distributions across item-recognition and speed-accuracy paradigms. Point supported: retrieval can be modeled as parallel evidence accumulation rather than a simple search through memory.",
+   "openalex_id": "https://openalex.org/W2098205603",
+   "section": "Retrieval, reconstruction, and source monitoring"
+  },
+  {
+   "number": 59,
+   "title": "A context maintenance and retrieval model of organizational processes in free recall.",
+   "authors": [
+    "Sean Matthew Polyn",
+    "Kenneth A. Norman",
+    "Michael Jacob Kahana"
+   ],
+   "year": 2009,
+   "venue": "Psychological Review",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1037/a0014420",
+   "doi": "10.1037/a0014420",
+   "notes": "Polyn, Norman, and Kahana present the context maintenance and retrieval (CMR) model, in which memory search is driven by an internally maintained context containing stimulus and source features. Semantic clustering reflects long-standing context-to-item associations, while temporal and source clustering reflect associations formed during study. Point supported: contextual representations and their associations explain organizational patterns in free recall.",
+   "openalex_id": "https://openalex.org/W2077011549",
+   "section": "Retrieval, reconstruction, and source monitoring"
+  },
+  {
+   "number": 60,
+   "title": "Reconstruction of automobile destruction: An example of the interaction between language and memory",
+   "authors": [
+    "Elizabeth F. Loftus",
+    "John C. Palmer"
+   ],
+   "year": 1974,
+   "venue": "Journal of Verbal Learning and Verbal Behavior, 13(5), 585–589",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1016/S0022-5371(74)80011-3",
+   "doi": "10.1016/S0022-5371(74)80011-3",
+   "notes": "Loftus and Palmer showed participants films of automobile accidents and asked them to estimate speed with different verbs. The verb 'smashed' produced higher speed estimates than 'collided,' 'bumped,' 'contacted,' or 'hit,' and a week later participants who heard 'smashed' were more likely to report having seen broken glass even though no broken glass appeared. Point supported: post-event questioning can reconstruct memory and create misinformation.",
+   "openalex_id": null,
+   "section": "Retrieval, reconstruction, and source monitoring"
+  },
+  {
+   "number": 61,
+   "title": "Planting misinformation in the human mind: A 30-year investigation of the malleability of memory",
+   "authors": [
+    "Elizabeth F. Loftus"
+   ],
+   "year": 2005,
+   "venue": "Learning & Memory, 12(4), 361–366",
+   "type": "Review article",
+   "link": "https://doi.org/10.1101/lm.94705",
+   "doi": "10.1101/lm.94705",
+   "notes": "Loftus reviews 30 years of research on the misinformation effect, including when people are susceptible or resistant to misleading information. Warnings help only under limited conditions, the effect appears across human and nonhuman species, and some individuals are more susceptible; the review also considers false beliefs about rich complex events. Point supported: memory is malleable after encoding, with applied implications for eyewitness testimony and false-belief formation.",
+   "openalex_id": null,
+   "section": "Retrieval, reconstruction, and source monitoring"
+  },
+  {
+   "number": 62,
+   "title": "Remembering: A Study in Experimental and Social Psychology",
+   "authors": [
+    "Frederic C. Bartlett"
+   ],
+   "year": 1932,
+   "venue": "Cambridge University Press",
+   "type": "Book",
+   "link": "https://doi.org/10.1017/CBO9780511759185",
+   "doi": "10.1017/CBO9780511759185",
+   "notes": "Bartlett's book reports experiments using repeated and serial reproduction of stories and other materials, including the famous 'War of the Ghosts' study. Participants changed unfamiliar details in ways that fit their prior knowledge and cultural background, which Bartlett explained through schemata and an active, reconstructive view of remembering. Point supported: remembering is constructive and schema-driven, not the playback of a fixed trace.",
+   "openalex_id": null,
+   "section": "Retrieval, reconstruction, and source monitoring"
+  },
+  {
+   "number": 63,
+   "title": "Source monitoring 15 years later: What have we learned from fMRI about the neural mechanisms of source memory?",
+   "authors": [
+    "Karen Mitchell",
+    "Marcia K. Johnson"
+   ],
+   "year": 2009,
+   "venue": "Psychological Bulletin",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1037/a0015849",
+   "doi": "10.1037/a0015849",
+   "notes": "Mitchell and Johnson review fMRI evidence on source memory, including the roles of medial temporal lobe subregions, prefrontal cortex, posterior representational areas, and parietal cortex. The review covers memory quality, emotion, false memories, and populations with disrupted source memory, and frames findings within the source monitoring framework. Point supported: remembering includes binding and monitoring the source of information, and failures of these processes contribute to false memories.",
+   "openalex_id": "https://openalex.org/W2039491568",
+   "section": "Retrieval, reconstruction, and source monitoring"
+  },
+  {
+   "number": 64,
+   "title": "The dynamics of memory: Context-dependent updating",
+   "authors": [
+    "Almut Hupbach",
+    "Oliver M. Hardt",
+    "Rebecca L. Gómez",
+    "Lynn Nadel"
+   ],
+   "year": 2008,
+   "venue": "Learning & Memory",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1101/lm.1022308",
+   "doi": "10.1101/lm.1022308",
+   "notes": "Hupbach and colleagues examine whether spatial context controls the incorporation of new information into existing episodic memories. Being in the same spatial context during original and new learning was both necessary and sufficient for updating, whereas a novel context led to a new episodic memory. Point supported: context-dependent reactivation can make old memories open to updating, which connects reconsolidation research to episodic memory.",
+   "openalex_id": "https://openalex.org/W2154558488",
+   "section": "Retrieval, reconstruction, and source monitoring"
+  },
+  {
+   "number": 65,
+   "title": "Episodic memory reconsolidation: Updating or source confusion?",
+   "authors": [
+    "Almut Hupbach",
+    "Rebecca L. Gómez",
+    "Lynn Nadel"
+   ],
+   "year": 2009,
+   "venue": "Memory",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1080/09658210902882399",
+   "doi": "10.1080/09658210902882399",
+   "notes": "Hupbach, Gómez, and Nadel test whether their reminder-induced episodic updating effect reflects source confusion or genuine incorporation of new objects into the old memory. Reminded participants misattributed objects from the second set as belonging to the first set, but not the reverse, which supports updating of the original memory rather than simple confusion. Point supported: reminder-dependent updating can change episodic memory content and may help explain the misinformation effect.",
+   "openalex_id": "https://openalex.org/W2120716350",
+   "section": "Retrieval, reconstruction, and source monitoring"
+  },
+  {
+   "number": 66,
+   "title": "Test-enhanced learning: Taking memory tests improves long-term retention",
+   "authors": [
+    "Henry L. Roediger III",
+    "Jeffrey D. Karpicke"
+   ],
+   "year": 2006,
+   "venue": "Psychological Science, 17(3), 249–255",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1111/j.1467-9280.2006.01693.x",
+   "doi": "10.1111/j.1467-9280.2006.01693.x",
+   "notes": "Roediger and Karpicke compared repeated testing with repeated studying of prose passages, with a final retention test after five minutes, two days, or one week. Restudy improved recall at five minutes, but on delayed tests prior testing produced substantially greater retention even without feedback, while repeated study increased confidence. Point supported: retrieval practice is a powerful learning mechanism, not merely an assessment tool.",
+   "openalex_id": null,
+   "section": "Retrieval, reconstruction, and source monitoring"
+  },
+  {
+   "number": 67,
+   "title": "Fear memories require protein synthesis in the amygdala for reconsolidation after retrieval",
+   "authors": [
+    "Karim Nader",
+    "Glenn E. Schafe",
+    "Joseph E. LeDoux"
+   ],
+   "year": 2000,
+   "venue": "Nature, 406(6797), 722–726",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1038/35021052",
+   "doi": "10.1038/35021052",
+   "notes": "Nader, Schafe, and LeDoux infused the protein-synthesis inhibitor anisomycin into the amygdala after reactivating a consolidated fear memory. Reactivation followed by infusion produced amnesia one or fourteen days after conditioning, whereas infusion without reactivation did not, and delaying infusion for six hours abolished the effect. Point supported: consolidated fear memories return to a protein-synthesis-dependent labile state after retrieval, providing the founding evidence for reconsolidation.",
+   "openalex_id": null,
+   "section": "Reconsolidation and its limits"
+  },
+  {
+   "number": 68,
+   "title": "A single standard for memory: the case for reconsolidation",
+   "authors": [
+    "Karim Nader",
+    "Oliver Hardt"
+   ],
+   "year": 2009,
+   "venue": "Nature Reviews Neuroscience, 10(3), 224–234",
+   "type": "Review article",
+   "link": "https://doi.org/10.1038/nrn2590",
+   "doi": "10.1038/nrn2590",
+   "notes": "Nader and Hardt argue that reconsolidation and consolidation are supported by the same operational definitions and types of evidence, so post-retrieval plasticity should be treated as a continuation of the stabilization processes that follow acquisition. They reject the view that memory and its plasticity simply decline irreversibly with time, while acknowledging controversy and boundary conditions. Point supported: memory is dynamic and can be restabilized after reactivation, which argues for a single standard across consolidation and reconsolidation.",
+   "openalex_id": null,
+   "section": "Reconsolidation and its limits"
+  },
+  {
+   "number": 69,
+   "title": "Memory reconsolidation: an update",
+   "authors": [
+    "Karim Nader",
+    "Einar Örn Einarsson"
+   ],
+   "year": 2010,
+   "venue": "Annals of the New York Academy of Sciences",
+   "type": "Review article",
+   "link": "https://doi.org/10.1111/j.1749-6632.2010.05443.x",
+   "doi": "10.1111/j.1749-6632.2010.05443.x",
+   "notes": "Nader and Einarsson review the evidence for reconsolidation and discuss boundary conditions and controversies over the nature of amnesia after reconsolidation interference. They note that the field has used paradigms similar to those that failed to resolve consolidation amnesia, and they propose a new paradigm for studying amnesia. Point supported: reconsolidation is supported by evidence parallel to consolidation but faces unresolved conceptual and methodological questions.",
+   "openalex_id": "https://openalex.org/W1964186645",
+   "section": "Reconsolidation and its limits"
+  },
+  {
+   "number": 70,
+   "title": "Human memory reconsolidation: A guiding framework and critical review of the evidence.",
+   "authors": [
+    "James W. B. Elsey",
+    "Vanessa Anna van Ast",
+    "Merel Kindt"
+   ],
+   "year": 2018,
+   "venue": "Psychological Bulletin",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1037/bul0000152",
+   "doi": "10.1037/bul0000152",
+   "notes": "Elsey, Van Ast, and Kindt formalize a framework for evaluating human memory reconsolidation and review studies of procedural, aversive, appetitive, and declarative memory, including updating, retrieval-extinction, and propranolol. They find many observations consistent with reconsolidation and some clinically relevant translations, but also inconsistent findings and alternative explanations that prevent conclusive inference. Point supported: human reconsolidation evidence is promising but mixed and methodologically demanding.",
+   "openalex_id": "https://openalex.org/W2804039047",
+   "section": "Reconsolidation and its limits"
+  },
+  {
+   "number": 71,
+   "title": "Memory Reconsolidation Interference as an Emerging Treatment for Emotional Disorders: Strengths, Limitations, Challenges, and Opportunities",
+   "authors": [
+    "Tom Beckers",
+    "Merel Kindt"
+   ],
+   "year": 2017,
+   "venue": "Annual Review of Clinical Psychology",
+   "type": "Review article",
+   "link": "https://doi.org/10.1146/annurev-clinpsy-032816-045209",
+   "doi": "10.1146/annurev-clinpsy-032816-045209",
+   "notes": "Beckers and Kindt review basic and clinical research on reconsolidation interference as a treatment for emotional disorders. They identify advantages over traditional extinction-based treatment but also limitations and challenges that may explain mixed clinical trial results, and they discuss newer intervention approaches and theoretical controversies. Point supported: reconsolidation-based therapy is plausible but not yet consistently successful.",
+   "openalex_id": "https://openalex.org/W2404442074",
+   "section": "Reconsolidation and its limits"
+  },
+  {
+   "number": 72,
+   "title": "Prediction error demarcates the transition from retrieval, to reconsolidation, to new learning",
+   "authors": [
+    "Dieuwke Sevenster",
+    "Tom Beckers",
+    "Merel Kindt"
+   ],
+   "year": 2014,
+   "venue": "Learning & Memory",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1101/lm.035493.114",
+   "doi": "10.1101/lm.035493.114",
+   "notes": "Sevenster, Beckers, and Kindt test conditions under which fear memory becomes labile after retrieval. Post-retrieval changes in expectancy, taken as an index of prediction error, demarcate the shift from retrieval to reconsolidation to new learning, and minor environmental changes can determine which process occurs. Point supported: prediction error is a boundary condition that decides whether reconsolidation or new learning follows retrieval.",
+   "openalex_id": "https://openalex.org/W2051902405",
+   "section": "Reconsolidation and its limits"
+  },
+  {
+   "number": 73,
+   "title": "Reconsolidation and Extinction Are Dissociable and Mutually Exclusive Processes: Behavioral and Molecular Evidence",
+   "authors": [
+    "Emiliano Merlo",
+    "Amy L. Milton",
+    "Zara Y. Goozée",
+    "David E. H. Theobald",
+    "Barry J. Everitt"
+   ],
+   "year": 2014,
+   "venue": "Journal of Neuroscience",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1523/jneurosci.4001-13.2014",
+   "doi": "10.1523/jneurosci.4001-13.2014",
+   "notes": "Merlo and colleagues characterize the transition from reconsolidation to extinction of conditioned fear in rats. A single cue presentation supports reconsolidation and persistence, repeated presentations support extinction, and increasing calcineurin in the basolateral amygdala accompanies the shift; NMDA drugs had no effect during the transition state. Point supported: reconsolidation and extinction are dissociable and mutually exclusive processes, not manifestations of one mechanism.",
+   "openalex_id": "https://openalex.org/W2044179603",
+   "section": "Reconsolidation and its limits"
+  },
+  {
+   "number": 74,
+   "title": "Extinction during reconsolidation of threat memory diminishes prefrontal cortex involvement",
+   "authors": [
+    "Daniela Schiller",
+    "Jonathan W. Kanen",
+    "Joseph E. LeDoux",
+    "Marie‐H. Monfils",
+    "Elizabeth A. Phelps"
+   ],
+   "year": 2013,
+   "venue": "Proceedings of the National Academy of Sciences",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1073/pnas.1320322110",
+   "doi": "10.1073/pnas.1320322110",
+   "notes": "Schiller and colleagues paired two cues with shock and, a day later, reminded one cue 10 minutes before extinction training. Standard extinction of the nonreminded cue engaged prefrontal cortex and the fear response recovered, whereas extinction of the reminded cue during reconsolidation did not engage prefrontal cortex and did not recover. Point supported: timing extinction to reconsolidation can alter the threat memory itself and reduce reliance on prefrontal inhibition.",
+   "openalex_id": "https://openalex.org/W2090110231",
+   "section": "Reconsolidation and its limits"
+  },
+  {
+   "number": 75,
+   "title": "Linking New Information to a Reactivated Memory Requires Consolidation and Not Reconsolidation Mechanisms",
+   "authors": [
+    "Sophie Tronel",
+    "Maria H. Milekic",
+    "Cristina M. Alberini"
+   ],
+   "year": 2005,
+   "venue": "PLoS Biology",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1371/journal.pbio.0030293",
+   "doi": "10.1371/journal.pbio.0030293",
+   "notes": "Tronel, Milekic, and Alberini identify a molecular requirement that dissociates consolidation from reconsolidation of inhibitory avoidance memory and use it to test whether linking new information to a reactivated memory depends on reconsolidation. In contrast to the updating hypothesis, they find that forming an association between new and reactivated information recruits consolidation-like mechanisms rather than reconsolidation. Point supported: not all post-retrieval updating is reconsolidation; new learning can be consolidated alongside a reactivated memory.",
+   "openalex_id": "https://openalex.org/W1999611011",
+   "section": "Reconsolidation and its limits"
+  },
+  {
+   "number": 76,
+   "title": "Noradrenergic Blockade of Memory Reconsolidation: A Failure to Reduce Conditioned Fear Responding",
+   "authors": [
+    "Marieke Geerte Nynke Bos",
+    "Tom Beckers",
+    "Merel Kindt"
+   ],
+   "year": 2014,
+   "venue": "Frontiers in Behavioral Neuroscience",
+   "type": "Journal article",
+   "link": "https://doi.org/10.3389/fnbeh.2014.00412",
+   "doi": "10.3389/fnbeh.2014.00412",
+   "notes": "Bos, Beckers, and Kindt attempted to replicate their earlier finding that propranolol before memory reactivation eliminates fear-potentiated startle. In a three-day fear conditioning study with 44 participants, propranolol before reactivation did not attenuate startle, and the fear response persisted during extinction. Point supported: propranolol reconsolidation blockade is not robust across studies, which highlights boundary conditions and replication problems.",
+   "openalex_id": "https://openalex.org/W2129971537",
+   "section": "Reconsolidation and its limits"
+  },
+  {
+   "number": 77,
+   "title": "Postretrieval new learning does not reliably induce human memory updating via reconsolidation",
+   "authors": [
+    "Tom E. Hardwicke",
+    "Mahdi Taqi",
+    "David R. Shanks"
+   ],
+   "year": 2016,
+   "venue": "Proceedings of the National Academy of Sciences, 113(19), 5206–5211",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1073/pnas.1601440113",
+   "doi": "10.1073/pnas.1601440113",
+   "notes": "Hardwicke, Taqi, and Shanks attempted four direct replications (n = 64) and three conceptual replications (n = 48) of a prominent three-day motor-sequence study often cited as evidence for human reconsolidation. They found no critical impairment effect and no reliable updating of procedural or declarative sequence memory via reconsolidation after retrieval and new learning. Point supported: a widely cited human reconsolidation updating effect did not replicate, so strong claims about rewriting human memory need caution.",
+   "openalex_id": null,
+   "section": "Reconsolidation and its limits"
+  },
+  {
+   "number": 78,
+   "title": "Appraising reconsolidation theory and its empirical validation",
+   "authors": [
+    "Natalie Schroyens",
+    "Tom Beckers",
+    "Laura Luyten"
+   ],
+   "year": 2023,
+   "venue": "Psychonomic Bulletin & Review, 30(2), 450–463 (online 2022)",
+   "type": "Review article",
+   "link": "https://doi.org/10.3758/s13423-022-02173-2",
+   "doi": "10.3758/s13423-022-02173-2",
+   "notes": "Schroyens, Beckers, and Luyten critically appraise reconsolidation theory, noting contradictory findings and replication failures. They argue that reverse inference from reminder-dependent amnesia to destabilization/reconsolidation is problematic and that vaguely defined boundary conditions make the theory hard to falsify. Point supported: reconsolidation theory needs sharper predictions and better methods before clinical claims can be relied on.",
+   "openalex_id": null,
+   "section": "Reconsolidation and its limits"
+  },
+  {
+   "number": 79,
+   "title": "Memory Networks",
+   "authors": [
+    "Jason Weston",
+    "Sumit Chopra",
+    "Antoine Bordes"
+   ],
+   "year": 2015,
+   "venue": "International Conference on Learning Representations (ICLR 2015); arXiv:1410.3916",
+   "type": "Conference paper",
+   "link": "https://arxiv.org/abs/1410.3916",
+   "doi": "",
+   "notes": "Weston, Chopra, and Bordes introduce memory networks, a class of models that combine inference components with a long-term memory that can be read and written and that are trained jointly. They evaluate the approach on question answering, where memory acts as a dynamic knowledge base, and show that models can chain supporting sentences for questions that require multi-sentence reasoning. Point supported: separating learned inference from an explicit writable memory improves reasoning over external knowledge.",
+   "openalex_id": null,
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 80,
+   "title": "End-To-End Memory Networks",
+   "authors": [
+    "Sainbayar Sukhbaatar",
+    "Arthur Szlam",
+    "Jason Weston",
+    "Rob Fergus"
+   ],
+   "year": 2015,
+   "venue": "Advances in Neural Information Processing Systems 28 (NeurIPS 2015)",
+   "type": "Conference paper",
+   "link": "https://papers.nips.cc/paper_files/paper/2015/hash/8fb21ee7a2207526da55a679f0332de2-Abstract.html",
+   "doi": "",
+   "notes": "Sukhbaatar and colleagues introduce end-to-end memory networks, which use a recurrent attention model over a large external memory and are trained end-to-end with much less supervision than the original memory network. The architecture performs multiple attention hops and is competitive on synthetic question answering while also being applicable to language modeling. Point supported: memory access and multi-hop reasoning can be learned end-to-end rather than with strong supervision.",
+   "openalex_id": null,
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 81,
+   "title": "Hybrid computing using a neural network with dynamic external memory",
+   "authors": [
+    "Alex Graves",
+    "Greg Wayne",
+    "Malcolm Reynolds",
+    "Tim Harley",
+    "Ivo Danihelka",
+    "Agnieszka Grabska-Barwińska",
+    "Sergio Gómez Colmenarejo",
+    "Edward Grefenstette",
+    "et al."
+   ],
+   "year": 2016,
+   "venue": "Nature, 538, 471–476",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1038/nature20101",
+   "doi": "10.1038/nature20101",
+   "notes": "Graves and colleagues introduce the differentiable neural computer (DNC), a neural network that reads from and writes to an external memory matrix and learns to use it from data. In supervised tasks the DNC solves synthetic reasoning problems such as shortest paths and missing links in graphs and generalizes to transport networks and family trees; with reinforcement learning it completes a moving blocks puzzle. Point supported: an external differentiable memory lets neural networks represent and manipulate structured data over long timescales.",
+   "openalex_id": null,
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 82,
+   "title": "Dynamic Neural Turing Machine with Continuous and Discrete Addressing Schemes",
+   "authors": [
+    "Çağlar Gülçehre",
+    "Sarath Chandar",
+    "Kyunghyun Cho",
+    "Yoshua Bengio"
+   ],
+   "year": 2018,
+   "venue": "Neural Computation",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1162/neco_a_01060",
+   "doi": "10.1162/neco_a_01060",
+   "notes": "Gülçehre and colleagues extend the neural Turing machine into a dynamic neural Turing machine (D-NTM) by giving each memory cell separate content and address vectors. The model supports continuous and discrete addressing and learns both linear and nonlinear location-based strategies. It outperforms LSTM and NTM variants on bAbI and other tasks including associative recall and copy. Point supported: trainable address representations improve learned memory access in external-memory networks.",
+   "openalex_id": "https://openalex.org/W2751304263",
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 83,
+   "title": "Neural Episodic Control",
+   "authors": [
+    "Alexander Pritzel",
+    "Benigno Uria",
+    "Sriram Srinivasan",
+    "Adrià Puigdomènech Badia",
+    "Oriol Vinyals",
+    "Demis Hassabis",
+    "Daan Wierstra",
+    "Charles Blundell"
+   ],
+   "year": 2017,
+   "venue": "Proceedings of the 34th International Conference on Machine Learning (ICML), PMLR 70:2827–2836",
+   "type": "Conference paper",
+   "link": "https://proceedings.mlr.press/v70/pritzel17a.html",
+   "doi": "",
+   "notes": "Pritzel and colleagues propose Neural Episodic Control, a deep reinforcement-learning agent that stores past experience in a semi-tabular buffer with slowly changing state representations and rapidly updated value estimates. The buffer lets the agent assimilate new experiences quickly and act on them, and it learns substantially faster than competing general-purpose deep RL agents across environments. Point supported: an episodic memory buffer can greatly improve sample efficiency in reinforcement learning.",
+   "openalex_id": null,
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 84,
+   "title": "Overcoming catastrophic forgetting in neural networks",
+   "authors": [
+    "James Kirkpatrick",
+    "Razvan Pascanu",
+    "Neil C. Rabinowitz",
+    "Joel Veness",
+    "Guillaume Desjardins",
+    "Andrei A. Rusu",
+    "Kieran Milan",
+    "John Quan",
+    "et al."
+   ],
+   "year": 2017,
+   "venue": "Proceedings of the National Academy of Sciences",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1073/pnas.1611835114",
+   "doi": "10.1073/pnas.1611835114",
+   "notes": "Kirkpatrick and colleagues challenge the view that catastrophic forgetting is inevitable in connectionist models. Their elastic weight consolidation method selectively slows learning on weights important for previously learned tasks, and they show it preserves expertise across classification tasks and a sequence of Atari 2600 games. Point supported: regularization that protects important parameters can reduce catastrophic forgetting in sequential learning.",
+   "openalex_id": "https://openalex.org/W2560647685",
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 85,
+   "title": "Continual Learning Through Synaptic Intelligence",
+   "authors": [
+    "Friedemann Zenke",
+    "Ben Poole",
+    "Surya Ganguli"
+   ],
+   "year": 2017,
+   "venue": "Proceedings of the 34th International Conference on Machine Learning (ICML), PMLR 70:3987–3995",
+   "type": "Conference paper",
+   "link": "https://proceedings.mlr.press/v70/zenke17a.html",
+   "doi": "10.48550/arxiv.1703.04200",
+   "notes": "Zenke, Poole, and Ganguli introduce synaptic intelligence, in which each synapse accumulates task-relevant information over time and uses it to store new memories without forgetting old ones. The method is inspired by biological synapses and dramatically reduces forgetting on continual classification tasks while remaining computationally efficient. Point supported: online importance estimates at the synapse level provide an effective continual-learning regularizer.",
+   "openalex_id": "https://openalex.org/W2737492962",
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 86,
+   "title": "Catastrophic Forgetting, Rehearsal and Pseudorehearsal",
+   "authors": [
+    "Anthony V. Robins"
+   ],
+   "year": 1995,
+   "venue": "Connection Science",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1080/09540099550039318",
+   "doi": "10.1080/09540099550039318",
+   "notes": "Robins reviews catastrophic forgetting in neural networks and explores rehearsal, in which previously learned information is retrained as new information is added. He replicates earlier recency-based rehearsal results, develops more effective regimes such as sweep rehearsal, and introduces pseudorehearsal, which generates pseudoexamples when old data are unavailable. Point supported: rehearsal and pseudo-rehearsal can reduce catastrophic interference, a direct computational analogue of replay-based memory protection.",
+   "openalex_id": "https://openalex.org/W2116522068",
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 87,
+   "title": "Continual lifelong learning with neural networks: A review",
+   "authors": [
+    "German Ignacio Parisi",
+    "Ronald Kemker",
+    "Jose L. Part",
+    "Christopher Kanan",
+    "Stefan Wermter"
+   ],
+   "year": 2019,
+   "venue": "Neural Networks",
+   "type": "Review article",
+   "link": "https://doi.org/10.1016/j.neunet.2019.01.012",
+   "doi": "10.1016/j.neunet.2019.01.012",
+   "notes": "Parisi and colleagues review lifelong learning in biological and artificial systems and the problem of catastrophic forgetting or interference when data arrive incrementally from nonstationary distributions. They compare neural-network approaches that mitigate forgetting and outline open challenges. Point supported: continual learning is a central memory problem for agents that must acquire knowledge over time.",
+   "openalex_id": "https://openalex.org/W2788388592",
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 88,
+   "title": "Embracing Change: Continual Learning in Deep Neural Networks",
+   "authors": [
+    "Raia Hadsell",
+    "Dushyant Rao",
+    "Andrei A. Rusu",
+    "Razvan Pascanu"
+   ],
+   "year": 2020,
+   "venue": "Trends in Cognitive Sciences",
+   "type": "Review article",
+   "link": "https://doi.org/10.1016/j.tics.2020.09.004",
+   "doi": "10.1016/j.tics.2020.09.004",
+   "notes": "Hadsell and colleagues relate continual learning in deep networks to learning dynamics and data efficiency. They review biologically inspired approaches based on regularization, modularity, memory, and meta-learning, and identify promising directions. Point supported: memory and replay are among the main strategies for enabling continual learning without catastrophic forgetting.",
+   "openalex_id": "https://openalex.org/W3097816393",
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 89,
+   "title": "Brain-inspired replay for continual learning with artificial neural networks",
+   "authors": [
+    "Gido M. van de Ven",
+    "Hava T. Siegelmann",
+    "Andreas Savas Tolias"
+   ],
+   "year": 2020,
+   "venue": "Nature Communications",
+   "type": "Journal article",
+   "link": "https://doi.org/10.1038/s41467-020-17866-2",
+   "doi": "10.1038/s41467-020-17866-2",
+   "notes": "van de Ven, Siegelmann, and Tolias propose brain-inspired replay in which hidden representations are replayed using the network's own context-modulated feedback connections. The method avoids storing raw data, achieves state-of-the-art performance on challenging class-incremental benchmarks such as CIFAR-100, and offers a model of replay in the brain. Point supported: internally generated replay of representations can protect old memories while learning new tasks, linking biological and artificial replay.",
+   "openalex_id": "https://openalex.org/W3048941751",
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 90,
+   "title": "A continual learning survey: Defying forgetting in classification tasks",
+   "authors": [
+    "Matthias De Lange",
+    "Rahaf Aljundi",
+    "Marc Masana",
+    "Sarah Parisot",
+    "Xu Jia",
+    "Aleš Leonardis",
+    "Greg Slabaugh",
+    "Tinne Tuytelaars"
+   ],
+   "year": 2021,
+   "venue": "IEEE Transactions on Pattern Analysis and Machine Intelligence",
+   "type": "Review article",
+   "link": "https://doi.org/10.1109/tpami.2021.3057446",
+   "doi": "10.1109/tpami.2021.3057446",
+   "notes": "De Lange and colleagues survey task-incremental continual learning, provide a taxonomy, propose a framework for tracking the stability–plasticity trade-off, and compare 11 methods on several benchmarks. They examine capacity, weight decay, dropout, task order, memory, computation time, and storage. Point supported: continual-learning methods differ in their stability–plasticity balance and resource costs, and empirical comparison is needed beyond headline accuracy.",
+   "openalex_id": "https://openalex.org/W3030364939",
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 91,
+   "title": "A Comprehensive Survey of Continual Learning: Theory, Method and Application",
+   "authors": [
+    "Liyuan Wang",
+    "Xingxing Zhang",
+    "Hang Su",
+    "Jun Zhu"
+   ],
+   "year": 2024,
+   "venue": "IEEE Transactions on Pattern Analysis and Machine Intelligence",
+   "type": "Review article",
+   "link": "https://doi.org/10.1109/tpami.2024.3367329",
+   "doi": "10.1109/tpami.2024.3367329",
+   "notes": "Wang and colleagues provide a comprehensive survey that connects continual-learning settings, theoretical foundations, methods, and applications. They frame the general objective as achieving a proper stability–plasticity trade-off and adequate intra- and inter-task generalization under resource constraints, and they organize methods within an elaborated taxonomy. Point supported: continual learning can be understood as managing the trade-off between retaining old knowledge and acquiring new knowledge efficiently.",
+   "openalex_id": "https://openalex.org/W4392173735",
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 92,
+   "title": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+   "authors": [
+    "Patrick Lewis",
+    "Ethan Perez",
+    "Aleksandra Piktus",
+    "Fabio Petroni",
+    "Vladimir Karpukhin",
+    "Naman Goyal",
+    "Heinrich Küttler",
+    "Mike Lewis",
+    "et al."
+   ],
+   "year": 2020,
+   "venue": "Advances in Neural Information Processing Systems 33 (NeurIPS 2020)",
+   "type": "Conference paper",
+   "link": "https://proceedings.neurips.cc/paper_files/paper/2020/hash/6b493230205f780e1bc26945df7481e5-Abstract.html",
+   "doi": "",
+   "notes": "Lewis and colleagues introduce retrieval-augmented generation (RAG), which combines a pretrained seq2seq model as parametric memory with a dense vector index of Wikipedia as non-parametric memory accessed by a neural retriever. They compare formulations that use the same retrieved passages throughout generation or different passages per token, and they report state-of-the-art results on three open-domain QA tasks with more specific, diverse, and factual generations. Point supported: separating parametric and non-parametric memory improves knowledge-intensive generation and allows the retrieval index to be updated without retraining the model.",
+   "openalex_id": null,
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 93,
+   "title": "Memorizing Transformers",
+   "authors": [
+    "Yuhuai Wu",
+    "Markus N. Rabe",
+    "DeLesley Hutchins",
+    "Christian Szegedy"
+   ],
+   "year": 2022,
+   "venue": "International Conference on Learning Representations (ICLR 2022)",
+   "type": "Conference paper",
+   "link": "https://openreview.net/forum?id=TrjbxzRcnf-",
+   "doi": "",
+   "notes": "Wu and colleagues extend language models with a non-differentiable memory of past key-value representations that can be queried by approximate kNN lookup at inference time. Performance improves on C4, arXiv, PG-19, GitHub, and Isabelle, and continues to improve as memory grows to 262K tokens; the model can use newly defined functions and theorems at test time. Point supported: inference-time external memory lets a model acquire new knowledge without weight updates.",
+   "openalex_id": null,
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 94,
+   "title": "Recurrent Memory Transformer",
+   "authors": [
+    "Aydar Bulatov",
+    "Yuri Kuratov",
+    "Mikhail S. Burtsev"
+   ],
+   "year": 2022,
+   "venue": "Advances in Neural Information Processing Systems 35 (NeurIPS 2022)",
+   "type": "Conference paper",
+   "link": "https://proceedings.neurips.cc/paper_files/paper/2022/hash/47e288629a6996a17ce50b90a056a0e1-Abstract.html",
+   "doi": "",
+   "notes": "Bulatov, Kuratov, and Burtsev propose a memory-augmented segment-level recurrent Transformer (RMT) that adds special memory tokens to carry local and global information between segments without changing the Transformer architecture. RMT performs on par with Transformer-XL at smaller memory sizes and outperforms it on tasks that require longer sequence processing. Point supported: recurrence through dedicated memory tokens is a simple, effective form of long-range memory for Transformers.",
+   "openalex_id": null,
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 95,
+   "title": "Generative Agents: Interactive Simulacra of Human Behavior",
+   "authors": [
+    "Joon Sung Park",
+    "Joseph C. O'Brien",
+    "Carrie J. Cai",
+    "Meredith Ringel Morris",
+    "Percy Liang",
+    "Michael S. Bernstein"
+   ],
+   "year": 2023,
+   "venue": "Proceedings of the 36th Annual ACM Symposium on User Interface Software and Technology (UIST '23), Article 2",
+   "type": "Conference paper",
+   "link": "https://doi.org/10.1145/3586183.3606763",
+   "doi": "10.1145/3586183.3606763",
+   "notes": "Park and colleagues present generative agents whose architecture stores a complete natural-language record of experience in a memory stream, retrieves memories using relevance, recency, and importance, synthesizes them into higher-level reflections, and uses them to plan behavior. In a sandbox with 25 agents, the architecture produces believable individual and emergent social behavior. Point supported: human-like agent memory needs episodic records, selective retrieval, and abstraction/reflection rather than a simple context window.",
+   "openalex_id": null,
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 96,
+   "title": "MemoryBank: Enhancing Large Language Models with Long-Term Memory",
+   "authors": [
+    "Wanjun Zhong",
+    "Lianghong Guo",
+    "Qiqi Gao",
+    "He Ye",
+    "Yanlin Wang"
+   ],
+   "year": 2024,
+   "venue": "Proceedings of the AAAI Conference on Artificial Intelligence, 38(17), 19724–19731",
+   "type": "Conference paper",
+   "link": "https://doi.org/10.1609/aaai.v38i17.29946",
+   "doi": "10.1609/aaai.v38i17.29946",
+   "notes": "Zhong and colleagues propose MemoryBank, a long-term memory mechanism for LLMs that stores and retrieves prior interactions, updates memories over time, and synthesizes information about a user's personality. Its memory-updating mechanism is inspired by the Ebbinghaus forgetting curve and forgets or reinforces memories according to elapsed time and relative significance. In a companion chatbot, MemoryBank supports recall of relevant memories and adaptation to user personality. Point supported: artificial long-term memory can use decay-like forgetting and importance to manage continuous interaction.",
+   "openalex_id": null,
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 97,
+   "title": "LongMemEval: Benchmarking Chat Assistants on Long-Term Interactive Memory",
+   "authors": [
+    "Di Wu",
+    "Hongwei Wang",
+    "Wenhao Yu",
+    "Yuwei Zhang",
+    "Kai-Wei Chang",
+    "Dong Yu"
+   ],
+   "year": 2025,
+   "venue": "International Conference on Learning Representations (ICLR 2025)",
+   "type": "Conference paper",
+   "link": "https://proceedings.iclr.cc/paper_files/paper/2025/hash/d813d324dbf0598bbdc9c8e79740ed01-Abstract-Conference.html",
+   "doi": "",
+   "notes": "Wu and colleagues introduce LongMemEval, a benchmark of 500 questions that tests five long-term memory abilities of chat assistants: information extraction, multi-session reasoning, temporal reasoning, knowledge updates, and abstention. Long-context LLMs and commercial assistants show large accuracy drops (about 30% or more) across sustained interactions, and the authors frame memory design as indexing, retrieval, and reading, with optimizations such as session decomposition and time-aware query expansion. Point supported: current LLM memory is fragile over long interactions, and benchmarking must test multiple memory operations, not just recall.",
+   "openalex_id": null,
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 98,
+   "title": "A Survey on the Memory Mechanism of Large Language Model-based Agents",
+   "authors": [
+    "Zeyu Zhang",
+    "Quanyu Dai",
+    "Xiaohe Bo",
+    "Chen Ma",
+    "Rui Li",
+    "Xu Chen",
+    "Jieming Zhu",
+    "Zhenhua Dong",
+    "Ji-Rong Wen"
+   ],
+   "year": 2025,
+   "venue": "ACM Transactions on Information Systems, 43(6), Article 155",
+   "type": "Review article",
+   "link": "https://doi.org/10.1145/3748302",
+   "doi": "10.1145/3748302",
+   "notes": "Zhang and colleagues survey the memory mechanisms of LLM-based agents, asking what memory is, why agents need it, and how memory modules are designed and evaluated. They review memory operations such as reflection, merging, and forgetting, distinguish direct memory evaluation from end-to-end agent-task evaluation, and summarize applications, limitations, and future directions. Point supported: agent memory is a distinct design and evaluation problem spanning storage, management, retrieval, and use in behavior.",
+   "openalex_id": null,
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 99,
+   "title": "What Learning Systems do Intelligent Agents Need? Complementary Learning Systems Theory Updated",
+   "authors": [
+    "Dharshan Kumaran",
+    "Demis Hassabis",
+    "James L. McClelland"
+   ],
+   "year": 2016,
+   "venue": "Trends in Cognitive Sciences, 20(7)",
+   "type": "Review article",
+   "link": "https://doi.org/10.1016/j.tics.2016.05.004",
+   "doi": "10.1016/j.tics.2016.05.004",
+   "notes": "Kumaran, Hassabis, and McClelland update complementary learning systems (CLS) theory, which posits a slow neocortical system for structured knowledge and a fast hippocampal system for specific experiences. They broaden the role of hippocampal replay to include goal-dependent weighting of experience statistics and argue that neocortical learning can be rapid for schema-consistent information, with implications for artificial agents. Point supported: human and artificial memory systems benefit from combining fast episodic storage and replay with slow structured learning.",
+   "openalex_id": null,
+   "section": "Machine memory and computational models"
+  },
+  {
+   "number": 100,
+   "title": "Understanding Episodic Memory in Artificial Agents: A Survey and Open Challenges",
+   "authors": [
+    "Shweta Singh",
+    "Raju Surampudi Bapi"
+   ],
+   "year": 2026,
+   "venue": "IEEE Transactions on Cognitive and Developmental Systems",
+   "type": "Review article",
+   "link": "https://doi.org/10.1109/tcds.2026.3764427",
+   "doi": "10.1109/tcds.2026.3764427",
+   "notes": "Singh and Bapi survey computational approaches to episodic-like memory in artificial agents and group them into symbolic–cognitive architectures, neural and replay-based mechanisms, memory-augmented neural networks, and hybrid cognitive frameworks. They analyze each paradigm by representational form, retrieval dynamics, and cognitive plausibility, and identify limitations including weak contextual integration and the absence of reconstructive recall. Point supported: artificial episodic memory remains incomplete relative to human episodic memory, especially in context binding and reconstruction.",
+   "openalex_id": "https://openalex.org/W7252588127",
+   "section": "Machine memory and computational models"
+  }
+ ],
+ "sections": [
+  {
+   "title": "Foundations and taxonomy of memory",
+   "entries": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "title": "Working memory",
+   "entries": [
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15
+   ]
+  },
+  {
+   "title": "Episodic and autobiographical memory",
+   "entries": [
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25
+   ]
+  },
+  {
+   "title": "Semantic memory and schemas",
+   "entries": [
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32
+   ]
+  },
+  {
+   "title": "Procedural memory and skill",
+   "entries": [
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39
+   ]
+  },
+  {
+   "title": "Consolidation, sleep, and replay",
+   "entries": [
+    40,
+    41,
+    42,
+    43,
+    44,
+    45,
+    46,
+    47,
+    48,
+    49
+   ]
+  },
+  {
+   "title": "Forgetting, decay, interference, and adaptive transience",
+   "entries": [
+    50,
+    51,
+    52,
+    53,
+    54,
+    55,
+    56
+   ]
+  },
+  {
+   "title": "Retrieval, reconstruction, and source monitoring",
+   "entries": [
+    57,
+    58,
+    59,
+    60,
+    61,
+    62,
+    63,
+    64,
+    65,
+    66
+   ]
+  },
+  {
+   "title": "Reconsolidation and its limits",
+   "entries": [
+    67,
+    68,
+    69,
+    70,
+    71,
+    72,
+    73,
+    74,
+    75,
+    76,
+    77,
+    78
+   ]
+  },
+  {
+   "title": "Machine memory and computational models",
+   "entries": [
+    79,
+    80,
+    81,
+    82,
+    83,
+    84,
+    85,
+    86,
+    87,
+    88,
+    89,
+    90,
+    91,
+    92,
+    93,
+    94,
+    95,
+    96,
+    97,
+    98,
+    99,
+    100
+   ]
+  }
+ ]
+}

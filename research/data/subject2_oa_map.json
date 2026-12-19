@@ -1,0 +1,720 @@
+{
+ "0": {
+  "doi": "10.1162/neco.1997.9.8.1735",
+  "urls": []
+ },
+ "1": {
+  "doi": "10.1038/nature20101",
+  "urls": [
+   "https://ora.ox.ac.uk/objects/uuid:dd8473bd-2d70-424d-881b-86d9c9c66b51/files/m3e245240c75381f2c3b847442dd4fcf1",
+   "https://ora.ox.ac.uk/objects/uuid:dd8473bd-2d70-424d-881b-86d9c9c66b51"
+  ]
+ },
+ "2": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/1706.03762"
+  ]
+ },
+ "3": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/1901.02860"
+  ]
+ },
+ "4": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2005.14165"
+  ]
+ },
+ "5": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2203.02155"
+  ]
+ },
+ "6": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/1803.10122"
+  ]
+ },
+ "7": {
+  "doi": "10.1038/s41586-025-08744-2",
+  "urls": [
+   "https://doi.org/10.1038/s41586-025-08744-2",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC12003158/",
+   "https://arxiv.org/pdf/2301.04104",
+   "http://arxiv.org/abs/2301.04104"
+  ]
+ },
+ "8": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2202.05262"
+  ]
+ },
+ "9": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/1410.3916"
+  ]
+ },
+ "10": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/1503.08895"
+  ]
+ },
+ "11": {
+  "doi": "10.1162/neco_a_01060",
+  "urls": [
+   "https://arxiv.org/pdf/1607.00036",
+   "http://arxiv.org/abs/1607.00036"
+  ]
+ },
+ "12": {
+  "doi": "",
+  "urls": [
+   "https://www.aclweb.org/anthology/D17-3005.pdf"
+  ]
+ },
+ "13": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2203.08913"
+  ]
+ },
+ "14": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2207.06881"
+  ]
+ },
+ "15": {
+  "doi": "10.1038/s41467-021-22364-0",
+  "urls": [
+   "https://www.nature.com/articles/s41467-021-22364-0.pdf",
+   "https://doi.org/10.1038/s41467-021-22364-0",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC8084980/",
+   "http://hdl.handle.net/20.500.11850/484245",
+   "https://arxiv.org/pdf/2010.01939",
+   "http://arxiv.org/abs/2010.01939",
+   "https://zenodo.org/record/4907200",
+   "https://doi.org/10.3929/ethz-b-000484245"
+  ]
+ },
+ "16": {
+  "doi": "10.1109/tnnls.2022.3159445",
+  "urls": [
+   "https://arxiv.org/pdf/2203.06223",
+   "http://arxiv.org/abs/2203.06223"
+  ]
+ },
+ "17": {
+  "doi": "10.1109/tnnls.2022.3148818",
+  "urls": [
+   "https://arxiv.org/pdf/2101.09693",
+   "http://arxiv.org/abs/2101.09693"
+  ]
+ },
+ "18": {
+  "doi": "10.1109/access.2018.2812766",
+  "urls": [
+   "https://doi.org/10.1109/access.2018.2812766"
+  ]
+ },
+ "19": {
+  "doi": "",
+  "urls": [
+   "https://escholarship.org/uc/item/7zd0410m"
+  ]
+ },
+ "20": {
+  "doi": "10.1162/evco_a_00239",
+  "urls": [
+   "http://hdl.handle.net/20.500.11850/385343",
+   "https://doi.org/10.3929/ethz-c-000385343"
+  ]
+ },
+ "21": {
+  "doi": "10.1109/tvlsi.2020.3037166",
+  "urls": []
+ },
+ "22": {
+  "doi": "10.1038/s41467-022-33629-7",
+  "urls": [
+   "https://www.nature.com/articles/s41467-022-33629-7.pdf",
+   "https://doi.org/10.1038/s41467-022-33629-7",
+   "https://www.researchsquare.com/article/rs-1821052/latest.pdf",
+   "https://doi.org/10.21203/rs.3.rs-1821052/v1",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC9587027/",
+   "https://arxiv.org/pdf/2204.07429",
+   "http://arxiv.org/abs/2204.07429",
+   "https://doi.org/10.18154/rwth-2022-10143",
+   "https://doi.org/10.34734/fzj-2024-00957",
+   "https://doi.org/10.60692/ezjd5-yhn04",
+   "https://doi.org/10.60692/t49xx-fyf86"
+  ]
+ },
+ "23": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2005.11401"
+  ]
+ },
+ "24": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2002.08909"
+  ]
+ },
+ "25": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2112.04426"
+  ]
+ },
+ "26": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2004.04906"
+  ]
+ },
+ "27": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2007.01282"
+  ]
+ },
+ "28": {
+  "doi": "",
+  "urls": [
+   "https://jmlr.org/papers/v24/23-0037.html"
+  ]
+ },
+ "29": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2004.12832"
+  ]
+ },
+ "30": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2104.08663"
+  ]
+ },
+ "31": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2307.03172"
+  ]
+ },
+ "32": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2310.11511"
+  ]
+ },
+ "33": {
+  "doi": "10.18653/v1/2024.eacl-demo.16",
+  "urls": [
+   "https://aclanthology.org/2024.eacl-demo.16.pdf",
+   "https://doi.org/10.18653/v1/2024.eacl-demo.16"
+  ]
+ },
+ "34": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2309.01431"
+  ]
+ },
+ "35": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2406.04744"
+  ]
+ },
+ "36": {
+  "doi": "10.1145/3777378",
+  "urls": [
+   "https://arxiv.org/pdf/2408.08921",
+   "http://arxiv.org/abs/2408.08921"
+  ]
+ },
+ "37": {
+  "doi": "10.1007/s41019-025-00335-5",
+  "urls": [
+   "https://doi.org/10.1007/s41019-025-00335-5",
+   "https://arxiv.org/pdf/2402.19473",
+   "http://arxiv.org/abs/2402.19473"
+  ]
+ },
+ "38": {
+  "doi": "10.1162/tacl_a_00530",
+  "urls": [
+   "https://direct.mit.edu/tacl/article-pdf/doi/10.1162/tacl_a_00530/2067834/tacl_a_00530.pdf",
+   "https://doi.org/10.1162/tacl_a_00530",
+   "https://arxiv.org/pdf/2210.02627",
+   "http://arxiv.org/abs/2210.02627"
+  ]
+ },
+ "39": {
+  "doi": "10.1371/journal.pdig.0000877",
+  "urls": [
+   "https://doi.org/10.1371/journal.pdig.0000877",
+   "https://www.preprints.org/manuscript/202407.0876/v1/download",
+   "https://doi.org/10.20944/preprints202407.0876.v1",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC12157099/pdf/",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC12157099/"
+  ]
+ },
+ "40": {
+  "doi": "10.1145/3805774",
+  "urls": [
+   "https://doi.org/10.1145/3805774",
+   "https://arxiv.org/pdf/2404.10981",
+   "https://arxiv.org/abs/2404.10981"
+  ]
+ },
+ "41": {
+  "doi": "10.1145/3768628",
+  "urls": [
+   "https://dl.acm.org/doi/pdf/10.1145/3768628",
+   "https://doi.org/10.1145/3768628",
+   "https://arxiv.org/pdf/2404.12457",
+   "http://arxiv.org/abs/2404.12457"
+  ]
+ },
+ "42": {
+  "doi": "10.1145/3837856",
+  "urls": [
+   "https://dl.acm.org/doi/10.1145/3837856",
+   "https://arxiv.org/pdf/2407.21059",
+   "http://arxiv.org/abs/2407.21059"
+  ]
+ },
+ "43": {
+  "doi": "10.1162/tacl_a_00556",
+  "urls": [
+   "https://direct.mit.edu/tacl/article-pdf/doi/10.1162/tacl_a_00556/2102893/tacl_a_00556.pdf",
+   "https://doi.org/10.1162/tacl_a_00556",
+   "https://arxiv.org/pdf/2208.00511",
+   "http://arxiv.org/abs/2208.00511"
+  ]
+ },
+ "44": {
+  "doi": "10.14778/3565816.3565819",
+  "urls": [
+   "https://arxiv.org/pdf/2205.00970",
+   "http://arxiv.org/abs/2205.00970"
+  ]
+ },
+ "45": {
+  "doi": "10.1145/3586183.3606763",
+  "urls": [
+   "https://dl.acm.org/doi/pdf/10.1145/3586183.3606763",
+   "https://doi.org/10.1145/3586183.3606763",
+   "https://arxiv.org/pdf/2304.03442",
+   "http://arxiv.org/abs/2304.03442"
+  ]
+ },
+ "46": {
+  "doi": "10.1145/3748302",
+  "urls": [
+   "https://arxiv.org/pdf/2404.13501",
+   "http://arxiv.org/abs/2404.13501"
+  ]
+ },
+ "47": {
+  "doi": "10.1109/tcds.2026.3764427",
+  "urls": []
+ },
+ "48": {
+  "doi": "10.3389/fpsyg.2025.1591618",
+  "urls": [
+   "https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2025.1591618/pdf",
+   "https://doi.org/10.3389/fpsyg.2025.1591618",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC12092450/"
+  ]
+ },
+ "49": {
+  "doi": "10.1007/s44163-026-00992-z",
+  "urls": [
+   "https://doi.org/10.1007/s44163-026-00992-z",
+   "https://www.techrxiv.org/doi/pdf/10.36227/techrxiv.176523350.08289935",
+   "https://doi.org/10.36227/techrxiv.176523350.08289935/v1"
+  ]
+ },
+ "50": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2201.11903"
+  ]
+ },
+ "51": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2203.11171"
+  ]
+ },
+ "52": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2305.10601"
+  ]
+ },
+ "53": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2205.10625"
+  ]
+ },
+ "54": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2205.11916"
+  ]
+ },
+ "55": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2305.04091"
+  ]
+ },
+ "56": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2303.17651"
+  ]
+ },
+ "57": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2305.11738"
+  ]
+ },
+ "58": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2305.04388"
+  ]
+ },
+ "59": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2305.18654"
+  ]
+ },
+ "60": {
+  "doi": "10.18653/v1/2024.findings-acl.212",
+  "urls": [
+   "https://aclanthology.org/2024.findings-acl.212.pdf",
+   "https://doi.org/10.18653/v1/2024.findings-acl.212",
+   "http://hdl.handle.net/20.500.11850/724959",
+   "https://arxiv.org/pdf/2309.11495",
+   "http://arxiv.org/abs/2309.11495",
+   "https://doi.org/10.3929/ethz-b-000724959"
+  ]
+ },
+ "61": {
+  "doi": "10.1007/s11432-025-4665-8",
+  "urls": [
+   "https://doi.org/10.1007/s11432-025-4665-8",
+   "https://arxiv.org/pdf/2503.09567",
+   "http://arxiv.org/abs/2503.09567"
+  ]
+ },
+ "62": {
+  "doi": "10.1109/tpami.2025.3637037",
+  "urls": [
+   "https://arxiv.org/pdf/2502.17419",
+   "http://arxiv.org/abs/2502.17419",
+   "https://strathprints.strath.ac.uk/94892/7/Zhang-etal-IEEE-TPAMI-2025-From-system-1-to-system-2.pdf",
+   "https://strathprints.strath.ac.uk/94892/"
+  ]
+ },
+ "63": {
+  "doi": "10.1109/tpami.2026.3720414",
+  "urls": [
+   "https://ora.ox.ac.uk/objects/uuid:7dbdd887-2acf-4410-a404-270ba793f1ae/files/ssx61dq22w",
+   "https://arxiv.org/pdf/2502.21321",
+   "http://arxiv.org/abs/2502.21321"
+  ]
+ },
+ "64": {
+  "doi": "10.1109/tpami.2026.3763604",
+  "urls": [
+   "https://arxiv.org/pdf/2501.11223",
+   "http://arxiv.org/abs/2501.11223"
+  ]
+ },
+ "65": {
+  "doi": "10.1016/j.icte.2025.09.003",
+  "urls": [
+   "https://doi.org/10.1016/j.icte.2025.09.003",
+   "https://arxiv.org/pdf/2503.22732",
+   "http://arxiv.org/abs/2503.22732"
+  ]
+ },
+ "66": {
+  "doi": "10.1007/s10462-025-11454-w",
+  "urls": [
+   "https://doi.org/10.1007/s10462-025-11454-w",
+   "https://arxiv.org/pdf/2508.03860",
+   "http://arxiv.org/abs/2508.03860"
+  ]
+ },
+ "67": {
+  "doi": "10.48550/arxiv.2503.02003",
+  "urls": []
+ },
+ "68": {
+  "doi": "10.1016/j.websem.2026.100886",
+  "urls": [
+   "https://www.sciencedirect.com/science/article/pii/S1570826826000120/pdf",
+   "https://doi.org/10.1016/j.websem.2026.100886",
+   "https://research.rug.nl/en/publications/86d4244c-6f15-4751-968b-4e181d5dbd85",
+   "https://arxiv.org/pdf/2505.11031",
+   "http://arxiv.org/abs/2505.11031"
+  ]
+ },
+ "69": {
+  "doi": "10.1145/3690635",
+  "urls": [
+   "https://dl.acm.org/doi/pdf/10.1145/3690635",
+   "https://doi.org/10.1145/3690635",
+   "https://arxiv.org/pdf/2305.06599",
+   "http://arxiv.org/abs/2305.06599"
+  ]
+ },
+ "70": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2210.03629"
+  ]
+ },
+ "71": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2303.11366"
+  ]
+ },
+ "72": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2302.04761"
+  ]
+ },
+ "73": {
+  "doi": "10.1145/3704435",
+  "urls": [
+   "https://dl.acm.org/doi/pdf/10.1145/3704435",
+   "https://doi.org/10.1145/3704435",
+   "https://arxiv.org/pdf/2304.08354",
+   "http://arxiv.org/abs/2304.08354"
+  ]
+ },
+ "74": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2201.07207"
+  ]
+ },
+ "75": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2204.01691"
+  ]
+ },
+ "76": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2207.05608"
+  ]
+ },
+ "77": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2308.03688"
+  ]
+ },
+ "78": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2310.06770"
+  ]
+ },
+ "79": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2311.12983"
+  ]
+ },
+ "80": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2307.13854"
+  ]
+ },
+ "81": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2305.16291"
+  ]
+ },
+ "82": {
+  "doi": "",
+  "urls": [
+   "https://arxiv.org/abs/2308.00352"
+  ]
+ },
+ "83": {
+  "doi": "10.1007/s11704-024-40231-1",
+  "urls": [
+   "https://link.springer.com/content/pdf/10.1007/s11704-024-40231-1.pdf",
+   "https://doi.org/10.1007/s11704-024-40231-1",
+   "https://arxiv.org/pdf/2308.11432",
+   "http://arxiv.org/abs/2308.11432"
+  ]
+ },
+ "84": {
+  "doi": "10.1007/s11432-024-4222-0",
+  "urls": [
+   "https://arxiv.org/pdf/2309.07864",
+   "http://arxiv.org/abs/2309.07864"
+  ]
+ },
+ "85": {
+  "doi": "10.1126/science.ade9097",
+  "urls": [
+   "https://zenodo.org/record/7236700",
+   "https://doi.org/10.5281/zenodo.7236699",
+   "https://doi.org/10.5281/zenodo.7236700"
+  ]
+ },
+ "86": {
+  "doi": "10.1016/j.inffus.2025.103599",
+  "urls": [
+   "https://doi.org/10.1016/j.inffus.2025.103599",
+   "https://arxiv.org/pdf/2505.10468",
+   "http://arxiv.org/abs/2505.10468"
+  ]
+ },
+ "87": {
+  "doi": "10.26599/if.2026.9710004",
+  "urls": [
+   "https://doi.org/10.26599/if.2026.9710004",
+   "https://doi.org/10.2139/ssrn.5954414",
+   "https://arxiv.org/pdf/2502.08691",
+   "https://arxiv.org/abs/2502.08691"
+  ]
+ },
+ "88": {
+  "doi": "10.1038/s42256-025-01005-x",
+  "urls": [
+   "https://www.nature.com/articles/s42256-025-01005-x.pdf",
+   "https://doi.org/10.1038/s42256-025-01005-x",
+   "https://www.researchsquare.com/article/rs-4622857/latest.pdf",
+   "https://doi.org/10.21203/rs.3.rs-4622857/v1",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC12088599/pdf/42256_2025_Article_1005.pdf",
+   "https://www.ncbi.nlm.nih.gov/pmc/articles/12088599",
+   "https://hdl.handle.net/20.500.11820/800b3dc7-6173-4b3b-ab8b-a9bab5ac7618",
+   "https://arxiv.org/pdf/2406.11231",
+   "http://arxiv.org/abs/2406.11231",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC12088599/"
+  ]
+ },
+ "89": {
+  "doi": "10.1007/s10462-026-11678-4",
+  "urls": [
+   "https://doi.org/10.1007/s10462-026-11678-4",
+   "https://doi.org/10.5281/zenodo.20692460"
+  ]
+ },
+ "90": {
+  "doi": "",
+  "urls": [
+   "https://openreview.net/forum?id=cjU3YbcRr8"
+  ]
+ },
+ "91": {
+  "doi": "10.1109/mis.2025.3642667",
+  "urls": [
+   "https://arxiv.org/pdf/2507.21407",
+   "http://arxiv.org/abs/2507.21407",
+   "https://hdl.handle.net/10072/441433"
+  ]
+ },
+ "92": {
+  "doi": "10.1561/3300000050",
+  "urls": [
+   "https://doi.org/10.1561/3300000050",
+   "https://doi.org/10.2139/ssrn.5062105"
+  ]
+ },
+ "93": {
+  "doi": "10.1073/pnas.2537030123",
+  "urls": [
+   "https://www.pnas.org/doi/pdf/10.1073/pnas.2537030123",
+   "https://doi.org/10.1073/pnas.2537030123",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC13291645/",
+   "https://arxiv.org/pdf/2505.11584",
+   "http://arxiv.org/abs/2505.11584"
+  ]
+ },
+ "94": {
+  "doi": "10.1038/s41467-026-78228-y",
+  "urls": [
+   "https://www.nature.com/articles/s41467-026-78228-y_reference.pdf",
+   "https://doi.org/10.1038/s41467-026-78228-y",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC13740318/pdf/41467_2026_Article_78228.pdf",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC13740318/",
+   "https://arxiv.org/pdf/2501.05171",
+   "https://arxiv.org/abs/2501.05171"
+  ]
+ },
+ "95": {
+  "doi": "10.1371/journal.pone.0320094",
+  "urls": [
+   "https://doi.org/10.1371/journal.pone.0320094",
+   "https://research.aalto.fi/files/183223088/Static_network_structure_cannot_stabilize_cooperation_among_large_language_model_agents.pdf",
+   "https://research.aalto.fi/en/publications/1b5a2354-cb64-45ac-b86a-71360866e8c6",
+   "https://pmc.ncbi.nlm.nih.gov/articles/PMC12097601/",
+   "https://arxiv.org/pdf/2411.10294",
+   "http://arxiv.org/abs/2411.10294"
+  ]
+ },
+ "96": {
+  "doi": "10.1111/jels.12413",
+  "urls": [
+   "https://onlinelibrary.wiley.com/doi/pdfdirect/10.1111/jels.12413",
+   "https://doi.org/10.1111/jels.12413",
+   "https://arxiv.org/pdf/2405.20362",
+   "http://arxiv.org/abs/2405.20362"
+  ]
+ },
+ "97": {
+  "doi": "10.3390/math13050856",
+  "urls": [
+   "https://www.mdpi.com/2227-7390/13/5/856/pdf?version=1741155108",
+   "https://doi.org/10.3390/math13050856"
+  ]
+ },
+ "98": {
+  "doi": "10.1145/3701228",
+  "urls": [
+   "https://arxiv.org/pdf/2401.17043",
+   "http://arxiv.org/abs/2401.17043"
+  ]
+ },
+ "99": {
+  "doi": "10.1109/tai.2025.3567369",
+  "urls": [
+   "https://arxiv.org/pdf/2505.07891",
+   "http://arxiv.org/abs/2505.07891"
+  ]
+ }
+}
