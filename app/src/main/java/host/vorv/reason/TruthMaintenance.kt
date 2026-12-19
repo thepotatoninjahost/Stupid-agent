@@ -7,9 +7,13 @@ package host.vorv.reason
 class TruthMaintenance(private val store: BeliefStore) {
 
     fun truthOf(evidence: List<Evidence>): Truth {
+        val active = evidence.filter { it.retractedAt == null }
+        // A model-only sentence is quarantined: it never moves truth until a
+        // non-model source corroborates the belief (docs/PLAN-REASONING-CORE.md §4.2).
+        val corroborated = active.any { it.source != EvidenceSource.MODEL && !it.negated }
         var truth = Truth()
-        for (row in evidence) {
-            if (row.retractedAt != null) continue
+        for (row in active) {
+            if (row.source == EvidenceSource.MODEL && !corroborated) continue
             truth = truth.revise(row.weight, row.negated)
         }
         return truth

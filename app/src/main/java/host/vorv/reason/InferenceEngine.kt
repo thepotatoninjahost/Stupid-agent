@@ -65,6 +65,7 @@ class InferenceEngine(
         val confidence: Double,
         val proof: Derivation,
         val negated: Boolean,
+        val contradictory: Boolean = false,
     )
 
     private data class EdgeStep(
@@ -108,6 +109,7 @@ class InferenceEngine(
 
             // 1. Direct beliefs.
             var directMatches = 0
+            val openQuery = Atom.isVariable(goal.subject) || Atom.isVariable(goal.objectValue)
             for (belief in candidates) {
                 if (overBudget(startedNs)) {
                     budgetHit = true
@@ -132,7 +134,9 @@ class InferenceEngine(
                 val term = Term.of(grounded.subject, grounded.relation, grounded.objectValue)
                 val negated = truth.frequency < 0.5
                 val proof = Derivation.Fact(term, truth.confidence, belief.evidenceIds(), negated)
-                out += Match(env, term, truth.confidence, proof, negated)
+                // Mark contradicted values so an open question can prefer a
+                // clean revised value; old evidence stays visible in the store.
+                out += Match(env, term, truth.confidence, proof, negated, contradictory = truth.isContradictory && openQuery)
             }
 
             // 2. Transitive closure for the built-in transitive relations.
@@ -289,7 +293,7 @@ class InferenceEngine(
                         if (containsProof != null) {
                             val conclusionEnv = Rules.unify(goal, Atom.of(finalTerm), envBase)
                             if (conclusionEnv != null) {
-                                val conf = minOf(ownsFact.confidence, containsProof.confidence) * rule.confidence * 0.9
+                                val conf = minOf(leafMinConfidence(ownsFact), leafMinConfidence(containsProof)) * rule.confidence * 0.9
                                 val ids = (ownsFact.evidenceIds + containsProof.evidenceIds).distinct()
                                 val proof = Derivation.Rule(
                                     ruleId = rule.id,
@@ -313,7 +317,16 @@ class InferenceEngine(
             return out
         }
 
+        private fun leafMinConfidence(derivation: Derivation): Double = when (derivation) {
+            is Derivation.Fact -> derivation.confidence
+            is Derivation.Rule -> derivation.premises.minOfOrNull { leafMinConfidence(it) } ?: derivation.confidence
+            is Derivation.Unknown -> 0.0
+        }
+
         private fun buildTransitiveProof(rule: Rule, relation: String, path: List<EdgeStep>): Derivation {
+            // The proof's confidence is its weakest premise × the rule's
+            // confidence × 0.9, applied once to the derivation — not decayed
+            // again at each hop (the plan requires 3–12 hop answers).
             fun step(index: Int): Derivation {
                 val edge = path[index]
                 val fact = Derivation.Fact(
@@ -325,7 +338,8 @@ class InferenceEngine(
                 if (index == path.lastIndex) return fact
                 val rest = step(index + 1)
                 val conclusion = Term.of(path[index].from, relation, path.last().to)
-                val confidence = minOf(fact.confidence, rest.confidence) * rule.confidence * 0.9
+                val confidence = minOf(leafMinConfidence(fact), leafMinConfidence(rest)) *
+                    rule.confidence * 0.9
                 val ids = (fact.evidenceIds + rest.evidenceIds).distinct()
                 return Derivation.Rule(
                     ruleId = rule.id,
@@ -396,7 +410,8 @@ class InferenceEngine(
                 }
             }
             val ranked = bestByTerm.values.sortedWith(
-                compareByDescending<Match> { proofDepth(it.proof) }
+                compareBy<Match> { it.contradictory }
+                    .thenByDescending { proofDepth(it.proof) }
                     .thenByDescending { it.confidence }
                     .thenBy { it.term.key },
             )

@@ -61,7 +61,14 @@ class CognitiveKernel(
     private val eventSink: KernelEventSink,
     private val tools: List<Tool>,
     private val outputDir: File,
+    private val toolExecutor: ToolExecutor,
 ) : KernelApi {
+    /** Constructor kept for callers and patch dispatch that pass the original three arguments. */
+    constructor(
+        eventSink: KernelEventSink,
+        tools: List<Tool>,
+        outputDir: File,
+    ) : this(eventSink, tools, outputDir, ToolExecutor(tools, eventSink, outputDir))
     companion object {
         /**
          * Owner's rule (docs/RULES.md): "If i accept a plan then it should be
@@ -871,146 +878,57 @@ class CognitiveKernel(
                                 )
                             }
 
-                            val tool = toolMap[tc.name]
-                            if (tool == null) {
-                                val errMsg = "Unknown tool: ${tc.name}"
-                                _trace.emit(TraceStep.Error(errMsg))
-                                messages.add(Llm.Message("tool", "{\"error\":\"$errMsg\"}", toolCallId = tc.id))
-                                continue
-                            }
-
-                            // ---- rate limit CHECK (per task, per tool) ----
-                            // M14 (code review, 2026-11): the CHECK stays
-                            // here, but the budget is CHARGED only after
-                            // arguments parse AND schema validation pass —
-                            // a call that never dispatches must not consume
-                            // the per-tool budget (the model used to burn
-                            // maxCallsPerTask on malformed attempts and then
-                            // get locked out of the tool entirely).
-                            val used = rateCounts.getOrDefault(tc.name, 0)
-                            if (used >= tool.maxCallsPerTask) {
-                                val errMsg = "Rate limit: '${tc.name}' already called $used times this task " +
-                                    "(max ${tool.maxCallsPerTask}). Stop repeating it."
-                                _trace.emit(TraceStep.Error(errMsg))
-                                messages.add(Llm.Message("tool", "{\"error\":\"$errMsg\"}", toolCallId = tc.id))
-                                exhaustedCalls++
-                                if (exhaustedCalls >= MAX_EXHAUSTED_CALLS) {
-                                    val asked = "I stopped because I kept calling tools whose budget for " +
-                                        "this task was already used up ($exhaustedCalls calls in a row). " +
-                                        "Nothing was executed for those calls. I may be stuck. Do you want " +
-                                        "me to continue, or should I try a different way?"
-                                    _trace.emit(TraceStep.Done(asked.take(200), iterations))
-                                    eventSink.logEpisode(
-                                        "task_completed", "stuck on exhausted tools",
-                                        "{\"iterations\":$iterations,\"taskId\":\"$taskId\"}",
-                                    )
-                                    return KernelApi.TaskResult(
-                                        false, asked, iterations, toolCitations, toolCallCount,
-                                        error = "stuck_exhausted",
-                                    )
-                                }
-                                continue
-                            }
-                            // A call that actually runs proves the model is not
-                            // merely repeating a closed door.
-                            exhaustedCalls = 0
-
-                            val parsed = parseToolArguments(tc.arguments)
-                            if (parsed == null) {
-                                val got = tc.arguments.trim().take(160).ifBlank { "(empty)" }
-                                val errMsg = "Invalid arguments for tool '${tool.name}': " +
-                                    "the arguments must be a JSON object, but got: $got. " +
-                                    "Nothing was executed. Fix the JSON arguments and call " +
-                                    "'${tool.name}' again."
-                                _trace.emit(TraceStep.Error(errMsg))
-                                messages.add(Llm.Message(
-                                    "tool",
-                                    JsonObject().apply { addProperty("error", errMsg) }.toString(),
-                                    toolCallId = tc.id,
-                                ))
-                                continue
-                            }
-                            val input = parsed.asJsonObject
-
-                            // ---- schema validation before dispatch ----
-                            // A template-rendered call writes scalars as text;
-                            // match them to the declared types before judging.
-                            val args = ToolCallValidator.coerce(tool, input)
-                            val validationError = ToolCallValidator.validate(tool, args)
-                            if (validationError != null) {
-                                _trace.emit(TraceStep.Error(validationError))
-                                messages.add(Llm.Message("tool", "{\"error\":\"$validationError\"}", toolCallId = tc.id))
-                                continue
-                            }
-
-                            // M14: validated — NOW the call is real. Charge it.
-                            rateCounts[tc.name] = used + 1
-                            anyToolExecuted = true
-
-                            _trace.emit(TraceStep.ToolStart(iterations, tc.name, args))
-
-                            val tCtx = ToolContext(
+                            val outcome = toolExecutor.execute(
+                                request = tc,
                                 taskId = taskId,
                                 iteration = iterations,
+                                callIndex = toolCallCount + 1,
                                 workspaceUri = workspaceUri,
                                 confirm = confirm,
                                 decide = decide,
                                 decidePlan = decidePlan,
+                                rateCounts = rateCounts,
+                                emit = { _trace.emit(it) },
                             )
-
-                            val t0 = System.currentTimeMillis()
-                            val result = try {
-                                withTimeoutOrNull(tool.timeoutMs) { tool.run(args, tCtx) }
-                                    ?: ToolResult(
-                                        ok = false,
-                                        output = "",
-                                        stderr = "",
-                                        error = "Tool '${tc.name}' timed out after ${tool.timeoutMs}ms " +
-                                            "(kernel-enforced wall-clock budget).",
-                                        durationMs = System.currentTimeMillis() - t0,
-                                    )
-                            } catch (e: CancellationException) {
-                                // v0.6.16: user pressed STOP mid-tool — propagate.
-                                // (withTimeoutOrNull only eats its OWN timeout;
-                                // job cancellation must not become a ToolResult,
-                                // or the loop would keep spinning after cancel.)
-                                throw e
-                            } catch (e: Exception) {
-                                ToolResult(ok = false, output = "", stderr = "", error = e.message,
-                                    durationMs = System.currentTimeMillis() - t0)
+                            when (outcome.kind) {
+                                ToolExecutor.Kind.UNKNOWN_TOOL -> {
+                                    messages.add(outcome.toolMessage)
+                                    continue
+                                }
+                                ToolExecutor.Kind.RATE_LIMITED -> {
+                                    messages.add(outcome.toolMessage)
+                                    exhaustedCalls++
+                                    if (exhaustedCalls >= MAX_EXHAUSTED_CALLS) {
+                                        val asked = "I stopped because I kept calling tools whose budget for " +
+                                            "this task was already used up ($exhaustedCalls calls in a row). " +
+                                            "Nothing was executed for those calls. I may be stuck. Do you want " +
+                                            "me to continue, or should I try a different way?"
+                                        _trace.emit(TraceStep.Done(asked.take(200), iterations))
+                                        eventSink.logEpisode(
+                                            "task_completed", "stuck on exhausted tools",
+                                            "{\"iterations\":$iterations,\"taskId\":\"$taskId\"}",
+                                        )
+                                        return KernelApi.TaskResult(
+                                            false, asked, iterations, toolCitations, toolCallCount,
+                                            error = "stuck_exhausted",
+                                        )
+                                    }
+                                    continue
+                                }
+                                ToolExecutor.Kind.INVALID_ARGUMENTS -> {
+                                    messages.add(outcome.toolMessage)
+                                    continue
+                                }
+                                ToolExecutor.Kind.EXECUTED -> Unit
                             }
-                            val actualMs = System.currentTimeMillis() - t0
+                            exhaustedCalls = 0
+                            anyToolExecuted = true
+                            val result = outcome.result!!
                             toolCallCount++
                             lastToolOk = result.ok
                             lastToolName = tc.name
                             lastToolError = result.error
                             if (result.ok && tc.name == "build_app") sawSuccessfulBuildApp = true
-
-                            // ---- full-output persistence (M-7) ----
-                            // N-M2 (VRA-2026-1103): the per-task call index is part of the
-                            // filename — two calls to the same tool within one iteration
-                            // (parallel tool calls) can no longer overwrite each other's
-                            // persisted output while both DB rows point at one file.
-                            val (preview, outputFilePath) = persistFullOutput(
-                                taskId, iterations, tc.name, result.output, toolCallCount,
-                            )
-
-                            // Persist verifiable log
-                            eventSink.insertToolCall(host.vorv.data.entity.ToolCall(
-                                taskId = taskId,
-                                iteration = iterations,
-                                toolName = tc.name,
-                                inputJson = args.toString(),
-                                outputJson = preview,
-                                exitCode = result.exitCode,
-                                durationMs = actualMs,
-                                errorMessage = result.error,
-                                outputFilePath = outputFilePath,
-                            ))
-
-                            // Update skill tracker (ensureExists first — audit M-8/M-9:
-                            // a skill row missing at UPDATE time silently no-ops).
-                            eventSink.recordSkillResult(tc.name, result.ok)
 
                             // Capture citation
                             result.citation?.let { toolCitations.add(it) }
@@ -1035,43 +953,7 @@ class CognitiveKernel(
                                 }
                             }
 
-                            _trace.emit(TraceStep.ToolEnd(iterations, tc.name, result))
-
-                            // Feed real result back to LLM — never invented
-                            // A-54: the model must be able to tell a cut result
-                            // from a complete one. The full text is already on
-                            // disk; name it, its length and the cut explicitly.
-                            val outputCut = result.output.length > LLM_VISIBLE_TOOL_OUTPUT_CHARS
-                            val stderrCut = result.stderr.length > STDERR_VISIBLE_CHARS
-                            val toolResultJson = JsonObject().apply {
-                                addProperty("ok", result.ok)
-                                addProperty("output", preview)
-                                if (outputCut) {
-                                    addProperty("output_truncated", true)
-                                    addProperty("output_chars", result.output.length)
-                                    outputFilePath?.let { addProperty("output_path", it) }
-                                }
-                                if (result.error != null) addProperty("error", result.error)
-                                if (result.stderr.isNotBlank()) {
-                                    addProperty(
-                                        "stderr",
-                                        if (stderrCut) {
-                                            result.stderr.take(STDERR_VISIBLE_CHARS) +
-                                                "…(truncated at $STDERR_VISIBLE_CHARS chars; " +
-                                                "full stderr was ${result.stderr.length} chars)"
-                                        } else {
-                                            result.stderr
-                                        },
-                                    )
-                                    if (stderrCut) addProperty("stderr_truncated", true)
-                                }
-                                if (result.citation != null) add("citation", JsonObject().apply {
-                                    addProperty("type", result.citation.type)
-                                    addProperty("ref", result.citation.ref)
-                                    addProperty("label", result.citation.label)
-                                })
-                            }
-                            messages.add(Llm.Message("tool", toolResultJson.toString(), toolCallId = tc.id))
+                            messages.add(outcome.toolMessage)
 
                             // ---- v0.6.16: consecutive-failure bookkeeping ----
                             if (result.error != null) lastToolError = result.error

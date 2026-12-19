@@ -239,6 +239,49 @@ class MainActivity : ComponentActivity() {
         }
         BootTracer.step(this, "notif_perm_check_end")
 
+        // Debug-only Phase 4 head-to-head trigger (docs/PLAN-REASONING-CORE.md §12):
+        // `adb shell am start -n host.vorv/.MainActivity --es run_reasoning_bench 1`
+        // runs the device benchmark on the real configured cloud model and writes
+        // filesDir/reasoning-bench.json (no keys, no release path).
+        if (BuildConfig.DEBUG && intent?.getStringExtra("run_reasoning_bench") == "1") {
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    app.secrets.awaitSeedForTest(10_000)
+                    val pid = app.prefs.cloudProviderId.first()
+                        .takeIf { host.vorv.llm.provider.ProviderRegistry.byId(it) != null }
+                        ?: host.vorv.llm.provider.ProviderRegistry.DEFAULT_ID
+                    val route = host.vorv.llm.provider.ProviderPool.routesFor(
+                        pid,
+                        app.prefs.cloudBaseUrl.first(),
+                        app.prefs.cloudCustomModel.first(),
+                        app.secrets.keys.value,
+                    ).firstOrNull { it.apiKey.isNotBlank() && it.baseUrl.isNotBlank() && it.modelId.isNotBlank() }
+                        ?: error("no keyed cloud route is configured")
+                    val provider = host.vorv.llm.provider.ProviderRegistry.byId(route.providerId)
+                    val cloud = host.vorv.llm.CloudLlm(
+                        apiKey = route.apiKey,
+                        baseUrl = route.baseUrl,
+                        modelName = route.modelId,
+                        provider = provider,
+                    )
+                    val bench = host.vorv.reason.ReasoningDeviceBench(applicationContext, cloud)
+                    val report = bench.run()
+                    bench.writeJson(report)
+                    Log.i("Vorv/ReasonBench", "done: legacy=${report.legacy.correct}/${report.legacy.tasks} " +
+                        "core=${report.core.correct}/${report.core.tasks} ${report.speedVerdict}")
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e("Vorv/ReasonBench", "failed: ${e.javaClass.simpleName}: ${e.message}")
+                    host.vorv.tools.Attempt.of("writing the reasoning bench error") {
+                        val clean = (e.message ?: e.javaClass.simpleName).replace("\"", "'").take(300)
+                        java.io.File(filesDir, host.vorv.reason.ReasoningDeviceBench.FILE_NAME)
+                            .writeText("{\"error\":\"$clean\"}")
+                    }
+                }
+            }
+        }
+
         BootTracer.step(this, "setcontent_begin")
         setContent {
             VorvTheme {

@@ -92,6 +92,9 @@ internal fun AgentViewModel.buildToolRoster(): List<Tool> {
     patched("host.vorv.tools.MemoryRecallTool", db, meaning, meaningOn) {
         MemoryRecallTool(db, meaning, meaningOn)
     },
+    BeliefAssertTool(reasoningCore),
+    BeliefQueryTool(reasoningCore),
+    BeliefRetractTool(reasoningCore),
     MemoryWebTool(db.knowledgeGraphDao()),
     patched("host.vorv.tools.JsExecTool") { JsExecTool() },
     ComputerTool(appContext, python),

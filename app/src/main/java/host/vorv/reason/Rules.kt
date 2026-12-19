@@ -30,40 +30,49 @@ data class Rule(
 
 object Rules {
     val BUILT_IN: List<Rule> = listOf(
+        // Built-in logical rules are deductively valid (confidence 1.0); the
+        // weighted 0.9 inference factor is applied once to the derived answer.
         Rule(
             "located-in-transitive",
             listOf(Atom("?x", "located-in", "?y"), Atom("?y", "located-in", "?z")),
             Atom("?x", "located-in", "?z"),
+            confidence = 1.0,
         ),
         Rule(
             "part-of-transitive",
             listOf(Atom("?x", "part-of", "?y"), Atom("?y", "part-of", "?z")),
             Atom("?x", "part-of", "?z"),
+            confidence = 1.0,
         ),
         Rule(
             "is-a-transitive",
             listOf(Atom("?x", "is-a", "?y"), Atom("?y", "is-a", "?z")),
             Atom("?x", "is-a", "?z"),
+            confidence = 1.0,
         ),
         Rule(
             "contains-transitive",
             listOf(Atom("?x", "contains", "?y"), Atom("?y", "contains", "?z")),
             Atom("?x", "contains", "?z"),
+            confidence = 1.0,
         ),
         Rule(
             "needs-transitive",
             listOf(Atom("?x", "needs", "?y"), Atom("?y", "needs", "?z")),
             Atom("?x", "needs", "?z"),
+            confidence = 1.0,
         ),
         Rule(
             "links-to-transitive",
             listOf(Atom("?x", "links-to", "?y"), Atom("?y", "links-to", "?z")),
             Atom("?x", "links-to", "?z"),
+            confidence = 1.0,
         ),
         Rule(
             "owns-through-contains",
             listOf(Atom("?x", "owns", "?y"), Atom("?y", "contains", "?z")),
             Atom("?x", "owns", "?z"),
+            confidence = 1.0,
         ),
     )
 

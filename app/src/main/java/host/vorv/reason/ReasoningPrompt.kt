@@ -48,6 +48,29 @@ class ReasoningCore(
         now: Long = System.currentTimeMillis(),
         citationRef: String? = null,
     ): List<Belief> {
+        // Explicit forgetting retires the named belief's evidence; history stays
+        // in the store, but the belief becomes unknown (docs/PLAN-REASONING-CORE.md §4.1/§10 R5).
+        val forget = FORGET_LEAD.matchEntire(text.trim())
+        if (forget != null) {
+            val targetText = forget.groupValues[1].trim()
+            val statements = Extract.userMessage(targetText).statements
+            val changed = mutableListOf<Belief>()
+            for (statement in statements) {
+                val matches = store.all().filter { existing ->
+                    existing.activeEvidence().isNotEmpty() &&
+                        existing.term.subject == statement.term.subject &&
+                        compatibleRelations(existing.term.relation, statement.term.relation) &&
+                        (existing.term.objectValue == statement.term.objectValue ||
+                            existing.term.subject == statement.term.subject &&
+                            existing.term.relation == statement.term.relation)
+                }
+                for (old in matches) {
+                    val updated = maintenance.retractAll(old.term.key, now) ?: old
+                    changed += updated
+                }
+            }
+            return changed
+        }
         val extraction = Extract.userMessage(text)
         if (extraction.question != null) return emptyList()
         val source = if (extraction.isCorrection) EvidenceSource.CORRECTION else EvidenceSource.USER
@@ -186,6 +209,10 @@ class ReasoningCore(
     }
 
     private fun Belief.citationType(): String = "memory"
+
+    private companion object {
+        val FORGET_LEAD = Regex("^(?:please\\s+)?forget(?:\\s+that)?\\s+(.+)$", RegexOption.IGNORE_CASE)
+    }
 }
 
 /** Formats active beliefs with evidence for the model prompt within a budget. */

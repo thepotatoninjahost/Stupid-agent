@@ -107,6 +107,19 @@ class AgentViewModel(
     internal fun <T : host.vorv.tools.Tool> patched(fqcn: String, vararg args: Any?, make: () -> T): T =
         (PatchRegistry.create(host.vorv.tools.Tool::class.java, fqcn, *args) as T?) ?: make()
 
+    /**
+     * docs/PLAN-REASONING-CORE.md — task-scoped working memory, evidence-backed
+     * beliefs, inference and the controller. It is used by send()/promptSection
+     * on every real task, not a side module. Room keeps the beliefs and
+     * procedures across process restarts.
+     */
+    internal val reasoningCore = host.vorv.reason.ReasoningCore(
+        store = host.vorv.reason.RoomBeliefStore(db),
+    )
+    internal val skillLibrary = host.vorv.reason.SkillLibrary(
+        host.vorv.reason.RoomProcedureStore(db),
+    )
+
     private val tools: List<host.vorv.tools.Tool> = buildToolRoster()
 
     private val outputDir = File(appContext.cacheDir, "tool_outputs")
@@ -119,13 +132,6 @@ class AgentViewModel(
         db.knowledgeGraphDao(),
         db.knowledgeDao(),
     )
-
-    /**
-     * docs/PLAN-REASONING-CORE.md — task-scoped working memory, evidence-backed
-     * beliefs, inference and the controller. It is used by send()/promptSection
-     * on every real task, not a side module.
-     */
-    internal val reasoningCore = host.vorv.reason.ReasoningCore()
 
     /** Once-per-process guard for the 0.9.60 knowledge-web repair. */
     @Volatile private var knowledgeWebRepairDone = false
@@ -155,12 +161,28 @@ class AgentViewModel(
     // correct the generated patch was. `trace` and `emitTelemetry` now live
     // on KernelApi, so the field holds the interface type and there is no
     // cross-classloader cast left to fail.
-    private val kernel: host.vorv.kernel.KernelApi =
-        host.vorv.watchdog.PatchRegistry.create(
+    private val kernelEventSink = RoomKernelEventSink(db)
+    private val sharedToolExecutor = host.vorv.kernel.ToolExecutor(
+        tools,
+        kernelEventSink,
+        outputDir,
+        skillLibrary,
+    )
+    private val kernel: host.vorv.kernel.KernelApi = run {
+        val wrapped = host.vorv.watchdog.PatchRegistry.create(
             host.vorv.kernel.KernelApi::class.java,
             CognitiveKernel::class.java.name,
-            RoomKernelEventSink(db), tools, outputDir,
-        ) ?: CognitiveKernel(RoomKernelEventSink(db), tools, outputDir)
+            kernelEventSink, tools, outputDir,
+        ) ?: CognitiveKernel(kernelEventSink, tools, outputDir, sharedToolExecutor)
+        host.vorv.reason.ReasoningKernel(
+            wrapped = wrapped,
+            core = reasoningCore,
+            tools = tools,
+            toolExecutor = sharedToolExecutor,
+            skillLibrary = skillLibrary,
+            eventSink = kernelEventSink,
+        )
+    }
 
     private val _state = MutableStateFlow(AgentState())
     val state: StateFlow<AgentState> = _state.asStateFlow()

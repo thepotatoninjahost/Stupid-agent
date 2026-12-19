@@ -28,6 +28,10 @@ object Extract {
     private val WHO_OWNS = Regex("^who\\s+owns\\s+(.+)$", RegexOption.IGNORE_CASE)
     private val WHAT_DOES_CONTAIN =
         Regex("^what\\s+(?:does|do)\\s+(.+?)\\s+contain$", RegexOption.IGNORE_CASE)
+    private val WHAT_DOES_NEED =
+        Regex("^what\\s+(?:does|do)\\s+(.+?)\\s+need$", RegexOption.IGNORE_CASE)
+    private val WHAT_DOES_LINK_TO =
+        Regex("^what\\s+(?:does|do)\\s+(.+?)\\s+links?\\s+to$", RegexOption.IGNORE_CASE)
     private val WHAT_IS = Regex("^what(?:'s|\\s+is|\\s+are)\\s+(.+)$", RegexOption.IGNORE_CASE)
     private val IS_IN = Regex("^is\\s+(.+?)\\s+(?:in|inside|on|at)\\s+(.+)$", RegexOption.IGNORE_CASE)
     private val IS_A_QUESTION = Regex("^is\\s+(.+?)\\s+(?:a|an)\\s+(.+)$", RegexOption.IGNORE_CASE)
@@ -112,6 +116,14 @@ object Extract {
             val subj = Term.normalizePart(m.groupValues[1])
             val obj = Term.normalizePart(singularize(m.groupValues[2]))
             if (subj.isNotEmpty() && obj.isNotEmpty()) return Atom(subj, "is-a", obj)
+        }
+        WHAT_DOES_NEED.matchEntire(q)?.let { m ->
+            val subj = Term.normalizePart(m.groupValues[1])
+            if (subj.isNotEmpty()) return Atom(subj, "needs", "?what")
+        }
+        WHAT_DOES_LINK_TO.matchEntire(q)?.let { m ->
+            val subj = Term.normalizePart(m.groupValues[1])
+            if (subj.isNotEmpty()) return Atom(subj, "links-to", "?what")
         }
         WHAT_IS.matchEntire(q)?.let { m ->
             val subj = Term.normalizePart(m.groupValues[1])
