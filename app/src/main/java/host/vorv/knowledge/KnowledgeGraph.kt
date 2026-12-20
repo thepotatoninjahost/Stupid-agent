@@ -37,8 +37,17 @@ object KnowledgeGraph {
         val accessCount: Int,
     )
 
-    /** Pure in-memory edge. */
-    data class Edge(val from: String, val to: String, val relation: String, val weight: Float)
+    /**
+     * Pure in-memory edge. [ts] is when the association was learned or
+     * refreshed; null means age unknown and the weight is used as stored.
+     */
+    data class Edge(
+        val from: String,
+        val to: String,
+        val relation: String,
+        val weight: Float,
+        val ts: Long? = null,
+    )
 
     /**
      * A pair of unrelated notes held together as a recombination candidate.
@@ -90,6 +99,23 @@ object KnowledgeGraph {
             .distinct()
 
     /**
+     * Age-faded relation weight. MemoryBank-style exponential forgetting
+     * R = exp(-t/S), with strength S longer for stronger edges; a floor keeps
+     * an old link weak but recallable instead of deleting it.
+     */
+    private const val EDGE_FADE_FLOOR = 0.2f
+
+    private fun agedWeight(edge: Edge, now: Long?): Float {
+        val base = edge.weight.coerceIn(0f, 1f)
+        val ts = edge.ts ?: return base
+        if (now == null || now <= ts) return base
+        val ageDays = (now - ts).toDouble() / 86_400_000.0
+        val strengthDays = 30.0 * (0.5 + base)
+        val retention = kotlin.math.exp(-ageDays / strengthDays).toFloat()
+        return base * maxOf(EDGE_FADE_FLOOR, retention)
+    }
+
+    /**
      * Associative activation. Deterministic; empty when nothing wakes.
      */
     fun activate(
@@ -100,6 +126,8 @@ object KnowledgeGraph {
         maxEdges: Int = 10,
         /** Meaning closeness of each node to the message, from the stored vectors. */
         nearness: Map<String, Float> = emptyMap(),
+        /** Clock for fading old edges; null uses stored weights unchanged. */
+        now: Long? = null,
     ): Activation {
         if (nodes.isEmpty() || maxNodes <= 0) return Activation(emptyList(), emptyList(), emptyMap())
 
@@ -120,30 +148,53 @@ object KnowledgeGraph {
             val wakeByWord = if (hits > 0) n.salience * hits else 0f
             val near = (nearness[n.id] ?: 0f).coerceIn(0f, 1f)
             val wakeByNearness = if (near > 0f) n.salience * near else 0f
-            val wake = maxOf(wakeByWord, wakeByNearness)
+            // Hybrid evidence: when word and meaning both wake a note, both
+            // count (dense + lexical fusion). Half of the weaker channel is
+            // added so extra cues strengthen but do not dominate.
+            val wake = when {
+                wakeByWord > 0f && wakeByNearness > 0f -> {
+                    val strong = maxOf(wakeByWord, wakeByNearness)
+                    val weak = minOf(wakeByWord, wakeByNearness)
+                    strong + 0.5f * weak
+                }
+                wakeByWord > 0f -> wakeByWord
+                else -> wakeByNearness
+            }
             if (wake > 0f) seed[n.id] = wake
         }
         if (seed.isEmpty()) return Activation(emptyList(), emptyList(), emptyMap())
 
         // 2. Spread: association carries activation across the web.
-        val adjacency = HashMap<String, MutableList<Edge>>()
-        for (e in edges) {
-            adjacency.getOrPut(e.from) { mutableListOf() }.add(e)
-            adjacency.getOrPut(e.to) { mutableListOf() }.add(e)
-        }
-        val scores = HashMap<String, Float>(seed)
         // An edge is identified by its endpoints and relation, not by object
         // identity: two rows for the same relation are one association, and
         // the old `e2 === e` skip only caught the very same object, so a
         // duplicate walked the second hop twice (finding 24).
         fun key(e: Edge): String =
             "${minOf(e.from, e.to)}|${maxOf(e.from, e.to)}|${e.relation}"
+        val uniqueEdges = edges.distinctBy { key(it) }
+        val adjacency = HashMap<String, MutableList<Edge>>()
+        val incident = HashMap<String, MutableSet<String>>()
+        for (e in uniqueEdges) {
+            val k = key(e)
+            adjacency.getOrPut(e.from) { mutableListOf() }.add(e)
+            if (e.to != e.from) adjacency.getOrPut(e.to) { mutableListOf() }.add(e)
+            incident.getOrPut(e.from) { mutableSetOf() }.add(k)
+            incident.getOrPut(e.to) { mutableSetOf() }.add(k)
+        }
+        // Synaptic scaling: a node with many incoming associations has its
+        // spread gain normalised toward two links, so hubs do not saturate
+        // recall while a specific one-link neighbour keeps full strength.
+        fun fanInScale(id: String): Float {
+            val degree = incident[id]?.size ?: 0
+            return if (degree <= 2) 1f else 2f / degree
+        }
+        val scores = HashMap<String, Float>(seed)
         for ((seedId, seedScore) in seed) {
             val firstHop = HashSet<String>()
             for (e in adjacency[seedId].orEmpty()) {
                 if (!firstHop.add(key(e))) continue
                 val other = if (e.from == seedId) e.to else e.from
-                val gain = 0.45f * e.weight * seedScore
+                val gain = 0.45f * agedWeight(e, now) * seedScore * fanInScale(other)
                 scores[other] = (scores[other] ?: 0f) + gain
                 // Second hop from the first-hop node.
                 val secondHop = HashSet<String>()
@@ -152,7 +203,8 @@ object KnowledgeGraph {
                     val third = if (e2.from == other) e2.to else e2.from
                     if (seed.containsKey(third)) continue // already seeded
                     if (!secondHop.add(key(e2))) continue
-                    scores[third] = (scores[third] ?: 0f) + 0.15f * e2.weight * gain
+                    scores[third] = (scores[third] ?: 0f) +
+                        0.15f * agedWeight(e2, now) * gain * fanInScale(third)
                 }
             }
         }
@@ -181,6 +233,8 @@ object KnowledgeGraph {
         edges: List<Edge>,
         maxHops: Int = 2,
         maxResults: Int = 50,
+        /** Clock for fading old edges; null uses stored weights unchanged. */
+        now: Long? = null,
     ): List<RelationPath> {
         if (seeds.isEmpty() || edges.isEmpty() || maxHops <= 0 || maxResults <= 0) return emptyList()
         val seedSet = seeds.toCollection(LinkedHashSet())
@@ -218,7 +272,7 @@ object KnowledgeGraph {
             for (e in adjacency[seed].orEmpty()) {
                 val other = if (e.from == seed) e.to else e.from
                 if (other == seed || other in seedSet) continue
-                val w = Walk(other, emptyList(), listOf(e.relation), e.weight.coerceIn(0f, 1f), 1)
+                val w = Walk(other, emptyList(), listOf(e.relation), agedWeight(e, now), 1)
                 consider(w)
                 if (maxHops > 1) queue.add(w)
             }
@@ -233,7 +287,7 @@ object KnowledgeGraph {
                         nodeId = other,
                         via = cur.via + cur.nodeId,
                         relations = cur.relations + e.relation,
-                        weight = cur.weight * e.weight.coerceIn(0f, 1f),
+                        weight = cur.weight * agedWeight(e, now),
                         hops = cur.hops + 1,
                     )
                     consider(next)

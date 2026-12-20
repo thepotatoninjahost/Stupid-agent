@@ -535,12 +535,15 @@ class MemoryRecallTool(
                 emptyList(),
             ) {
                 val edges = db.knowledgeGraphDao().recentEdges(1000).map {
-                    host.vorv.knowledge.KnowledgeGraph.Edge(it.fromId, it.toId, it.relation, it.weight)
+                    host.vorv.knowledge.KnowledgeGraph.Edge(
+                        it.fromId, it.toId, it.relation, it.weight, ts = it.ts,
+                    )
                 }
                 host.vorv.knowledge.KnowledgeGraph.relationPaths(
                     seeds = seedEntries.map { it.id },
                     edges = edges,
                     maxHops = 2,
+                    now = System.currentTimeMillis(),
                 )
             }
             for (path in graphPaths) {

@@ -192,7 +192,7 @@ class MemoryWebTool(
             dao.recentEdges(1000)
         }
         val graphEdges = allEdges.map {
-            KnowledgeGraph.Edge(it.fromId, it.toId, it.relation, it.weight)
+            KnowledgeGraph.Edge(it.fromId, it.toId, it.relation, it.weight, ts = it.ts)
         }
         val nodeById = allNodes.associateBy { it.id }
         val sb = StringBuilder("Knowledge-web matches for '$q':")
@@ -211,7 +211,9 @@ class MemoryWebTool(
             sb.appendLine("  ${capWithMarker(h.content, 400)}")
             val edges = touching.filter { it.fromId == h.id || it.toId == h.id }
             val through = if (graphEdges.isNotEmpty()) {
-                KnowledgeGraph.relationPaths(listOf(h.id), graphEdges, maxHops = 2)
+                KnowledgeGraph.relationPaths(
+                    listOf(h.id), graphEdges, maxHops = 2, now = System.currentTimeMillis(),
+                )
                     .filter { it.viaIds.isNotEmpty() && it.nodeId != h.id && it.nodeId in nodeById }
                     .take(3)
             } else {
@@ -282,11 +284,13 @@ class MemoryWebTool(
             dao.recentEdges(1000)
         }
         val graphEdges = allEdges.map {
-            KnowledgeGraph.Edge(it.fromId, it.toId, it.relation, it.weight)
+            KnowledgeGraph.Edge(it.fromId, it.toId, it.relation, it.weight, ts = it.ts)
         }
         val activeById = activeNodes.associateBy { it.id }
         val through = if (graphEdges.isNotEmpty()) {
-            KnowledgeGraph.relationPaths(listOf(n.id), graphEdges, maxHops = 2)
+            KnowledgeGraph.relationPaths(
+                listOf(n.id), graphEdges, maxHops = 2, now = System.currentTimeMillis(),
+            )
                 .filter { it.viaIds.isNotEmpty() && it.nodeId != n.id && it.nodeId in activeById }
                 .take(5)
         } else {

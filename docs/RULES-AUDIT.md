@@ -2,7 +2,7 @@
 
 This page checks the app against `docs/RULES.md`, one rule at a time, in the order the rules page states them.
 
-**Last checked: 2026-12-20, after order 6 (rules 3 and 5: meaning, explicit word/phrase, relation), version 0.9.66-beta.** Earlier revisions of this page were written against 0.9.40 and were stale; each line below was rechecked against the source now. Paths are under `app/src/main/java/host/vorv/` unless full test paths are shown.
+**Last checked: 2026-12-20, after order 7 (rules 3 and 5: meaning, explicit word/phrase, relation), version 0.9.67-beta.** Earlier revisions of this page were written against 0.9.40 and were stale; each line below was rechecked against the source now. Paths are under `app/src/main/java/host/vorv/` unless full test paths are shown.
 
 Status counts: **16 OBEYED, 1 NEEDS MR.ZEDMIN (rule 13), 0 BROKEN, 0 UNKNOWN.**
 
@@ -37,6 +37,7 @@ The "Waiting for his decision" list on the rules page is a list of questions, no
 - `memory_web` query seeds by meaning (word matches fill spare slots), shows `--near` associations from stored vectors on the phone (no cloud call, so nearness still works when the provider is down), and shows `--through` paths for notes related through another note; `node` lists meaning-near and through-notes too.
 - Explicit word/phrase request: `memory_web` query with `match='words'` returns only notes that literally contain the requested whole word or phrase in order (no substring or reordered-word matches).
 - Recombination across unrelated notes: meaning-remote notes get a weak `recombines` edge and awake notes are paired with remote real notes in a `Recombination` block in the prompt; no new note text is invented. Pinned by `KnowledgeWebRule3Test` (5 tests failed on old HEAD, pass after the change) and `MemoryRule6Test` (6 tests failed on old HEAD, pass after the change); `MemoryRule6OfflineNearTest` pins nearness from stored vectors when the cloud times out (2 tests failed before that change, pass after).
+- Order 7 research fixes: `KnowledgeGraph.activate` fuses word and meaning evidence instead of max(), damps spread into many-link hubs (synaptic scaling toward two links), and fades old edge weights on read (`agedWeight`, floor 0.2, no deletion); `relationPaths` applies the same fade. Edge timestamps are passed at every call site. Pinned by `KnowledgeGraphOrder7Test` (4 tests failed to compile before the change, pass after).
 
 ## 4. On-phone 9B model (OmniCoder-9B, 5.31 GB): HELD
 
@@ -56,7 +57,7 @@ The "Waiting for his decision" list on the rules page is a list of questions, no
 - Exact identifiers such as error codes and file names still match directly through the word path when meaning finds nothing (or when the setting is off/no key is available).
 - `MemoryMeaningIndex` stores vectors on the phone and catches up new or changed notes in batches; `MemoryWriteTool` indexes a note as it is written.
 - When meaning is unavailable or off, the answer says plainly that word matching was used (`WORD_ONLY_NO_KEY` / `WORD_ONLY_UNAVAILABLE`), never silently.
-- New tests: `MemoryMeaningPrimaryTest` (meaning keeps the first slot; exact identifier still found), `MemoryMeaningRecallTest` contracts, `MemoryRule6Test` (literal word/phrase, near-in-meaning relation, and through-other-notes relation for recall and the web; all 6 failed on old HEAD), and `MemoryRule6OfflineNearTest` (nearness from stored vectors during a cloud timeout; 2 failed before the change).
+- New tests: `MemoryMeaningPrimaryTest` (meaning keeps the first slot; exact identifier still found), `MemoryMeaningRecallTest` contracts, `MemoryRule6Test` (literal word/phrase, near-in-meaning relation, and through-other-notes relation for recall and the web; all 6 failed on old HEAD), `MemoryRule6OfflineNearTest` (nearness from stored vectors during a cloud timeout; 2 failed before the change), and `KnowledgeGraphOrder7Test` (hybrid word+meaning seeding, hub fan-in dampening, and edge fading on read; 4 tests failed before the change).
 
 `memory_web` query and `KnowledgeGraph.activate` seed by meaning through `KnowledgeWebMeaning`; `memory_web` query also shows near and through-other-notes relations and supports the explicit `match='words'` path (token matching remains only as the fallback when meaning is off/unavailable or for exact identifiers).
 

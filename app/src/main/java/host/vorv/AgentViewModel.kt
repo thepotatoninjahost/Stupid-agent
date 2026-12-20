@@ -2691,7 +2691,7 @@ class AgentViewModel(
             host.vorv.knowledge.KnowledgeGraph.Node(it.id, it.kind, it.topic, it.content, it.salience, it.accessCount)
         }
         val edges = edgeRows.map {
-            host.vorv.knowledge.KnowledgeGraph.Edge(it.fromId, it.toId, it.relation, it.weight)
+            host.vorv.knowledge.KnowledgeGraph.Edge(it.fromId, it.toId, it.relation, it.weight, ts = it.ts)
         }
         // Meaning nearness seeds the web even when no word matches; when the
         // meaning index is off/unavailable the word path still works.
@@ -2706,6 +2706,7 @@ class AgentViewModel(
             maxNodes = if (localEngine) 8 else 16,
             maxEdges = if (localEngine) 6 else 12,
             nearness = nearness,
+            now = System.currentTimeMillis(),
         )
         if (baseActivation.nodes.isEmpty()) return ""
         // Recombination across unrelated notes: carry real remote notes side
