@@ -182,8 +182,10 @@ class UiAutomationService : AccessibilityService() {
         if (nodeInSession(node.packageName?.toString(), target, node.isVisibleToUser)) {
             val t = node.text?.toString().orEmpty()
             val d = node.contentDescription?.toString().orEmpty()
+            val h = if (node.isEditable) node.hintText?.toString().orEmpty() else ""
             val needle = lookup.text ?: ""
-            val hit = labelMatches(t, needle, lookup.exact) || labelMatches(d, needle, lookup.exact)
+            val hit = labelMatches(t, needle, lookup.exact) || labelMatches(d, needle, lookup.exact) ||
+                (node.isEditable && labelMatches(h, needle, lookup.exact))
             if (hit) return node
         }
         for (i in 0 until node.childCount) {

@@ -21,7 +21,9 @@ object AppBuildModel {
     const val PRIMARY = "nvidia/nemotron-3-ultra-550b-a55b"
 
     val FALLBACKS = listOf(
-        "nvidia/nemotron-3.5-bolt-e4b",
+        // Live on the owner's NVIDIA key on 2026-12-20; tried before the
+        // retired 49B suggestion so an app job does not stop on the big model.
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
         "nvidia/llama-3.3-nemotron-super-49b-v1",
     )
 

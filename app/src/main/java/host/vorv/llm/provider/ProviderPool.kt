@@ -107,12 +107,21 @@ object ProviderPool {
             if (key.isBlank() || model.isBlank() || base.isBlank()) return@mapNotNull null
             // A placeholder account id is not an address yet.
             if (base.contains("{account_id}")) return@mapNotNull null
+            // Order 8: if this model is degraded at this door, the same key
+            // may still serve another of the door's own suggested models.
+            // One Route per door is kept, so the pool order and status line
+            // are unchanged.
+            val alternates = p.suggestions
+                .map { it.trim() }
+                .filter { it.isNotBlank() && it != model && !ProviderRegistry.isRemovedModelId(it) }
+                .distinct()
             ProviderChainLlm.Route(
                 providerId = p.id,
                 label = "${p.label} · $model",
                 baseUrl = base,
                 apiKey = key,
                 modelId = model,
+                alternateModels = alternates,
             )
         }
     }

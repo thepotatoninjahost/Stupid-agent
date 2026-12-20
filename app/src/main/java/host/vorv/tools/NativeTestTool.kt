@@ -214,7 +214,7 @@ class NativeTestTool(private val appContext: Context) : Tool {
                 "type" -> {
                     val into = step.get("into")?.asString?.takeIf { it.isNotBlank() } ?: text
                     val typed = UiAutomationService.service()?.type(
-                        UiAutomationService.Lookup(into, exact = false), text,
+                        typeLookupFor(pkg, into), text,
                     ) ?: false
                     record(label, typed, if (typed) "" else "no editable field matched '$into'")
                 }
@@ -294,6 +294,16 @@ class NativeTestTool(private val appContext: Context) : Tool {
     private fun fail(message: String) = ToolResult(
         ok = false, output = "", durationMs = 0, error = message, stderr = message,
     )
+
+    companion object {
+        /**
+         * Order 8: the generated form stores every field as @+id/input_<name>.
+         * An empty EditText shows only a hint, so the scaffold id is tried first
+         * and the plain field name stays as the fallback lookup.
+         */
+        internal fun typeLookupFor(pkg: String, into: String): UiAutomationService.Lookup =
+            UiAutomationService.Lookup(text = into, viewId = "$pkg:id/input_$into", exact = false)
+    }
 }
 
 internal data class NativeTestVerdict(val ok: Boolean, val header: String, val error: String?)

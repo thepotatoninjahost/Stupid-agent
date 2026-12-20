@@ -27,6 +27,62 @@ object LayoutCheck {
     /** The first missing id, or null when the layout binds everything. */
     fun firstMissing(layout: String, required: List<String>): String? = missing(layout, required).firstOrNull()
 
+    /**
+     * Order 8: the view type each required id must sit on. The scaffold casts
+     * these ids with findViewById, so a ScrollView named "list" compiles and
+     * then crashes when the screen opens.
+     */
+    fun requiredTypes(plan: AppPlan, screen: AppScreen): Map<String, String> = buildMap {
+        put("title", "TextView")
+        put("list", "LinearLayout")
+        put("nav", "LinearLayout")
+        if (screen.id != plan.screens.first().id) {
+            for (field in plan.dataFields) put("input_$field", "EditText")
+            put("save", "Button")
+            put("back", "Button")
+        }
+    }
+
+    private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
+
+    /**
+     * Required ids that sit on the wrong view type, in plain words. Unreadable
+     * XML returns an empty list: [problems] already names that failure.
+     */
+    fun wrongTypes(xml: String, plan: AppPlan, screen: AppScreen): List<String> {
+        val body = xml.replace(Regex("""<\?.*?\?>"""), "").replace(Regex("""<!--.*?-->"""), "")
+        if (body.contains("<!DOCTYPE", ignoreCase = true)) return emptyList()
+        val document = try {
+            val factory = DocumentBuilderFactory.newInstance().apply {
+                isNamespaceAware = true
+                isExpandEntityReferences = false
+            }
+            try {
+                factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            } catch (_: Exception) {
+                // Older platforms reject the feature; the DOCTYPE check above still holds.
+            }
+            factory.newDocumentBuilder().parse(ByteArrayInputStream(body.toByteArray(Charsets.UTF_8)))
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val found = mutableMapOf<String, MutableList<String>>()
+        val nodes = document.getElementsByTagName("*")
+        for (index in 0 until nodes.length) {
+            val element = nodes.item(index) as? org.w3c.dom.Element ?: continue
+            val raw = element.getAttributeNS(ANDROID_NS, "id").ifBlank { element.getAttribute("android:id") }
+            val id = ID.find(raw)?.groupValues?.get(1) ?: continue
+            val tag = element.tagName.substringAfterLast('.')
+            found.getOrPut(id) { mutableListOf() } += tag
+        }
+        val out = mutableListOf<String>()
+        for ((id, expected) in requiredTypes(plan, screen)) {
+            val bad = found[id]?.firstOrNull { it != expected } ?: continue
+            out += "id \"$id\" must be on a $expected for the app code to bind it, but it is on a $bad"
+        }
+        return out
+    }
+
     /** Views the scaffold app can inflate: plain Android widgets, no libraries. */
     val ALLOWED_VIEWS = setOf(
         "LinearLayout", "FrameLayout", "ScrollView", "HorizontalScrollView", "TableLayout",

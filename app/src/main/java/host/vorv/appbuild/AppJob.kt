@@ -368,12 +368,17 @@ class AppJob internal constructor(
                     continue
                 }
                 val missing = LayoutCheck.missing(content, AppScaffold.requiredIds(planValue, screen))
+                val wrongTypes = LayoutCheck.wrongTypes(content, planValue, screen)
                 val problems = LayoutCheck.problems(content, planValue)
-                if (missing.isNotEmpty() || problems.isNotEmpty()) {
+                if (missing.isNotEmpty() || wrongTypes.isNotEmpty() || problems.isNotEmpty()) {
                     error = buildString {
                         if (missing.isNotEmpty()) {
                             append("$path does not declare id(s) ${missing.joinToString()}, " +
                                 "so ${screen.title} would crash when it opens")
+                        }
+                        if (wrongTypes.isNotEmpty()) {
+                            if (isNotEmpty()) append("; ")
+                            append("$path has the wrong view type for its ids: ${wrongTypes.joinToString("; ")}")
                         }
                         if (problems.isNotEmpty()) {
                             if (isNotEmpty()) append("; ")
@@ -631,13 +636,18 @@ class AppJob internal constructor(
             val built = build ?: return@withContext stopped("The build reported nothing at all, so I stopped.")
             cursor.finish(open, "built in $builds build(s); ${built.packageName ?: identity.packageName}")
         }
+        val savedApk = File(project, "app.apk").takeIf { it.isFile }
         val built = build ?: PhoneBuilder.Build(
-            ok = false,
-            apk = File(project, "app.apk").takeIf { it.isFile },
+            ok = buildStep.complete && savedApk != null,
+            apk = savedApk,
             steps = emptyList(),
-            error = "the build step was already finished when this job resumed",
+            error = if (savedApk == null) {
+                "the build step was already finished when this job resumed and no APK is on disk"
+            } else null,
             packageName = identity.packageName,
             label = identity.label,
+            sha256 = savedApk?.let { host.vorv.forge.sha256(it) },
+            bytes = savedApk?.length() ?: 0L,
         )
         emit(
             card.copy(
@@ -697,6 +707,8 @@ class AppJob internal constructor(
         appendLine("=== FILE: ${plan.layoutFor(screen)} ===")
         appendLine("The layout MUST declare these ids with @+id/ : " +
             AppScaffold.requiredIds(plan, screen).joinToString(", "))
+        appendLine("- Required view types for those ids (the tag that carries @+id/NAME must be that widget): " +
+            LayoutCheck.requiredTypes(plan, screen).entries.joinToString(", ") { "${it.key}=${it.value}" })
         appendLine("Write no Kotlin here. The app has NO support or Material libraries, so use ONLY:")
         appendLine("- Views: ${LayoutCheck.ALLOWED_VIEWS.joinToString()}. No androidx.*, no com.google.android.material.*.")
         appendLine("- The root element MUST declare xmlns:android=\"http://schemas.android.com/apk/res/android\".")
@@ -782,7 +794,9 @@ class AppJob internal constructor(
     }
 
     private fun featureBrief(path: String): String = when (path) {
-        AppPlan.VALUES_FILE -> "Extra strings and colours. One XML resources file, nothing else."
+        AppPlan.VALUES_FILE -> "Extra strings and colours. One XML resources file, nothing else. " +
+            "Never redefine a name the app already has (app_name, save, back, empty_list, screen titles, " +
+            "primary, accent, background, on_primary, screen_padding, title_size, body_size)."
         AppPlan.MANIFEST_EXTRA ->
             "A manifest fragment that may add activities only. No permissions, no services, no receivers."
         else -> "A Kotlin class in package host.vorv.app. It must compile on its own."
@@ -1062,7 +1076,8 @@ class AppJob internal constructor(
         appendLine("is a form over the app's data and shows the saved entries. Choose every screen id and title.")
         appendLine("Name 1 to 6 data fields the app stores for each entry (for example expression and result")
         appendLine("for a calculator, or title and body for notes).")
-        appendLine("Name every file you will write: Screens.kt first, then layouts and other files.")
+        appendLine("Name every file you will write: Screens.kt first, then one layout for each screen.")
+        appendLine("Add res/values/model.xml, Manifest.extra.xml, or a Kotlin class ONLY when the request truly needs it; most apps need none of them.")
         appendLine()
         appendLine("Return ONLY this JSON shape, with no other keys:")
         appendLine(AppPlan.schemaText())

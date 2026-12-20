@@ -105,8 +105,22 @@ internal object AndroidAttrs {
         ),
         "visibility" to mapOf("visible" to 0, "invisible" to 4, "gone" to 8),
         "inputType" to mapOf(
-            "text" to 0x01, "textCapSentences" to 0x4001,
-            "textMultiLine" to 0x00020001, "number" to 0x02, "textPassword" to 0x81,
+            "text" to 0x00000001, "textCapCharacters" to 0x00001001,
+            "textCapWords" to 0x00002001, "textCapSentences" to 0x00004001,
+            "textAutoCorrect" to 0x00008001, "textAutoComplete" to 0x00010001,
+            "textMultiLine" to 0x00020001, "textImeMultiLine" to 0x00040001,
+            "textNoSuggestions" to 0x00080001, "textUri" to 0x00000011,
+            "textEmailAddress" to 0x00000021, "textEmailSubject" to 0x00000031,
+            "textShortMessage" to 0x00000041, "textLongMessage" to 0x00000051,
+            "textPersonName" to 0x00000061, "textPostalAddress" to 0x00000071,
+            "textPassword" to 0x00000081, "textVisiblePassword" to 0x00000091,
+            "textWebEditText" to 0x000000a1, "textFilter" to 0x000000b1,
+            "textPhonetic" to 0x000000c1, "textWebEmailAddress" to 0x000000d1,
+            "textWebPassword" to 0x000000e1,
+            "number" to 0x00000002, "numberSigned" to 0x00001002,
+            "numberDecimal" to 0x00002002, "numberPassword" to 0x00000012,
+            "phone" to 0x00000003,
+            "datetime" to 0x00000004, "date" to 0x00000014, "time" to 0x00000024,
         ),
         "textStyle" to mapOf("normal" to 0, "bold" to 1, "italic" to 2),
         "ellipsize" to mapOf("end" to 3, "start" to 2, "middle" to 1, "marquee" to 4),
@@ -246,7 +260,14 @@ internal class BinaryXml(
         if (text.startsWith("#")) return Typed(0x1c, color(text))
         if (text == "true") return Typed(0x12, 0xFFFFFFFF.toInt())
         if (text == "false") return Typed(0x12, 0)
-        AndroidAttrs.enums[name]?.get(text)?.let { return Typed(0x10, it) }
+        AndroidAttrs.enums[name]?.let { values ->
+            values[text]?.let { return Typed(0x10, it) }
+            text.toIntOrNull()?.let { return Typed(0x10, it) }
+            throw ResCompiler.ResException(
+                file,
+                "\"$text\" is not a value for android:$name; use one of ${values.keys.joinToString()}",
+            )
+        }
         AndroidAttrs.intNames[text]?.let { return Typed(0x10, it) }
         dimension(text)?.let { if (name in AndroidAttrs.dimensionAttrs || text.matches(DIMENSION)) return Typed(0x05, it) }
         text.toIntOrNull()?.let { return Typed(0x10, it) }

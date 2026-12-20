@@ -226,6 +226,40 @@ class LlmHttpException(val code: Int, private val bodyText: String) :
      */
     val unknownModel: Boolean
         get() = code == 404 || (code == 400 && bodyText.lowercase().contains("model"))
+
+    /**
+     * Order 8: the provider's own service could not run the request — a
+     * degraded model function, a retired model (410), a request timeout — as
+     * opposed to the owner's message being malformed. NVIDIA's real 400
+     * "DEGRADED function cannot be invoked" lands here. A content problem
+     * names the messages/schema and is still rethrown for every provider.
+     */
+    val providerFault: Boolean
+        get() {
+            if (code == 404 || code == 408 || code == 410 || code == 425) return true
+            if (code != 400 && code != 422) return false
+            val b = bodyText.lowercase()
+            val contentProblem = listOf(
+                "messages[", "messages.", "role is invalid", "invalid role",
+                "invalid request", "malformed", "schema", "missing required",
+                "context length", "maximum context", "too many tokens",
+            ).any { b.contains(it) }
+            return !contentProblem
+        }
+
+    /** The provider's own words, without the JSON wrapper when there is one. */
+    val plainDetail: String
+        get() {
+            val obj = Attempt.of("parsing the provider error body") {
+                JsonParser.parseString(bodyText)
+            } as? JsonObject
+            val direct = obj?.get("detail")?.takeIf { it.isJsonPrimitive }?.asString
+                ?: (obj?.get("error") as? JsonObject)?.get("message")
+                    ?.takeIf { it.isJsonPrimitive }?.asString
+                ?: obj?.get("error")?.takeIf { it.isJsonPrimitive }?.asString
+                ?: obj?.get("message")?.takeIf { it.isJsonPrimitive }?.asString
+            return (direct ?: bodyText).trim().replace(Regex("\\s+"), " ").take(180)
+        }
 }
 
 /**
@@ -433,7 +467,8 @@ class CloudLlm(
                         if (!res.isSuccessful) {
                             val b = responseBody.lowercase()
                             if (res.code == 400 && includeTools &&
-                                (b.contains("tool") || b.contains("function"))
+                                (b.contains("tool") || b.contains("function")) &&
+                                !b.contains("degraded") && !b.contains("cannot be invoked")
                             ) {
                                 // The tools schema itself was refused. That is not
                                 // a broken key and not a busy provider — it is an
@@ -754,7 +789,8 @@ class CloudLlm(
                                 } else {
                                     val b = body.lowercase()
                                     if (res.code == 400 && includeTools &&
-                                        (b.contains("tool") || b.contains("function"))
+                                        (b.contains("tool") || b.contains("function")) &&
+                                        !b.contains("degraded") && !b.contains("cannot be invoked")
                                     ) {
                                         includeTools = false
                                         lastCode = res.code

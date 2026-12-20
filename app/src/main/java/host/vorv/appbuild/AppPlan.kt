@@ -252,8 +252,11 @@ data class AppPlan(
             lower-case letters, digits and _ (like calc, history, add_item).
             data_fields: 1 to 6 names for the fields each entry holds (like
             expression, result, title, body). Not "id" and not a Kotlin keyword.
-            files: Screens.kt first, then any layout for a screen, res/values/model.xml,
-            Manifest.extra.xml, or a Kotlin class file you write.
+            files: Screens.kt first, then one layout for each screen. Add res/values/model.xml,
+            Manifest.extra.xml, or a Kotlin class ONLY when the owner's request truly needs it;
+            most apps need none of them. If you do add res/values/model.xml, never redefine a
+            name the app already has (app_name, save, back, empty_list, screen titles, primary,
+            accent, background, on_primary, screen_padding, title_size, body_size).
         """
 
         private fun text(obj: JsonObject, key: String): String? =

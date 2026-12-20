@@ -164,6 +164,10 @@ object ProviderRegistry {
             defaultModel = NVIDIA_BIG_MODEL,
             suggestions = listOf(
                 NVIDIA_BIG_MODEL,
+                // Live on this key (tested 2026-12-20 through Setup → Test),
+                // so a degraded big model falls to a working one on the same
+                // turn instead of waiting on the legacy small model.
+                "nvidia/nemotron-3.5-lightning-30b-a3b",
                 NVIDIA_LEGACY_SMALL_MODEL,
                 "nvidia/llama-3.3-nemotron-super-49b-v1",
             ),

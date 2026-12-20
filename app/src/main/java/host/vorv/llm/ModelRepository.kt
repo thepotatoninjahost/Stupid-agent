@@ -71,7 +71,9 @@ class ModelRepository(
             }
             if (!chainHasKey) {
                 require(apiKey.isNotBlank()) {
-                    "Cloud mode needs a provider key — add one in Setup."
+                    val doors = host.vorv.llm.provider.ProviderPool.providers()
+                        .joinToString("; ") { "${it.label}: no key saved" }
+                    "Cloud mode needs a provider key — add one in Setup. Doors with no key: $doors."
                 }
             }
             // One address, one model. A blank address is the owner's default;
