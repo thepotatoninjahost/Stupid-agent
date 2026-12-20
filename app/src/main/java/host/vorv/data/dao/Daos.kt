@@ -229,6 +229,20 @@ interface TaskDao {
     suspend fun complete(id: String, summary: String, status: String = "completed", ts: Long = System.currentTimeMillis())
     @Query("UPDATE tasks SET error = :error, status = 'failed', completedAt = :ts WHERE id = :id")
     suspend fun fail(id: String, error: String, ts: Long = System.currentTimeMillis())
+    /** Order 9: a resumed app job reuses its earlier failed row instead of adding a second one. */
+    @Query("SELECT * FROM tasks WHERE prompt = :prompt AND status != 'completed' ORDER BY createdAt DESC LIMIT 1")
+    suspend fun latestReopenableForPrompt(prompt: String): AgentTask?
+    @Query(
+        "UPDATE tasks SET status = 'in_progress', summary = NULL, error = NULL, completedAt = NULL, " +
+            "startedAt = :ts WHERE id = :id",
+    )
+    suspend fun reopen(id: String, ts: Long = System.currentTimeMillis())
+    /** Order 9: a finished saved job corrects old failed rows with the same request. */
+    @Query(
+        "UPDATE tasks SET summary = :summary, error = NULL, status = 'completed', completedAt = :ts " +
+            "WHERE prompt = :prompt AND status != 'completed'",
+    )
+    suspend fun completeOpenForPrompt(prompt: String, summary: String, ts: Long = System.currentTimeMillis())
     /**
      * 0.9.48: a process that died left its task row IN_PROGRESS. No task can
      * still be running before this process starts one, so boot fails them with

@@ -37,9 +37,17 @@ object LayoutCheck {
         put("list", "LinearLayout")
         put("nav", "LinearLayout")
         if (screen.id != plan.screens.first().id) {
-            for (field in plan.dataFields) put("input_$field", "EditText")
-            put("save", "Button")
-            put("back", "Button")
+            if (plan.adaptive) {
+                if (screen.role == "add" || screen.role == "edit") {
+                    for (field in plan.dataFields) put("input_$field", "EditText")
+                    put("save", "Button")
+                }
+                put("back", "Button")
+            } else {
+                for (field in plan.dataFields) put("input_$field", "EditText")
+                put("save", "Button")
+                put("back", "Button")
+            }
         }
     }
 

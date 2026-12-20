@@ -26,6 +26,12 @@ object ToolchainArgs {
         "-XX:+UseSerialGC",
         "-Dfile.encoding=UTF-8",
         "-Djava.awt.headless=true",
+        // kotlinc prints diagnostics with Jansi colour codes. On the phone's
+        // arm64 JVM the bundled jansi native library cannot load, so every
+        // compile error became an UnsatisfiedLinkError with no file name and
+        // the repair step had nothing to fix. Plain text keeps the real error.
+        "-Dkotlin.colors.enabled=false",
+        "-Djansi.graceful=true",
     )
 
     /**

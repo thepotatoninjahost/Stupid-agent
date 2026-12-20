@@ -24,6 +24,7 @@ object AppScaffold {
         plan: AppPlan,
         identity: AppIdentity.Identity = AppIdentity.derive(plan.slug),
     ): List<ScaffoldFile> {
+        if (plan.adaptive) return AdaptiveScaffold.files(plan, identity)
         val out = mutableListOf<ScaffoldFile>()
         out += ScaffoldFile("AndroidManifest.xml", manifest(plan, identity))
         out += ScaffoldFile("Main.kt", main(plan))
@@ -53,7 +54,9 @@ object AppScaffold {
      * is a loud build error instead of a blank screen on the owner's phone.
      */
     fun requiredIds(plan: AppPlan, screen: AppScreen): List<String> =
-        if (screen.id == plan.screens.first().id) {
+        if (plan.adaptive) {
+            AdaptiveScaffold.requiredIds(plan, screen)
+        } else if (screen.id == plan.screens.first().id) {
             listOf("title", "list", "nav")
         } else {
             listOf("title", "list", "nav") +
@@ -66,7 +69,9 @@ object AppScaffold {
      * the labels and the views the screen test looks for, so a reply that
      * invents its own shape fails at the build instead of at the owner's phone.
      */
-    fun spec(plan: AppPlan): String = buildString {
+    fun spec(plan: AppPlan): String {
+        if (plan.adaptive) return AdaptiveScaffold.spec(plan)
+        return buildString {
         appendLine("Write ONE Kotlin file named ${AppPlan.REQUIRED_FILE} in package host.vorv.app.")
         appendLine()
         appendLine("It must declare exactly this object, with this signature:")
@@ -95,6 +100,7 @@ object AppScaffold {
             "`Screens.show(this, \"<screen id>\", list, store.all()) { id -> ... }`. Only fill `list`.")
         appendLine("- No other imports besides android.app.Activity, android.widget.* and android.view.View if needed.")
         append("- Put the Kotlin file content right after the === FILE: Screens.kt === line. No markdown fence, no explanation.")
+        }
     }
 
     // ---- the app code ---------------------------------------------------------
@@ -224,7 +230,7 @@ object AppScaffold {
      * this exact file, run it in two separate processes, and read the state back
      * after the first one exits.
      */
-    private fun store(fields: List<String>): String = buildString {
+    internal fun store(fields: List<String>): String = buildString {
         val entryArgs = (listOf("id") + fields).joinToString(", ") { "val $it: String" }
         val entryValues = fields.joinToString(", ") { "unescape(parts[${2 + fields.indexOf(it)}])" }
         val addParams = fields.joinToString(", ") { "$it: String" }
@@ -253,6 +259,14 @@ object AppScaffold {
         appendLine("        val data = load()")
         appendLine("        write(data.entries + entry, data.lastOpened)")
         appendLine("        return entry")
+        appendLine("    }")
+        appendLine()
+        appendLine("    fun update(id: String, $addParams): Boolean {")
+        appendLine("        val data = load()")
+        appendLine("        if (data.entries.none { it.id == id }) return false")
+        appendLine("        val entry = Entry(id, $addArgs)")
+        appendLine("        write(data.entries.map { if (it.id == id) entry else it }, data.lastOpened)")
+        appendLine("        return true")
         appendLine("    }")
         appendLine()
         appendLine("    fun delete(id: String) {")
@@ -333,7 +347,7 @@ object AppScaffold {
 
     // ---- resources ------------------------------------------------------------
 
-    private fun manifest(plan: AppPlan, identity: AppIdentity.Identity): String = buildString {
+    internal fun manifest(plan: AppPlan, identity: AppIdentity.Identity): String = buildString {
         val launcher = plan.screens.first()
         appendLine("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
         appendLine("<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"")
@@ -360,7 +374,7 @@ object AppScaffold {
         appendLine("</manifest>")
     }
 
-    private fun strings(plan: AppPlan, identity: AppIdentity.Identity): String = buildString {
+    internal fun strings(plan: AppPlan, identity: AppIdentity.Identity): String = buildString {
         appendLine("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
         appendLine("<resources>")
         appendLine("    <string name=\"app_name\">${xml(identity.label)}</string>")
@@ -373,7 +387,7 @@ object AppScaffold {
         appendLine("</resources>")
     }
 
-    private fun colors(): String = """
+    internal fun colors(): String = """
         <?xml version="1.0" encoding="utf-8"?>
         <resources>
             <color name="primary">#FF102A43</color>
@@ -383,7 +397,7 @@ object AppScaffold {
         </resources>
     """.trimIndent() + "\n"
 
-    private fun dimens(): String = """
+    internal fun dimens(): String = """
         <?xml version="1.0" encoding="utf-8"?>
         <resources>
             <dimen name="screen_padding">20dp</dimen>
@@ -392,7 +406,7 @@ object AppScaffold {
         </resources>
     """.trimIndent() + "\n"
 
-    private fun themes(): String = """
+    internal fun themes(): String = """
         <?xml version="1.0" encoding="utf-8"?>
         <resources>
             <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
@@ -448,7 +462,7 @@ object AppScaffold {
         appendLine("</LinearLayout>")
     }
 
-    private fun foregroundIcon(): String = """
+    internal fun foregroundIcon(): String = """
         <?xml version="1.0" encoding="utf-8"?>
         <vector xmlns:android="http://schemas.android.com/apk/res/android"
             android:width="108dp"
@@ -461,7 +475,7 @@ object AppScaffold {
         </vector>
     """.trimIndent() + "\n"
 
-    private fun adaptiveIcon(): String = """
+    internal fun adaptiveIcon(): String = """
         <?xml version="1.0" encoding="utf-8"?>
         <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
             <background android:drawable="@color/primary"/>
@@ -469,14 +483,14 @@ object AppScaffold {
         </adaptive-icon>
     """.trimIndent() + "\n"
 
-    private fun xml(text: String): String = text
+    internal fun xml(text: String): String = text
         .replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
 
     // ---- the PNG icons --------------------------------------------------------
 
-    private val ICON_SIZES = listOf(
+    internal val ICON_SIZES = listOf(
         "mdpi" to 48, "hdpi" to 72, "xhdpi" to 96, "xxhdpi" to 144, "xxxhdpi" to 192,
     )
 
@@ -488,7 +502,7 @@ object AppScaffold {
      * CRC for each chunk. The bytes are checked by the APK checks and by
      * `aapt2`.
      */
-    private fun iconPng(size: Int): ByteArray {
+    internal fun iconPng(size: Int): ByteArray {
         val background = 0x102A43
         val mark = 0x4CC9F0
         val raw = ByteArray(size * (size * 3 + 1))

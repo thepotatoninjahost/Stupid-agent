@@ -2,7 +2,7 @@
 
 This page checks the app against `docs/RULES.md`, one rule at a time, in the order the rules page states them.
 
-**Last checked: 2026-12-20, after order 8 (provider failover and the real app-build job), version 0.9.74-beta.** Earlier revisions of this page were written against 0.9.40 and were stale; each line below was rechecked against the source now. Paths are under `app/src/main/java/host/vorv/` unless full test paths are shown.
+**Last checked: 2026-12-20, after order 9 (role-based app builder, resume card repair and model failover in app jobs), version 0.9.75-beta.** Earlier revisions of this page were written against 0.9.40 and were stale; each line below was rechecked against the source now. Paths are under `app/src/main/java/host/vorv/` unless full test paths are shown.
 
 Status counts: **16 OBEYED, 1 NEEDS MR.ZEDMIN (rule 13), 0 BROKEN, 0 UNKNOWN.**
 

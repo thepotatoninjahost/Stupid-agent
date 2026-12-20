@@ -666,6 +666,16 @@ class AgentViewModel(
                 }
                 _state.update { s -> if (s.messages.isEmpty()) s.copy(messages = restored) else s }
             }
+            // Order 9: a saved finished job corrects old failed rows and old
+            // cards that still said "Built: not yet". Nothing is guessed: the
+            // saved job state and the APK on disk provide every line.
+            try {
+                reconcileFinishedAppJobs()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                android.util.Log.w("Vorv/AppJob", "finished job reconcile failed: ${t.message}")
+            }
             // A checkpoint left in "running" belongs to a process that died.
             // Move it to the interrupted slot and say so in the chat; a
             // continuation prompt carries it (TaskStatePrompt) until the
@@ -1991,6 +2001,26 @@ class AgentViewModel(
      */
     private fun startAppJob(sentence: String) {
         currentTaskJob = viewModelScope.launch(Dispatchers.IO) {
+            val projectsRoot = host.vorv.appbuild.AppJob.projectsRoot(appContext)
+            val resuming = host.vorv.appbuild.JobStore.allUnfinished(projectsRoot)
+                .any { it.second.sentence == sentence }
+            val staleCards = if (resuming) {
+                // Read the saved chat too: at boot the auto-resume can start
+                // before the transcript coroutine has restored state.messages.
+                val fromDb = try {
+                    db.chatMessageDao().loadRecent().map { e ->
+                        ChatMessage(id = e.id, role = e.role, content = e.content, ts = e.ts)
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    emptyList()
+                }
+                val all = (_state.value.messages + fromDb).distinctBy { it.id }
+                host.vorv.appbuild.AppResumeReconcile.staleCardsFor(all, sentence)
+            } else {
+                emptyList()
+            }
             _state.update {
                 it.copy(
                     busy = true,
@@ -2006,15 +2036,16 @@ class AgentViewModel(
             // A build is minutes, not seconds. The cap only stops a forgotten lock.
             lock.acquire(30 * 60 * 1000L)
             // Finding 16: every app build is a task row so the Tasks tab can
-            // show it, and the row ends honestly in finally below.
-            val task = AgentTask(
+            // show it, and the row ends honestly in finally below. Order 9:
+            // a resumed job reuses the earlier failed row for the same request.
+            var task = AgentTask(
                 prompt = sentence,
                 status = "in_progress",
                 startedAt = System.currentTimeMillis(),
             )
             var taskRecorded = false
             try {
-                db.taskDao().insert(task)
+                task = host.vorv.appbuild.AppResumeReconcile.taskForStart(db.taskDao(), sentence, resuming)
                 taskRecorded = true
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -2051,7 +2082,7 @@ class AgentViewModel(
                 }
                 val job = host.vorv.appbuild.AppJob(
                     context = appContext,
-                    projectsRoot = host.vorv.appbuild.AppJob.projectsRoot(appContext),
+                    projectsRoot = projectsRoot,
                     sentence = sentence,
                     keyFor = { id -> secrets.keyFor(id) },
                     selectedRoutes = selectedRoutes,
@@ -2092,9 +2123,86 @@ class AgentViewModel(
                     }
                 }
             }
-            val msg = ChatMessage(role = "assistant", content = text, learnable = false)
-            _state.update { it.copy(messages = it.messages + msg, busy = false) }
-            persistChat(msg)
+            if (staleCards.isNotEmpty()) {
+                // The old card is updated in place, so it shows what really
+                // happened instead of "Built: not yet" beside a finished job.
+                val ids = staleCards.map { it.id }.toSet()
+                _state.update { st ->
+                    st.copy(
+                        messages = st.messages.map { m -> if (m.id in ids) m.copy(content = text) else m },
+                        busy = false,
+                    )
+                }
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    for (card in staleCards) {
+                        try {
+                            db.chatMessageDao().insert(
+                                host.vorv.data.entity.ChatMessageEntity(
+                                    id = card.id,
+                                    ts = card.ts,
+                                    role = "assistant",
+                                    content = text,
+                                    citationsJson = "[]",
+                                ),
+                            )
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            host.vorv.tools.Attempt.note("update old app card after resume", t)
+                        }
+                    }
+                }
+            } else {
+                val msg = ChatMessage(role = "assistant", content = text, learnable = false)
+                _state.update { it.copy(messages = it.messages + msg, busy = false) }
+                persistChat(msg)
+            }
+        }
+    }
+
+    /**
+     * Order 9: repair the older row and card left behind by an interrupted
+     * app build once its saved job is FINISHED. The summary comes from the
+     * saved steps and the APK on disk, never from a guess.
+     */
+    private suspend fun reconcileFinishedAppJobs() {
+        val root = host.vorv.appbuild.AppJob.projectsRoot(appContext)
+        val dirs = root.listFiles()?.filter { it.isDirectory }?.sortedByDescending { it.lastModified() } ?: return
+        for (dir in dirs) {
+            val state = host.vorv.appbuild.JobStore.load(dir) ?: continue
+            val summary = host.vorv.appbuild.AppResumeReconcile.finishedSummary(dir, state) ?: continue
+            try {
+                db.taskDao().completeOpenForPrompt(state.sentence, summary)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                android.util.Log.w("Vorv/AppJob", "old task row not repaired: ${t.message}")
+            }
+            val stale = host.vorv.appbuild.AppResumeReconcile
+                .staleCardsFor(_state.value.messages, state.sentence)
+            if (stale.isNotEmpty()) {
+                val ids = stale.map { it.id }.toSet()
+                _state.update { st ->
+                    st.copy(messages = st.messages.map { m -> if (m.id in ids) m.copy(content = summary) else m })
+                }
+                for (card in stale) {
+                    try {
+                        db.chatMessageDao().insert(
+                            host.vorv.data.entity.ChatMessageEntity(
+                                id = card.id,
+                                ts = card.ts,
+                                role = "assistant",
+                                content = summary,
+                                citationsJson = "[]",
+                            ),
+                        )
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        android.util.Log.w("Vorv/AppJob", "old card not repaired: ${t.message}")
+                    }
+                }
+            }
         }
     }
 

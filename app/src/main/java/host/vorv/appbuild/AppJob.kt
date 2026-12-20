@@ -67,6 +67,11 @@ class AppJob internal constructor(
 
     private val catalog = ModelCatalog()
 
+    /** Order 9: the model route that last answered, and the ones still to try. */
+    @Volatile private var currentRoute: AppBuildModel.Route? = null
+    private var remainingRoutes: List<AppBuildModel.Route> = emptyList()
+    private var runtimeNote: ((String) -> Unit)? = null
+
     suspend fun run(): AppBuildCard = withContext(Dispatchers.IO) {
         var card = AppBuildCard()
         var cursorRef: JobCursor? = null
@@ -94,6 +99,41 @@ class AppJob internal constructor(
 
         projectsRoot.mkdirs()
 
+        // ---- resume: the same sentence, an unfinished job, the same folder.
+        // Include a job waiting on a question: the owner sending the same
+        // sentence again is answering it, so resume the saved plan and steps.
+        val saved = JobStore.allUnfinished(projectsRoot).firstOrNull { it.second.sentence == sentence }
+        var state = saved?.second ?: JobState(sentence = sentence)
+        var plan: AppPlan? = state.planJson.takeIf { it.isNotBlank() }
+            ?.let { (AppPlan.parse(it) as? AppPlan.Result.Ok)?.plan }
+        if (saved != null && plan != null) {
+            val savedPlan = plan
+            if (state.steps.isNotEmpty() && state.steps.all { it.complete }) {
+                val project = saved.first
+                val apk = File(project, "app.apk").takeIf { it.isFile }
+                val built = if (apk != null) {
+                    AppBuildCard.builtLine(apk.length(), host.vorv.forge.sha256(apk))
+                } else {
+                    ""
+                }
+                val done = state.copy(finished = true, question = "")
+                JobStore.save(project, done)
+                return@withContext emit(
+                    AppBuildCard(
+                        read = state.step("read")?.note.orEmpty(),
+                        plan = "${savedPlan.name}: ${savedPlan.screens.joinToString(" / ") { it.title }}, " +
+                            "${savedPlan.files.size} file(s), ${savedPlan.screens.size} screen(s)",
+                        wrote = wroteLine(state, savedPlan),
+                        built = built,
+                        tested = state.step("test")?.note.orEmpty(),
+                        note = "resumed ${project.name}: every step was already done, so the saved result is reported",
+                        steps = done.steps,
+                    ),
+                )
+            }
+            notes += "resuming ${saved.first.name} at the next unfinished step"
+        }
+
         // ---- which brain, proved before it is asked for a large app.
         val route: Route
         if (model == null) {
@@ -106,21 +146,17 @@ class AppJob internal constructor(
                 "No free model answered with a tool call, so I stopped. Nothing was written. " +
                     "Refused: ${proven.refusals.ifEmpty { listOf("no route answered") }.joinToString("; ")}",
             )
+            currentRoute = route.route
+            remainingRoutes = routes.filterNot {
+                it.baseUrl == route.route.baseUrl && it.model == route.route.model && it.key == route.route.key
+            }
             notes += route.note
         } else {
             route = Route(AppBuildModel.Route("test stub model", "stub", "stub", "stub"), "model: test stub")
+            currentRoute = route.route
+            remainingRoutes = emptyList()
         }
-
-        // ---- resume: the same sentence, an unfinished job, the same folder.
-        // Include a job waiting on a question: the owner sending the same
-        // sentence again is answering it, so resume the saved plan and steps.
-        val saved = JobStore.allUnfinished(projectsRoot).firstOrNull { it.second.sentence == sentence }
-        var state = saved?.second ?: JobState(sentence = sentence)
-        var plan: AppPlan? = state.planJson.takeIf { it.isNotBlank() }
-            ?.let { (AppPlan.parse(it) as? AppPlan.Result.Ok)?.plan }
-        if (saved != null && plan != null) {
-            notes += "resuming ${saved.first.name} at the next unfinished step"
-        }
+        runtimeNote = { message -> if (message.isNotBlank() && message !in notes) notes += message }
 
         // ---- plan: strict JSON, one retry. A model failure stops the job.
         if (plan == null) {
@@ -132,7 +168,7 @@ class AppJob internal constructor(
                     ask = true,
                 )
             }
-            var result = AppPlan.parse(first.textOrEmpty())
+            var result = AppPlan.parse(first.textOrEmpty(), requireRoles = model == null)
             if (result is AppPlan.Result.Bad) {
                 val second = ask(
                     route.route,
@@ -146,7 +182,7 @@ class AppJob internal constructor(
                         ask = true,
                     )
                 }
-                result = AppPlan.parse(second.textOrEmpty())
+                result = AppPlan.parse(second.textOrEmpty(), requireRoles = model == null)
             }
             plan = when (result) {
                 is AppPlan.Result.Ok -> result.plan
@@ -157,10 +193,7 @@ class AppJob internal constructor(
                 )
             }
         }
-        val planValue: AppPlan = plan ?: return@withContext stopped(
-            "The app has no plan, so nothing was written and the app is not finished.",
-            ask = true,
-        )
+        val planValue: AppPlan = plan
 
         val project = saved?.first ?: File(projectsRoot, planValue.slug).apply { mkdirs() }
         if (state.steps.isEmpty()) state = state.copy(steps = JobSteps.forPlan(planValue))
@@ -294,7 +327,9 @@ class AppJob internal constructor(
 
         /** Writes one project file under the read-before-change rule. */
         fun writeFile(path: String, text: String): String? {
-            val made = path in cursor.state.madeFiles
+            // The plan file is this job's own record, not user code. On a new
+            // request for the same app folder it exists without a read line.
+            val made = path in cursor.state.madeFiles || path == PLAN_FILE
             return when (val result = JobWriter.write(project, path, text, ledger, made)) {
                 is JobWriter.Result.Ok -> {
                     cursor.made(path)
@@ -310,7 +345,11 @@ class AppJob internal constructor(
             val open = cursor.start(shellStep)
             var wrote = 0
             for (file in AppScaffold.files(planValue, identity)) {
-                val made = file.name in cursor.state.madeFiles
+                // Binary launcher icons are generated by this app code and
+                // cannot be read as text. On a resume over an existing project
+                // they still count as app-owned, or the shell refuses its own
+                // icon after the model already read every text file.
+                val made = file.name in cursor.state.madeFiles || file.bytes != null
                 val result = if (file.bytes != null) {
                     JobWriter.writeBytes(project, file.name, file.bytes, ledger, made)
                 } else {
@@ -551,7 +590,15 @@ class AppJob internal constructor(
                 // the resource error names its full path (res/layout/...).
                 val modelFiles = (planValue.files + cursor.state.modelFiles).distinct()
                 val scaffoldFiles = AppScaffold.kotlinFiles(planValue)
+                // An existing project can hold another source file from an
+                // earlier plan or the owner's own edit. Its compile error is
+                // just as real; without its name the repair step stopped.
+                val projectSources = kotlinSources(project)
+                // Prefer the files the model wrote. A broken Screens.kt also makes
+                // scaffold activities fail with "unresolved reference 'show'"; the
+                // first error in compiler order must not blame app code for it.
                 val diagnostic = CompileError.first(output, modelFiles)
+                    ?: CompileError.first(output, projectSources)
                 val scaffoldError = CompileError.first(output, scaffoldFiles)
                 val reported = attempt.failureFile?.takeIf { it.isNotBlank() }
                 val failing = diagnostic?.name
@@ -974,50 +1021,179 @@ class AppJob internal constructor(
                 Reply.Error(e.message ?: e.javaClass.simpleName)
             }
         }
-        return try {
-            val llm = CloudLlm(apiKey = route.key, baseUrl = route.baseUrl, modelName = route.model)
-            val reply = llm.step(listOf(Llm.Message("user", prompt)), emptyList())
-            when (reply) {
-                is Llm.LlmResponse.Text ->
-                    if (reply.content.isBlank()) Reply.NoText("the model gave an empty reply")
-                    else Reply.Text(reply.content)
-                is Llm.LlmResponse.ToolUse -> Reply.NoText("the model answered with a tool call, not text")
+        val primary = currentRoute ?: route
+        val candidates = (listOf(primary) + remainingRoutes)
+            .distinctBy { "${it.baseUrl}|${it.model}" }
+        val refusals = mutableListOf<String>()
+        for (candidate in candidates) {
+            try {
+                val llm = CloudLlm(
+                    apiKey = candidate.key,
+                    baseUrl = candidate.baseUrl,
+                    modelName = candidate.model,
+                )
+                val reply = llm.step(listOf(Llm.Message("user", prompt)), emptyList())
+                val result = when (reply) {
+                    is Llm.LlmResponse.Text ->
+                        if (reply.content.isBlank()) Reply.NoText("the model gave an empty reply")
+                        else Reply.Text(reply.content)
+                    is Llm.LlmResponse.ToolUse -> Reply.NoText("the model answered with a tool call, not text")
+                }
+                if (result is Reply.Text && candidate != primary) {
+                    currentRoute = candidate
+                    runtimeNote?.invoke(
+                        "model moved to ${candidate.label} because ${refusals.joinToString("; ")}",
+                    )
+                }
+                return result
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val why = refusalReason(candidate, e)
+                refusals += why
+                if (candidate == primary) {
+                    remainingRoutes = remainingRoutes.filterNot {
+                        it.baseUrl == candidate.baseUrl && it.model == candidate.model
+                    }
+                    runtimeNote?.invoke("$why; trying the next model")
+                }
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Reply.Error(e.message ?: e.javaClass.simpleName)
         }
+        return Reply.Error("every model door failed: ${refusals.joinToString("; ")}")
     }
 
     private suspend fun testOnPhone(plan: AppPlan, build: PhoneBuilder.Build, project: File): Tested {
         val token = "entry" + System.currentTimeMillis().toString().takeLast(5)
         val launcher = plan.screens.first()
         val steps = JsonArray()
-        fun step(op: String, text: String, into: String? = null) {
+        fun step(op: String, text: String, into: String? = null, timeoutMs: Long = 1_000L) {
             steps.add(JsonObject().apply {
                 addProperty("op", op)
                 addProperty("text", text)
                 into?.let { addProperty("into", it) }
-                addProperty("timeout_ms", 2_000)
+                addProperty("timeout_ms", timeoutMs)
             })
         }
-        step("assert_text", launcher.title)
-        for ((index, screen) in plan.screens.drop(1).withIndex()) {
-            step("click", screen.title)
-            step("assert_text", screen.title)
-            if (index == 0) {
+        val listScreens = plan.screens.filter { it.role == "list" }
+        val addScreen = plan.screens.firstOrNull { it.role == "add" }
+        val editScreen = plan.screens.firstOrNull { it.role == "edit" }
+        val reportScreen = plan.screens.firstOrNull { it.role == "report" }
+        val incomeList = listScreens.firstOrNull { screen ->
+            screen.filter == "income" || screen.id.contains("income", true) ||
+                screen.title.contains("income", true)
+        }
+        val billList = listScreens.firstOrNull { screen ->
+            screen.filter == "bill" || screen.id.contains("bill", true) ||
+                screen.title.contains("bill", true)
+        }
+        val ledger = plan.adaptive && addScreen != null && listScreens.isNotEmpty() &&
+            "kind" in plan.dataFields && "name" in plan.dataFields && "amount" in plan.dataFields
+
+        if (ledger) {
+            val income = incomeList ?: listScreens.first()
+            val bill = billList ?: listScreens.getOrNull(1)
+            val add = requireNotNull(addScreen)
+            step("assert_text", launcher.title)
+
+            fun fillEntry(kind: String, name: String, amount: String) {
                 for (field in plan.dataFields) {
-                    val value = if (field == plan.dataFields.first()) token else "value of $token"
+                    val value = when (field) {
+                        "kind", "type", "category" -> kind
+                        "name", "title" -> name
+                        "amount", "value", "total" -> amount
+                        "month", "date" -> "2026-12"
+                        "progress", "saved" -> "0"
+                        "note" -> "test entry"
+                        else -> "test"
+                    }
                     step("type", value, into = field)
                 }
                 step("click", "Save")
-                step("assert_text", token)
-                step("click", screen.title)
-                step("assert_text", screen.title)
+                step("assert_text", launcher.title)
+            }
+
+            // Add one income and one bill through the real form.
+            step("click", add.title)
+            step("assert_text", add.title)
+            fillEntry(income.filter ?: "income", "Salary", "100")
+            step("click", add.title)
+            step("assert_text", add.title)
+            fillEntry(bill?.filter ?: "bill", "Rent", "40")
+
+            // The list screen shows its own entry, and a row opens the edit form.
+            step("click", income.title)
+            step("assert_text", income.title)
+            step("assert_text", "Salary")
+            step("assert_text", "100.00")
+            if (editScreen != null) {
+                step("click", "Salary")
+                step("assert_text", editScreen.title)
+                step("type", "120", into = "amount")
+                step("click", "Save")
+                step("assert_text", income.title)
+                step("assert_text", "Salary")
+                step("assert_text", "120.00")
             }
             step("click", "Back")
             step("assert_text", launcher.title)
+
+            if (bill != null && bill.id != income.id) {
+                step("click", bill.title)
+                step("assert_text", bill.title)
+                step("assert_text", "Rent")
+                step("assert_text", "40.00")
+                step("click", "Back")
+                step("assert_text", launcher.title)
+            }
+
+            val expectedIncome = if (editScreen != null) "120.00" else "100.00"
+            val expectedBalance = if (editScreen != null) "80.00" else "60.00"
+            if (reportScreen != null) {
+                step("click", reportScreen.title)
+                step("assert_text", reportScreen.title)
+                step("assert_text", "Income total: $expectedIncome")
+                step("assert_text", "Bills total: 40.00")
+                step("assert_text", "Balance: $expectedBalance")
+                step("click", "Back")
+                step("assert_text", launcher.title)
+            }
+
+            val seen = listOfNotNull(
+                launcher.id, add.id, income.id, bill?.id, editScreen?.id, reportScreen?.id,
+            ).toSet()
+            for (screen in plan.screens.drop(1)) {
+                if (screen.id in seen) continue
+                step("click", screen.title)
+                step("assert_text", screen.title)
+                step("click", "Back")
+                step("assert_text", launcher.title)
+            }
+        } else if (plan.adaptive) {
+            step("assert_text", launcher.title)
+            for (screen in plan.screens.drop(1)) {
+                step("click", screen.title)
+                step("assert_text", screen.title)
+                step("click", "Back")
+                step("assert_text", launcher.title)
+            }
+        } else {
+            step("assert_text", launcher.title, timeoutMs = 2_000L)
+            for ((index, screen) in plan.screens.drop(1).withIndex()) {
+                step("click", screen.title, timeoutMs = 2_000L)
+                step("assert_text", screen.title, timeoutMs = 2_000L)
+                if (index == 0) {
+                    for (field in plan.dataFields) {
+                        val value = if (field == plan.dataFields.first()) token else "value of $token"
+                        step("type", value, into = field, timeoutMs = 2_000L)
+                    }
+                    step("click", "Save", timeoutMs = 2_000L)
+                    step("assert_text", token, timeoutMs = 2_000L)
+                    step("click", screen.title, timeoutMs = 2_000L)
+                    step("assert_text", screen.title, timeoutMs = 2_000L)
+                }
+                step("click", "Back", timeoutMs = 2_000L)
+                step("assert_text", launcher.title, timeoutMs = 2_000L)
+            }
         }
 
         val input = JsonObject().apply {
@@ -1072,11 +1248,18 @@ class AppJob internal constructor(
         appendLine("\"$sentence\"")
         appendLine()
         appendLine("Choose the app the sentence asks for, not a different one.")
-        appendLine("The plan names 1 to 8 screens: the first screen is the launcher; each other screen")
-        appendLine("is a form over the app's data and shows the saved entries. Choose every screen id and title.")
+        appendLine("The plan names 1 to 8 screens: name every screen the owner names (up to 8). The first screen is the launcher.")
+        appendLine("Every screen needs a role: home (launcher and dashboard), list (shows saved records; add")
+        appendLine("\"filter\":\"<value>\" to show only records whose kind field equals that value), add (a form")
+        appendLine("that adds a record), edit (a form that edits a record chosen from a list), report (a summary")
+        appendLine("that adds up records), or plain (any other screen).")
         appendLine("Name 1 to 6 data fields the app stores for each entry (for example expression and result")
         appendLine("for a calculator, or title and body for notes).")
-        appendLine("Name every file you will write: Screens.kt first, then one layout for each screen.")
+        appendLine("For money, bills, budgets, savings or other numbered records, include the fields kind, name,")
+        appendLine("amount and month (plus up to two more). Use kind values income, bill, budget and savings for")
+        appendLine("those four lists, and give the add and edit forms their own add/edit screens.")
+        appendLine("Name every file you will write (1 to 16 files): Screens.kt first, then one layout for each")
+        appendLine("screen (res/layout/activity_<screen id>.xml).")
         appendLine("Add res/values/model.xml, Manifest.extra.xml, or a Kotlin class ONLY when the request truly needs it; most apps need none of them.")
         appendLine()
         appendLine("Return ONLY this JSON shape, with no other keys:")
@@ -1088,6 +1271,16 @@ class AppJob internal constructor(
 
     companion object {
         const val PLAN_FILE = "app-plan.json"
+
+        /** Every Kotlin source in the project folder, relative to it. */
+        internal fun kotlinSources(root: File): List<String> =
+            root.walkTopDown()
+                .filter {
+                    it.isFile && it.extension == "kt" &&
+                        !it.path.contains("${File.separator}-build${File.separator}")
+                }
+                .map { it.relativeTo(root).invariantSeparatorsPath }
+                .toList()
 
         /** The read-before-change request. A test matches this text. */
         const val READ_MARKER = "state what each existing file does"

@@ -182,7 +182,10 @@ class NativeTestTool(private val appContext: Context) : Tool {
             val text = step.get("text")?.asString.orEmpty()
             val budget = stepBudgetMs(step)
             val label = "#${index + 1} $op${if (text.isEmpty()) "" else " '$text'"}"
-            val service = UiAutomationService.service()
+            // Installing or updating a package makes Android unbind accessibility
+            // services for a moment before it binds them again. Give the service
+            // a short reconnect window instead of calling a live run switched off.
+            val service = waitForService(SERVICE_RECONNECT_MS) { UiAutomationService.service() }
             if (service == null) {
                 record(label, false, "testing was switched off mid-run")
                 break
@@ -206,8 +209,14 @@ class NativeTestTool(private val appContext: Context) : Tool {
                     record(label, found, if (found) "" else "never appeared")
                 }
                 "click" -> {
-                    val clicked = UiAutomationService.service()
-                        ?.click(UiAutomationService.Lookup(text, exact = false)) ?: false
+                    val clicked = UiAutomationService.service()?.let { live ->
+                        clickAfterScrolling(
+                            maxScrolls = 4,
+                            pause = { delay(300) },
+                            click = { live.click(UiAutomationService.Lookup(text, exact = false)) },
+                            scroll = { live.scrollForward() },
+                        )
+                    } ?: false
                     record(label, clicked, if (clicked) "" else "nothing clickable matched")
                     if (clicked) delay(600)
                 }
@@ -304,6 +313,43 @@ class NativeTestTool(private val appContext: Context) : Tool {
         internal fun typeLookupFor(pkg: String, into: String): UiAutomationService.Lookup =
             UiAutomationService.Lookup(text = into, viewId = "$pkg:id/input_$into", exact = false)
     }
+}
+
+/** Android rebinds a service after a package change; wait briefly before giving up. */
+internal const val SERVICE_RECONNECT_MS = 5_000L
+
+internal suspend fun <T> waitForService(
+    timeoutMs: Long,
+    pauseMs: Long = 200L,
+    lookup: () -> T?,
+): T? {
+    val deadline = System.currentTimeMillis() + timeoutMs
+    var found = lookup()
+    while (found == null && System.currentTimeMillis() < deadline) {
+        delay(pauseMs)
+        found = lookup()
+    }
+    return found
+}
+
+/**
+ * A button below the fold is not missing; scroll the form and look again.
+ * `click` returns true when the press happened, `scroll` returns true when the
+ * screen moved. `pause` lets the UI settle between the scroll and the retry.
+ */
+internal suspend fun clickAfterScrolling(
+    maxScrolls: Int,
+    pause: suspend () -> Unit,
+    click: () -> Boolean,
+    scroll: () -> Boolean,
+): Boolean {
+    if (click()) return true
+    repeat(maxScrolls) {
+        if (!scroll()) return false
+        pause()
+        if (click()) return true
+    }
+    return false
 }
 
 internal data class NativeTestVerdict(val ok: Boolean, val header: String, val error: String?)

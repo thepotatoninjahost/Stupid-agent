@@ -24,6 +24,9 @@ data class AppPlan(
     val dataFields: List<String>,
     val files: List<String>,
 ) {
+    /** Order 9: true when the model designed each screen with a role. */
+    val adaptive: Boolean get() = screens.isNotEmpty() && screens.all { it.role != null }
+
     /** The layout this screen's activity inflates. */
     fun layoutFor(screen: AppScreen): String = "res/layout/activity_${screen.id}.xml"
 
@@ -40,7 +43,12 @@ data class AppPlan(
         addProperty("slug", slug)
         add("screens", JsonArray().apply {
             screens.forEach { s ->
-                add(JsonObject().apply { addProperty("id", s.id); addProperty("title", s.title) })
+                add(JsonObject().apply {
+                    addProperty("id", s.id)
+                    addProperty("title", s.title)
+                    s.role?.let { addProperty("role", it) }
+                    s.filter?.let { addProperty("filter", it) }
+                })
             }
         })
         add("data_fields", JsonArray().apply { dataFields.forEach { add(it) } })
@@ -59,6 +67,7 @@ data class AppPlan(
 
         const val MIN_SCREENS = 1
         const val MAX_SCREENS = 8
+        const val MAX_FILES = 16
         const val MIN_FIELDS = 1
         const val MAX_FIELDS = 6
 
@@ -66,6 +75,8 @@ data class AppPlan(
         private val SLUG = Regex("""^[a-z][a-z0-9_]{0,23}$""")
         private val SCREEN_ID = Regex("""^[a-z][a-z0-9_]{0,15}$""")
         private val FIELD = Regex("""^[a-z][A-Za-z0-9_]{0,19}$""")
+        private val FILTER = Regex("""^[a-z][a-z0-9_]{0,19}$""")
+        val ROLES = setOf("home", "list", "add", "edit", "report", "plain")
         private val KOTLIN_FILE = Regex("""^[A-Z][A-Za-z0-9_]{0,24}\.kt$""")
         private val RES_FILE = Regex("""^res/(layout/activity_[a-z0-9_]+\.xml|values/model\.xml)$""")
 
@@ -83,7 +94,7 @@ data class AppPlan(
          * inside its cap. Markdown fences are tolerated because cloud models
          * add them; the JSON inside is still checked key by key.
          */
-        fun parse(raw: String): Result {
+        fun parse(raw: String, requireRoles: Boolean = false): Result {
             val text = stripFences(raw)
             val start = text.indexOf('{')
             val end = text.lastIndexOf('}')
@@ -135,8 +146,11 @@ data class AppPlan(
             for (i in 0 until screensJson.size()) {
                 val item = screensJson.get(i).takeIf { it.isJsonObject }?.asJsonObject
                     ?: return Result.Bad("screen ${i + 1} is not an object")
-                if (item.keySet() != setOf("id", "title")) {
-                    return Result.Bad("screen ${i + 1} must hold only id and title")
+                val extra = item.keySet() - setOf("id", "title", "role", "filter")
+                if (extra.isNotEmpty()) {
+                    return Result.Bad(
+                        "screen ${i + 1} has keys this plan does not allow: ${extra.sorted().joinToString()}",
+                    )
                 }
                 val id = text(item, "id") ?: return Result.Bad("screen ${i + 1} has no id")
                 if (!SCREEN_ID.matches(id)) {
@@ -152,7 +166,30 @@ data class AppPlan(
                 if (!NAME.matches(title)) {
                     return Result.Bad("screen ${i + 1} title must be 1-24 letters, digits, spaces, _ or -")
                 }
-                screens += AppScreen(id, title)
+                val role = text(item, "role")?.takeIf { it.isNotEmpty() }
+                if (role != null && role !in ROLES) {
+                    return Result.Bad(
+                        "screen ${i + 1} role \"$role\" is not one of ${ROLES.sorted().joinToString()}",
+                    )
+                }
+                val filter = text(item, "filter")?.takeIf { it.isNotEmpty() }
+                if (filter != null) {
+                    if (role != "list") {
+                        return Result.Bad("screen ${i + 1} has a filter, so its role must be list")
+                    }
+                    if (!FILTER.matches(filter)) {
+                        return Result.Bad(
+                            "screen ${i + 1} filter \"$filter\" must be 1-20 of a-z, 0-9, _",
+                        )
+                    }
+                }
+                screens += AppScreen(id, title, role, filter)
+            }
+            if ((requireRoles || screens.any { it.role != null }) && screens.any { it.role == null }) {
+                val missing = screens.filter { it.role == null }.joinToString(", ") { it.id }
+                return Result.Bad(
+                    "every screen needs a role (home, list, add, edit, report or plain); missing for: $missing",
+                )
             }
             val classNames = screens.map { pascal(it.id) + "Activity" }
             if (classNames.toSet().size != classNames.size) {
@@ -200,8 +237,8 @@ data class AppPlan(
             val files = filesElement.asJsonArray.mapNotNull {
                 it.takeIf { e -> e.isJsonPrimitive && e.asJsonPrimitive.isString }?.asString
             }
-            if (files.isEmpty() || files.size > 8) {
-                return Result.Bad("files must name 1 to 8 files")
+            if (files.isEmpty() || files.size > MAX_FILES) {
+                return Result.Bad("files must name 1 to $MAX_FILES files")
             }
             if (files.first() != REQUIRED_FILE) {
                 return Result.Bad("files must start with $REQUIRED_FILE")
@@ -240,19 +277,34 @@ data class AppPlan(
               "name": "one to three word app name",
               "slug": "lower_case_name, 1-24 chars, starts with a letter",
               "screens": [
-                {"id": "home",    "title": "the words on the first screen"},
-                {"id": "add",     "title": "the words on the add screen"}
+                {"id": "home",   "title": "the words on the first screen", "role": "home"},
+                {"id": "income", "title": "Income", "role": "list", "filter": "income"},
+                {"id": "add",    "title": "Add Entry", "role": "add"},
+                {"id": "edit",   "title": "Edit Entry", "role": "edit"},
+                {"id": "report", "title": "Monthly Report", "role": "report"}
               ],
-              "data_fields": ["title", "body"],
+              "data_fields": ["kind", "name", "amount", "month", "progress", "note"],
               "files": ["Screens.kt", "res/layout/activity_home.xml", "ExtraInfo.kt"]
             }
         """.trimIndent() + """
 
             screens: 1 to 8 screens. The first one is the launcher. Every id is
             lower-case letters, digits and _ (like calc, history, add_item).
+            Every screen MUST have a role:
+              home   = launcher and dashboard; first screen
+              list   = shows saved records; add "filter":"<value>" to show only records
+                       whose kind field equals that value (for example income or bill)
+              add    = a form that adds a record
+              edit   = a form that edits a record chosen from a list
+              report = a summary screen that adds up saved records
+              plain  = any other screen
             data_fields: 1 to 6 names for the fields each entry holds (like
             expression, result, title, body). Not "id" and not a Kotlin keyword.
-            files: Screens.kt first, then one layout for each screen. Add res/values/model.xml,
+            For money, bills, budgets, savings or other numbered records, include the fields
+            kind, name, amount and month (plus up to two more). Use kind values income, bill,
+            budget and savings for those four lists.
+            files: 1 to 16 names. Screens.kt first, then one layout for each screen
+            (res/layout/activity_<screen id>.xml). Add res/values/model.xml,
             Manifest.extra.xml, or a Kotlin class ONLY when the owner's request truly needs it;
             most apps need none of them. If you do add res/values/model.xml, never redefine a
             name the app already has (app_name, save, back, empty_list, screen titles, primary,
@@ -279,4 +331,11 @@ data class AppPlan(
     }
 }
 
-data class AppScreen(val id: String, val title: String)
+data class AppScreen(
+    val id: String,
+    val title: String,
+    /** Order 9: home, list, add, edit, report or plain; null means an older plan. */
+    val role: String? = null,
+    /** For a list screen: show only entries whose kind field equals this value. */
+    val filter: String? = null,
+)
