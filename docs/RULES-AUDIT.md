@@ -2,7 +2,7 @@
 
 This page checks the app against `docs/RULES.md`, one rule at a time, in the order the rules page states them.
 
-**Last checked: 2026-12-19, against HEAD after the final sweep, version 0.9.65-beta.** Earlier revisions of this page were written against 0.9.40 and were stale; each line below was rechecked against the source now. Paths are under `app/src/main/java/host/vorv/` unless full test paths are shown.
+**Last checked: 2026-12-20, after order 6 (rules 3 and 5: meaning, explicit word/phrase, relation), version 0.9.66-beta.** Earlier revisions of this page were written against 0.9.40 and were stale; each line below was rechecked against the source now. Paths are under `app/src/main/java/host/vorv/` unless full test paths are shown.
 
 Status counts: **16 OBEYED, 1 NEEDS MR.ZEDMIN (rule 13), 0 BROKEN, 0 UNKNOWN.**
 
@@ -32,8 +32,11 @@ The "Waiting for his decision" list on the rules page is a list of questions, no
 
 - The web is built into every prompt (`AgentViewModel.knowledgeSection`, `KnowledgePrompt.section`).
 - `KnowledgeGraph.activate` spreads activation over edges and `KnowledgeGraph.decay` decays salience.
-
-The rules page adds a note for build work: seeding/relatedness are still token-based, and the direction he wants is association by nearness and recombination across unrelated notes. Spreading activation and decay exist; recombination is not implemented. That is a build direction, not a separate rule with an acceptance test.
+- Association by nearness: `KnowledgeWebMeaning` stores web node vectors in `memory_vectors` under `web:<node id>` and `MemoryLearner`/`MemoryWriteTool` wire `related` edges by meaning closeness (word overlap is only the fallback when meaning is off/unavailable).
+- Meaning-based seeding: `AgentViewModel.knowledgeSection` passes meaning nearness into `KnowledgeGraph.activate`, so a node with no shared word wakes when it means the same thing. The prompt path is pinned by `KnowledgeWebRule3Test`.
+- `memory_web` query seeds by meaning (word matches fill spare slots), shows `--near` associations from stored vectors on the phone (no cloud call, so nearness still works when the provider is down), and shows `--through` paths for notes related through another note; `node` lists meaning-near and through-notes too.
+- Explicit word/phrase request: `memory_web` query with `match='words'` returns only notes that literally contain the requested whole word or phrase in order (no substring or reordered-word matches).
+- Recombination across unrelated notes: meaning-remote notes get a weak `recombines` edge and awake notes are paired with remote real notes in a `Recombination` block in the prompt; no new note text is invented. Pinned by `KnowledgeWebRule3Test` (5 tests failed on old HEAD, pass after the change) and `MemoryRule6Test` (6 tests failed on old HEAD, pass after the change); `MemoryRule6OfflineNearTest` pins nearness from stored vectors when the cloud times out (2 tests failed before that change, pass after).
 
 ## 4. On-phone 9B model (OmniCoder-9B, 5.31 GB): HELD
 
@@ -47,13 +50,15 @@ The rules page adds a note for build work: seeding/relatedness are still token-b
 
 **Status: OBEYED.**
 
-- `MemoryRecallTool` now asks `MeaningRecall` first and only fills remaining slots with word matches (`MemoryTools.kt`, `meaningPrimary` before `wordExtra`). A meaning-only note can no longer be crowded out by a word hit when `limit` is reached.
+- `MemoryRecallTool` asks `MeaningRecall` first and only fills remaining slots with word matches (`MemoryTools.kt`, `meaningPrimary` before `wordExtra`). A meaning-only note can no longer be crowded out by a word hit when `limit` is reached.
+- Explicit word/phrase request (owner's correction, 2026-12-18): `memory_recall` with `match='words'` returns only notes that literally contain the requested whole word or phrase in order, and says so.
+- Relation: `memory_recall` shows related memories seeded from the direct hits — near in meaning through stored vectors (`MeaningRecall.near`, including notes with no shared words; no cloud call, so it still works when the provider is down) and linked directly or through another note via the knowledge web (`KnowledgeGraph.relationPaths`, two hops, path named).
 - Exact identifiers such as error codes and file names still match directly through the word path when meaning finds nothing (or when the setting is off/no key is available).
 - `MemoryMeaningIndex` stores vectors on the phone and catches up new or changed notes in batches; `MemoryWriteTool` indexes a note as it is written.
 - When meaning is unavailable or off, the answer says plainly that word matching was used (`WORD_ONLY_NO_KEY` / `WORD_ONLY_UNAVAILABLE`), never silently.
-- New tests: `MemoryMeaningPrimaryTest` (meaning keeps the first slot; exact identifier still found) and the existing `MemoryMeaningRecallTest` contracts.
+- New tests: `MemoryMeaningPrimaryTest` (meaning keeps the first slot; exact identifier still found), `MemoryMeaningRecallTest` contracts, `MemoryRule6Test` (literal word/phrase, near-in-meaning relation, and through-other-notes relation for recall and the web; all 6 failed on old HEAD), and `MemoryRule6OfflineNearTest` (nearness from stored vectors during a cloud timeout; 2 failed before the change).
 
-`memory_web` query and `KnowledgeGraph.activate` still seed by tokens; that is the rule 3 build-direction note above, not the flat-memory recall path this rule names.
+`memory_web` query and `KnowledgeGraph.activate` seed by meaning through `KnowledgeWebMeaning`; `memory_web` query also shows near and through-other-notes relations and supports the explicit `match='words'` path (token matching remains only as the fallback when meaning is off/unavailable or for exact identifiers).
 
 ## 6. Testing what it built (native_test): KEEP. A build is not done until Vorv has run it and seen it work
 

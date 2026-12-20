@@ -22,8 +22,9 @@ import host.vorv.data.entity.OperatorProfileEntity
  *    node (what was asked, whether it worked, which tools carried it);
  *  - [MemoryLearner] (suspend, DAO-backed) writes nodes, de-duplicates by
  *    topic (a re-learned fact STRENGTHENS the node instead of stacking a
- *    copy), and wires up to three `related` edges to the existing nodes
- *    with the strongest keyword overlap — that is what makes the memory a
+ *    copy), and wires `related` edges by meaning nearness (keyword overlap is
+ *    kept only as fallback when the meaning index is off or unavailable) plus
+ *    one `recombines` edge to a remote note — that is what makes the memory a
  *    WEB instead of a list.
  *
  * Honest limits, stated where they belong: this is heuristic learning —
@@ -155,6 +156,8 @@ class MemoryLearner(
      * alone is updated exactly as before.
      */
     private val knowledgeDao: KnowledgeDao? = null,
+    /** Meaning nearness/recombination for the web. Null = word fallback only. */
+    private val webMeaning: KnowledgeWebMeaning? = null,
 ) {
 
     /** Learn from one user chat message. Returns the ids it wrote/touched. */
@@ -368,21 +371,35 @@ class MemoryLearner(
         }
 
         val id = java.util.UUID.randomUUID().toString()
-        dao.upsertNode(
-            KnowledgeNodeEntity(
-                id = id,
-                ts = now,
-                kind = c.kind,
-                topic = c.topic,
-                content = c.content,
-                source = source,
-                citationType = "memory",
-                citationRef = id,
-                salience = c.salience,
-                accessCount = 0,
-                lastAccessedAt = now,
-            )
+        val node = KnowledgeNodeEntity(
+            id = id,
+            ts = now,
+            kind = c.kind,
+            topic = c.topic,
+            content = c.content,
+            source = source,
+            citationType = "memory",
+            citationRef = id,
+            salience = c.salience,
+            accessCount = 0,
+            lastAccessedAt = now,
         )
+        dao.upsertNode(node)
+
+        // Association by nearness: wire `related` edges by meaning closeness and
+        // one `recombines` edge across unrelated notes. If the meaning index is
+        // off or unavailable, the old keyword-overlap wiring below is the honest
+        // fallback.
+        if (webMeaning != null) {
+            try {
+                webMeaning.linkNode(node)
+                return id
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Fall through to the word-based edges.
+            }
+        }
 
         // Wire `related` edges to the most-related existing nodes (max 3).
         // recentNodes alone meant any node older than the newest 200 could

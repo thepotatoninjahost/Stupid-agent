@@ -38,8 +38,8 @@ fun ToolsScreen(state: AgentState) {
     // registered (#204). Register a tool and add it here in the same change.
     val ready = listOf(
         "memory_write" to "Persist a fact for future sessions; it joins the meaning index when the find-by-meaning setting is on",
-        "memory_recall" to "Find memories by meaning (with FTS4 keyword fallback), or fetch one memory in full by id",
-        "memory_web" to "Inspect the associative knowledge web: stats, keyword query, one node by id — the graph that grows from every chat and task",
+        "memory_recall" to "Find memories by meaning and relation (near notes and notes linked through other notes), match a certain word or phrase on request, or fetch one memory in full by id",
+        "memory_web" to "Inspect the associative knowledge web: stats, meaning/relation/word-or-phrase query, one node by id, and notes linked near or through other notes — the graph that grows from every chat and task",
         "js_exec" to "Rhino sandbox: ClassShutter, no Java interop, 5s budget",
         "computer_run" to "Run a program on the app's own computer: js (sandboxed JavaScript, no file/network) or python (the sandboxed interpreter); real output under a hard deadline",
         "file_read" to "Read a file from granted workspace (SAF, 50KB cap)",

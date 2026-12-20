@@ -23,6 +23,13 @@ interface MeaningRecall {
     suspend fun search(query: String, limit: Int): List<Pair<KnowledgeEntry, Float>>
 
     /**
+     * Active notes near [entry] in meaning, best first, excluding [entry]
+     * itself. The default is empty so older lookup-only implementations keep
+     * working; [MemoryMeaningIndex] computes it from stored vectors.
+     */
+    suspend fun near(entry: KnowledgeEntry, limit: Int): List<Pair<KnowledgeEntry, Float>> = emptyList()
+
+    /**
      * Embed notes that are new or changed. Called right after a note is
      * written, so a lookup does not re-send the whole memory.
      */

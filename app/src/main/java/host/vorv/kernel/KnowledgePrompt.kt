@@ -40,14 +40,17 @@ object KnowledgePrompt {
         val charBudget = if (localEngine) 550 else 1600
         val maxNodeChars = if (localEngine) 90 else 160
 
+        fun bodyOf(n: KnowledgeGraph.Node): String {
+            val content = n.content.replace("\n", " ")
+            return if (content.length > maxNodeChars) content.take(maxNodeChars) + "…(truncated)"
+            else content
+        }
+
         val keptLines = mutableListOf<String>()
         var used = 0
         for (n in visible) {
             if (keptLines.size >= nodeBudget) break
-            val content = n.content.replace("\n", " ")
-            val body =
-                if (content.length > maxNodeChars) content.take(maxNodeChars) + "…(truncated)"
-                else content
+            val body = bodyOf(n)
             // Plain sentence, never "topic: content": a topic label must not
             // read as the answer (a label like "kayak" beside the real fact).
             val line = "- ${n.id.take(8)} | ${n.kind} | $body"
@@ -83,6 +86,17 @@ object KnowledgePrompt {
             sb.appendLine("Associations:")
             for (e in shownEdges.take(6)) {
                 sb.appendLine("  ${e.from.take(8)} --${e.relation}(${"%.2f".format(e.weight)})--> ${e.to.take(8)}")
+            }
+        }
+        // Recombination across unrelated notes: real notes, side by side,
+        // never a fabricated sentence. The model may combine them in thought;
+        // it must not report the pairing as a factual link.
+        if (activation.recombinations.isNotEmpty()) {
+            sb.appendLine("Recombination (unrelated notes held together for a new idea, not a factual link):")
+            for (r in activation.recombinations.take(if (localEngine) 2 else 3)) {
+                sb.appendLine(
+                    "  ${r.a.id.take(8)} + ${r.b.id.take(8)} | ${bodyOf(r.a)} + ${bodyOf(r.b)}",
+                )
             }
         }
         return sb.toString().trim()

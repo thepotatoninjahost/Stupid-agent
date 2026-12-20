@@ -58,36 +58,15 @@ internal fun AgentViewModel.buildToolRoster(): List<Tool> {
     }
     // docs/RULES.md: notes are found by meaning, not only by words. The number
     // lists come from the owner's EXISTING cloud key (same provider as chat)
-    // and are stored on the phone, so a lookup sends only the question.
-    val embeddings = host.vorv.knowledge.CloudEmbedder(
-        resolve = {
-        val id = prefs.cloudProviderId.first()
-            .ifBlank { host.vorv.llm.provider.ProviderRegistry.DEFAULT_ID }
-        val provider = host.vorv.llm.provider.ProviderRegistry.byIdOrCustom(
-            id,
-            prefs.cloudBaseUrl.first(),
-        )
-        val key = secrets.keyFor(provider.id)
-        if (key.isBlank()) {
-            null
-        } else {
-            host.vorv.knowledge.CloudEmbedder.Route(
-                apiKey = key,
-                baseUrl = host.vorv.llm.provider.BrainTarget.baseFor(
-                    prefs.cloudBaseUrl.first(),
-                    provider.id,
-                ),
-                provider = provider,
-                model = host.vorv.knowledge.embeddingModelFor(provider.id),
-            )
-        }
-        },
-    )
+    // and are stored on the phone, so a lookup sends only the question. The
+    // same embedder and web meaning service serve the knowledge web.
+    val embeddings = knowledgeEmbedder
     val meaning = host.vorv.knowledge.MemoryMeaningIndex(db, embeddings)
     val meaningOn: suspend () -> Boolean = { prefs.meaningRecall.first() }
+    val webMeaning = knowledgeWebMeaning
     return listOf(
-    patched("host.vorv.tools.MemoryWriteTool", db, meaning, meaningOn) {
-        MemoryWriteTool(db, meaning, meaningOn)
+    patched("host.vorv.tools.MemoryWriteTool", db, meaning, meaningOn, webMeaning) {
+        MemoryWriteTool(db, meaning, meaningOn, webMeaning)
     },
     patched("host.vorv.tools.MemoryRecallTool", db, meaning, meaningOn) {
         MemoryRecallTool(db, meaning, meaningOn)
@@ -95,7 +74,7 @@ internal fun AgentViewModel.buildToolRoster(): List<Tool> {
     BeliefAssertTool(reasoningCore),
     BeliefQueryTool(reasoningCore),
     BeliefRetractTool(reasoningCore),
-    MemoryWebTool(db.knowledgeGraphDao()),
+    MemoryWebTool(db.knowledgeGraphDao(), webMeaning),
     patched("host.vorv.tools.JsExecTool") { JsExecTool() },
     ComputerTool(appContext, python),
     WebTestTool(appContext),

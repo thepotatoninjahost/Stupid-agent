@@ -71,6 +71,8 @@ class AgentViewModel(
     internal val secrets: SecretsStore,
     private val modelRepository: ModelRepository,
     internal val appContext: Context,
+    /** Tests can inject a deterministic embedding seam; the app uses the saved provider. */
+    private val webEmbedderOverride: host.vorv.knowledge.Embedder? = null,
 ) : ViewModel() {
 
     internal val reminderRegistry = ReminderRegistry(prefs)
@@ -92,6 +94,42 @@ class AgentViewModel(
 
     /** Vorv's own computer: one instance, shared by the shell and linux_run. */
     internal val linuxSystem = host.vorv.linux.LinuxSystem(appContext)
+
+    /**
+     * Meaning for the knowledge web (docs/RULES.md rule 3): the owner's
+     * existing cloud key, used for web nearness, seeding and recombination as
+     * well as flat-memory recall. One instance is shared by the prompt path,
+     * the learner and memory_web.
+     */
+    internal val knowledgeEmbedder: host.vorv.knowledge.Embedder = webEmbedderOverride ?: host.vorv.knowledge.CloudEmbedder(
+        resolve = {
+            val id = prefs.cloudProviderId.first()
+                .ifBlank { host.vorv.llm.provider.ProviderRegistry.DEFAULT_ID }
+            val provider = host.vorv.llm.provider.ProviderRegistry.byIdOrCustom(
+                id,
+                prefs.cloudBaseUrl.first(),
+            )
+            val key = secrets.keyFor(provider.id)
+            if (key.isBlank()) {
+                null
+            } else {
+                host.vorv.knowledge.CloudEmbedder.Route(
+                    apiKey = key,
+                    baseUrl = host.vorv.llm.provider.BrainTarget.baseFor(
+                        prefs.cloudBaseUrl.first(),
+                        provider.id,
+                    ),
+                    provider = provider,
+                    model = host.vorv.knowledge.embeddingModelFor(provider.id),
+                )
+            }
+        },
+    )
+    internal val knowledgeWebMeaning = host.vorv.knowledge.KnowledgeWebMeaning(
+        db = db,
+        embedder = knowledgeEmbedder,
+        enabled = { prefs.meaningRecall.first() },
+    )
 
     /**
      * Every patchable tool is built through [PatchRegistry] so an approved
@@ -131,6 +169,7 @@ class AgentViewModel(
     private val memoryLearner = host.vorv.knowledge.MemoryLearner(
         db.knowledgeGraphDao(),
         db.knowledgeDao(),
+        knowledgeWebMeaning,
     )
 
     /** Once-per-process guard for the 0.9.60 knowledge-web repair. */
@@ -2648,23 +2687,51 @@ class AgentViewModel(
         }
         if (nodeRows.isEmpty()) return ""
         val edgeRows = dao.recentEdges(1000)
-        val activation = host.vorv.knowledge.KnowledgeGraph.activate(
+        val nodes = nodeRows.map {
+            host.vorv.knowledge.KnowledgeGraph.Node(it.id, it.kind, it.topic, it.content, it.salience, it.accessCount)
+        }
+        val edges = edgeRows.map {
+            host.vorv.knowledge.KnowledgeGraph.Edge(it.fromId, it.toId, it.relation, it.weight)
+        }
+        // Meaning nearness seeds the web even when no word matches; when the
+        // meaning index is off/unavailable the word path still works.
+        val nearness = host.vorv.tools.Attempt.orDefault(
+            "seed the knowledge web by meaning",
+            emptyMap(),
+        ) { knowledgeWebMeaning.seedScores(message, nodeRows) }
+        val baseActivation = host.vorv.knowledge.KnowledgeGraph.activate(
             message,
-            nodeRows.map {
-                host.vorv.knowledge.KnowledgeGraph.Node(it.id, it.kind, it.topic, it.content, it.salience, it.accessCount)
-            },
-            edgeRows.map {
-                host.vorv.knowledge.KnowledgeGraph.Edge(it.fromId, it.toId, it.relation, it.weight)
-            },
+            nodes,
+            edges,
             maxNodes = if (localEngine) 8 else 16,
             maxEdges = if (localEngine) 6 else 12,
+            nearness = nearness,
         )
-        if (activation.nodes.isEmpty()) return ""
+        if (baseActivation.nodes.isEmpty()) return ""
+        // Recombination across unrelated notes: carry real remote notes side
+        // by side in the prompt so the model can combine them in thought.
+        val recombinations = host.vorv.tools.Attempt.orDefault(
+            "recombine unrelated knowledge-web notes",
+            emptyList(),
+        ) {
+            knowledgeWebMeaning.recombinations(
+                baseActivation,
+                nodeRows,
+                maxPairs = if (localEngine) 1 else 2,
+            )
+        }
+        val activation = baseActivation.copy(recombinations = recombinations)
 
         // Use strengthens: each woken node's salience is decay-adjusted
         // then bumped; accessCount++ and lastAccessedAt=now via touch().
         val now = System.currentTimeMillis()
-        for (n in activation.nodes) {
+        val shown = LinkedHashMap<String, host.vorv.knowledge.KnowledgeGraph.Node>()
+        activation.nodes.forEach { shown[it.id] = it }
+        activation.recombinations.forEach { r ->
+            shown[r.a.id] = r.a
+            shown[r.b.id] = r.b
+        }
+        for (n in shown.values) {
             val lastAccess = nodeRows.firstOrNull { it.id == n.id }?.lastAccessedAt
             val decayed = host.vorv.knowledge.KnowledgeGraph.decay(n.salience, lastAccess, now)
             runCatching { dao.touch(n.id, (decayed + 0.05f).coerceAtMost(1f), now) }
