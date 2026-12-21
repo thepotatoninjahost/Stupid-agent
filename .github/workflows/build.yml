@@ -19,8 +19,8 @@ on:
   # where this workflow doesn't exist); same-repo PRs only got push CI by
   # accident of branch naming. PR runs are read-token-safe: keystore
   # decode is skipped (secrets never reach fork PRs → HAS_KEYSTORE=false),
-  # and the artifact deletion step is gated to main — a read-only fork token
-  # can never be asked to write.
+  # and the artifact deletion step is skipped for fork PRs — a read-only
+  # fork token can never be asked to write.
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -257,17 +257,20 @@ jobs:
 
       # --- Actions-storage quota hygiene -----------------------------------
       #
-      # This repository is PRIVATE. Free private repos get 500 MB of artifact
-      # storage on the account, shared with every other private repo, and one
-      # run's APK is ~375 MB. So the APK artifact is kept for 7 days only, and
-      # on main each run deletes the repo's older artifacts before it uploads
-      # its own. Nothing here is published; releasing is forbidden (see the
-      # note at the end of this job).
+      # This repository is PRIVATE. Artifact storage is a small quota on the
+      # account, shared with every other private repo, and one run's APK is
+      # ~375 MB. So the APK artifact is kept for 7 days only, and every run
+      # deletes the repo's older artifacts before it uploads its own. Branch
+      # runs upload the APK too ("Keep the APK on the run page" runs on every
+      # run), so a main-only cleanup let branch APKs pile up until the quota
+      # was hit and every branch upload failed with "Artifact storage quota
+      # has been hit". Nothing here is published; releasing is forbidden (see
+      # the note at the end of this job).
       #
       - name: Delete this repo's artifacts from previous runs
-        # Main only: branch runs upload nothing, so they have nothing to
-        # clean up, and deleting main's artifacts from a fix branch is noise.
-        if: github.ref == 'refs/heads/main'
+        # Every run that uploads also cleans up first. Fork PRs get a
+        # read-only token, so they are the only runs that skip this step.
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         run: |
           gh api --paginate "repos/$GH_REPO/actions/artifacts" \
             -q '.artifacts[] | select(.expired == false) | .id' \
