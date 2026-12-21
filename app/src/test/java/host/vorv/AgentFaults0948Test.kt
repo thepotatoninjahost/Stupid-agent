@@ -175,9 +175,17 @@ class AgentFaults0948Test {
     fun `stop plainly says when the task did not stop`() {
         launchVm()
         val release = CompletableDeferred<Unit>()
+        val hungStarted = CompletableDeferred<Unit>()
         val hung = vm.viewModelScope.launch(Dispatchers.Default) {
-            withContext(NonCancellable) { release.await() }
+            withContext(NonCancellable) {
+                hungStarted.complete(Unit)
+                release.await()
+            }
         }
+        // Under full-suite load the Default dispatcher can start this coroutine
+        // late. STOP must be called only after it is inside NonCancellable, or
+        // cancelling it before it starts is a clean stop and rightly says nothing.
+        runBlocking { withTimeout(8_000) { hungStarted.await() } }
         val field = AgentViewModel::class.java.getDeclaredField("currentTaskJob")
         field.isAccessible = true
         field.set(vm, hung)
