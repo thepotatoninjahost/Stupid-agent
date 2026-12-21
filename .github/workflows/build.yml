@@ -257,15 +257,18 @@ jobs:
 
       # --- Actions-storage quota hygiene -----------------------------------
       #
-      # This repository is PRIVATE. Artifact storage is a small quota on the
+      # This repository is PRIVATE. Actions storage is a small quota on the
       # account, shared with every other private repo, and one run's APK is
-      # ~375 MB. So the APK artifact is kept for 7 days only, and every run
-      # deletes the repo's older artifacts before it uploads its own. Branch
-      # runs upload the APK too ("Keep the APK on the run page" runs on every
-      # run), so a main-only cleanup let branch APKs pile up until the quota
-      # was hit and every branch upload failed with "Artifact storage quota
-      # has been hit". Nothing here is published; releasing is forbidden (see
-      # the note at the end of this job).
+      # ~375 MB. Both run artifacts and Actions caches count against it. So
+      # the APK artifact is kept for 7 days only, and every run deletes the
+      # repo's older artifacts and any oversized cache (over 1 GiB) before it
+      # uploads its own. Branch runs upload the APK too ("Keep the APK on the
+      # run page" runs on every run), so a main-only cleanup let branch APKs
+      # pile up until the quota was hit and every upload failed with
+      # "Artifact storage quota has been hit". A stale 9.2 GB CodeQL
+      # dependency cache (unused since 2026-12-12) kept the quota full even
+      # after the old artifacts were gone. Nothing here is published;
+      # releasing is forbidden (see the note at the end of this job).
       #
       - name: Delete this repo's artifacts from previous runs
         # Every run that uploads also cleans up first. Fork PRs get a
@@ -278,6 +281,17 @@ jobs:
               if [ -n "$id" ]; then
                 echo "deleting stale artifact $id"
                 gh api -X DELETE "repos/$GH_REPO/actions/artifacts/$id"
+              fi
+            done
+          # Oversized caches share the same quota. The forge payload cache is
+          # ~0.2 GB; a cache over 1 GiB is stale tooling data (CodeQL's
+          # dependency cache) and is deleted so it cannot block the upload.
+          gh api --paginate "repos/$GH_REPO/actions/caches?per_page=100" \
+            -q '.actions_caches[] | select(.size_in_bytes > 1073741824) | .id' \
+          | while read -r id; do
+              if [ -n "$id" ]; then
+                echo "deleting oversized cache $id"
+                gh api -X DELETE "repos/$GH_REPO/actions/caches/$id"
               fi
             done
         env:
