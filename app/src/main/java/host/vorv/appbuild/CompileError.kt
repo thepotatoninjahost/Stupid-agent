@@ -32,15 +32,39 @@ object CompileError {
 
     fun parse(output: String): List<Diagnostic> {
         val out = mutableListOf<Diagnostic>()
-        for (raw in output.lineSequence()) {
+        val lines = output.lines()
+        var i = 0
+        while (i < lines.size) {
+            val raw = lines[i]
             val line = raw.trim()
+            i++
             if (line.isEmpty()) continue
+            // Order 11: kotlinc prints "w: file:///x/Main.kt:164: warning: ...".
+            // The KOTLIN pattern read the "w: " as part of the path, so a
+            // deprecation warning was taken for the compile error and the
+            // model was asked to repair a warning.
+            if (line.startsWith("w:") || line.startsWith("warning:") || line.startsWith("info:")) continue
             val match = KOTLIN.find(line) ?: JAVAC.find(line) ?: continue
             val path = match.groupValues[1].trim().removePrefix("file:")
             val number = match.groupValues[2].toIntOrNull() ?: continue
-            val message = match.groupValues[3].trim()
+            var message = match.groupValues[3].trim()
             if (path.isEmpty() || message.isEmpty()) continue
-            out += Diagnostic(path, number, message.take(400))
+            // Order 11: kotlinc puts the missing members of an anonymous
+            // object on the indented lines after the header. Without them the
+            // model only saw "does not implement abstract members:" and could
+            // not know which member to implement.
+            val extra = mutableListOf<String>()
+            while (i < lines.size && extra.size < 4) {
+                val next = lines[i]
+                val trimmed = next.trim()
+                if (trimmed.isEmpty()) break
+                if (KOTLIN.matches(trimmed) || JAVAC.matches(trimmed)) break
+                if (!next.first().isWhitespace()) break
+                extra += trimmed.take(160)
+                i++
+            }
+            if (extra.isNotEmpty()) message = (message + " " + extra.joinToString(" ")).take(600)
+            out += Diagnostic(path, number, message.take(600))
         }
         return out
     }
@@ -81,5 +105,10 @@ object CompileError {
         appendLine("```")
         appendLine()
         appendLine("Return the COMPLETE corrected $fileName and nothing else. No explanation, no markdown fence.")
+        if (fileName.endsWith(".xml")) {
+            appendLine("Output only the complete XML file, starting with <?xml version=\"1.0\" encoding=\"utf-8\"?>. Do not write analysis or notes.")
+        } else {
+            appendLine("Output only code that starts with package host.vorv.app. Do not write analysis, plans or comments about the fix.")
+        }
     }
 }

@@ -63,6 +63,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 
 class AgentViewModel(
@@ -73,7 +75,28 @@ class AgentViewModel(
     internal val appContext: Context,
     /** Tests can inject a deterministic embedding seam; the app uses the saved provider. */
     private val webEmbedderOverride: host.vorv.knowledge.Embedder? = null,
+    /**
+     * Tests can inject the app-build routes; the app reads them from Setup and
+     * the keyless Kilo door. Without this seam a ViewModel test with no saved
+     * key would call the real keyless model over the internet (Order 11 saw a
+     * unit test plan a live Notes app through Kilo).
+     */
+    private val appRoutesOverride: (() -> List<host.vorv.appbuild.AppBuildModel.Route>)? = null,
 ) : ViewModel() {
+
+    /**
+     * The pre-Order-11 six-argument shape, kept so code that builds the
+     * ViewModel by reflection (KnowledgeWebRule3Test) still finds the
+     * embedding seam it looks for.
+     */
+    constructor(
+        db: VorvDatabase,
+        prefs: VorvPrefs,
+        secrets: SecretsStore,
+        modelRepository: ModelRepository,
+        appContext: Context,
+        webEmbedderOverride: host.vorv.knowledge.Embedder?,
+    ) : this(db, prefs, secrets, modelRepository, appContext, webEmbedderOverride, null)
 
     internal val reminderRegistry = ReminderRegistry(prefs)
 
@@ -239,7 +262,20 @@ class AgentViewModel(
      */
     @Volatile
     private var currentTaskJob: kotlinx.coroutines.Job? = null
-    private var stopWatchdogJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Order 10: STOP's plain "did not stop" sentence needs its own clock.
+     * Queued on Dispatchers.IO, the watchdog starved whenever the shared pool
+     * was saturated and the owner saw silence. One daemon thread does only
+     * this one check.
+     */
+    private val stopWatchdogExecutor = java.util.concurrent.Executors
+        .newSingleThreadScheduledExecutor { r ->
+            Thread(r, "vorv-stop-watchdog").apply { isDaemon = true }
+        }
+
+    @Volatile
+    private var stopWatchdogTask: ScheduledFuture<*>? = null
 
     /**
      * 0.9.48: task rows older than this belong to a dead process. A boot
@@ -564,7 +600,7 @@ class AgentViewModel(
                 _state.update { st ->
                     refresh(
                         st.copy(
-                            hasApiKey = secrets.keyFor(id).isNotBlank(),
+                            hasApiKey = providerUsableWithoutKey(id) || secrets.keyFor(id).isNotBlank(),
                             hasGitHubToken = secrets.keyFor(host.vorv.selfupdate.SelfUpdate.KEY_ID).isNotBlank(),
                         ),
                     )
@@ -585,7 +621,12 @@ class AgentViewModel(
                     host.vorv.llm.provider.ProviderRegistry.DEFAULT_ID
                 } else id
                 _state.update { st ->
-                    refresh(st.copy(providerId = real, hasApiKey = secrets.keyFor(real).isNotBlank()))
+                    refresh(
+                        st.copy(
+                            providerId = real,
+                            hasApiKey = providerUsableWithoutKey(real) || secrets.keyFor(real).isNotBlank(),
+                        ),
+                    )
                 }
             }
         }
@@ -1232,13 +1273,13 @@ class AgentViewModel(
                         catalogError = null,
                         keyTestResult = null,
                         keyTesting = false,
-                        hasApiKey = secrets.keyFor(id).isNotBlank(),
+                        hasApiKey = providerUsableWithoutKey(id) || secrets.keyFor(id).isNotBlank(),
                     ),
                 )
             }
-            // A provider with a saved key gets a real test — the header never
-            // claims a coder works because a name is on file.
-            if (secrets.keyFor(id).isNotBlank()) testProvider()
+            // A provider with a saved key (or a real keyless door) gets a real
+            // test — the header never claims a coder works because a name is on file.
+            if (providerUsableWithoutKey(id) || secrets.keyFor(id).isNotBlank()) testProvider()
         }
     }
 
@@ -1346,7 +1387,8 @@ class AgentViewModel(
             val s = _state.value
             val id = s.providerId.let(::normalizeProviderId)
             val key = secrets.keyFor(id)
-            if (key.isBlank()) {
+            val keyless = providerUsableWithoutKey(id)
+            if (key.isBlank() && !keyless) {
                 _state.update {
                     it.copy(keyTestResult = "✗ No key saved for ${providerLabel(id)} — paste one and tap Save & Test.")
                 }
@@ -1358,7 +1400,7 @@ class AgentViewModel(
             val model = target.modelId
             val provider = host.vorv.llm.provider.ProviderRegistry.byId(id)
                 ?: host.vorv.llm.provider.ProviderRegistry.byIdOrCustom(id, s.cloudBaseUrl)
-            var probe = CloudLlm.probeAnswerAt(key, base, model)
+            var probe = CloudLlm.probeAnswerAt(key, base, model, provider)
             router.recordProbe(id, probe.exceptionOrNull())
             var usedModel = model
             var switched: host.vorv.llm.provider.ModelRescue.Healed? = null
@@ -1412,6 +1454,10 @@ class AgentViewModel(
     private fun providerLabel(id: String): String =
         host.vorv.llm.provider.ProviderRegistry.byId(id)?.label ?: id
 
+    /** True only for a real door that needs no key (Kilo's anonymous free door). */
+    private fun providerUsableWithoutKey(id: String): Boolean =
+        host.vorv.llm.provider.ProviderRegistry.byId(id)?.needsKey == false
+
     /**
      * The name a result shows. A router alias chose a different model, so name
      * both: the alias the owner asked and the model that answered.
@@ -1437,6 +1483,7 @@ class AgentViewModel(
                 cloudBaseUrl = baseUrl,
                 cloudCustomModel = customModel,
                 keys = secrets.keys.value,
+                includeKeyless = true,
             )
         }
         return routes ?: emptyList()
@@ -1978,9 +2025,8 @@ class AgentViewModel(
             return
         }
         job.cancel(kotlinx.coroutines.CancellationException("stopped by user"))
-        stopWatchdogJob?.cancel()
-        stopWatchdogJob = viewModelScope.launch(Dispatchers.IO) {
-            kotlinx.coroutines.delay(STOP_WATCHDOG_MS)
+        stopWatchdogTask?.cancel(false)
+        stopWatchdogTask = stopWatchdogExecutor.schedule({
             if (!job.isCompleted) {
                 val msg = ChatMessage(
                     role = "assistant",
@@ -1991,7 +2037,7 @@ class AgentViewModel(
                 _state.update { it.copy(messages = it.messages + msg) }
                 persistChat(msg)
             }
-        }
+        }, STOP_WATCHDOG_MS, TimeUnit.MILLISECONDS)
     }
 
     /**
@@ -2061,7 +2107,7 @@ class AgentViewModel(
                     workspaceUri = _state.value.workspaceUri,
                     decidePlan = { request -> consent.request(request) },
                 )
-                val selectedRoutes = host.vorv.tools.Attempt.orDefault(
+                val selectedRoutes = appRoutesOverride?.invoke() ?: host.vorv.tools.Attempt.orDefault(
                     "reading the app-build route list",
                     emptyList(),
                 ) {
@@ -2071,6 +2117,7 @@ class AgentViewModel(
                         prefs.cloudBaseUrl.first(),
                         prefs.cloudCustomModel.first(),
                         secrets.keys.value,
+                        includeKeyless = true,
                     ).map { r ->
                         host.vorv.appbuild.AppBuildModel.Route(
                             label = r.label,
@@ -2080,6 +2127,7 @@ class AgentViewModel(
                         )
                     }
                 }
+                val lessonMeaning = host.vorv.knowledge.MemoryMeaningIndex(db, knowledgeEmbedder)
                 val job = host.vorv.appbuild.AppJob(
                     context = appContext,
                     projectsRoot = projectsRoot,
@@ -2088,8 +2136,41 @@ class AgentViewModel(
                     selectedRoutes = selectedRoutes,
                     ctx = ctx,
                     onCard = { card -> _state.update { it.copy(appBuild = card) } },
+                    recallLessons = { s ->
+                        host.vorv.appbuild.JobLessons.recall(
+                            db = db,
+                            meaning = lessonMeaning,
+                            meaningEnabled = prefs.meaningRecall.first(),
+                            sentence = s,
+                        )
+                    },
                 )
                 val card = job.run()
+                // Order 11: keep what this job planned, what failed and how it
+                // was fixed, as a real memory note for later jobs. A lesson
+                // write never changes the job's result.
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    try {
+                        val dir = projectsRoot.listFiles()
+                            ?.filter { it.isDirectory }
+                            ?.sortedByDescending { it.lastModified() }
+                            ?.firstOrNull { host.vorv.appbuild.JobStore.load(it)?.sentence == sentence }
+                        val saved = dir?.let { host.vorv.appbuild.JobStore.load(it) }
+                        if (dir != null && saved != null) {
+                            val record = host.vorv.appbuild.JobLessons.record(sentence, dir.name, saved, card)
+                            val id = host.vorv.appbuild.JobLessons.remember(db, record, knowledgeWebMeaning)
+                            db.knowledgeDao().getActive(id)?.let { row ->
+                                host.vorv.tools.Attempt.of("index the app job lesson for meaning recall") {
+                                    lessonMeaning.index(listOf(row))
+                                }
+                            }
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        host.vorv.tools.Attempt.note("save app job lesson", t)
+                    }
+                }
                 text = card.summary()
                 // Only a real build with a passed phone test counts as done.
                 completed = card.built.isNotBlank() && card.tested.isNotBlank() &&
@@ -2434,7 +2515,7 @@ class AgentViewModel(
                 val customModel = host.vorv.llm.provider.BrainTarget
                     .modelFor(taskModel, providerId)
                 val route = host.vorv.llm.provider.ProviderPool
-                    .routesFor(providerId, savedBaseUrl, taskModel, secrets.keys.value)
+                    .routesFor(providerId, savedBaseUrl, taskModel, secrets.keys.value, includeKeyless = true)
                     .firstOrNull()
                 val effectiveProviderId = route?.providerId ?: providerId
                 val effectiveProvider = host.vorv.llm.provider.ProviderRegistry
@@ -2445,7 +2526,7 @@ class AgentViewModel(
                     llmMode = chosenMode,
                     providerId = effectiveProviderId,
                     providerLabel = effectiveProvider.label,
-                    keyPresent = route?.apiKey?.isNotBlank() ?: key.isNotBlank(),
+                    keyPresent = route?.let { it.keyOptional || it.apiKey.isNotBlank() } ?: key.isNotBlank(),
                     keyReadError = null,
                     baseUrl = route?.baseUrl ?: cloudBaseUrl,
                     modelId = route?.modelId ?: host.vorv.llm.provider.BrainTarget
@@ -2983,7 +3064,7 @@ class AgentViewModel(
                 val customModel = host.vorv.llm.provider.BrainTarget
                     .modelFor(bootTaskModel, bootPid)
                 val bootRoute = host.vorv.llm.provider.ProviderPool
-                    .routesFor(bootPid, bootSavedBase, bootTaskModel, secrets.keys.value)
+                    .routesFor(bootPid, bootSavedBase, bootTaskModel, secrets.keys.value, includeKeyless = true)
                     .firstOrNull()
                 val bootEffectivePid = bootRoute?.providerId ?: bootPid
                 val bootProvider = host.vorv.llm.provider.ProviderRegistry
@@ -2994,7 +3075,7 @@ class AgentViewModel(
                     llmMode = chosenMode,
                     providerId = bootEffectivePid,
                     providerLabel = bootProvider.label,
-                    keyPresent = bootRoute?.apiKey?.isNotBlank() ?: key.isNotBlank(),
+                    keyPresent = bootRoute?.let { it.keyOptional || it.apiKey.isNotBlank() } ?: key.isNotBlank(),
                     keyReadError = null,
                     baseUrl = bootRoute?.baseUrl ?: cloudBaseUrl,
                     modelId = bootRoute?.modelId ?: host.vorv.llm.provider.BrainTarget
@@ -3426,6 +3507,8 @@ class AgentViewModel(
         if (SessionGrants.auditSink === installedAuditSink) {
             SessionGrants.auditSink = null
         }
+        stopWatchdogTask?.cancel(false)
+        stopWatchdogExecutor.shutdownNow()
         // Release native memory + the headless WebView (audit L-7).
         tools.filterIsInstance<BrowserAutomateTool>().forEach { it.destroy() }
         modelRepository.markBusy(false)
@@ -3452,7 +3535,7 @@ class AgentViewModel(
         // It may be a different provider from the selected chip when only that
         // door has a key, so every label reads this same answer.
         val route = host.vorv.llm.provider.ProviderPool
-            .routesFor(providerId, s.cloudBaseUrl, s.cloudCustomModel, secrets.keys.value)
+            .routesFor(providerId, s.cloudBaseUrl, s.cloudCustomModel, secrets.keys.value, includeKeyless = true)
             .firstOrNull()
         val effectiveProviderId = route?.providerId ?: providerId
         val provider = host.vorv.llm.provider.ProviderRegistry.byId(effectiveProviderId)
@@ -3465,7 +3548,7 @@ class AgentViewModel(
             keyReadError = s.keyReadError,
             baseUrl = route?.baseUrl ?: savedBase,
             modelId = route?.modelId ?: savedModel,
-            keyPresent = route?.apiKey?.isNotBlank() ?: secrets.keyFor(providerId).isNotBlank(),
+            keyPresent = route?.let { it.keyOptional || it.apiKey.isNotBlank() } ?: secrets.keyFor(providerId).isNotBlank(),
             buildLabel = "v${host.vorv.BuildConfig.VERSION_NAME}+${host.vorv.BuildConfig.GIT_SHA}",
             localModelId = choice.id,
             localModelName = choice.displayName.substringBefore("(").trim(),
@@ -3501,10 +3584,10 @@ class AgentViewModel(
      * being sent to another one.
      */
     internal fun cloudStatusFor(s: AgentState): String {
-        val doors = host.vorv.llm.provider.ProviderRegistry.presets.map { p ->
+        val doors = host.vorv.llm.provider.ProviderRegistry.allDoors().map { p ->
             host.vorv.llm.provider.ProviderPool.Door(
                 label = p.label,
-                hasKey = secrets.keyFor(p.id).isNotBlank(),
+                hasKey = !p.needsKey || secrets.keyFor(p.id).isNotBlank(),
                 keyRefused = router.keyRefused(p.id),
                 restingUntil = router.restingUntil(p.id),
             )
@@ -3523,7 +3606,7 @@ class AgentViewModel(
         s.failoverLabel?.let { return it.removeSuffix(" (cloud)") }
         val pid = s.providerId.let(::normalizeProviderId)
         val route = host.vorv.llm.provider.ProviderPool
-            .routesFor(pid, s.cloudBaseUrl, s.cloudCustomModel, secrets.keys.value)
+            .routesFor(pid, s.cloudBaseUrl, s.cloudCustomModel, secrets.keys.value, includeKeyless = true)
             .firstOrNull()
         if (route != null) return route.label
         val p = host.vorv.llm.provider.ProviderRegistry.byId(pid) ?: return null

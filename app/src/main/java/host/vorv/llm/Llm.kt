@@ -333,9 +333,12 @@ class CloudLlm(
         .followRedirects(false)
         .build()
 
+    /** A real keyless door (Kilo anonymous free models) has no key to require. */
+    private fun keyAllowed(): Boolean = apiKey.isNotBlank() || provider?.needsKey == false
+
     override suspend fun step(messages: List<Llm.Message>, tools: List<Llm.ToolSpec>): Llm.LlmResponse =
         withContext(Dispatchers.IO) {
-            require(apiKey.isNotBlank()) { "$model requires an API key — add one in Setup tab." }
+            require(keyAllowed()) { "$model requires an API key — add one in Setup tab." }
             answeredModel = null
             // L-6: a key that cannot be sent is a deterministic failure. Say it
             // once, here, instead of retrying it four times and reporting that
@@ -653,7 +656,7 @@ class CloudLlm(
         tools: List<Llm.ToolSpec>,
         onDelta: suspend (String) -> Unit,
     ): Llm.LlmResponse = withContext(Dispatchers.IO) {
-        require(apiKey.isNotBlank()) { "$model requires an API key — add one in Setup tab." }
+        require(keyAllowed()) { "$model requires an API key — add one in Setup tab." }
         answeredModel = null
         host.vorv.llm.provider.ApiKey.normalize(apiKey)
         host.vorv.llm.provider.ProviderUrl.rejectionReason(baseUrl)?.let {
@@ -1375,7 +1378,9 @@ class CloudLlm(
             client: OkHttpClient? = null,
         ): Result<Probe> =
             withContext(Dispatchers.IO) {
-                if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("No API key saved yet."))
+                if (apiKey.isBlank() && provider?.needsKey != false) {
+                    return@withContext Result.failure(IllegalStateException("No API key saved yet."))
+                }
                 // A-266: this function promises a Result, so a refused key is
                 // one. ApiKey.normalize throws for a value with interior
                 // whitespace; that exception used to escape here and kill the
@@ -1421,7 +1426,7 @@ class CloudLlm(
                         val exchange = BrainFacts.Exchange(
                             url = url,
                             model = model,
-                            authorizationSent = true,
+                            authorizationSent = apiKey.isNotBlank(),
                             code = res.code,
                             // 0.9.51: a probe reply is a completion too. A
                             // reasoning model can exceed 600 chars before it

@@ -33,6 +33,12 @@ data class Provider(
     /** How this provider wants the key presented. Sent only when it is not BEARER. */
     val authStyle: AuthStyle = AuthStyle.BEARER,
     /**
+     * Whether this door needs a key from the owner. Kilo's anonymous free door
+     * needs none; every keyed preset keeps the default so a blank key still
+     * skips it.
+     */
+    val needsKey: Boolean = true,
+    /**
      * Minutes this provider rests after it says "too many requests". Each
      * door has its own pace (NVIDIA allows 40 a minute, SambaNova 20 a day),
      * so the rest is a property of the door, not one number for all of them.
@@ -301,7 +307,49 @@ object ProviderRegistry {
         ),
     )
 
-    fun byId(id: String): Provider? = presets.firstOrNull { it.id == id }
+    /**
+     * Order 10: Kilo's anonymous gateway. It answers without any key from the
+     * owner, free models only, and is kept outside [presets] because that list
+     * is the owner's keyed pool contract. Runtime routes append this real door
+     * as the fallback after every keyed door.
+     *
+     * Sources (2026-12-20):
+     *  - https://kilo.ai/docs/gateway/authentication — anonymous access is for
+     *    free models only, limited to 200 requests per hour per IP.
+     *  - https://ai-gateway.kilo.ai/api/v1/models — kilo-auto/free costs 0,
+     *    supports tools, rotates free upstream models, and warns
+     *    mayTrainOnYourPrompts=true. It is free access that can change or end;
+     *    not a paid guarantee and not for secrets.
+     */
+    const val KILO_ID = "kilo"
+    val keyless: Provider = Provider(
+        id = KILO_ID,
+        label = "Kilo AI Gateway (no key)",
+        baseUrl = "https://ai-gateway.kilo.ai/api/v1",
+        freeTier = true,
+        capability = Provider.Capability.CODE,
+        // Live 2026-12-20: this free id answers text and real tool_calls
+        // anonymously. kilo-auto/free is kept as the next same-door model.
+        defaultModel = "upstage/solar-mini-4-5-free",
+        suggestions = listOf(
+            "upstage/solar-mini-4-5-free",
+            "kilo-auto/free",
+            "recursive/flint-v1.1:free",
+        ),
+        notes = "No key needed: anonymous free models only, about 200 requests an hour " +
+            "per IP. Free models: prompts may be logged and used to improve their " +
+            "services. Free access can change or stop — do not send secrets.",
+        authStyle = Provider.AuthStyle.NONE,
+        needsKey = false,
+        rateRestMinutes = 1L,
+        dailyRestMinutes = 6 * 60L,
+    )
+
+    fun byId(id: String): Provider? =
+        presets.firstOrNull { it.id == id } ?: keyless.takeIf { it.id == id }
+
+    /** Every shipped door a runtime can offer, keyed presets first, keyless last. */
+    fun allDoors(): List<Provider> = presets + keyless
 
     /** The preset the app starts on; an unknown or legacy id lands here too. */
     fun orDefault(id: String): Provider = byId(id) ?: byId(DEFAULT_ID)!!

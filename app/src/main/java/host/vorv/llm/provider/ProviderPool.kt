@@ -104,7 +104,7 @@ object ProviderPool {
                 }
             }
             val key = keyFor(p).trim()
-            if (key.isBlank() || model.isBlank() || base.isBlank()) return@mapNotNull null
+            if ((p.needsKey && key.isBlank()) || model.isBlank() || base.isBlank()) return@mapNotNull null
             // A placeholder account id is not an address yet.
             if (base.contains("{account_id}")) return@mapNotNull null
             // Order 8: if this model is degraded at this door, the same key
@@ -122,6 +122,7 @@ object ProviderPool {
                 apiKey = key,
                 modelId = model,
                 alternateModels = alternates,
+                keyOptional = !p.needsKey,
             )
         }
     }
@@ -141,16 +142,36 @@ object ProviderPool {
         cloudBaseUrl: String,
         cloudCustomModel: String,
         keys: Map<String, String>,
+        /**
+         * Order 10: runtime callers append the real keyless Kilo door after
+         * every keyed route. The default stays false so the historical
+         * "no keyed door means no cloud route" contract used by existing tests
+         * is unchanged.
+         */
+        includeKeyless: Boolean = false,
     ): List<ProviderChainLlm.Route> {
         val pid = if (ProviderRegistry.byId(providerId) == null) ProviderRegistry.DEFAULT_ID else providerId
         val chosen = ProviderRegistry.byIdOrCustom(pid, cloudBaseUrl)
         val saved = ProviderRegistry.normalizeSavedModel(pid, cloudCustomModel)
         val target = BrainTarget.resolveFor(cloudBaseUrl, saved, pid)
-        return routes(
+        val keyed = routes(
             chosen = chosen,
             chosenBaseUrl = target.baseUrl,
             chosenModelId = target.modelId,
             keyFor = { p -> keys[p.id]?.trim().orEmpty() },
+        )
+        if (!includeKeyless) return keyed
+        if (keyed.any { it.providerId == ProviderRegistry.KILO_ID }) return keyed
+        val kilo = ProviderRegistry.keyless
+        val alternates = kilo.suggestions.filter { it.isNotBlank() && it != kilo.defaultModel }
+        return keyed + ProviderChainLlm.Route(
+            providerId = kilo.id,
+            label = "${kilo.label} · ${kilo.defaultModel}",
+            baseUrl = kilo.baseUrl,
+            apiKey = "",
+            modelId = kilo.defaultModel,
+            alternateModels = alternates,
+            keyOptional = true,
         )
     }
 

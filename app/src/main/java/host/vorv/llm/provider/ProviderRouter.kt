@@ -94,7 +94,14 @@ class ProviderRouter(
      * for a transport failure or a timeout. Returns the state after recording,
      * so callers can report the same truth they store.
      */
-    fun record(id: String, code: Int?, errorText: String = "", timedOut: Boolean = false): State {
+    fun record(
+        id: String,
+        code: Int?,
+        errorText: String = "",
+        timedOut: Boolean = false,
+        /** A keyless door has no owner key to blame or replace. */
+        keyless: Boolean = false,
+    ): State {
         val now = clock()
         val prev = states[id] ?: State()
         val daily = looksDaily(errorText)
@@ -145,7 +152,15 @@ class ProviderRouter(
                 losses = prev.losses + 1,
                 code = code,
             )
-            code == 401 || code == 403 -> prev.copy(
+            code == 401 || code == 403 -> if (keyless) prev.copy(
+                health = Health.NO_CREDIT,
+                detail = "its anonymous free access was refused (HTTP $code)",
+                // Free access can stop; rest it like a used-up daily allowance,
+                // never tell the owner to paste a key for a keyless door.
+                until = now + restMs(id, daily = true),
+                losses = prev.losses + 1,
+                code = code,
+            ) else prev.copy(
                 health = Health.BROKEN_KEY,
                 detail = "this provider refused the key (HTTP $code)",
                 // Out of the way until he saves a new key — never retried.

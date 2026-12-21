@@ -67,7 +67,7 @@ class ModelRepository(
             // chain was even built, so an owner whose key lives on a fallback
             // provider was refused although the chain had a working route.
             val chainHasKey = providerFallbacks.any {
-                it.apiKey.isNotBlank() && it.baseUrl.isNotBlank() && it.modelId.isNotBlank()
+                !it.keyless && it.baseUrl.isNotBlank() && it.modelId.isNotBlank()
             }
             if (!chainHasKey) {
                 require(apiKey.isNotBlank()) {
@@ -93,6 +93,7 @@ class ModelRepository(
                             baseUrl = route.baseUrl,
                             modelName = route.modelId,
                             client = cloudClient,
+                            provider = host.vorv.llm.provider.ProviderRegistry.byId(route.providerId),
                         )
                     },
                 ).also { it.onFailover = onFailover }
@@ -132,7 +133,7 @@ class ModelRepository(
             // online provider when a key is saved — never silently, because
             // FallbackLlm fires onEngineSwitch and reports lastEngineUsed.
             val chainHasKey = providerFallbacks.any {
-                it.apiKey.isNotBlank() && it.baseUrl.isNotBlank() && it.modelId.isNotBlank()
+                !it.keyless && it.baseUrl.isNotBlank() && it.modelId.isNotBlank()
             }
             val online: Llm? = when {
                 providerFallbacks.isNotEmpty() && chainHasKey ->
@@ -145,6 +146,7 @@ class ModelRepository(
                                 baseUrl = route.baseUrl,
                                 modelName = route.modelId,
                                 client = cloudClient,
+                                provider = host.vorv.llm.provider.ProviderRegistry.byId(route.providerId),
                             )
                         },
                     ).also { it.onFailover = onFailover }

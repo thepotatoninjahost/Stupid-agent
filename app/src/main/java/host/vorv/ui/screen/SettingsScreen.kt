@@ -283,15 +283,17 @@ fun SettingsScreen(
         Text(
             "Vorv keeps a pool of free doors and tries them in this order: NVIDIA, SambaNova, " +
                 "Cloudflare, Groq, Google, OpenRouter, Lightning, then the model on this phone. " +
-                "When one says no, Vorv moves to the next one itself. Each door keeps its own key, " +
-                "encrypted at rest (Android Keystore). GLM models are not offered.",
+                "When one says no, Vorv moves to the next one itself. Each keyed door keeps its " +
+                "own key, encrypted at rest (Android Keystore). Kilo AI Gateway (no key) is the " +
+                "last fallback: free models only, anonymous rate limit, prompts may be logged. " +
+                "GLM models are not offered.",
             color = OnSurfaceVariant, fontSize = 11.sp,
         )
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            host.vorv.llm.provider.ProviderRegistry.presets.forEach { p ->
+            host.vorv.llm.provider.ProviderRegistry.allDoors().forEach { p ->
                 FilterChip(
                     selected = state.providerId == p.id,
                     onClick = { onSelectProvider(p.id) },

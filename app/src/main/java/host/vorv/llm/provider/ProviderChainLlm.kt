@@ -36,7 +36,12 @@ class ProviderChainLlm(
     /** How long one door may take before the next one is asked. */
     private val perRouteBudgetMs: Long = DEFAULT_PER_ROUTE_BUDGET_MS,
     private val engineFor: (Route) -> Llm = { route ->
-        CloudLlm(apiKey = route.apiKey, baseUrl = route.baseUrl, modelName = route.modelId)
+        CloudLlm(
+            apiKey = route.apiKey,
+            baseUrl = route.baseUrl,
+            modelName = route.modelId,
+            provider = ProviderRegistry.byId(route.providerId),
+        )
     },
 ) : Llm {
 
@@ -52,8 +57,11 @@ class ProviderChainLlm(
         val modelId: String,
         /** Other model ids the same door may serve if this one cannot run. */
         val alternateModels: List<String> = emptyList(),
+        /** True only for a real door that needs no key, such as Kilo's free door. */
+        val keyOptional: Boolean = false,
     ) {
-        val keyless: Boolean get() = apiKey.isBlank() || baseUrl.isBlank() || modelId.isBlank()
+        val keyless: Boolean get() =
+            baseUrl.isBlank() || modelId.isBlank() || (!keyOptional && apiKey.isBlank())
     }
 
     init {
@@ -149,12 +157,24 @@ class ProviderChainLlm(
 
         val failures = ArrayList<String>()
         var lastCode: Int? = null
+        // Order 10: when a real keyless fallback is in the pool, a degraded
+        // chosen model must reach that other door before this chain silently
+        // settles for another model on the same provider. Keyed-only chains
+        // keep Order 8's same-door-first order exactly.
+        val keylessFallback = available.any { it.keyOptional }
+        val passes: List<Pair<Route, List<Route>>> = if (keylessFallback) {
+            available.map { route -> route to listOf(route) } +
+                available.map { route -> route to alternateRoutes(route) }
+        } else {
+            available.map { route -> route to (listOf(route) + alternateRoutes(route)) }
+        }
+        val alternatesAllowed = HashMap<Route, Boolean>()
 
-        for (route in available) {
-            // The door's own model first, then another model at the same door
-            // only when the door said the model itself cannot run. A bad key,
-            // a quota or an outage moves straight to the next door.
-            val attempts = listOf(route) + alternateRoutes(route)
+        for ((route, attempts) in passes) {
+            if (attempts.isEmpty()) continue
+            // A bad key, a quota or an outage moves straight to the next door;
+            // it must not spend a second call on another model at the same door.
+            if (alternatesAllowed[route] == false) continue
             for ((index, attemptRoute) in attempts.withIndex()) {
                 val primaryModel = index == 0
                 var emittedThisRoute = false
@@ -220,7 +240,7 @@ class ProviderChainLlm(
                     lastFailure = "${attemptRoute.label}: ${e.message}"
                     throw e
                 } catch (e: LlmHttpException) {
-                    router.record(route.providerId, e.code, e.message ?: "")
+                    router.record(route.providerId, e.code, e.message ?: "", keyless = route.keyOptional)
                     lastCode = e.code
                     if (emittedThisRoute) {
                         lastFailure = "${attemptRoute.label}: ${e.message} (after partial text)"
@@ -230,10 +250,13 @@ class ProviderChainLlm(
                         lastFailure = "${attemptRoute.label}: ${e.message}"
                         throw e
                     }
-                    failures += "${attemptRoute.label}: ${reasonFor(e)}"
+                    failures += "${attemptRoute.label}: ${reasonFor(e, attemptRoute.keyOptional)}"
                     // Another model at this same door helps only when the door
                     // blamed the model/function itself, not the key or quota.
-                    if (!modelMayDiffer(e)) break
+                    if (!modelMayDiffer(e)) {
+                        alternatesAllowed[route] = false
+                        break
+                    }
                 } catch (e: Exception) {
                     router.record(route.providerId, null, e.message ?: "")
                     failures += "${attemptRoute.label}: ${e.message ?: e.javaClass.simpleName}"
@@ -339,7 +362,9 @@ class ProviderChainLlm(
             others = others,
         )
 
-        private fun reasonFor(e: LlmHttpException): String = when {
+        private fun reasonFor(e: LlmHttpException, keyless: Boolean = false): String = when {
+            (e.code == 401 || e.code == 403) && keyless ->
+                "refused anonymous free access (HTTP ${e.code})"
             e.code == 401 || e.code == 403 -> "refused the key (HTTP ${e.code})"
             e.code == 402 -> "no credit for this model (HTTP 402)"
             e.code == 404 || e.unknownModel -> "does not serve that model id (HTTP ${e.code})"

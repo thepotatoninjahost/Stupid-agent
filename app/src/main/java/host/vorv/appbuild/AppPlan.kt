@@ -27,6 +27,13 @@ data class AppPlan(
     /** Order 9: true when the model designed each screen with a role. */
     val adaptive: Boolean get() = screens.isNotEmpty() && screens.all { it.role != null }
 
+    /**
+     * Order 11: true when the model writes every app file itself, including
+     * Main.kt, the other activities and every layout. The old scaffold route
+     * is kept only to read jobs saved before this order.
+     */
+    val modelOwned: Boolean get() = files.contains(MAIN_FILE)
+
     /** The layout this screen's activity inflates. */
     fun layoutFor(screen: AppScreen): String = "res/layout/activity_${screen.id}.xml"
 
@@ -59,6 +66,9 @@ data class AppPlan(
         /** The one file the model must write. Extra files may follow it. */
         const val REQUIRED_FILE = "Screens.kt"
 
+        /** Order 11: the launcher class the model must write itself. */
+        const val MAIN_FILE = "Main.kt"
+
         /** The model's values file: extra strings and colors, never a takeover. */
         const val VALUES_FILE = "res/values/model.xml"
 
@@ -67,7 +77,11 @@ data class AppPlan(
 
         const val MIN_SCREENS = 1
         const val MAX_SCREENS = 8
+        /** Order 11: a model-written app may hold up to 12 screens. */
+        const val MAX_MODEL_SCREENS = 12
         const val MAX_FILES = 16
+        /** Order 11: one class and one layout per screen needs more than 16. */
+        const val MAX_MODEL_FILES = 24
         const val MIN_FIELDS = 1
         const val MAX_FIELDS = 6
 
@@ -94,7 +108,12 @@ data class AppPlan(
          * inside its cap. Markdown fences are tolerated because cloud models
          * add them; the JSON inside is still checked key by key.
          */
-        fun parse(raw: String, requireRoles: Boolean = false): Result {
+        fun parse(
+            raw: String,
+            requireRoles: Boolean = false,
+            allowModelFiles: Boolean = false,
+            requireModelOwned: Boolean = false,
+        ): Result {
             val text = stripFences(raw)
             val start = text.indexOf('{')
             val end = text.lastIndexOf('}')
@@ -138,8 +157,9 @@ data class AppPlan(
             if (screensJson.size() < MIN_SCREENS) {
                 return Result.Bad("screens must hold at least $MIN_SCREENS screen")
             }
-            if (screensJson.size() > MAX_SCREENS) {
-                return Result.Bad("screens must hold at most $MAX_SCREENS screens")
+            val maxScreens = if (allowModelFiles) MAX_MODEL_SCREENS else MAX_SCREENS
+            if (screensJson.size() > maxScreens) {
+                return Result.Bad("screens must hold at most $maxScreens screens")
             }
             val screens = mutableListOf<AppScreen>()
             val seenIds = mutableSetOf<String>()
@@ -237,11 +257,16 @@ data class AppPlan(
             val files = filesElement.asJsonArray.mapNotNull {
                 it.takeIf { e -> e.isJsonPrimitive && e.asJsonPrimitive.isString }?.asString
             }
-            if (files.isEmpty() || files.size > MAX_FILES) {
-                return Result.Bad("files must name 1 to $MAX_FILES files")
+            val maxFiles = if (allowModelFiles || requireModelOwned) MAX_MODEL_FILES else MAX_FILES
+            if (files.isEmpty() || files.size > maxFiles) {
+                return Result.Bad("files must name 1 to $maxFiles files")
             }
-            if (files.first() != REQUIRED_FILE) {
-                return Result.Bad("files must start with $REQUIRED_FILE")
+            if (requireModelOwned) {
+                if (files.first() != MAIN_FILE) {
+                    return Result.Bad("files must start with $MAIN_FILE so the launcher comes from the model")
+                }
+            } else if (files.first() != REQUIRED_FILE && files.first() != MAIN_FILE) {
+                return Result.Bad("files must start with $REQUIRED_FILE or $MAIN_FILE")
             }
             if (files.toSet().size != files.size) {
                 return Result.Bad("files repeats a name")
@@ -249,16 +274,36 @@ data class AppPlan(
             val allowedLayouts = screens.map { "res/layout/activity_${it.id}.xml" }.toSet()
             val scaffold = scaffoldFiles(screens)
             for (file in files) {
-                val ok = file == REQUIRED_FILE ||
-                    file == VALUES_FILE ||
-                    file == MANIFEST_EXTRA ||
-                    (file in allowedLayouts) ||
-                    (KOTLIN_FILE.matches(file) && file !in scaffold)
+                val ok = if (allowModelFiles) {
+                    file == REQUIRED_FILE ||
+                        file == VALUES_FILE ||
+                        file == MANIFEST_EXTRA ||
+                        (file in allowedLayouts) ||
+                        KOTLIN_FILE.matches(file)
+                } else {
+                    file == REQUIRED_FILE ||
+                        file == VALUES_FILE ||
+                        file == MANIFEST_EXTRA ||
+                        (file in allowedLayouts) ||
+                        (KOTLIN_FILE.matches(file) && file !in scaffold)
+                }
                 if (!ok) {
                     return Result.Bad(
                         "\"$file\" is not a file this plan allows: a layout for one of its screens, " +
                             "$VALUES_FILE, $MANIFEST_EXTRA, or a Kotlin class file",
                     )
+                }
+            }
+            if (requireModelOwned) {
+                if (MAIN_FILE !in files) {
+                    return Result.Bad(
+                        "files must include $MAIN_FILE: the model writes the launcher class host.vorv.app.Main itself",
+                    )
+                }
+                val layouts = screens.map { "res/layout/activity_${it.id}.xml" }
+                val missing = layouts.filterNot { it in files }
+                if (missing.isNotEmpty()) {
+                    return Result.Bad("files must include the layout for every screen; missing: ${missing.joinToString()}")
                 }
             }
             return Result.Ok(AppPlan(name, slug, screens, fields, files))
@@ -277,38 +322,43 @@ data class AppPlan(
               "name": "one to three word app name",
               "slug": "lower_case_name, 1-24 chars, starts with a letter",
               "screens": [
-                {"id": "home",   "title": "the words on the first screen", "role": "home"},
-                {"id": "income", "title": "Income", "role": "list", "filter": "income"},
-                {"id": "add",    "title": "Add Entry", "role": "add"},
-                {"id": "edit",   "title": "Edit Entry", "role": "edit"},
-                {"id": "report", "title": "Monthly Report", "role": "report"}
+                {"id": "home",    "title": "the words on the first screen", "role": "home"},
+                {"id": "items",   "title": "Items", "role": "list", "filter": "item"},
+                {"id": "add",     "title": "Add Item", "role": "add"},
+                {"id": "edit",    "title": "Edit Item", "role": "edit"},
+                {"id": "summary", "title": "Summary", "role": "report"}
               ],
-              "data_fields": ["kind", "name", "amount", "month", "progress", "note"],
-              "files": ["Screens.kt", "res/layout/activity_home.xml", "ExtraInfo.kt"]
+              "data_fields": ["kind", "name", "count", "note"],
+              "files": ["Main.kt", "Store.kt", "ItemsActivity.kt", "AddActivity.kt", "EditActivity.kt",
+                        "SummaryActivity.kt", "res/layout/activity_home.xml", "res/layout/activity_items.xml",
+                        "res/layout/activity_add.xml", "res/layout/activity_edit.xml",
+                        "res/layout/activity_summary.xml"]
             }
         """.trimIndent() + """
 
-            screens: 1 to 8 screens. The first one is the launcher. Every id is
+            The owner forbids money-management, expense-tracker, budget and ledger apps.
+            Never plan one, even when asked; choose the app the owner's sentence names.
+            screens: 1 to 12 screens. The first one is the launcher. Every id is
             lower-case letters, digits and _ (like calc, history, add_item).
-            Every screen MUST have a role:
+            Every screen has a role that says what it does:
               home   = launcher and dashboard; first screen
               list   = shows saved records; add "filter":"<value>" to show only records
-                       whose kind field equals that value (for example income or bill)
+                       whose kind field equals that value
               add    = a form that adds a record
               edit   = a form that edits a record chosen from a list
               report = a summary screen that adds up saved records
               plain  = any other screen
             data_fields: 1 to 6 names for the fields each entry holds (like
             expression, result, title, body). Not "id" and not a Kotlin keyword.
-            For money, bills, budgets, savings or other numbered records, include the fields
-            kind, name, amount and month (plus up to two more). Use kind values income, bill,
-            budget and savings for those four lists.
-            files: 1 to 16 names. Screens.kt first, then one layout for each screen
-            (res/layout/activity_<screen id>.xml). Add res/values/model.xml,
-            Manifest.extra.xml, or a Kotlin class ONLY when the owner's request truly needs it;
-            most apps need none of them. If you do add res/values/model.xml, never redefine a
-            name the app already has (app_name, save, back, empty_list, screen titles, primary,
-            accent, background, on_primary, screen_padding, title_size, body_size).
+            Choose fields that fit the request (for example a workout tracker might use
+            kind, name, sets, reps, weight, date).
+            files: 1 to 16 names. Main.kt (the launcher class host.vorv.app.Main), every other
+            Kotlin class you will write, and one layout for every screen
+            (res/layout/activity_<screen id>.xml). Add res/values/model.xml or
+            Manifest.extra.xml ONLY when the owner's request truly needs it; most apps need
+            none of them. If you do add res/values/model.xml, never redefine a name the app
+            already has (app_name, save, back, empty_list, screen titles, primary, accent,
+            background, on_primary, screen_padding, title_size, body_size).
         """
 
         private fun text(obj: JsonObject, key: String): String? =

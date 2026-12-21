@@ -59,6 +59,12 @@ object AppBuildModel {
             if (model.isBlank()) continue
             out += Route("${provider.label} · $model", provider.baseUrl, model, key)
         }
+        // Order 11: the keyless Kilo door reaches an app job through
+        // selectedRoutes (ProviderPool.routesFor(..., includeKeyless = true)),
+        // already last after every keyed door. AppJob resolves its provider so
+        // CloudLlm sends no Authorization header. A keyed-only list still never
+        // invents a keyless route, so existing tests and callers keep that
+        // contract.
         return out.distinctBy { "${it.baseUrl}|${it.model}" }
     }
 

@@ -45,6 +45,30 @@ object AppScaffold {
         return out
     }
 
+    /**
+     * Order 11: the build files app code still writes for a model-owned app:
+     * manifest, strings, colors, dimens, theme and icons. No Kotlin file and
+     * no screen layout: Main.kt, the other classes and every layout are the
+     * model's own work.
+     */
+    fun plumbingFiles(
+        plan: AppPlan,
+        identity: AppIdentity.Identity = AppIdentity.derive(plan.slug),
+    ): List<ScaffoldFile> {
+        val out = mutableListOf<ScaffoldFile>()
+        out += ScaffoldFile("AndroidManifest.xml", manifest(plan, identity))
+        out += ScaffoldFile("res/values/strings.xml", strings(plan, identity))
+        out += ScaffoldFile("res/values/colors.xml", colors())
+        out += ScaffoldFile("res/values/dimens.xml", dimens())
+        out += ScaffoldFile("res/values/themes.xml", themes())
+        out += ScaffoldFile("res/drawable/ic_launcher_foreground.xml", foregroundIcon())
+        out += ScaffoldFile("res/mipmap-anydpi-v26/ic_launcher.xml", adaptiveIcon())
+        for ((folder, size) in ICON_SIZES) {
+            out += ScaffoldFile("res/mipmap-$folder/ic_launcher.png", bytes = iconPng(size))
+        }
+        return out
+    }
+
     /** The Kotlin files app code writes; the rest belong to the model. */
     fun kotlinFiles(plan: AppPlan): Set<String> = AppPlan.scaffoldFiles(plan.screens)
 

@@ -260,51 +260,55 @@ object AdaptiveScaffold {
         appendLine("</LinearLayout>")
     }
 
-    fun spec(plan: AppPlan): String = buildString {
-        appendLine("Write ONE Kotlin file named ${AppPlan.REQUIRED_FILE} in package host.vorv.app.")
-        appendLine()
-        appendLine("It must declare exactly this object, with this signature:")
-        appendLine("package host.vorv.app")
-        appendLine("import android.app.Activity")
-        appendLine("import android.widget.LinearLayout")
-        appendLine("object Screens {")
-        appendLine("    fun show(activity: Activity, screen: String, list: LinearLayout, entries: List<Entry>, onOpen: (String) -> Unit)")
-        appendLine("}")
-        appendLine()
-        appendLine("Rules:")
-        appendLine("- Use real android.view widgets only: android.widget.TextView, android.widget.Button.")
-        appendLine("  Create them with `TextView(activity)` or `Button(activity)`, set `.text`, and `list.addView(view)`.")
-        appendLine("- The data class Entry is already written for you: " +
-            "Entry(id: String, ${plan.dataFields.joinToString(", ") { "$it: String" }}).")
-        appendLine("- `entries` on a list screen already holds only that screen's rows. On home and report it holds every saved entry.")
-        appendLine("- The `screen` argument is always the screen id, not the title. Branch on these exact values:")
-        for (screen in plan.screens) {
-            appendLine("  \"${screen.id}\" = title \"${screen.title}\", role ${role(screen)}")
-        }
-        appendLine("- Screen roles (use the id in `when (screen)`):")
-        for (screen in plan.screens) {
-            when (val role = role(screen)) {
-                "home" -> appendLine("  id \"${screen.id}\" (${screen.title}): the launcher dashboard. Add TextViews for the totals below.")
-                "list" -> appendLine(
-                    "  id \"${screen.id}\" (${screen.title}): shows saved entries" +
-                        (screen.filter?.let { " whose kind is \"$it\"" } ?: "") +
-                        ". Add one Button per entry whose text includes entry.name and money(amountOf(entry)); tapping it calls onOpen(entry.id).",
-                )
-                "add" -> appendLine("  id \"${screen.id}\" (${screen.title}): a form. App code wires the fields and Save, so add only a short TextView instruction and optionally the saved entries. Do not replace Save or Back.")
-                "edit" -> appendLine("  id \"${screen.id}\" (${screen.title}): the edit form. App code prefills the chosen entry and saves it. Add a short TextView instruction and list saved entries as Buttons that call onOpen(entry.id). Do not replace Save or Back.")
-                "report" -> appendLine("  id \"${screen.id}\" (${screen.title}): the summary screen. Add the exact totals below and list saved entries, grouped by their month field when the plan has one.")
-                else -> appendLine("  id \"${screen.id}\" (${screen.title}): show useful text or the saved entries.")
+    fun spec(plan: AppPlan): String {
+        val fieldList = plan.dataFields.joinToString(", ") { "entry.$it" }
+        return buildString {
+            appendLine("Write ONE Kotlin file named ${AppPlan.REQUIRED_FILE} in package host.vorv.app.")
+            appendLine()
+            appendLine("It must declare exactly this object, with this signature:")
+            appendLine("package host.vorv.app")
+            appendLine("import android.app.Activity")
+            appendLine("import android.widget.LinearLayout")
+            appendLine("object Screens {")
+            appendLine("    fun show(activity: Activity, screen: String, list: LinearLayout, entries: List<Entry>, onOpen: (String) -> Unit)")
+            appendLine("}")
+            appendLine()
+            appendLine("Rules:")
+            appendLine("- Use real android.view widgets only: android.widget.TextView, android.widget.Button.")
+            appendLine("  Create them with `TextView(activity)` or `Button(activity)`, set `.text`, and `list.addView(view)`.")
+            appendLine("- The data class Entry is already written for you: " +
+                "Entry(id: String, ${plan.dataFields.joinToString(", ") { "$it: String" }}).")
+            appendLine("- Entry has ONLY these fields: id, ${plan.dataFields.joinToString(", ")}. Never reference any other field.")
+            appendLine("- `entries` on a list screen already holds only that screen's rows. On home and report it holds every saved entry.")
+            appendLine("- The `screen` argument is always the screen id, not the title. Branch on these exact values:")
+            for (screen in plan.screens) {
+                appendLine("  \"${screen.id}\" = title \"${screen.title}\", role ${role(screen)}")
             }
+            appendLine("- Screen roles (use the id in `when (screen)`):")
+            for (screen in plan.screens) {
+                when (val role = role(screen)) {
+                    "home" -> appendLine(
+                        "  id \"${screen.id}\" (${screen.title}): the launcher dashboard. Add TextViews for the summary below.",
+                    )
+                    "list" -> appendLine(
+                        "  id \"${screen.id}\" (${screen.title}): shows saved entries" +
+                            (screen.filter?.let { " whose kind is \"$it\"" } ?: "") +
+                            ". Add one Button per entry whose text includes the entry's values ($fieldList); tapping it calls onOpen(entry.id).",
+                    )
+                    "add" -> appendLine("  id \"${screen.id}\" (${screen.title}): a form. App code wires the fields and Save, so add only a short TextView instruction and optionally the saved entries. Do not replace Save or Back.")
+                    "edit" -> appendLine("  id \"${screen.id}\" (${screen.title}): the edit form. App code prefills the chosen entry and saves it. Add a short TextView instruction and list saved entries as Buttons that call onOpen(entry.id). Do not replace Save or Back.")
+                    "report" -> appendLine("  id \"${screen.id}\" (${screen.title}): the summary screen. Add the summary below and list every saved entry with its fields.")
+                    else -> appendLine("  id \"${screen.id}\" (${screen.title}): show useful text or the saved entries.")
+                }
+            }
+            appendLine("- Summary: every home and report screen MUST add a TextView with text \"Total entries: \" + entries.size.")
+            appendLine("  For example, 2 saved entries must show exactly: Total entries: 2.")
+            appendLine("  Report screen: also compute a real summary for numeric fields when present using toDoubleOrNull() ?: 0.0 and label each plainly (for example \"Total reps: \" + sum), without naming fields that are not in Entry.")
+            appendLine("- The list and edit screens show entries as Buttons using only the fields listed above.")
+            appendLine("- When entries is empty, add a TextView with text \"Nothing saved yet\" before the totals.")
+            appendLine("- For a list screen, show the entries passed in; do not hide them.")
+            appendLine("- No other imports besides android.app.Activity, android.widget.*, android.view.View and java.util.Locale if needed.")
+            appendLine("- Put the Kotlin file content right after the === FILE: ${AppPlan.REQUIRED_FILE} === line. No markdown fence, no explanation.")
         }
-        appendLine("- Totals: when the fields include kind and amount, every home and report screen MUST add TextViews with these exact texts:")
-        appendLine("  \"Income total: \" + money(income), \"Bills total: \" + money(bills), \"Balance: \" + money(income - bills)")
-        appendLine("  where income sums amount for entries with kind == \"income\", bills sums amount for entries with kind == \"bill\",")
-        appendLine("  amountOf(entry) = entry.amount.toDoubleOrNull() ?: 0.0, and money(value) = String.format(java.util.Locale.US, \"%.2f\", value).")
-        appendLine("  For example, 120 income and 40 bills must show exactly: Income total: 120.00, Bills total: 40.00, Balance: 80.00.")
-        appendLine("- Also show the Income total, Bills total and Balance totals on the report screen even when entries is empty (they read 0.00).")
-        appendLine("- When entries is empty, add a TextView with text \"Nothing saved yet\" before the totals.")
-        appendLine("- For a list screen, show the entries passed in; do not hide them.")
-        appendLine("- No other imports besides android.app.Activity, android.widget.*, android.view.View and java.util.Locale if needed.")
-        appendLine("- Put the Kotlin file content right after the === FILE: ${AppPlan.REQUIRED_FILE} === line. No markdown fence, no explanation.")
     }
 }

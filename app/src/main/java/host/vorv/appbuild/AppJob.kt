@@ -12,6 +12,7 @@ import host.vorv.llm.CloudLlm
 import host.vorv.llm.Llm
 import host.vorv.llm.provider.ModelCatalog
 import host.vorv.llm.provider.Provider
+import host.vorv.llm.provider.ProviderPool
 import host.vorv.llm.provider.ProviderRegistry
 import host.vorv.tools.NativeTestTool
 import host.vorv.tools.ToolContext
@@ -63,6 +64,11 @@ class AppJob internal constructor(
     private val builder: (suspend (File, AppIdentity.Identity) -> PhoneBuilder.Build)? = null,
     /** A phone test instead of native_test; null in production. */
     private val tester: (suspend (AppPlan, PhoneBuilder.Build) -> Tested)? = null,
+    /**
+     * Order 11: lessons from earlier app jobs, recalled by meaning for this
+     * sentence (Reflexion-style post-mortems). Null/empty in unit tests.
+     */
+    private val recallLessons: suspend (String) -> List<String> = { emptyList() },
 ) {
 
     private val catalog = ModelCatalog()
@@ -70,6 +76,8 @@ class AppJob internal constructor(
     /** Order 9: the model route that last answered, and the ones still to try. */
     @Volatile private var currentRoute: AppBuildModel.Route? = null
     private var remainingRoutes: List<AppBuildModel.Route> = emptyList()
+    /** Order 11: lessons recalled for this job, shown in legacy prompts too. */
+    private var recalledLessons: List<String> = emptyList()
     private var runtimeNote: ((String) -> Unit)? = null
 
     suspend fun run(): AppBuildCard = withContext(Dispatchers.IO) {
@@ -99,13 +107,25 @@ class AppJob internal constructor(
 
         projectsRoot.mkdirs()
 
+        // ---- learning: what earlier app jobs taught, recalled by meaning.
+        // A missing lesson store never stops a job.
+        val lessons: List<String> = try {
+            recallLessons(sentence).map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(6)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+        recalledLessons = lessons
+        if (lessons.isNotEmpty()) notes += "recalled ${lessons.size} lesson(s) from earlier app jobs"
+
         // ---- resume: the same sentence, an unfinished job, the same folder.
         // Include a job waiting on a question: the owner sending the same
         // sentence again is answering it, so resume the saved plan and steps.
         val saved = JobStore.allUnfinished(projectsRoot).firstOrNull { it.second.sentence == sentence }
         var state = saved?.second ?: JobState(sentence = sentence)
         var plan: AppPlan? = state.planJson.takeIf { it.isNotBlank() }
-            ?.let { (AppPlan.parse(it) as? AppPlan.Result.Ok)?.plan }
+            ?.let { (AppPlan.parse(it, allowModelFiles = true) as? AppPlan.Result.Ok)?.plan }
         if (saved != null && plan != null) {
             val savedPlan = plan
             if (state.steps.isNotEmpty() && state.steps.all { it.complete }) {
@@ -137,7 +157,7 @@ class AppJob internal constructor(
         // ---- which brain, proved before it is asked for a large app.
         val route: Route
         if (model == null) {
-            val routes = AppBuildModel.routes(selectedRoutes, keyFor)
+            val routes = AppBuildModel.routes(selectedRoutes, keyFor = keyFor)
             if (routes.isEmpty()) {
                 return@withContext stopped("No free model key is saved, so no app can be written. Add one in Setup.")
             }
@@ -168,7 +188,12 @@ class AppJob internal constructor(
                     ask = true,
                 )
             }
-            var result = AppPlan.parse(first.textOrEmpty(), requireRoles = model == null)
+            var result = AppPlan.parse(
+                first.textOrEmpty(),
+                requireRoles = model == null,
+                allowModelFiles = true,
+                requireModelOwned = model == null,
+            )
             if (result is AppPlan.Result.Bad) {
                 val second = ask(
                     route.route,
@@ -182,7 +207,12 @@ class AppJob internal constructor(
                         ask = true,
                     )
                 }
-                result = AppPlan.parse(second.textOrEmpty(), requireRoles = model == null)
+                result = AppPlan.parse(
+                    second.textOrEmpty(),
+                    requireRoles = model == null,
+                    allowModelFiles = true,
+                    requireModelOwned = model == null,
+                )
             }
             plan = when (result) {
                 is AppPlan.Result.Ok -> result.plan
@@ -339,12 +369,19 @@ class AppJob internal constructor(
             }
         }
 
-        // ---- step: shell. App code writes it; the model writes none of it.
+        // ---- step: shell. For a model-owned app (Order 11) app code writes
+        // only build plumbing: manifest, strings, colors, theme and icon. No
+        // Kotlin class and no screen layout. The model writes all of those.
         val shellStep = cursor.state.step("shell") ?: JobStep("shell", "write the shell")
         if (!shellStep.complete) {
             val open = cursor.start(shellStep)
             var wrote = 0
-            for (file in AppScaffold.files(planValue, identity)) {
+            val shellFiles = if (planValue.modelOwned) {
+                AppScaffold.plumbingFiles(planValue, identity)
+            } else {
+                AppScaffold.files(planValue, identity)
+            }
+            for (file in shellFiles) {
                 // Binary launcher icons are generated by this app code and
                 // cannot be read as text. On a resume over an existing project
                 // they still count as app-owned, or the shell refuses its own
@@ -370,10 +407,102 @@ class AppJob internal constructor(
                 cursor.park(open, it)
                 return@withContext stopped(it, ask = true)
             }
-            cursor.finish(open, "$wrote files written by app code")
+            cursor.finish(
+                open,
+                if (planValue.modelOwned) {
+                    "$wrote build files written by app code; app classes and layouts come from the model"
+                } else {
+                    "$wrote files written by app code"
+                },
+            )
         }
         cursor.saveError?.let { return@withContext stopped(it) }
 
+        if (planValue.modelOwned) {
+            // ---- Order 11: one model call per file. Every class and every
+            // layout is written by the live model, from the plan it made.
+            for (path in planValue.files) {
+                val step = cursor.state.step("file:$path") ?: continue
+                if (step.complete) continue
+                val open = cursor.start(step)
+                var error: String? = null
+                var done = false
+                for (attempt in 1..MAX_STEP_TRIES) {
+                    val reply = ask(
+                        route.route,
+                        modelFilePrompt(planValue, path, ledger, map, error, lessons, modelApiSummary(project, planValue, path)),
+                    )
+                    if (reply is Reply.Error) {
+                        cursor.park(open, "$path: the model failed: ${reply.reason}")
+                        return@withContext stopped(
+                            "The model failed on $path: ${reply.reason}. The app is not finished; " +
+                                "nothing was built or tested.",
+                            ask = true,
+                        )
+                    }
+                    if (reply is Reply.NoText) {
+                        error = reply.reason
+                        cursor.note(open, error)
+                        continue
+                    }
+                    val text = (reply as Reply.Text).text
+                    val content = (FileReply.parse(text, planValue.files) as? FileReply.Result.Ok)
+                        ?.parsed?.files?.get(path)
+                    if (content == null) {
+                        error = "the model returned no content for $path"
+                        cursor.note(open, error)
+                        continue
+                    }
+                    if (path.startsWith("res/layout/") && path.endsWith(".xml")) {
+                        val problems = LayoutCheck.problems(content, planValue)
+                        if (problems.isNotEmpty()) {
+                            error = "the layout does not fit this app: ${problems.joinToString("; ")}"
+                            cursor.note(open, error)
+                            continue
+                        }
+                    }
+                    // Order 11: a reply cut off mid-file is refused here, not
+                    // written. A live job wrote a Screens.kt that stopped inside
+                    // a helper; every later compile error was a symptom.
+                    val cut = incompleteReason(path, content)
+                    if (cut != null) {
+                        error = "your reply was incomplete ($cut). Return the COMPLETE $path from its first line, every class, function, brace and parenthesis closed."
+                        cursor.note(open, error)
+                        notes += "$path: the model reply was cut off ($cut); asked again for the complete file"
+                        continue
+                    }
+                    writeFile(path, content)?.let {
+                        cursor.park(open, it)
+                        return@withContext stopped(it, ask = true)
+                    }
+                    cursor.model(path)
+                    val mergeNote = if (path == AppPlan.MANIFEST_EXTRA) mergeManifest(project, content) else null
+                    if (mergeNote != null) notes += mergeNote
+                    cursor.finish(open, listOfNotNull("$path written by the model", mergeNote).joinToString("; "))
+                    done = true
+                    break
+                }
+                if (!done) {
+                    val why = error ?: "the model returned no content for $path"
+                    cursor.park(open, "$path: the model could not write it: $why")
+                    return@withContext stopped(
+                        "The model could not write $path after $MAX_STEP_TRIES tries: $why. " +
+                            "The step is not done, the app is not finished, and nothing was built or tested.",
+                        ask = true,
+                    )
+                }
+                cursor.saveError?.let { return@withContext stopped(it) }
+            }
+            emit(
+                card.copy(
+                    wrote = wroteLine(cursor.state, planValue),
+                    steps = cursor.state.steps,
+                    note = notes.joinToString("; "),
+                ),
+            )
+        }
+
+        if (!planValue.modelOwned) {
         // ---- one step per screen: its layout, and its own model call.
         for (screen in planValue.screens) {
             val step = cursor.state.step("screen:${screen.id}") ?: continue
@@ -570,12 +699,156 @@ class AppJob internal constructor(
                 note = notes.joinToString("; "),
             ),
         )
+        }
 
         // ---- step: build and repair; a file that never compiles stops the job.
         val buildStep = cursor.state.step("build") ?: JobStep("build", "build the APK")
         var build: PhoneBuilder.Build? = null
         if (!buildStep.complete) {
             val open = cursor.start(buildStep)
+            if (planValue.modelOwned) {
+                // Order 11: a model file that stops mid-class or mid-function
+                // is repaired first, by the model, before anything else runs.
+                for (rel in planValue.files.filter { it.endsWith(".kt") || it.endsWith(".xml") }) {
+                    val target = File(project, rel)
+                    if (!target.isFile) continue
+                    var why = incompleteReason(rel, target.readText())
+                    if (why == null) continue
+                    var tries = 0
+                    while (why != null && tries < 2) {
+                        tries++
+                        cursor.note(open, "$rel is incomplete ($why); asking the model for the complete file")
+                        val fixed = ask(
+                            route.route,
+                            CompileError.repairPrompt(
+                                rel,
+                                null,
+                                "the file is incomplete: $why. Its classes and functions stop before the end",
+                                target.readText(),
+                            ) + lessonBlock(lessons),
+                        )
+                        when (fixed) {
+                            is Reply.Error -> {
+                                cursor.park(open, "the model failed while completing $rel: ${fixed.reason}")
+                                return@withContext stopped(
+                                    "The model failed while completing $rel: ${fixed.reason}. " +
+                                        "The app is not built or finished.",
+                                    ask = true,
+                                )
+                            }
+                            is Reply.NoText -> {
+                                why = "the model gave no file: ${fixed.reason}"
+                                cursor.note(open, why)
+                            }
+                            is Reply.Text -> {
+                                val body = FileReply.stripFences(fixed.text).trim()
+                                val cut = incompleteReason(rel, body)
+                                if (cut != null) {
+                                    why = "the model reply is still incomplete: $cut"
+                                    cursor.note(open, why)
+                                    continue
+                                }
+                                writeFile(rel, body)?.let {
+                                    cursor.park(open, it)
+                                    return@withContext stopped(it, ask = true)
+                                }
+                                cursor.model(rel)
+                                why = null
+                            }
+                        }
+                    }
+                    if (why != null) {
+                        cursor.park(open, "$rel is still incomplete: $why")
+                        return@withContext stopped(
+                            "The file $rel is incomplete ($why) and the model did not return a complete file " +
+                                "after two tries. Nothing was built or tested.",
+                            ask = true,
+                        )
+                    }
+                    cursor.note(open, "the model rewrote $rel as a complete file")
+                    notes += "the model rewrote $rel complete"
+                }
+                // Order 11: before compiling, check that every activity class
+                // the manifest declares exists in the model's own sources. A
+                // class the model left out is written by the model (appended to
+                // its own Kotlin file), never hand-written by app code.
+                val required = planValue.screens.map { planValue.activityClass(it) }.distinct()
+                var missing = missingActivityClasses(project, required)
+                if (missing.isNotEmpty()) {
+                    val kotlinFiles = planValue.files.filter { it.endsWith(".kt") }
+                    val holder = kotlinFiles.firstOrNull { it == AppPlan.REQUIRED_FILE }
+                        ?: kotlinFiles.lastOrNull { it != AppPlan.MAIN_FILE }
+                        ?: AppPlan.MAIN_FILE
+                    val target = File(project, holder)
+                    val current = if (target.isFile) target.readText() else ""
+                    var tries = 0
+                    while (missing.isNotEmpty() && tries < 2) {
+                        tries++
+                        cursor.note(open, "missing classes ${missing.joinToString(", ")}; asking the model to write them into $holder")
+                        val classPrompt = buildString {
+                            appendLine("Your app is missing the Kotlin classes the manifest needs: ${missing.joinToString(", ")}.")
+                            appendLine("Write ONLY the new Kotlin class declarations for these classes, to be appended to $holder by app code.")
+                            appendLine("Rules:")
+                            appendLine("- One class per name above; each extends android.app.Activity, written fully qualified:")
+                            appendLine("  class <Name> : android.app.Activity() { ... }")
+                            appendLine("- Each screen shows its title as a TextView, real controls for the screen, and a Button with text \"Back\" that calls finish().")
+                            appendLine("- Use only android.* and java.* classes; you may use the helpers already in $holder and the app resources.")
+                            appendLine("- Keep each class short. Return only Kotlin class declarations: no package line, no import lines")
+                            appendLine("  (use fully qualified names), no explanation, no markdown fence.")
+                            appendLine()
+                            appendLine("Existing $holder for reference:")
+                            appendLine(current.take(6_000))
+                            appendLine(lessonBlock(lessons))
+                        }
+                        when (val fixed = ask(route.route, classPrompt)) {
+                            is Reply.Error -> {
+                                cursor.park(open, "the model failed while adding missing classes: ${fixed.reason}")
+                                return@withContext stopped(
+                                    "The model failed while adding the missing classes ${missing.joinToString(", ")}: ${fixed.reason}. " +
+                                        "The app is not built or finished.",
+                                    ask = true,
+                                )
+                            }
+                            is Reply.NoText -> {
+                                cursor.note(open, "the model gave no classes: ${fixed.reason}; asking again")
+                                continue
+                            }
+                            is Reply.Text -> {
+                                val body = FileReply.stripFences(fixed.text).trim()
+                                val stillMissing = missing.filterNot {
+                                    Regex("""\b(?:class|object)\s+${Regex.escape(it)}\b""").containsMatchIn(body)
+                                }
+                                if (stillMissing.isNotEmpty()) {
+                                    cursor.note(open, "the model reply did not declare ${stillMissing.joinToString(", ")}; asking again")
+                                    continue
+                                }
+                                val merged = current.trimEnd() + "\n\n" + body + "\n"
+                                val cutMerged = incompleteReason(holder, merged)
+                                if (cutMerged != null) {
+                                    cursor.note(open, "the model's classes left $holder incomplete ($cutMerged); asking again")
+                                    continue
+                                }
+                                writeFile(holder, merged)?.let {
+                                    cursor.park(open, it)
+                                    return@withContext stopped(it, ask = true)
+                                }
+                                cursor.model(holder)
+                                missing = missingActivityClasses(project, required)
+                            }
+                        }
+                    }
+                    if (missing.isNotEmpty()) {
+                        cursor.park(open, "the model could not add the missing classes: ${missing.joinToString(", ")}")
+                        return@withContext stopped(
+                            "The app still misses the classes ${missing.joinToString(", ")} after two model tries, " +
+                                "so nothing was built or tested.",
+                            ask = true,
+                        )
+                    }
+                    cursor.note(open, "the model added the missing classes to $holder")
+                    notes += "the model added the missing classes to $holder"
+                }
+            }
             val rewrites = mutableMapOf<String, Int>()
             var builds = 0
             while (true) {
@@ -646,13 +919,29 @@ class AppJob internal constructor(
                             return@withContext stopped("The build named $file, but I have no version of it to fix.")
                         }
                         rewrites[file] = next.attempt
-                        val message = diagnostic?.message ?: (attempt.error ?: "it did not compile")
-                        val line = diagnostic?.line
+                        // Order 11: give the model every compiler error in this
+                        // file in one prompt, not just the first one. One error
+                        // per rewrite made a 23 KB file take eight rounds.
+                        val fileDiagnostics = CompileError.parse(output)
+                            .filter { d -> File(d.file).name == File(file).name }
+                            .distinctBy { it.line to it.message }
+                            .take(8)
+                        val message = if (fileDiagnostics.isNotEmpty()) {
+                            fileDiagnostics.joinToString("; ") { d -> "line ${d.line}: ${d.message}" }.take(1800)
+                        } else {
+                            diagnostic?.message ?: (attempt.error ?: "it did not compile")
+                        }
+                        val line = fileDiagnostics.firstOrNull()?.line ?: diagnostic?.line
                         cursor.note(
                             open,
                             "repairing $file (try ${next.attempt} of ${AppJobPolicy.MAX_REWRITES_PER_FILE}): $message",
                         )
-                        val fixed = ask(route.route, CompileError.repairPrompt(file, line, message, current))
+                        val api = modelApiSummary(project, planValue, file)
+                        val fixed = ask(
+                            route.route,
+                            CompileError.repairPrompt(file, line, message, current) +
+                                (if (api.isBlank()) "" else "\n$api\n") + lessonBlock(lessons),
+                        )
                         when (fixed) {
                             is Reply.Error -> {
                                 cursor.park(open, "the model failed while repairing $file: ${fixed.reason}")
@@ -671,7 +960,13 @@ class AppJob internal constructor(
                                 )
                             }
                             is Reply.Text -> {
-                                writeFile(file, FileReply.stripFences(fixed.text))?.let {
+                                val body = FileReply.stripFences(fixed.text).trim()
+                                val cut = incompleteReason(file, body)
+                                if (cut != null) {
+                                    cursor.note(open, "the repair for $file is incomplete ($cut); asking again")
+                                    continue
+                                }
+                                writeFile(file, body)?.let {
                                     cursor.park(open, it)
                                     return@withContext stopped(it, ask = true)
                                 }
@@ -800,6 +1095,116 @@ class AppJob internal constructor(
         appendLine(WRITE_MARKER)
     }
 
+    /** Order 11: the shared lesson block for a step's prompt. */
+    private fun lessonBlock(lessons: List<String>): String = if (lessons.isEmpty()) "" else buildString {
+        appendLine()
+        appendLine("What earlier app jobs taught (real notes saved from past jobs; use them):")
+        lessons.forEach { appendLine("- $it") }
+    }
+
+    /**
+     * Order 11: the prompt for one file of a model-owned app. The model writes
+     * the class or the layout itself; app code supplies only the plan, the
+     * resource names it generated and the build contract.
+     */
+    /**
+     * Order 11: a short list of what the other model Kotlin files declare, so
+     * a later file uses the real names and a repair can see what the rest of
+     * the app expects. A live job lost rounds to Store.kt and Screens.kt
+     * inventing different names for the same thing.
+     */
+    private fun modelApiSummary(project: File, plan: AppPlan, except: String): String {
+        val decl = Regex("""^(?:(?:data|abstract|open|sealed|internal)\s+)*(?:class|object|interface)\s+\w+|^(?:internal\s+)?fun\s+\w+|^(?:const\s+)?(?:val|var)\s+\w+""")
+        val rows = plan.files.filter { it.endsWith(".kt") && it != except }.mapNotNull { rel ->
+            val f = File(project, rel)
+            if (!f.isFile) return@mapNotNull null
+            val decls = f.readLines().map { it.trim() }.filter { decl.containsMatchIn(it) }.take(30)
+            if (decls.isEmpty()) null else "$rel:\n" + decls.joinToString("\n") { "  $it" }
+        }
+        if (rows.isEmpty()) return ""
+        return "Top-level declarations in the other model files (use these names and signatures exactly; do not redefine them):\n" +
+            rows.joinToString("\n")
+    }
+
+    private fun modelFilePrompt(
+        plan: AppPlan,
+        path: String,
+        ledger: ReadLedger,
+        map: String,
+        error: String?,
+        lessons: List<String>,
+        api: String = "",
+    ): String = buildString {
+        appendLine("Step: file:$path")
+        appendLine("Write one file for the Android app \"${plan.name}\": $path")
+        appendLine("You are writing the app yourself. Write real, complete, working code for the owner's request.")
+        appendLine("Return exactly one file, and start with a line exactly like this:")
+        appendLine("=== FILE: $path ===")
+        appendLine()
+        appendLine("The app plan (your own plan):")
+        appendLine("- Name: ${plan.name}; package: host.vorv.app; slug: ${plan.slug}")
+        appendLine("- Screens, in order (first is the launcher):")
+        for (screen in plan.screens) {
+            val extras = listOfNotNull(screen.role?.let { "role $it" }, screen.filter?.let { "filter $it" }).joinToString(", ")
+            appendLine("  ${screen.id} — title \"${screen.title}\"" + if (extras.isEmpty()) "" else " ($extras)")
+        }
+        appendLine("- Data fields each entry holds: ${plan.dataFields.joinToString(", ")}")
+        appendLine("- Files this job writes: ${plan.files.joinToString(", ")}")
+        appendLine()
+        appendLine("Build contract (app code generated these names; use them exactly):")
+        appendLine("- Main.kt MUST declare class Main : Activity() in package host.vorv.app. It is the launcher.")
+        for (screen in plan.screens.drop(1)) {
+            appendLine("- The screen \"${screen.title}\" (${screen.id}) MUST have class ${plan.activityClass(screen)} : Activity() in package host.vorv.app.")
+        }
+        appendLine("- AndroidManifest.xml already declares ${plan.screens.joinToString(", ") { "host.vorv.app.${plan.activityClass(it)}" }}.")
+        appendLine("- Layout files are res/layout/activity_<screen id>.xml, one per screen: " +
+            plan.screens.joinToString(", ") { plan.layoutFor(it) } + ".")
+        appendLine("- R is generated for them. Layouts live under res/layout/activity_<id>.xml.")
+        appendLine("- Resources app code wrote (use only these; no others exist):")
+        appendLine("  strings: " + LayoutCheck.allowedStrings(plan).joinToString(", ") { "@string/$it" })
+        appendLine("  colors: " + LayoutCheck.ALLOWED_COLORS.joinToString(", ") { "@color/$it" })
+        appendLine("  dimens: " + LayoutCheck.ALLOWED_DIMENS.joinToString(", ") { "@dimen/$it" })
+        appendLine("  styles: " + LayoutCheck.ALLOWED_STYLES.joinToString(", ") { "@style/$it" })
+        appendLine("- Data must survive force-stop and relaunch: save entries to a file under filesDir")
+        appendLine("  (for example File(filesDir, \"data.txt\")) and reload from disk in onResume/showList.")
+        appendLine("- Navigation contract checked on the phone: the launcher shows one Button for every other")
+        appendLine("  screen, with that screen's title as its text. Every non-launcher screen has a Button with")
+        appendLine("  text \"Back\" that calls finish(). Each screen shows its own title as a TextView.")
+        appendLine("- The launcher's first screen is ${plan.screens.first().title}; every other screen's title is shown when it opens.")
+        appendLine()
+        if (path.endsWith(".xml") && path.startsWith("res/layout/")) {
+            appendLine("Layout rules (Android's resource compiler checks these):")
+            appendLine("- Root element declares xmlns:android=\"http://schemas.android.com/apk/res/android\".")
+            appendLine("- Allowed views: ${LayoutCheck.ALLOWED_VIEWS.joinToString()}.")
+            appendLine("- Allowed android attributes: " + LayoutCheck.ALLOWED_ANDROID_ATTRS.sorted().joinToString(", ") { "android:$it" })
+            appendLine("- No androidx/material views, no app: or tools: attributes, no theme attributes (?attr/...),")
+            appendLine("  no @android: references, no @drawable/ or @menu/ or @layout/ or @style/ references.")
+            appendLine("- Use literal sizes and colors when needed (for example android:padding=\"16dp\", android:textSize=\"18sp\", android:textColor=\"#FF102A43\").")
+        } else {
+            appendLine("Kotlin rules:")
+            appendLine("- Use only the Android framework (android.*) and Java standard library (java.*, java.util.*).")
+            appendLine("- No third-party or androidx libraries. No Compose. Keep every referenced field, id and resource real.")
+            appendLine("- The Entry/data classes are yours to define; if you use Store.kt, keep its API consistent across files.")
+            appendLine("- Read the whole app plan above: keep class names, method names and field names consistent with the other files.")
+            appendLine("- Every activity class listed in the build contract MUST be declared in one of the Kotlin files the plan lists")
+            appendLine("  (for example all screen classes in Screens.kt). A class that no file declares breaks the launcher.")
+            appendLine("- Return the ENTIRE file in one reply. Never stop mid-file: every class, function, brace and parenthesis closed.")
+            if (api.isNotBlank()) {
+                appendLine()
+                appendLine(api)
+            }
+        }
+        if (error != null) {
+            appendLine()
+            appendLine("Your last reply was refused: $error")
+            appendLine("Fix exactly that and return the whole file again.")
+        }
+        appendLine(lessonBlock(recalledLessons))
+        appendLine()
+        appendLine(context(ledger, map))
+        appendLine(WRITE_MARKER)
+    }
+
     private fun featurePrompt(
         plan: AppPlan,
         path: String,
@@ -816,6 +1221,7 @@ class AppJob internal constructor(
             appendLine()
             appendLine("Your last reply was refused: $error. Fix exactly that.")
         }
+        appendLine(lessonBlock(recalledLessons))
         appendLine()
         appendLine(context(ledger, map))
         appendLine(WRITE_MARKER)
@@ -953,15 +1359,19 @@ class AppJob internal constructor(
 
     /** null when the route lists the id AND answers with a real tool call. */
     private suspend fun prove(route: AppBuildModel.Route): String? {
-        val provider = ProviderRegistry.byId("nvidia")?.takeIf { route.baseUrl.contains("nvidia") }
-            ?: Provider.custom(route.baseUrl, "the build route")
+        val provider = providerForRoute(route) ?: Provider.custom(route.baseUrl, "the build route")
         val listing = catalog.fetch(provider, route.key)
         if (listing.error == null && listing.entries.isNotEmpty()) {
             if (listing.entries.none { it.id == route.model }) {
                 return "${route.model} is not in the provider's list"
             }
         }
-        val llm = CloudLlm(apiKey = route.key, baseUrl = route.baseUrl, modelName = route.model)
+        val llm = CloudLlm(
+            apiKey = route.key,
+            baseUrl = route.baseUrl,
+            modelName = route.model,
+            provider = providerForRoute(route),
+        )
         val tool = Llm.ToolSpec(
             name = "prove_tool_use",
             description = "Call this once with ok=true to prove tool calling works.",
@@ -1031,6 +1441,7 @@ class AppJob internal constructor(
                     apiKey = candidate.key,
                     baseUrl = candidate.baseUrl,
                     modelName = candidate.model,
+                    provider = providerForRoute(candidate),
                 )
                 val reply = llm.step(listOf(Llm.Message("user", prompt)), emptyList())
                 val result = when (reply) {
@@ -1074,101 +1485,10 @@ class AppJob internal constructor(
                 addProperty("timeout_ms", timeoutMs)
             })
         }
-        val listScreens = plan.screens.filter { it.role == "list" }
-        val addScreen = plan.screens.firstOrNull { it.role == "add" }
-        val editScreen = plan.screens.firstOrNull { it.role == "edit" }
-        val reportScreen = plan.screens.firstOrNull { it.role == "report" }
-        val incomeList = listScreens.firstOrNull { screen ->
-            screen.filter == "income" || screen.id.contains("income", true) ||
-                screen.title.contains("income", true)
-        }
-        val billList = listScreens.firstOrNull { screen ->
-            screen.filter == "bill" || screen.id.contains("bill", true) ||
-                screen.title.contains("bill", true)
-        }
-        val ledger = plan.adaptive && addScreen != null && listScreens.isNotEmpty() &&
-            "kind" in plan.dataFields && "name" in plan.dataFields && "amount" in plan.dataFields
-
-        if (ledger) {
-            val income = incomeList ?: listScreens.first()
-            val bill = billList ?: listScreens.getOrNull(1)
-            val add = requireNotNull(addScreen)
-            step("assert_text", launcher.title)
-
-            fun fillEntry(kind: String, name: String, amount: String) {
-                for (field in plan.dataFields) {
-                    val value = when (field) {
-                        "kind", "type", "category" -> kind
-                        "name", "title" -> name
-                        "amount", "value", "total" -> amount
-                        "month", "date" -> "2026-12"
-                        "progress", "saved" -> "0"
-                        "note" -> "test entry"
-                        else -> "test"
-                    }
-                    step("type", value, into = field)
-                }
-                step("click", "Save")
-                step("assert_text", launcher.title)
-            }
-
-            // Add one income and one bill through the real form.
-            step("click", add.title)
-            step("assert_text", add.title)
-            fillEntry(income.filter ?: "income", "Salary", "100")
-            step("click", add.title)
-            step("assert_text", add.title)
-            fillEntry(bill?.filter ?: "bill", "Rent", "40")
-
-            // The list screen shows its own entry, and a row opens the edit form.
-            step("click", income.title)
-            step("assert_text", income.title)
-            step("assert_text", "Salary")
-            step("assert_text", "100.00")
-            if (editScreen != null) {
-                step("click", "Salary")
-                step("assert_text", editScreen.title)
-                step("type", "120", into = "amount")
-                step("click", "Save")
-                step("assert_text", income.title)
-                step("assert_text", "Salary")
-                step("assert_text", "120.00")
-            }
-            step("click", "Back")
-            step("assert_text", launcher.title)
-
-            if (bill != null && bill.id != income.id) {
-                step("click", bill.title)
-                step("assert_text", bill.title)
-                step("assert_text", "Rent")
-                step("assert_text", "40.00")
-                step("click", "Back")
-                step("assert_text", launcher.title)
-            }
-
-            val expectedIncome = if (editScreen != null) "120.00" else "100.00"
-            val expectedBalance = if (editScreen != null) "80.00" else "60.00"
-            if (reportScreen != null) {
-                step("click", reportScreen.title)
-                step("assert_text", reportScreen.title)
-                step("assert_text", "Income total: $expectedIncome")
-                step("assert_text", "Bills total: 40.00")
-                step("assert_text", "Balance: $expectedBalance")
-                step("click", "Back")
-                step("assert_text", launcher.title)
-            }
-
-            val seen = listOfNotNull(
-                launcher.id, add.id, income.id, bill?.id, editScreen?.id, reportScreen?.id,
-            ).toSet()
-            for (screen in plan.screens.drop(1)) {
-                if (screen.id in seen) continue
-                step("click", screen.title)
-                step("assert_text", screen.title)
-                step("click", "Back")
-                step("assert_text", launcher.title)
-            }
-        } else if (plan.adaptive) {
+        // Order 11: no app-specific test script. The phone test follows the
+        // plan the model made: it opens every screen from the launcher, checks
+        // the screen title, and returns. Legacy jobs keep their own test.
+        if (plan.modelOwned || plan.adaptive) {
             step("assert_text", launcher.title)
             for (screen in plan.screens.drop(1)) {
                 step("click", screen.title)
@@ -1255,12 +1575,18 @@ class AppJob internal constructor(
         appendLine("that adds up records), or plain (any other screen).")
         appendLine("Name 1 to 6 data fields the app stores for each entry (for example expression and result")
         appendLine("for a calculator, or title and body for notes).")
-        appendLine("For money, bills, budgets, savings or other numbered records, include the fields kind, name,")
-        appendLine("amount and month (plus up to two more). Use kind values income, bill, budget and savings for")
-        appendLine("those four lists, and give the add and edit forms their own add/edit screens.")
-        appendLine("Name every file you will write (1 to 16 files): Screens.kt first, then one layout for each")
-        appendLine("screen (res/layout/activity_<screen id>.xml).")
-        appendLine("Add res/values/model.xml, Manifest.extra.xml, or a Kotlin class ONLY when the request truly needs it; most apps need none of them.")
+                appendLine("The owner forbids money-management, expense-tracker, budget and ledger apps. Never plan one.")
+        appendLine("Choose fields that fit the request (for example a workout tracker might use kind, name,")
+        appendLine("sets, reps, weight and date), and give add, edit, list and report screens the roles that match")
+        appendLine("what the owner asked for.")
+        appendLine("Write the whole app yourself. Name every file you will write: Main.kt")
+        appendLine("(the launcher class host.vorv.app.Main), every other Kotlin class you will write, and one")
+        appendLine("layout for every screen (res/layout/activity_<screen id>.xml). App code writes only")
+        appendLine("AndroidManifest.xml and the base resource files; it writes no class and no layout of yours.")
+        appendLine("Keep the file count small: related classes may share one Kotlin file (for example a")
+        appendLine("screens file that holds every activity except Main), as long as each activity class is named")
+        appendLine("as the build contract needs.")
+        appendLine("Add res/values/model.xml or Manifest.extra.xml ONLY when the request truly needs it; most apps need none of them.")
         appendLine()
         appendLine("Return ONLY this JSON shape, with no other keys:")
         appendLine(AppPlan.schemaText())
@@ -1271,6 +1597,71 @@ class AppJob internal constructor(
 
     companion object {
         const val PLAN_FILE = "app-plan.json"
+
+        /**
+         * Order 11: the provider door a route belongs to, so a keyless door
+         * (Kilo AI Gateway) passes its provider to CloudLlm and sends no key.
+         * Without this, a live job refused the keyless route with "requires an
+         * API key".
+         */
+        internal fun providerForRoute(route: AppBuildModel.Route): Provider? =
+            (ProviderPool.providers() + listOfNotNull(ProviderRegistry.byId(ProviderRegistry.KILO_ID))).firstOrNull { p ->
+                p.baseUrl.isNotBlank() && (route.baseUrl == p.baseUrl || route.baseUrl.startsWith(p.baseUrl))
+            } ?: ProviderRegistry.byId("nvidia")?.takeIf { route.baseUrl.contains("nvidia") }
+
+        /**
+         * Order 11: why a model-written file cannot be complete, or null when
+         * it is whole. Kotlin braces and parentheses must balance outside
+         * strings and comments; an XML file must not stop inside a tag.
+         */
+        internal fun incompleteReason(path: String, text: String): String? {
+            if (text.isBlank()) return "it is empty"
+            if (path.endsWith(".xml")) {
+                return if (text.trimEnd().endsWith(">")) null else "it stops in the middle of a tag"
+            }
+            if (!path.endsWith(".kt")) return null
+            val code = text
+                .replace(Regex("\"\"\"[\\s\\S]*?\"\"\""), "\"\"")
+                .replace(Regex("\"(?:\\\\.|[^\"\\\\\\n])*\""), "\"\"")
+                .replace(Regex("'(?:\\\\.|[^'\\\\])'"), "' '")
+                .replace(Regex("//[^\\n]*"), " ")
+                .replace(Regex("/\\*[\\s\\S]*?\\*/"), " ")
+            var braces = 0
+            var parens = 0
+            for (ch in code) {
+                when (ch) {
+                    '{' -> braces++
+                    '}' -> {
+                        braces--
+                        if (braces < 0) return "it has a closing brace before its opening brace"
+                    }
+                    '(' -> parens++
+                    ')' -> {
+                        parens--
+                        if (parens < 0) return "it has a closing parenthesis before its opening parenthesis"
+                    }
+                }
+            }
+            if (braces > 0) return "it is missing $braces closing brace(s)"
+            if (parens > 0) return "it is missing $parens closing parenthesis(es)"
+            return null
+        }
+
+        /** Order 11: classes the model's own Kotlin files do not declare yet. */
+        internal fun missingActivityClasses(root: File, required: List<String>): List<String> {
+            val sources = root.walkTopDown()
+                .filter {
+                    it.isFile && it.extension == "kt" &&
+                        !it.path.contains("${File.separator}-build${File.separator}")
+                }
+                .map { it.name to it.readText() }
+                .toList()
+            return required.filter { name ->
+                sources.none { (_, text) ->
+                    Regex("""\b(?:class|object)\s+${Regex.escape(name)}\b""").containsMatchIn(text)
+                }
+            }
+        }
 
         /** Every Kotlin source in the project folder, relative to it. */
         internal fun kotlinSources(root: File): List<String> =

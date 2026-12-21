@@ -67,6 +67,32 @@ class CompileErrorTest {
     }
 
     @Test
+    fun `indented lines after an error belong to that error`() {
+        val out = """
+            e: file:///x/Screens.kt:40:5: class '<anonymous>' is not abstract and does not implement abstract members:
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long)
+            e: file:///x/Main.kt:3:1: unresolved reference: Foo
+        """.trimIndent()
+        val diags = CompileError.parse(out)
+        assertEquals(2, diags.size)
+        assertEquals(40, diags[0].line)
+        assertTrue("the missing member must be in the message: '${diags[0].message}'", diags[0].message.contains("onItemSelected"))
+        assertEquals("unresolved reference: Foo", diags[1].message)
+    }
+
+    @Test
+    fun `kotlinc warning lines are not errors`() {
+        val out = """
+            w: file:///x/Main.kt:164:56: warning: 'fun getColor(p0: Int): Int' is deprecated. Deprecated in Java.
+            e: file:///x/Main.kt:200:9: unresolved reference: Foo
+        """.trimIndent()
+        val diags = CompileError.parse(out)
+        assertEquals(1, diags.size)
+        assertEquals(200, diags.single().line)
+        assertTrue(diags.single().message.contains("unresolved reference: Foo"))
+    }
+
+    @Test
     fun `the repair prompt carries the line and the current file`() {
         val diag = CompileError.Diagnostic("/x/Screens.kt", 2, "unresolved reference: X")
         val prompt = CompileError.repairPrompt(diag, "Screens.kt", "package app\nval y = X")

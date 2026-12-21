@@ -83,12 +83,12 @@ class AppResumeReconcileTest {
 
     @Test
     fun `a boot resume updates the old failed row and stale card in place`() = runBlocking {
-        val sentence = "Build me a Money Manager app with eight screens"
+        val sentence = "Build me a Workout Tracker app with eight screens"
         val planJson = """
-            {"name":"Money Manager","slug":"resume_reconciled","screens":[
-              {"id":"home","title":"Home","role":"home"},
-              {"id":"add","title":"Add Entry","role":"add"}],
-             "data_fields":["kind","name","amount","month"],
+            {"name":"Workout Tracker","slug":"resume_reconciled","screens":[
+              {"id":"home","title":"Workouts","role":"home"},
+              {"id":"add","title":"Log Session","role":"add"}],
+             "data_fields":["kind","name","sets","reps"],
              "files":["Screens.kt","res/layout/activity_home.xml","res/layout/activity_add.xml"]}
         """.trimIndent()
         val plan = (host.vorv.appbuild.AppPlan.parse(planJson, requireRoles = true)
@@ -132,7 +132,7 @@ class AppResumeReconcileTest {
                 id = "old-card",
                 ts = 2000L,
                 role = "assistant",
-                content = "App build\nRead: new app\nPlan: Money Manager\nWrote: 3 of 3 files written\nBuilt: not yet\nTested: not yet",
+                content = "App build\nRead: new app\nPlan: Workout Tracker\nWrote: 3 of 3 files written\nBuilt: not yet\nTested: not yet",
                 citationsJson = "[]",
             ),
         )

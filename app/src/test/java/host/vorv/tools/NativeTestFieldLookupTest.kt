@@ -12,8 +12,8 @@ class NativeTestFieldLookupTest {
 
     @Test
     fun `a type step looks up the scaffold input id with text fallback`() {
-        val lookup = NativeTestTool.typeLookupFor("host.vorv.app.expense_tracker", "title")
-        assertEquals("host.vorv.app.expense_tracker:id/input_title", lookup.viewId)
+        val lookup = NativeTestTool.typeLookupFor("host.vorv.app.habit_tracker", "title")
+        assertEquals("host.vorv.app.habit_tracker:id/input_title", lookup.viewId)
         assertEquals("title", lookup.text)
         assertEquals(false, lookup.exact)
     }

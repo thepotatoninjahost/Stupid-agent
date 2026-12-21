@@ -32,8 +32,14 @@ import java.nio.file.Files
 
 /**
  * Audit finding 16 (0.9.52): every app build the owner asks for must create a
- * task row so the Tasks tab can show it, and the row must end honestly
- * (failed when no model key is saved, never left in_progress or completed).
+ * task row so the Tasks tab can show it, and the row must end honestly (never
+ * left in_progress or completed without a passed phone test).
+ *
+ * Order 11: "no key saved" no longer means "no model door", because the real
+ * keyless Kilo door is offered last. A unit test must not call that live door,
+ * so this test injects one unreachable route through the ViewModel's route
+ * seam; the real AppJob then fails to prove it and the row must end failed
+ * with that reason.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -57,7 +63,23 @@ class AppBuildTaskRowTest {
             base,
             base.getSharedPreferences("app-build-task-row-secrets", Context.MODE_PRIVATE),
         )
-        vm = AgentViewModel(db, prefs, secrets, ModelRepository(sandbox), sandbox)
+        vm = AgentViewModel(
+            db,
+            prefs,
+            secrets,
+            ModelRepository(sandbox),
+            sandbox,
+            appRoutesOverride = {
+                listOf(
+                    host.vorv.appbuild.AppBuildModel.Route(
+                        label = "Unreachable test door",
+                        baseUrl = "http://127.0.0.1:1/v1",
+                        model = "test-model",
+                        key = "test-key",
+                    ),
+                )
+            },
+        )
     }
 
     @After
@@ -96,7 +118,9 @@ class AppBuildTaskRowTest {
         }
         assertTrue("no AgentTask row was created for the app build", appeared)
 
-        val settled = await("the app build task row ends") {
+        // The real AppJob proves the route with retries before it gives up; an
+        // unreachable door takes a few seconds, not 4.
+        val settled = await("the app build task row ends", timeoutMs = 30_000) {
             val row = runBlocking { db.taskDao().observeRecent(50).first().firstOrNull { it.prompt == prompt } }
             row != null && row.status != "in_progress" && row.status != "queued"
         }
@@ -104,10 +128,13 @@ class AppBuildTaskRowTest {
 
         val row = runBlocking { db.taskDao().observeRecent(50).first().first { it.prompt == prompt } }
         assertTrue(
-            "no model key is saved, so the row must end failed, not completed (was ${row.status})",
+            "no model door answered, so the row must end failed, not completed (was ${row.status})",
             row.status == "failed",
         )
-        assertTrue("the failed row must say why: ${row.error}", row.error.orEmpty().contains("key", ignoreCase = true))
+        assertTrue(
+            "the failed row must say why: ${row.error}",
+            row.error.orEmpty().contains("No free model answered", ignoreCase = true),
+        )
     }
 
     private class SandboxContext(base: Context, private val root: File) : ContextWrapper(base) {
