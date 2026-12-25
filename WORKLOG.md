@@ -1,3 +1,27 @@
+## 2026-12-25 (9) — self-repair uses the same best free coder as chat (0.9.84-beta, code 131)
+
+**What he asked for.** "Sounds good. Do it." — keep improving how Vorv picks the best free model and how it builds and fixes apps on its own.
+
+**A real bug this fixed, and where it was.** The chat send path upgrades every door to its best-ranked free coder and orders the doors best-model-first (`ProviderPool.routesFor` → `CodingRanking.prioritize`). **Self-repair did not.** `RepairModelResolver.cloudRoutes` called the raw `ProviderChainLlm.routes`, which leaves each door on its own default model and in pool order. So a repair on an OpenRouter key was sent to the generic `openrouter/free` alias (unranked) while a chat turn on that same key was sent to the 550B free coder. Same phone, same key, weaker model for the repair. That directly contradicts his rule — "the very best model for coding each and every time."
+
+**What changed.**
+
+- `RepairModelResolver.cloudRoutes` now returns `rankRoutes(providerId, routes)`, which applies `CodingRanking.prioritize` — the identical upgrade and ordering the chat path uses. His own custom address is left exactly as he set it (mirrors `routesFor`), because he chose that model himself.
+- New `RepairModelResolverTest` (3 cases): a repair upgrades OpenRouter's alias to the 550B free coder; doors are tried best-model-first (Groq's Qwen ahead of Gemini's Flash); a custom address is returned unchanged. This path had **no test at all** before.
+- A test-run legibility fix: `tasks.withType<Test>` now logs `TestExceptionFormat.FULL`, so a failing test prints its real message and stack, not just `Type at File.kt:line`. This is the fix for the documented "red without naming a defect" problem — and exactly what hid the cause in the 176-failure run below.
+
+**The two red CI runs, honestly.** Runs `51810154883` and `51818290705` (WORKLOG-only commits, source unchanged from the green `51816453947`) failed the unit-test job. The 176 failures in the second were all Robolectric `ClassNotFoundException` at class-load in the **release** test JVM, on the classes that instantiate the real `VorvApplication`/`VorvDatabase_Impl`; the debug task in the same run passed. I re-ran the identical code (plus this logging change) as run `51820416552` and it went **green**. So this was an intermittent runner/harness glitch, **not** an app defect. I did not guess at a fix: it would not reproduce locally (single classes and a full release run of the affected classes passed), and I could not obtain the missing class name from the ephemeral log. The honest outcome is the legibility fix above, so the next occurrence names its own class.
+
+**Checked.**
+
+- `LANG=C.utf8 ./gradlew :app:testDebugUnitTest` — **1,906 tests, 0 failures, 0 errors, 6 skipped** across 353 result files (3 more than 0.9.83's 1,903). New: `RepairModelResolverTest` (3).
+- App-build was **already** on the best model: `AgentViewModel` hands `AppJob` its `selectedRoutes` from `routesFor(…, includeKeyless = true, catalog, router)`, i.e. already prioritized. It needed no change; the gap was self-repair only. Verified by reading the call path (`AgentViewModel.kt:1758–1786` → `AppJob.kt:160`).
+- `versionCode` 131, `versionName "0.9.84-beta"`, `app/vorv-debug.pin` `version-code=131` in the same change.
+
+**Not proven on the phone.** No install and no live provider call this session. The self-repair ranking is proven by unit tests and by reading the call path, not by watching a repair run on the S25. The next `main` build is the proof.
+
+**Believed, not yet checked.** That the release-variant suite stays green on this commit — only the debug suite ran locally this time; the CI job runs both, and its result is the check.
+
 ## 2026-12-25 (8) — skip the models that are paid, refused or resting, and use the real model list (0.9.83-beta, code 130)
 
 **What he asked for.** "Build it" — the gap named at the end of entry (7): Vorv should skip a model that is paid, refused, or resting **for his specific keys**, using the real `GET /models` list and the router's rest state, and try the benchmark order only among models that actually work right now.

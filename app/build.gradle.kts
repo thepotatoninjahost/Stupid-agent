@@ -28,7 +28,7 @@ android {
         applicationId = "host.vorv"
         minSdk = 31
         targetSdk = 35
-        versionCode = 130
+        versionCode = 131
         // The build names itself: "0.9.30+<git sha>". A screenshot of the app
         // is then evidence of which code is running, instead of a guess.
         val gitSha = runCatching {
@@ -38,7 +38,7 @@ android {
                 .start()
             p.inputStream.bufferedReader().readText().trim().ifEmpty { "nogit" }
         }.getOrDefault("nogit")
-        versionName = "0.9.83-beta"
+        versionName = "0.9.84-beta"
         buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -607,4 +607,13 @@ tasks.withType<Test>().configureEach {
         "https://maven-central.storage-download.googleapis.com/maven2",
     )
     systemProperty("robolectric.dependency.repo.id", "google-central-mirror")
+    // A failing test must name its own cause. Gradle's default SHORT format
+    // prints "java.lang.RuntimeException at Foo.kt:65" and drops the message,
+    // so when Robolectric cannot load a class the console never says which
+    // one — exactly the "red without naming a defect" problem the mirror fix
+    // above was written about. FULL keeps the message and the stack trace in
+    // the console log; it costs nothing while every test passes.
+    testLogging {
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
 }

@@ -6,6 +6,7 @@ import host.vorv.data.SecretsStore
 import host.vorv.data.VorvPrefs
 import host.vorv.llm.Llm
 import host.vorv.llm.provider.BrainTarget
+import host.vorv.llm.provider.CodingRanking
 import host.vorv.llm.provider.ProviderChainLlm
 import host.vorv.llm.provider.ProviderRegistry
 import kotlinx.coroutines.flow.first
@@ -40,13 +41,34 @@ object RepairModelResolver {
         val savedModel = prefs.cloudCustomModel.first()
         val chosen = ProviderRegistry.byIdOrCustom(providerId, savedBase)
         val target = BrainTarget.resolveFor(savedBase, savedModel, providerId)
-        return ProviderChainLlm.routes(
+        val routes = ProviderChainLlm.routes(
             chosen = chosen,
             chosenBaseUrl = target.baseUrl,
             chosenModelId = target.modelId,
             keyFor = { secrets.keyFor(it.id) },
         )
+        return rankRoutes(providerId, routes)
     }
+
+    /**
+     * The owner's rule — "the very best model for coding each and every time"
+     * — must hold for self-repair too, not only for the chat send path.
+     * `ProviderChainLlm.routes` builds the pool but leaves each door on its own
+     * default model; the chat path upgrades those to the best free coder and
+     * orders the doors best model first via [CodingRanking.prioritize]. Before
+     * this, a repair used a weaker default (for example OpenRouter's generic
+     * `openrouter/free` alias) while a chat turn on the same key used the 550B
+     * coder. This is that same upgrade, applied to a repair.
+     *
+     * The owner's own custom address is left exactly as he set it up: he chose
+     * that model himself and the ranking does not speak for it. This mirrors
+     * `ProviderPool.routesFor`.
+     */
+    internal fun rankRoutes(
+        providerId: String,
+        routes: List<ProviderChainLlm.Route>,
+    ): List<ProviderChainLlm.Route> =
+        if (providerId == "custom") routes else CodingRanking.prioritize(routes)
 
     suspend fun resolve(
         context: Context,
