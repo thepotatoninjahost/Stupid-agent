@@ -208,7 +208,7 @@ class CognitiveKernelTest {
 
     /** Screenshot field failure: 25 tools, "continue", prompt too long on iteration 1. */
     private class PromptTooLongLlm : Llm {
-        override val label = "OmniCoder-9B (NPU, offline)"
+        override val label = "NVIDIA · nemotron-3-ultra-550b-a55b (cloud)"
         var calls = 0
             private set
         override suspend fun step(
@@ -216,12 +216,12 @@ class CognitiveKernelTest {
             tools: List<Llm.ToolSpec>,
         ): Llm.LlmResponse {
             calls++
-            throw IllegalStateException("GenieX said: LLM generate failed: Input prompt too long")
+            throw IllegalStateException("provider said: Input prompt too long")
         }
     }
 
     @Test
-    fun `a phone prompt-too-long failure says plainly what to do instead of LLM error`() = runTest {
+    fun `a prompt-too-long failure says plainly what to do instead of LLM error`() = runTest {
         val sink = FakeSink()
         val tools = (0 until 25).map { FakeTool("tool_$it") }
         val llm = PromptTooLongLlm()
@@ -230,8 +230,8 @@ class CognitiveKernelTest {
 
         assertFalse(result.ok)
         assertTrue(
-            "the phone model must be named plainly: ${result.answer}",
-            result.answer.contains("phone model cannot fit", ignoreCase = true),
+            "the model must be named plainly: ${result.answer}",
+            result.answer.contains("model cannot fit this request", ignoreCase = true),
         )
         assertTrue("it must say what to do: ${result.answer}", result.answer.contains("What to do"))
         assertTrue(

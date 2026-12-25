@@ -6,7 +6,7 @@ package host.vorv.tools
  * WHY THIS EXISTS. Third real-world test finding: asked to use the shell,
  * Vorv answered "I don't have access" WITHOUT EVER CALLING the shell tool.
  * The tool was registered, reachable and one consent dialog away — but its
- * description enumerated setup prerequisites, which a small local model
+ * description enumerated setup prerequisites, which a small model
  * reads as a disclaimer of unavailability, and the system prompt carried
  * live status only for the workspace, never for the shell. The
  * model guessed, guessed "no", and the honest-error machinery never even

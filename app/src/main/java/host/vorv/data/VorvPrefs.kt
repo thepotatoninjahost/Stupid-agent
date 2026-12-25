@@ -14,8 +14,8 @@ import kotlinx.coroutines.flow.map
 private val Context.vorvPrefs by preferencesDataStore(name = "vorv_prefs")
 
 /**
- * Non-secret persisted settings for Vorv (workspace URI, LLM mode, selected
- * local model, reminder registry). API keys live in [SecretsStore], NOT here.
+ * Non-secret persisted settings for Vorv (workspace URI, chosen provider and
+ * model, reminder registry). API keys live in [SecretsStore], NOT here.
  *
  * Renamed from the old misnamed `KeyStore` class (audit finding L-1): this
  * is a preferences wrapper, not a keystore, and never holds secrets.

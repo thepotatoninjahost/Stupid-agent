@@ -46,7 +46,7 @@ interface HealerApi {
     ): HealResult
 
     /**
-     * Write a diagnostic bundle (crash log + boot trace + on-device LLM
+     * Write a diagnostic bundle (crash log + boot trace + cloud model
      * analysis marked UNVERIFIED) for the user. Never compiles or applies
      * anything.
      */

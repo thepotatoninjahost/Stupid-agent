@@ -237,9 +237,8 @@ private fun AppHeader(busy: Boolean, llmLabel: String, onStop: () -> Unit = {}) 
             )
         )
         Spacer(Modifier.width(12.dp))
-        // Constrain the title+subtitle column so a long label like
-        // "Local — OmniCoder-9B not pulled" can't push the
-        // Idle/Live pill off the right edge of the screen.
+        // Constrain the title+subtitle column so a long model label can't
+        // push the Idle/Live pill off the right edge of the screen.
         Column(modifier = Modifier.weight(1f)) {
             Text("Vorv", color = OnBackground, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Text(

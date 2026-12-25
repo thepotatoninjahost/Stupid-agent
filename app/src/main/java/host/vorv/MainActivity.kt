@@ -816,7 +816,7 @@ class MainActivity : ComponentActivity() {
 
 /**
  * Safe mode screen — shown when the app has crashed 2+ times on launch.
- * Skips GenieX/normal UI and shows diagnostics + Copy + Retry buttons.
+ * Skips normal UI and shows diagnostics + Copy + Retry buttons.
  */
 @Composable
 private fun SafeModeScreen(
@@ -841,9 +841,8 @@ private fun SafeModeScreen(
                 color = MaterialTheme.colorScheme.error,
             )
             Text(
-                text = "The app crashed on launch 2+ times. GenieX (the AI engine) " +
-                    "has been skipped so you can access diagnostics. Copy the text " +
-                    "below and send it to the developer.",
+                text = "The app crashed on launch 2+ times, so Vorv opened in safe mode " +
+                    "with the normal screen skipped. Copy the text below and send it to the developer.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
@@ -956,7 +955,7 @@ private fun CrashLogDialog(
                     )
                 }
                 Text(
-                    text = "Copy the log for a report, analyze it on-device, or let " +
+                    text = "Copy the log for a report, let Vorv analyse it, or let " +
                         "Vorv attempt a self-repair patch (you approve the result).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

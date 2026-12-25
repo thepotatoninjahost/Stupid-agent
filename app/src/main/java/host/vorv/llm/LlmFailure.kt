@@ -17,15 +17,15 @@ fun explainLlmFailure(e: Throwable): String {
         // spend a whole day's allowance. Say the real numbers instead of
         // "try again shortly", which is never true for this owner.
         http.code == 402 ->
-            "this account has no credit for that model (HTTP 402). Pick a free one, or use the local " +
-                "model, which needs no account and has no quota."
+            "this account has no credit for that model (HTTP 402). Pick a free model, or add a key " +
+                "for a second free provider in Setup so Vorv can move to it."
         // #90: the numbers belong to one provider's free tier. A key from any
         // other provider was told a limit that does not apply to it, so the
         // sentence names no provider-specific quota at all.
         http.code == 429 ->
             "the provider's rate limit is used up (HTTP 429), and it is not your key: the account's " +
-                "plan has a request/token quota and this run reached it. Wait for the provider's " +
-                "window to reset, or switch to the local model, which needs no key and has no quota."
+                "plan has a request/token quota and this run reached it. Vorv moves to the next " +
+                "provider by itself; adding a key for another free provider gives it a second door."
         http.code >= 500 -> "the provider is having an outage (HTTP ${http.code}). Not your configuration."
         else -> "HTTP ${http.code}: ${body.take(160)}"
     }

@@ -1,0 +1,114 @@
+package host.vorv.llm.provider
+
+/**
+ * Which coding model is best, in one maintained list.
+ *
+ * The owner's rule: "I want the very best model for coding each and every
+ * time. If it's not the best coder, whatever I'm working on gets screwed up."
+ * So the send path must put the strongest coding model that one of his keys
+ * can actually reach *first*, and the next-strongest after it — never a weak
+ * model that merely happens to be a provider's default.
+ *
+ * There is no automatic "best coder" signal on a phone: provider model lists
+ * are marketing, and aliases like `openrouter/free` route to whatever is up.
+ * So "best" is this ordered list of model-id families, maintained by hand and
+ * easy to change: the first pattern that matches a model id wins, and lower
+ * means better. Anything that matches nothing is unknown and ranks last.
+ *
+ * To change the order, move a line. To add a family, add a line. Keep the
+ * entries as lower-case substrings of the real model ids the providers serve.
+ */
+object CodingRanking {
+
+    /** Below every listed model; an unrecognised id is never preferred over one we know. */
+    const val UNKNOWN_RANK: Int = 1_000
+
+    /** One ranked family: the id substring that matches it, and a plain name the owner can read. */
+    private data class Entry(val match: String, val label: String)
+
+    /**
+     * Best coding model first. [Entry.match] is a lower-case substring of a model
+     * id; [Entry.label] is the plain name Setup shows the owner. The order
+     * reflects coding strength: 550B/ultra coder models, then DeepSeek, then
+     * Qwen coder lines, then general strong models, then small or
+     * unpredictable free aliases.
+     */
+    private val RANKED: List<Entry> = listOf(
+        Entry("nemotron-3-ultra-550b", "NVIDIA Nemotron 3 Ultra 550B"),
+        Entry("deepseek-v4.1", "DeepSeek V4.1"),
+        Entry("deepseek-v3.1", "DeepSeek V3.1"),
+        Entry("qwen3.8-27b", "Qwen 3.8 27B"),
+        Entry("qwen3-coder", "Qwen 3 Coder"),
+        Entry("qwen2.5-coder-32b", "Qwen 2.5 Coder 32B"),
+        Entry("gemma-4-31b", "Gemma 4 31B"),
+        Entry("nemotron-3.5-lightning-30b", "NVIDIA Nemotron 3.5 Lightning 30B"),
+        Entry("llama-3.3-nemotron-super-49b", "Llama 3.3 Nemotron Super 49B"),
+        Entry("gemini-3.8", "Gemini 3.8"),
+        Entry("solar-mini-4-5", "Solar Mini 4.5"),
+        Entry("llama-3.1-8b", "Llama 3.1 8B"),
+    )
+
+    /** Lower is better. An id that matches no known coding family ranks [UNKNOWN_RANK]. */
+    fun rankOf(modelId: String): Int {
+        val id = modelId.trim().lowercase()
+        if (id.isEmpty()) return UNKNOWN_RANK
+        val at = RANKED.indexOfFirst { id.contains(it.match) }
+        return if (at >= 0) at else UNKNOWN_RANK
+    }
+
+    /**
+     * The maintained order as plain names, best first — the list Setup shows the
+     * owner so he can see exactly what Vorv prefers and ask for a move.
+     */
+    fun displayOrder(): List<String> = RANKED.map { it.label }
+
+    /**
+     * The best-ranked of [modelIds], keeping the original order as the
+     * tie-breaker. Blank ids are ignored. Returns null when nothing usable is
+     * given.
+     */
+    fun bestOf(modelIds: List<String>): String? =
+        modelIds.withIndex()
+            .filter { it.value.isNotBlank() }
+            .minWithOrNull(
+                compareBy<IndexedValue<String>> { rankOf(it.value) }.thenBy { it.index },
+            )
+            ?.value
+
+    /**
+     * A route whose primary model is the best-ranked one this door can serve,
+     * with the rest kept as alternates in rank order. When the door offers
+     * only one model this returns it unchanged.
+     */
+    internal fun bestRoute(route: ProviderChainLlm.Route): ProviderChainLlm.Route {
+        val candidates = (listOf(route.modelId) + route.alternateModels)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        val best = bestOf(candidates) ?: return route
+        val others = candidates.filter { it != best }.sortedBy { rankOf(it) }
+        if (best == route.modelId && others == route.alternateModels) return route
+        val prefix = route.label.removeSuffix(route.modelId)
+        return route.copy(
+            modelId = best,
+            label = prefix + best,
+            alternateModels = others,
+        )
+    }
+
+    /**
+     * Every keyed route upgraded to this door's best-ranked model and ordered
+     * best model first across all doors. The original order breaks ties, so two
+     * doors serving the same top model keep their pool order.
+     */
+    internal fun prioritize(routes: List<ProviderChainLlm.Route>): List<ProviderChainLlm.Route> {
+        if (routes.isEmpty()) return routes
+        return routes.map { bestRoute(it) }
+            .withIndex()
+            .sortedWith(
+                compareBy<IndexedValue<ProviderChainLlm.Route>> { rankOf(it.value.modelId) }
+                    .thenBy { it.index },
+            )
+            .map { it.value }
+    }
+}

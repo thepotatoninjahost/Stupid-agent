@@ -277,10 +277,9 @@ class CognitiveKernel(
         )
 
         /**
-         * Plain, actionable answer when the prompt cannot fit and no online
-         * provider took over. Keeps the engine's own words and the measured
-         * numbers, names the phone model when the engine is on-device, and
-         * says what to do instead of showing a bare "LLM error".
+         * Plain, actionable answer when the prompt cannot fit and no provider
+         * took over. Keeps the engine's own words and the measured numbers,
+         * and says what to do instead of showing a bare "LLM error".
          */
         fun promptTooLargeAnswer(
             iterations: Int,
@@ -288,17 +287,11 @@ class CognitiveKernel(
             toolCount: Int,
             engineLabel: String,
             engineSaid: String,
-        ): String {
-            val phone = listOf("on-device", "offline", "omnicoder", "npu", "phone")
-                .any { engineLabel.contains(it, ignoreCase = true) }
-            val subject = if (phone) "The phone model cannot fit this request"
-                else "The model cannot fit this request"
-            return "$subject on iteration $iterations: the prompt budget was $promptBudget tokens " +
-                "with $toolCount tools rendered, engine $engineLabel, and it said: $engineSaid. " +
-                "What to do: start a new chat or send a shorter message; free memory on the phone " +
-                "so the full window loads; or choose a cloud model in Setup if you have a key. " +
-                "Nothing was run or changed."
-        }
+        ): String =
+            "The model cannot fit this request on iteration $iterations: the prompt budget was " +
+                "$promptBudget tokens with $toolCount tools rendered, engine $engineLabel, and it " +
+                "said: $engineSaid. What to do: start a new chat or send a shorter message, or " +
+                "choose a provider with a bigger context in Setup. Nothing was run or changed."
 
         /** chars ≈ 4 per token — a conservative estimate for compaction. */
         const val CHARS_PER_TOKEN = 4

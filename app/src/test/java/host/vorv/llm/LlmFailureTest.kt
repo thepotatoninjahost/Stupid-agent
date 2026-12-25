@@ -45,7 +45,7 @@ class LlmFailureTest {
 
     @Test
     fun `no credit says pick a free model`() {
-        assertTrue(explainLlmFailure(LlmHttpException(402, "insufficient balance")).contains("Pick a free one"))
+        assertTrue(explainLlmFailure(LlmHttpException(402, "insufficient balance")).contains("Pick a free model"))
     }
 
     @Test
@@ -56,14 +56,17 @@ class LlmFailureTest {
     /**
      * #90: the 429 sentence hardcoded OpenRouter's free-tier numbers, so the
      * owner of a key from any other provider was told a quota that does not apply.
+     * The on-device model was removed on 2026-12-25, so the sentence must offer
+     * a cloud next step, never a local model that no longer exists.
      */
     @Test
-    fun `rate limiting names no other provider's quota`() {
+    fun `rate limiting names no other provider's quota and offers a cloud next step`() {
         val s = explainLlmFailure(LlmHttpException(429, "slow down"))
         assertTrue(s, !s.contains("OpenRouter"))
         assertTrue(s, !s.contains("20 requests"))
         assertTrue(s, !s.contains("50 a day"))
-        assertTrue(s, s.contains("local model"))
+        assertTrue(s, !s.contains("local model"))
+        assertTrue(s, s.contains("another free provider"))
     }
 
     @Test

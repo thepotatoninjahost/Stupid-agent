@@ -33,9 +33,8 @@ import kotlin.coroutines.resumeWithException
 
 /**
  * LLM contract. Vorv uses the provider and model chosen in Setup (with native
- * function calling) in cloud mode, and OmniCoder-9B via Qualcomm GenieX on the
- * Hexagon NPU in local mode. Both implement this same interface so the
- * cognitive kernel does not change.
+ * function calling), served from the cloud. The on-device model was removed on
+ * 2026-12-25 by the owner's decision, so every engine is cloud-only now.
  */
 interface Llm {
     /** Returns either a final answer or a tool call request. */
@@ -56,33 +55,24 @@ interface Llm {
 
     /**
      * Honest prompt budget (audit M-2): the number of PROMPT tokens the
-     * engine can realistically accept for THIS call. The on-device engine
-     * loads the largest window it can (16384, then 8192, then 4096), reserves
-     * up to 2048 output tokens and the chat-template margin, and subtracts the
-     * rendered tool schemas — so the budget is not a fixed number and is only
-     * exact after [prepare]. The kernel compacts history to fit this budget.
-     * Cloud default is generous and rarely triggers compaction.
+     * engine can realistically accept for THIS call. A cloud model's real
+     * window is large but finite, so the kernel still compacts history to fit
+     * this number. The default is generous and rarely triggers compaction.
      */
     val contextTokenBudget: Int get() = 100_000
 
     /**
      * The prompt budget for one call, given the tools that call renders.
      *
-     * On a local engine the tool SCHEMAS are part of the prompt the chat
-     * template builds, so a budget that counts only message text is not a
-     * budget: the kernel compacted to 5896 and the engine still measured 7971
-     * on a 8192 window. Engines that render tools into the prompt subtract
-     * them here; cloud engines neither render nor pay for them and keep the
-     * flat [contextTokenBudget].
+     * Engines that render tool schemas into the prompt subtract them here;
+     * cloud engines neither render nor pay for them and keep the flat
+     * [contextTokenBudget].
      */
     fun promptBudget(tools: List<ToolSpec>): Int = contextTokenBudget
 
     /**
-     * Load whatever [promptBudget] depends on, before it is asked.
-     *
-     * A local engine only knows its real window after the build succeeds, so
-     * a budget asked for earlier is a guess — and the kernel compacts on it.
-     * No-op for engines whose budget is fixed.
+     * Load whatever [promptBudget] depends on, before it is asked. A no-op for
+     * engines whose budget is fixed.
      */
     suspend fun prepare() {}
 
@@ -90,17 +80,14 @@ interface Llm {
      * Tokens this engine can emit in ONE reply (output ceiling). Anything that
      * asks the model to reproduce a whole file must stay under this or the
      * reply is cut mid-JSON — the healer uses it to refuse up front instead of
-     * discovering the truncation through three compile failures. Cloud engines
-     * are generous; the on-device engine reserves 2048.
+     * discovering the truncation through three compile failures.
      */
     val maxOutputTokens: Int get() = 8192
 
     /**
      * C-2 (code review, 2026-11-20): how long ONE [step] may take before the
-     * kernel cancels it. The engine owns this number because only it knows how
-     * slow it legitimately is: a cloud call is over in seconds, while the
-     * on-device engine at a few tokens per second can honestly need minutes
-     * for its whole 2048-token reply. Cancellation is cooperative, so a user
+     * kernel cancels it. A cloud call is normally over in seconds; the budget
+     * leaves room for a slow provider. Cancellation is cooperative, so a user
      * STOP works regardless of this value.
      */
     val callBudgetMs: Long get() = 240_000L

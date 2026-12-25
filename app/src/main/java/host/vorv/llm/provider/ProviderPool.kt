@@ -160,11 +160,16 @@ object ProviderPool {
             chosenModelId = target.modelId,
             keyFor = { p -> keys[p.id]?.trim().orEmpty() },
         )
-        if (!includeKeyless) return keyed
-        if (keyed.any { it.providerId == ProviderRegistry.KILO_ID }) return keyed
+        // The owner's rule: the best coding model every time. So the keyed
+        // doors are upgraded to the strongest model each can serve and ordered
+        // best-model-first. His own custom address is left exactly as he set
+        // it up — he chose that model himself and we have no ranking for it.
+        val prioritized = if (pid == "custom") keyed else CodingRanking.prioritize(keyed)
+        if (!includeKeyless) return prioritized
+        if (keyed.any { it.providerId == ProviderRegistry.KILO_ID }) return prioritized
         val kilo = ProviderRegistry.keyless
         val alternates = kilo.suggestions.filter { it.isNotBlank() && it != kilo.defaultModel }
-        return keyed + ProviderChainLlm.Route(
+        return prioritized + ProviderChainLlm.Route(
             providerId = kilo.id,
             label = "${kilo.label} · ${kilo.defaultModel}",
             baseUrl = kilo.baseUrl,

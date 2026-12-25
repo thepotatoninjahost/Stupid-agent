@@ -162,12 +162,13 @@ fun SettingsScreen(
         // ------------------------------------------------ provider + key
         Text("Cloud coder", color = OnBackground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Text(
-            "Vorv keeps a pool of free doors and tries them in this order: NVIDIA, SambaNova, " +
-                "Cloudflare, Groq, Google, OpenRouter, Lightning, then the model on this phone. " +
-                "When one says no, Vorv moves to the next one itself. Each keyed door keeps its " +
-                "own key, encrypted at rest (Android Keystore). Kilo AI Gateway (no key) is the " +
-                "last fallback: free models only, anonymous rate limit, prompts may be logged. " +
-                "GLM models are not offered.",
+            "Vorv keeps a pool of free doors — NVIDIA, SambaNova, Cloudflare, Groq, Google, " +
+                "OpenRouter, Lightning, Hugging Face — and always tries the strongest coding model " +
+                "your keys can reach first, then the next strongest. When one door says no, Vorv " +
+                "moves to the next model itself, so a busy or resting model never stops the work. " +
+                "Each keyed door keeps its own key, encrypted at rest (Android Keystore). Kilo AI " +
+                "Gateway (no key) is the last fallback: free models only, anonymous rate limit, " +
+                "prompts may be logged. GLM models are not offered.",
             color = OnSurfaceVariant, fontSize = 11.sp,
         )
         Row(
@@ -195,6 +196,30 @@ fun SettingsScreen(
                     color = OnBackground,
                     fontSize = 11.sp,
                     modifier = Modifier.padding(10.dp),
+                )
+            }
+        }
+        // The owner asked to see the ranked list and be able to ask for a move.
+        // It is the same order the send path uses — shown, not hidden in code.
+        Text("Best coder first", color = OnBackground, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            "Vorv always tries the top coder your keys can reach, then the next one down. " +
+                "This is that order:",
+            color = OnSurfaceVariant, fontSize = 10.sp,
+        )
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = Surface,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                host.vorv.llm.provider.CodingRanking.displayOrder().forEachIndexed { i, name ->
+                    Text("${i + 1}. $name", color = OnSurfaceVariant, fontSize = 11.sp)
+                }
+                Text(
+                    "Want one moved up or down? Say so; the new order arrives in the next update.",
+                    color = OnSurfaceVariant, fontSize = 10.sp,
+                    modifier = Modifier.padding(top = 4.dp),
                 )
             }
         }

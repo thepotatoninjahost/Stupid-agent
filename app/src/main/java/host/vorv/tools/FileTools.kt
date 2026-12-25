@@ -226,7 +226,7 @@ class FileReadTool(private val appContext: Context) : Tool {
 }
 
 /**
- * Content chars one on-device reply can carry with room to spare: 2048 output
+ * Content chars one model reply can carry with room to spare: 2048 output
  * tokens at a conservative ~4 chars/token, minus the call's JSON envelope,
  * escaping (every newline becomes \n) and template overhead. Larger content
  * must be written in append=true pieces.

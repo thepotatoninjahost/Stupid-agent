@@ -32,7 +32,7 @@ import kotlinx.coroutines.flow.first
  * against the class that must change:
  *
  *   problem (+ optional target class & diagnostics)
- *     → on-device coder model (STRONGEST downloaded — v0.6.9) generates the
+ *     → the cloud coder model (the best one a key can reach) generates the
  *       COMPLETE fixed class
  *     → compiled by Vorv's own compiler inside the app (H-4, replaced)
  *     → PatchVerifier: every public constructor/method kept, dispatch

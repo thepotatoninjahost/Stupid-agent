@@ -38,8 +38,7 @@ interface KernelApi {
 
     /**
      * Emit a real measured telemetry point from the active LLM into the
-     * trace flow. AgentViewModel wires this to LocalLlm.onTelemetry so the
-     * UI shows actual tok/s — never fabricated estimates.
+     * trace flow, so the UI shows actual tok/s — never fabricated estimates.
      *
      * C-1: this was the ONLY member AgentViewModel needed off the concrete
      * CognitiveKernel type, and needing it is what made the patched-kernel
@@ -75,8 +74,7 @@ sealed class TraceStep {
     data class Done(val summary: String, val iterations: Int) : TraceStep()
     /**
      * Real measured telemetry from the LLM call. tok/s and generate-time
-     * come straight from the GenieX profiling data for local inference —
-     * never fabricated.
+     * come straight from the engine's own measured usage — never fabricated.
      */
     data class Telemetry(val tokensPerSecond: Float, val generateMs: Long, val engine: String) : TraceStep()
 

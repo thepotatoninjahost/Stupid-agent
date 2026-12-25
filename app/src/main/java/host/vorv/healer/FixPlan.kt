@@ -62,7 +62,7 @@ fun FixPlan.consentText(): String = buildString {
     }
     appendLine()
     appendLine("If you APPROVE, Vorv executes exactly these steps and nothing else:")
-    appendLine("• the on-device coder model writes each class in full,")
+    appendLine("• the cloud coder model writes each class in full,")
     appendLine("• Vorv's own compiler builds it on this phone,")
     appendLine("• the result is checked to keep the complete public API and signed,")
     appendLine("• the patches load at the next app start, and a crash in a patched class")
