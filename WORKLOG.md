@@ -1,3 +1,30 @@
+## 2026-12-25 — the freebuff branch audited, tested and merged into main: 0.9.78-beta (code 125)
+
+**What this is.** `freebuff/93c451558b9d00f37dc655bf` was 118 commits ahead of `main` and 1 behind (the only main-only commit is the README line "Update README with enhanced Vorv description"). It was merged into `main` as merge commit `cc4a5ff` (two parents), 332 files, +36,906 / −3,635, `versionCode 125`, `versionName "0.9.78-beta"` — main moves from 0.9.40 (code 87) to 0.9.78-beta (code 125). `git merge-tree` reported no conflicts and the README line above is kept.
+
+**The owner asked whether the branch's work was real** — freebuff had a record of partial work elsewhere — so the branch was audited rather than trusted, on the merged tree:
+
+- Deleted files across the 118 commits: **0** (nothing was removed). Test files 265 → **396**; app source files 181 → **233**.
+- `TODO` / `FIXME` / `NotImplementedError` in `app/src/main`: **0**. `@Ignore` / `@Disabled`: **0**. Test files with no assertion: **0**. Empty `catch {}` blocks: **0**. Network calls inside tests: **0**.
+- Commits whose message claims code work but change no code: **0** (the 7 commits touching only `.github/workflows/build.yml` say so in their messages — CI config, not app code).
+- Skipped: **2**, both `LiveBrainTest` cases that `assumeTrue` on a real `OPENROUTER_API_KEY` that this machine does not have.
+- The app-build tests are not mocks: `AppJobEndToEndTest` (46.9 s), `BigAppEndToEndTest` (29.5 s), `AppJobCalculatorTest` (28.9 s), `AppJobStuckTest` (22.9 s) ran the real toolchain, and the first asserts the delivered APK with a **second, independent** `apksigner verify --print-certs` plus `aapt2 dump badging`: planned package, planned label, the card's sha256 and the card's byte count must all match the file on disk (`AppJobEndToEndTest.kt:152-172`). `AppBuildCard.kt:52-53` builds "N of M steps passed" from the real counts and has a separate "the rest failed" branch, so the card cannot print a fixed 30/30.
+
+**Verification run here** (not CI, not a device): JDK 17.0.21, `platforms;android-37.0`, `build-tools;37.0.0`, Gradle 9.8.2 from the wrapper.
+
+- `./gradlew :app:testDebugUnitTest --no-daemon` → **2185 tests, 0 failures, 0 errors, 2 skipped**, 393 classes, `BUILD SUCCESSFUL in 6m 56s`, exit 0 (JUnit XML read directly: `tests=2185 failures=0 errors=0 skipped=2`).
+- `./gradlew :app:assembleRelease :app:assembleDebug --no-daemon` → `BUILD SUCCESSFUL in 11m 48s`, exit 0, with `:app:minifyReleaseWithR8` executed — the step `AGENTS.md` warns a debug build cannot cover.
+- APK facts from `aapt2 dump badging`: `package: name='host.vorv' versionCode='125' versionName='0.9.78-beta'`, `compileSdkVersion='37'`, `minSdkVersion:'31'`, `targetSdkVersion:'35'`.
+- `app-debug.apk` 378,652,246 bytes (362 MiB), sha256 `c019ad23ae65619b0b4366a85495e6d3a4375147e425c3d893a5b51608deaf73`.
+- `app-release-unsigned.apk` 290,637,844 bytes (278 MiB), sha256 `bcd8489add08574a1ec40abbb4d00a18ad660a81f833cc68f4166ae491f7a8da` (unsigned: no release keystore exists in this environment).
+- `python3 tools/forge/verify-apk-payload.py app/build/outputs/apk/debug/app-debug.apk` → "payload present … 30 required entries (>= 229 MB unpacked), kotlin compiler: kotlin-compiler-embeddable-2.4.21.jar".
+
+**A real build trap found and now documented.** The first test run failed in `:app:compileDebugUnitTestKotlin`, not on an assertion: `java.nio.file.InvalidPathException: Malformed input or input contains unmappable characters: …/CognitiveKernelTest$no nudge when a tool already ran ? code in the final summary is legitimate$1.class`. A backtick test name contains a non-ASCII character and the shell had no UTF-8 locale (`LANG` unset, POSIX locale), so the compiler could not create the class file. With `LANG=C.utf8` the same tree compiled and the suite ran green. No code changed; `DEVELOPMENT.md` now states the requirement.
+
+**Not proven here.** Nothing was run on a phone or an emulator in this environment: the Meal Planner run, the "30 of 30 steps passed" phone test and the force-stop persistence check remain the owner's records on the S25, not evidence produced here. The release APK is unsigned, so it cannot exercise the pinned sideload key. CI is unchanged and its red is still the account's artifact-storage quota (see the 2026-12-21 entry), not a test or build failure.
+
+**Push state.** The merge commit `cc4a5ff` exists only in the machine that did this audit; this environment holds no GitHub credentials (`could not read Username for 'https://github.com'`), so `main` is **not pushed**. A bundle of the merged `main` was written to `vorv-main-0.9.78.bundle` (5.7 MB) so the commit is not stranded. The owner pushes it, or merges `freebuff/93c451558b9d00f37dc655bf` on GitHub — the same 118 commits, conflict-free.
+
 ## 2026-12-21 — Build 500 flaky test fix: STOP test waited for the task to start; 0.9.78-beta (code 125)
 
 **What failed in CI.** Build 500 (run 50790972101, branch `freebuff/93c451558b9d00f37dc655bf`, commit `9f77059`) passed the APK job (including "Keep the APK on the run page") and failed the test job `156740850226` at `Unit tests (JUnit + Robolectric)`: `AgentFaults0948Test > stop plainly says when the task did not stop FAILED` at `AgentFaults0948Test.kt:192`; 2185 tests completed, 1 failed, 2 skipped. The log was downloaded through the GitHub app's workflow-run log archive; the public API log endpoint returned 403 `Must have admin rights to Repository`.

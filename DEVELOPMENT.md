@@ -104,6 +104,21 @@ loading, and the bump run died with 44 of its tests failing on
 `ClassNotFoundException` in `SandboxClassLoader` before reaching an assertion.
 Unpin only when the suite is clean on the newer version.
 
+The suite needs a UTF-8 locale. Several test names are backtick names with
+non-ASCII characters in them, and the Kotlin compiler writes each test class to
+a file named after the test: under a POSIX/ASCII locale the compile task dies
+with
+
+    java.nio.file.InvalidPathException: Malformed input or input contains
+    unmappable characters: …/CognitiveKernelTest$no nudge when a tool already
+    ran ? code in the final summary is legitimate$1.class
+
+before a single test runs. Set `LANG=C.utf8` (or any UTF-8 locale) when running
+the suite outside CI; `ubuntu-26.04` sets it already. Measured on 2026-12-25: the
+same tree failed in `:app:compileDebugUnitTestKotlin` with no `LANG` and passed
+2185 tests with `LANG=C.utf8`. It is an environment fault, not a code fault, but
+it reads like a broken suite.
+
 A green unit suite is not evidence that the app works on a phone. The payload
 paths, proot, the guest JDK and the accessibility tooling are exercised only on
 a device; `WORKLOG.md` records what was checked where.
