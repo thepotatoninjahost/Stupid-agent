@@ -5,9 +5,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -43,8 +40,6 @@ fun SettingsScreen(
     onSaveSearchPage: (String) -> Unit = {},
     onSetMeaningRecall: (Boolean) -> Unit = {},
     onSetFinishNotify: (Boolean) -> Unit = {},
-    onMoveCoderUp: (String) -> Unit = {},
-    onMoveCoderDown: (String) -> Unit = {},
 ) {
     var key by remember { mutableStateOf("") }
     var searchPage by remember { mutableStateOf(state.searchPageUrl) }
@@ -168,25 +163,28 @@ fun SettingsScreen(
         Text("Cloud coder", color = OnBackground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Text(
             "Vorv keeps a pool of free doors — NVIDIA, SambaNova, Cloudflare, Groq, Google, " +
-                "OpenRouter, Lightning, Hugging Face — and always tries the strongest coding model " +
+                "OpenRouter, Lightning — and always tries the strongest coding model " +
                 "your keys can reach first, then the next strongest. When one door says no, Vorv " +
                 "moves to the next model itself, so a busy or resting model never stops the work. " +
                 "Each keyed door keeps its own key, encrypted at rest (Android Keystore). Kilo AI " +
                 "Gateway (no key) is the last fallback: free models only, anonymous rate limit, " +
-                "prompts may be logged. GLM models are not offered.",
+                "prompts may be logged. Hugging Face is not free — it only works after buying " +
+                "credits — so Vorv does not offer it. GLM models are not offered.",
             color = OnSurfaceVariant, fontSize = 11.sp,
         )
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            host.vorv.llm.provider.ProviderRegistry.allDoors().forEach { p ->
-                FilterChip(
-                    selected = state.providerId == p.id,
-                    onClick = { onSelectProvider(p.id) },
-                    label = { Text(p.label, fontSize = 11.sp) },
-                )
-            }
+            host.vorv.llm.provider.ProviderRegistry.allDoors()
+                .filter { host.vorv.llm.provider.FreeModels.doorIsFree(it.id) }
+                .forEach { p ->
+                    FilterChip(
+                        selected = state.providerId == p.id,
+                        onClick = { onSelectProvider(p.id) },
+                        label = { Text(p.label, fontSize = 11.sp) },
+                    )
+                }
         }
         // The plain line the owner reads: which door is in use, which are
         // resting and until when, and how often Vorv had to move.
@@ -204,13 +202,13 @@ fun SettingsScreen(
                 )
             }
         }
-        // The owner asked to see the ranked list and reorder it himself. The
-        // arrows move a family immediately; the order is saved for next start
-        // and is the same one the send path ranks by.
+        // The owner does not maintain this list and does not want to. It is the
+        // order Vorv uses, shown read-only so he can see it; keeping it right
+        // is the app's job (and no paid model is ever chosen — see FreeModels).
         Text("Best coder first", color = OnBackground, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Text(
-            "Vorv always tries the top coder your keys can reach, then the next one down. " +
-                "Use the arrows to move one; your order is kept.",
+            "Vorv only uses free models. Among them it always tries the strongest first, then " +
+                "the next one down. You do not need to change anything here.",
             color = OnSurfaceVariant, fontSize = 10.sp,
         )
         Surface(
@@ -219,41 +217,8 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                state.coderOrder.forEachIndexed { i, match ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "${i + 1}. ${host.vorv.llm.provider.CodingRanking.labelFor(match)}",
-                            color = OnSurfaceVariant,
-                            fontSize = 11.sp,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(
-                            onClick = { onMoveCoderUp(match) },
-                            enabled = i > 0,
-                            modifier = Modifier.size(30.dp),
-                        ) {
-                            Icon(
-                                Icons.Default.KeyboardArrowUp,
-                                contentDescription = "Move up",
-                                tint = if (i > 0) Primary else OnSurfaceVariant.copy(alpha = 0.3f),
-                            )
-                        }
-                        IconButton(
-                            onClick = { onMoveCoderDown(match) },
-                            enabled = i < state.coderOrder.lastIndex,
-                            modifier = Modifier.size(30.dp),
-                        ) {
-                            Icon(
-                                Icons.Default.KeyboardArrowDown,
-                                contentDescription = "Move down",
-                                tint = if (i < state.coderOrder.lastIndex) Primary
-                                else OnSurfaceVariant.copy(alpha = 0.3f),
-                            )
-                        }
-                    }
+                host.vorv.llm.provider.CodingRanking.displayOrder().forEachIndexed { i, name ->
+                    Text("${i + 1}. $name", color = OnSurfaceVariant, fontSize = 11.sp)
                 }
             }
         }

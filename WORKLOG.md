@@ -1,4 +1,30 @@
+## 2026-12-25 (7) — free means free: no paid model is ever used, and the arrows are gone (0.9.82-beta, code 129)
+
+**A correction I owed him.** 0.9.81 shipped up/down arrows so he could reorder the best-coder list himself. He pushed back: *"What was the point of you putting together a list ... if I have to go behind you and reorder them."* He is right. Handing him a maintenance chore is not what he asked for. The arrows, the saved `coder_order` setting, the `AgentState` field and the `moveCoderUp`/`moveCoderDown` code are all removed. The list is read-only again: keeping it right is the app's job.
+
+**The rule he actually cares about: "I only use free models. I do not pay for AI."** New `llm/provider/FreeModels.kt` is the one place that decides what "free" means, and `ProviderPool.routes` now enforces it:
+
+- **OpenRouter** is the one prepaid marketplace in the pool, so the *model id* decides cost. Only zero-price ids pass — a `:free` suffix, or OpenRouter's own `openrouter/free` alias. A saved paid OpenRouter id is replaced by a free one; if none exist the door is dropped. Its alternates are filtered the same way.
+- **Every other shipped door that is `Provider.freeTier`** (NVIDIA, SambaNova, Cloudflare, Groq, Gemini Flash, Lightning) is a no-card free route: without a payment method it answers 429/402, never a charge. Any model that door serves is used, so a saved model on such a door is **not** silently swapped.
+- **Hugging Face is not free.** A free HF account gets no credits; its router only answers after buying credits (or on paid PRO). Per his rule it is no longer offered: it is filtered out of the Setup chips, the status line, and the routes. It stays in the registry only so the "this one is not free" fact stays documented and tested.
+- **His own custom address** and the **keyless Kilo door** are deliberate exceptions and are left alone.
+
+**The UI stops calling a paid door free.** The Setup description no longer lists Hugging Face among the free doors and now says plainly that HF costs money and is not offered. `cloudStatusFor` and `inUseLabel` skip doors that are not free, so the line cannot say "Using Hugging Face now" while the send path would drop it.
+
+**Tests updated to match reality, not to hide the change.** `FreeModelsTest` (new, 9 tests) pins the OpenRouter `:free` gate, that a saved model on a free door is kept, that Hugging Face is never free, that a keyed non-free door is left out of the routes, and that `custom`/Kilo are exempt. Two `ProviderChainLlmTest` cases used Hugging Face as their example free-keyed fallback door; they now use Groq, a genuinely free-tier door, and assert Groq's own live suggestion.
+
+**Checked.**
+
+- `:app:compileDebugKotlin` — BUILD SUCCESSFUL.
+- `LANG=C.utf8 ./gradlew :app:testDebugUnitTest` — **1,888 tests, 0 failures, 0 errors, 6 skipped** across 349 result files (nine more than 0.9.81's 1,883: the `FreeModelsTest` cases; the reorder tests are gone).
+- `versionCode` 129, `versionName "0.9.82-beta"`, `app/vorv-debug.pin` `version-code=129` in the same change.
+
+**Not proven on the phone.** No install and no live provider call this session. Dropping Hugging Face is proven by unit tests and by reading the route builder, not by watching it run on the S25. The next `main` build is the proof.
+
+**What is still not built (the real gap).** This stops paying, but Vorv does not yet skip a model that is *paid, refused or resting for his specific keys* by consulting the live model list and the router's rest/refused state. That is the next piece, and it is honest to call it not-yet-done rather than imply free-only covers it.
+
 ## 2026-12-25 (6) — the owner can reorder the coder list on the phone (0.9.81-beta, code 128)
+
 
 **What he chose.** Asked what to do next, he picked: "Let you reorder the coder list on the phone." Before this, the best-coder order lived only in `CodingRanking.kt`, so changing it needed a new build.
 

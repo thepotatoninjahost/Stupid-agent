@@ -75,8 +75,6 @@ fun VorvApp(
                         onSaveSearchPage = vm::setSearchPageUrl,
                         onSetMeaningRecall = vm::setMeaningRecall,
                         onSetFinishNotify = vm::setFinishNotify,
-                        onMoveCoderUp = vm::moveCoderUp,
-                        onMoveCoderDown = vm::moveCoderDown,
                     )
                 }
             }

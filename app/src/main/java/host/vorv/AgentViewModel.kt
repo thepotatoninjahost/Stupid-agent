@@ -649,16 +649,6 @@ class AgentViewModel(
                 _state.update { it.copy(finishNotify = enabled) }
             }
         }
-        viewModelScope.launch {
-            // The owner's own "best coder first" order, saved on this phone.
-            // Empty means the built-in order. Loaded before the pool is built so
-            // the first request already ranks by his choice.
-            prefs.coderOrder.collect { raw ->
-                val saved = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-                host.vorv.llm.provider.CodingRanking.setOrder(saved)
-                _state.update { it.copy(coderOrder = host.vorv.llm.provider.CodingRanking.currentOrder()) }
-            }
-        }
         viewModelScope.launch(Dispatchers.IO) {
             // M1 (code review, 2026-11): chat history is PERSISTENT. Reload
             // the conversation on startup — a restart used to lose every
@@ -1267,20 +1257,6 @@ class AgentViewModel(
     /** docs/RULES.md: a message when a task ends, even with the app closed. */
     fun setFinishNotify(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) { prefs.setFinishNotify(enabled) }
-    }
-
-    /** Setup: move one best-coder family one place up, and save it for next start. */
-    fun moveCoderUp(match: String) = moveCoder(match, up = true)
-
-    /** Setup: move one best-coder family one place down, and save it for next start. */
-    fun moveCoderDown(match: String) = moveCoder(match, up = false)
-
-    private fun moveCoder(match: String, up: Boolean) {
-        val next = host.vorv.llm.provider.CodingRanking.move(match, up)
-        _state.update { it.copy(coderOrder = next) }
-        viewModelScope.launch(Dispatchers.IO) {
-            prefs.setCoderOrder(next.joinToString(","))
-        }
     }
 
     // ------------------------------------------------ telling him a task ended
@@ -3122,14 +3098,16 @@ class AgentViewModel(
      * being sent to another one.
      */
     internal fun cloudStatusFor(s: AgentState): String {
-        val doors = host.vorv.llm.provider.ProviderRegistry.allDoors().map { p ->
-            host.vorv.llm.provider.ProviderPool.Door(
-                label = p.label,
-                hasKey = !p.needsKey || secrets.keyFor(p.id).isNotBlank(),
-                keyRefused = router.keyRefused(p.id),
-                restingUntil = router.restingUntil(p.id),
-            )
-        }
+        val doors = host.vorv.llm.provider.ProviderRegistry.allDoors()
+            .filter { host.vorv.llm.provider.FreeModels.doorIsFree(it.id) }
+            .map { p ->
+                host.vorv.llm.provider.ProviderPool.Door(
+                    label = p.label,
+                    hasKey = !p.needsKey || secrets.keyFor(p.id).isNotBlank(),
+                    keyRefused = router.keyRefused(p.id),
+                    restingUntil = router.restingUntil(p.id),
+                )
+            }
         val current = inUseLabel(s)
         return host.vorv.llm.provider.ProviderPool.statusText(
             current = current,
@@ -3147,6 +3125,7 @@ class AgentViewModel(
             .routesFor(pid, s.cloudBaseUrl, s.cloudCustomModel, secrets.keys.value, includeKeyless = true)
             .firstOrNull()
         if (route != null) return route.label
+        if (!host.vorv.llm.provider.FreeModels.doorIsFree(pid)) return null
         val p = host.vorv.llm.provider.ProviderRegistry.byId(pid) ?: return null
         val model = host.vorv.llm.provider.BrainTarget.modelFor(s.cloudCustomModel, pid)
         return if (model.isBlank()) p.label else "${p.label} · $model"

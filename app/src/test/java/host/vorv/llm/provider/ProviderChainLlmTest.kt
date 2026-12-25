@@ -199,7 +199,7 @@ class ProviderChainLlmTest {
 
     @Test
     fun `the route builder puts the chosen provider first and only keyed ones after it`() {
-        val keys = mapOf("nvidia" to "okey", "huggingface" to "hkey")
+        val keys = mapOf("nvidia" to "okey", "groq" to "gkey")
         val routes = ProviderChainLlm.routes(
             chosen = ProviderRegistry.byId(ProviderRegistry.DEFAULT_ID)!!,
             chosenBaseUrl = "https://integrate.api.nvidia.com/v1",
@@ -209,9 +209,9 @@ class ProviderChainLlmTest {
 
         assertEquals("nvidia", routes.first().providerId)
         assertEquals("qwen/qwen3-coder", routes.first().modelId)
-        assertEquals(listOf("nvidia", "huggingface"), routes.map { it.providerId })
+        assertEquals(listOf("nvidia", "groq"), routes.map { it.providerId })
         assertTrue("the model must be named", routes[1].label.contains("·"))
-        assertTrue("a keyed provider keeps its own address", routes[1].baseUrl.contains("huggingface.co"))
+        assertTrue("a keyed provider keeps its own address", routes[1].baseUrl.contains("api.groq.com"))
     }
 
     /**
@@ -238,7 +238,7 @@ class ProviderChainLlmTest {
 
     @Test
     fun `a removed fallback suggestion is skipped`() {
-        val keys = mapOf("nvidia" to "okey", "huggingface" to "hkey")
+        val keys = mapOf("nvidia" to "okey", "groq" to "gkey")
         val routes = ProviderChainLlm.routes(
             chosen = ProviderRegistry.byId(ProviderRegistry.DEFAULT_ID)!!,
             chosenBaseUrl = "https://integrate.api.nvidia.com/v1",
@@ -249,8 +249,8 @@ class ProviderChainLlmTest {
         assertTrue("a removed model is not a route", routes.none { ProviderRegistry.isRemovedModelId(it.modelId) })
         assertEquals(
             "the fallback keeps the provider's own live suggestion",
-            "deepseek-ai/DeepSeek-V4.1-Flash:fastest",
-            routes.first { it.providerId == "huggingface" }.modelId,
+            "qwen/qwen3.8-27b",
+            routes.first { it.providerId == "groq" }.modelId,
         )
     }
 

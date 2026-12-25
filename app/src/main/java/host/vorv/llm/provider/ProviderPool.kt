@@ -103,6 +103,13 @@ object ProviderPool {
                     p.suggestions.firstOrNull { !ProviderRegistry.isRemovedModelId(it) }.orEmpty()
                 }
             }
+            // The owner's rule: "I only use free models." A saved or suggested
+            // id that is not a free one is replaced by a free id this door
+            // offers; if the door offers none, it is left out entirely.
+            if (!FreeModels.isFree(p.id, model)) {
+                model = FreeModels.firstFree(p.id, listOf(p.defaultModel) + p.suggestions).orEmpty()
+            }
+            if (model.isBlank()) return@mapNotNull null
             val key = keyFor(p).trim()
             if ((p.needsKey && key.isBlank()) || model.isBlank() || base.isBlank()) return@mapNotNull null
             // A placeholder account id is not an address yet.
@@ -114,6 +121,7 @@ object ProviderPool {
             val alternates = p.suggestions
                 .map { it.trim() }
                 .filter { it.isNotBlank() && it != model && !ProviderRegistry.isRemovedModelId(it) }
+                .filter { FreeModels.isFree(p.id, it) }
                 .distinct()
             ProviderChainLlm.Route(
                 providerId = p.id,
