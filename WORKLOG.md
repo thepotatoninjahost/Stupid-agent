@@ -18,7 +18,9 @@
 - `LANG=C.utf8 ./gradlew :app:testDebugUnitTest` — **1,883 tests, 0 failures, 0 errors, 6 skipped** (four more than 0.9.80: the reorder tests).
 - `versionCode` 128, `versionName "0.9.81-beta"`, `app/vorv-debug.pin` `version-code=128` in the same change.
 
-**Not proven.** The arrows have not been tapped on the S25; the move logic is proven by unit tests, not by use. Whether CI publishes `0.9.81-beta` cleanly is not assumed here — it follows the commit of this entry.
+**Not proven on the phone.** The arrows have not been tapped on the S25; the move logic is proven by unit tests, not by use. No live provider call was made this session.
+
+**Proven on the build road.** The push of `03da8be` ran "Build Vorv APK" `51802104746` to **completed / success**, and `ci-latest` now carries `Vorv-0.9.81-beta.apk` with `build-facts.txt`: `versionCode: 128`, `versionName: 0.9.81-beta`, `bytes: 281602571`, sha256 `f58d8d85…a40f`.
 
 ## 2026-12-25 (5) — the best coder every time, and the removal's leftover lies (0.9.80-beta, code 127)
 
