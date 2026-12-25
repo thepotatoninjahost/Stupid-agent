@@ -11,7 +11,7 @@ import host.vorv.data.SecretsStore
 import host.vorv.data.VorvDatabase
 import host.vorv.data.VorvPrefs
 import host.vorv.llm.BrainState
-import host.vorv.llm.ModelRepository
+import host.vorv.llm.EngineRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -81,7 +81,7 @@ class AgentStopWatchdogTest {
 
     @Test
     fun `stop still says the task did not stop when the shared IO pool is full`() {
-        vm = AgentViewModel(db, prefs, secrets, ModelRepository(sandbox), sandbox)
+        vm = AgentViewModel(db, prefs, secrets, EngineRepository(), sandbox)
         val blockers = 80
         val blockedThreads = 64
         val started = CountDownLatch(blockedThreads)

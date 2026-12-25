@@ -13,7 +13,7 @@ import host.vorv.data.VorvPrefs
 import host.vorv.data.entity.AgentTask
 import host.vorv.data.entity.ChatMessageEntity
 import host.vorv.llm.BrainState
-import host.vorv.llm.ModelRepository
+import host.vorv.llm.EngineRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -142,7 +142,7 @@ class AppResumeReconcileTest {
             base,
             base.getSharedPreferences("resume-reconcile-secrets", Context.MODE_PRIVATE),
         )
-        vm = AgentViewModel(db, prefs, secrets, ModelRepository(sandbox), sandbox)
+        vm = AgentViewModel(db, prefs, secrets, EngineRepository(), sandbox)
 
         val settled = await("the resumed job finishes and repairs the old row") {
             val row = runBlocking { db.taskDao().get(oldTask.id) }

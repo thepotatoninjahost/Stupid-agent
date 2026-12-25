@@ -47,8 +47,6 @@ object BrainState {
                 ?.let { restored ->
                     // Device facts are re-measured every boot; the rest is history.
                     _facts.value = restored.copy(
-                        localBytes = 0,
-                        localExpectedBytes = 0,
                         freeStorageBytes = -1,
                         abis = emptyList(),
                     )
@@ -88,7 +86,7 @@ object BrainState {
     fun recordExchange(e: BrainFacts.Exchange) = update { it.copy(lastExchange = e) }
 
     /** Clears the history a stale failure would otherwise keep asserting. */
-    fun forgetFailures() = update { it.copy(lastProbe = null, lastExchange = null, lastRuntimeError = null) }
+    fun forgetFailures() = update { it.copy(lastProbe = null, lastExchange = null) }
 
     /** Tests only: back to a blank slate. */
     fun resetForTest(facts: BrainFacts = BrainFacts()) {

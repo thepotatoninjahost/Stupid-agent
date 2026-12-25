@@ -80,7 +80,6 @@ internal fun AgentViewModel.buildToolRoster(): List<Tool> {
     WebTestTool(appContext),
     BuildAppTool(appContext),
     LinuxRunTool(linuxSystem),
-    BrainTool(appContext),
     NativeTestTool(appContext),
     patched("host.vorv.tools.FileReadTool", appContext) { FileReadTool(appContext) },
     patched("host.vorv.tools.FileWriteTool", appContext) { FileWriteTool(appContext) },

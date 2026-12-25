@@ -12,7 +12,7 @@ import host.vorv.data.VorvDatabase
 import host.vorv.data.VorvPrefs
 import host.vorv.llm.BrainFacts
 import host.vorv.llm.BrainState
-import host.vorv.llm.ModelRepository
+import host.vorv.llm.EngineRepository
 import host.vorv.llm.provider.ProviderRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -66,7 +66,7 @@ class AgentViewModelBootGateTest {
             base,
             base.getSharedPreferences("boot-gate-test-secrets", Context.MODE_PRIVATE),
         )
-        vm = AgentViewModel(db, prefs, secrets, ModelRepository(sandbox), sandbox)
+        vm = AgentViewModel(db, prefs, secrets, EngineRepository(), sandbox)
     }
 
     @After

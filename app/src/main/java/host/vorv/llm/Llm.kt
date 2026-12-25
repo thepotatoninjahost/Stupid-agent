@@ -1519,7 +1519,7 @@ class CloudLlm(
                                 "HTTP 200, but model \"$model\" was still cut off at 512 tokens " +
                                     "without answering (finish_reason=length): it spends its allowance on " +
                                     "reasoning before it speaks. The key works. Pick a model that answers " +
-                                    "directly, or run the on-phone coder.",
+                                    "directly.",
                             ),
                         )
                     }
@@ -1530,32 +1530,5 @@ class CloudLlm(
                     Result.failure(e)
                 }
             }
-    }
-}
-
-/**
- * Picks the reasoning engine:
- *  - "cloud"  → the provider and model chosen in Setup (address and model from
- *               [host.vorv.llm.provider.BrainTarget], a blank address meaning
- *               the owner's default)
- *  - anything else → llama.cpp on-device via GenieX (the model must be
- *               downloaded once, ~5.31 GB)
- * If the requested engine isn't available, throws with a REAL, actionable
- * error — never a stub.
- */
-object LlmRouter {
-    fun pick(mode: String, apiKey: String, local: LocalLlm?, baseUrl: String, model: String): Llm = when (mode) {
-        "cloud" -> {
-            require(apiKey.isNotBlank()) { "Cloud mode needs a provider key — add one in Setup." }
-            val target = host.vorv.llm.provider.BrainTarget.resolve(baseUrl, model)
-            host.vorv.llm.provider.BrainTarget.refusal(baseUrl, model)?.let {
-                throw IllegalStateException(it)
-            }
-            CloudLlm(apiKey, target.baseUrl, target.modelId)
-        }
-        else -> {
-            requireNotNull(local) { "Local mode selected but the model isn't downloaded yet. Open Setup → tap the model → Download (one time, ~5.31 GB)." }
-            local
-        }
     }
 }

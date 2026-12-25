@@ -30,21 +30,11 @@ object BrainDoctor {
         }
     }
 
-    /** Size within this fraction of the expected download is "complete". */
-    private const val SIZE_TOLERANCE = 0.05
-
     /** Below this, the download cannot even start comfortably. */
     private const val STORAGE_FLOOR_BYTES = 1_000_000_000L
 
     fun diagnose(f: BrainFacts): List<Check> = buildList {
-        // #109: a purely local owner was shown red cloud rows for a cloud they
-        // never use (the address check even failed a valid default route).
-        if (f.llmMode == "local") {
-            add(Check("cloud", State.OK, "not in use — the on-phone coder is selected"))
-        } else {
-            addAll(cloudChecks(f))
-        }
-        addAll(localChecks(f))
+        addAll(cloudChecks(f))
         add(generalCheck(f))
         add(buildCheck(f))
     }
@@ -76,7 +66,7 @@ object BrainDoctor {
             add(
                 Check(
                     "key",
-                    if (f.llmMode == "local") State.WARN else State.FAIL,
+                    State.FAIL,
                     "no key saved for $provider",
                     "Setup → $provider key → Save & Test",
                 ),
@@ -179,87 +169,7 @@ object BrainDoctor {
         else -> "Setup → $provider → Save & Test"
     }
 
-    private fun localChecks(f: BrainFacts): List<Check> = buildList {
-        val name = f.localModelName.ifBlank { f.localModelId.ifBlank { "the on-phone coder" } }
-
-        if (!f.localDownloaded) {
-            add(
-                Check(
-                    "on-phone coder",
-                    if (f.llmMode == "local") State.FAIL else State.WARN,
-                    "$name is not downloaded",
-                    "Setup → $name → Download",
-                ),
-            )
-            return@buildList
-        }
-
-        val expected = f.localExpectedBytes
-        if (expected > 0) {
-            val off = kotlin.math.abs(f.localBytes - expected).toDouble() / expected
-            if (off > SIZE_TOLERANCE) {
-                add(
-                    Check(
-                        "on-phone coder",
-                        State.FAIL,
-                        "$name is on disk but wrong size: ${mb(f.localBytes)} of ${mb(expected)}",
-                        "Setup → $name → Download again (the last one did not finish)",
-                    ),
-                )
-            } else {
-                add(Check("on-phone coder", State.OK, "$name ${mb(f.localBytes)}, size as expected"))
-            }
-        } else {
-            add(Check("on-phone coder", State.OK, "$name ${mb(f.localBytes)} on disk"))
-        }
-
-        if (f.localModelFile.isNotBlank()) {
-            val room = f.localWindowTokens - f.lastPromptTokens
-            add(
-                if (f.localWindowTokens > 0 && f.lastPromptTokens > 0 && room < 256) {
-                    Check(
-                        "prompt fits",
-                        State.FAIL,
-                        "the last prompt was ~${f.lastPromptTokens} tokens and the window is " +
-                            "${f.localWindowTokens} — there is no room to answer",
-                        "start a new chat; if it repeats, the tool list is the cause, not your message",
-                    )
-                } else {
-                    Check(
-                        "prompt fits",
-                        State.OK,
-                        "~${f.lastPromptTokens} of ${f.localWindowTokens} tokens used" +
-                            (if (f.localComputeUnit.isNullOrBlank()) "" else " (${f.localComputeUnit})"),
-                    )
-                },
-            )
-            add(Check("model file", State.OK, f.localModelFile))
-        }
-        f.localInitError?.let {
-            add(Check("model engine", State.FAIL, "the model engine did not start: ${it.take(200)}", "reopen the app; if it repeats, re-download"))
-        }
-        f.localEngineError?.let {
-            add(Check("model engine", State.FAIL, "the engine failed to build: ${it.take(200)}", "Setup → $name → Download again"))
-        }
-        f.localComputeUnit?.let {
-            add(Check("compute unit", State.OK, "running on $it"))
-        }
-        if (f.abis.isNotEmpty() && f.abis.none { it == "arm64-v8a" }) {
-            add(
-                Check(
-                    "device",
-                    State.FAIL,
-                    "this device is ${f.abis.joinToString()} — the on-phone coder needs arm64-v8a",
-                    "use a cloud provider on this device",
-                ),
-            )
-        }
-    }
-
     private fun generalCheck(f: BrainFacts): Check {
-        f.lastRuntimeError?.let {
-            return Check("last chat error", State.FAIL, it.take(240), "see the rows above for the cause")
-        }
         if (f.freeStorageBytes in 0 until STORAGE_FLOOR_BYTES) {
             return Check("storage", State.WARN, "only ${mb(f.freeStorageBytes)} free", "free space before a download")
         }
@@ -275,7 +185,6 @@ object BrainDoctor {
     /** One block of text for the Copy button, and for the episode log. */
     fun report(f: BrainFacts): String = buildString {
         appendLine("Vorv brain health")
-        appendLine("mode chosen: ${f.llmMode}")
         diagnose(f).forEach { appendLine(it.line()) }
     }.trimEnd()
 }

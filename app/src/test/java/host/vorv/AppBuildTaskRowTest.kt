@@ -11,7 +11,7 @@ import host.vorv.data.SecretsStore
 import host.vorv.data.VorvDatabase
 import host.vorv.data.VorvPrefs
 import host.vorv.llm.BrainState
-import host.vorv.llm.ModelRepository
+import host.vorv.llm.EngineRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -67,7 +67,7 @@ class AppBuildTaskRowTest {
             db,
             prefs,
             secrets,
-            ModelRepository(sandbox),
+            EngineRepository(),
             sandbox,
             appRoutesOverride = {
                 listOf(

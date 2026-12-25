@@ -3,18 +3,17 @@ package host.vorv.llm
 /**
  * One resolution point for "which brain answers this message".
  *
- * 0.9.13 fixed the three-input case (mode, key, download). The screenshots of
- * 2026-11-17 showed the remaining hole: the header was rendered from *prefs*
- * while the send gate judged something else, so a custom model with no key was
- * labelled "NVIDIA: Nemotron 3 Ultra (cloud)" and every message came back
- * "I have no brain to think with yet". Header and gate now come from
- * [resolve], which reads [BrainFacts] — the same values the HTTP path uses.
+ * There is exactly one kind of brain in this build: the cloud provider. The
+ * on-phone model was removed on 2026-12-25 by the owner's decision. This object
+ * still decides whether the configured provider can actually answer, and says
+ * why not in words the owner can read — the header chip, the send gate and
+ * Setup → Brain health all read this one answer.
  */
 object BrainChoice {
 
     /** A brain, named, with the single sentence explaining it. */
     data class Resolved(
-        /** "local" or "cloud" — what the send path will use. */
+        /** Always "cloud" in this build. Kept so callers and stored state read the same. */
         val mode: String,
         /** Text for the header chip. Never claims a brain that is not there. */
         val label: String,
@@ -26,39 +25,7 @@ object BrainChoice {
         val reason: String? = null,
     )
 
-    fun resolve(f: BrainFacts): Resolved {
-        val local = localBrain(f)
-        val cloud = cloudBrain(f)
-
-        if (f.llmMode == "local") {
-            return if (f.localDownloaded) local
-            else local.copy(
-                usable = false,
-                reason = "${f.localModelName.ifBlank { "The on-phone coder" }} is not downloaded yet — " +
-                    "Setup → download it, or choose the cloud.",
-            )
-        }
-
-        // Cloud chosen. A cloud brain that cannot answer never hides an
-        // on-phone one that can.
-        if (cloud.usable) return cloud
-        if (f.localDownloaded) {
-            return local.copy(
-                notice = cloud.reason?.let { "cloud: $it — running on the on-phone coder" }
-                    ?: "no cloud key — running on the on-phone coder",
-            )
-        }
-        // Nothing can answer. The notice names the real cause (missing key,
-        // unreadable store, refused key) instead of guessing "no key".
-        return Resolved(
-            mode = "cloud",
-            label = "No brain yet",
-            notice = (cloud.notice ?: cloud.reason ?: "no cloud brain is configured") +
-                "; no on-phone coder is downloaded either",
-            usable = false,
-            reason = cloud.reason,
-        )
-    }
+    fun resolve(f: BrainFacts): Resolved = cloudBrain(f)
 
     /**
      * The one plain line Setup's LLM Engine area shows. Built from the same
@@ -69,38 +36,14 @@ object BrainChoice {
         f: BrainFacts,
         r: Resolved,
         displayLabel: String,
-        autoFallback: Boolean,
     ): String {
         val provider = f.providerLabel.ifBlank { f.providerId.ifBlank { "the cloud" } }
-        return when {
-            r.mode == "local" && r.usable -> buildString {
-                append("Active: ").append(displayLabel)
-                append(" via GenieX. No network, no key. ")
-                append("Tool calls are parsed from the model's chat template.")
-                if (f.llmMode != "local") r.notice?.let { append(" ").append(it).append(".") }
-            }
-            r.mode == "local" ->
-                "No model can answer yet: ${r.reason ?: "the on-phone coder is not downloaded yet."}"
-            r.usable -> buildString {
-                append("Active: ").append(displayLabel).append(" on ").append(provider)
-                append(" with native function calling.")
-                if (autoFallback && f.localDownloaded) {
-                    append(" If the cloud fails mid-task, the offline engine finishes the job.")
-                }
-            }
-            else -> "No model can answer yet: " +
+        return if (r.usable) {
+            "Active: $displayLabel on $provider with native function calling."
+        } else {
+            "No model can answer yet: " +
                 (r.reason ?: r.notice ?: "no cloud model is configured")
         }
-    }
-
-    private fun localBrain(f: BrainFacts): Resolved {
-        val name = f.localModelName.ifBlank { f.localModelId.ifBlank { "on-phone coder" } }
-        val unit = f.localComputeUnit?.let { ", $it" } ?: ""
-        return Resolved(
-            mode = "local",
-            label = "$name (on-phone, offline$unit)",
-            usable = f.localDownloaded,
-        )
     }
 
     private fun cloudBrain(f: BrainFacts): Resolved {
@@ -184,24 +127,5 @@ object BrainChoice {
             return Resolved("cloud", label, hardFailure, usable = false, reason = hardFailure)
         }
         return Resolved("cloud", label, usable = true)
-    }
-
-    // ---- The 0.9.13 three-input API, kept so existing callers and tests hold.
-
-    fun mode(llmMode: String, hasApiKey: Boolean, localModelReady: Boolean): String = when {
-        llmMode == "local" -> "local"
-        hasApiKey -> "cloud"
-        localModelReady -> "local"
-        else -> "cloud"
-    }
-
-    fun usable(llmMode: String, hasApiKey: Boolean, localModelReady: Boolean): Boolean =
-        if (mode(llmMode, hasApiKey, localModelReady) == "local") localModelReady else hasApiKey
-
-    fun notice(llmMode: String, hasApiKey: Boolean, localModelReady: Boolean): String? = when {
-        llmMode == "cloud" && !hasApiKey && localModelReady ->
-            "no cloud key — running on the on-phone coder"
-        llmMode == "cloud" && !hasApiKey && !localModelReady -> null
-        else -> null
     }
 }

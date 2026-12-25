@@ -11,7 +11,7 @@ import host.vorv.data.SecretsStore
 import host.vorv.data.VorvDatabase
 import host.vorv.data.VorvPrefs
 import host.vorv.healer.CrashText
-import host.vorv.llm.ModelRepository
+import host.vorv.llm.EngineRepository
 import host.vorv.tools.Attempt
 import host.vorv.watchdog.HotPatcher
 import kotlinx.coroutines.CoroutineScope
@@ -56,13 +56,11 @@ class VorvApplication : Application() {
         private set
     lateinit var secrets: SecretsStore
         private set
-    lateinit var modelRepository: ModelRepository
+    lateinit var engineRepository: EngineRepository
         private set
 
     /**
-     * Set to true by MainActivity if the previous boot crashed (no BOOT_COMPLETE
-     * marker) AND the crash count >= 2. When true, GenieX init is skipped so the
-     * app can boot without the native lib that's crashing.
+     * True when safety mode is on: no AI engine work is started this boot.
      */
     @Volatile
     var safeMode = false
@@ -92,14 +90,6 @@ class VorvApplication : Application() {
      */
     @Volatile
     var lastRepairSummary: String? = null
-        private set
-
-    /**
-     * True when the previous boot died inside GenieX/native init: this boot
-     * runs without it once, instead of crashing the same way again.
-     */
-    @Volatile
-    var suppressNativeThisBoot: Boolean = false
         private set
 
     override fun onCreate() {
@@ -212,7 +202,6 @@ class VorvApplication : Application() {
                 prevTrace = BootTracer.readPreviousTrace(this),
                 rolledBackPatches = rolledBackPatches,
             )
-            suppressNativeThisBoot = repair.suppressNativeInit
             lastRepairSummary = runCatching {
                 host.vorv.healer.CrashRepair.record(this, death, repair)
             }.getOrDefault(repair.actions.joinToString(" "))
@@ -282,17 +271,11 @@ class VorvApplication : Application() {
             .addMigrations(*VorvDatabase.ALL_MIGRATIONS)
             .build()
         BootTracer.step(this, "init_room_end")
-        // Training is not queued here. Every process start used to arm a run —
-        // the crash-report worker starts the process too — so a crash in the
-        // background turned into training minutes later with nobody asking for
-        // it. A run now begins only when the owner taps Train on the Brain
-        // screen (AgentViewModel.startTraining). Queued work from a build that
-        // still armed runs is dropped here so it cannot fire either.
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-            host.vorv.learn.TrainingWorker.cancelLegacyPending(this@VorvApplication)
-        }
-        BootTracer.step(this, "init_model_repo")
-        modelRepository = ModelRepository(this)
+        // On-phone training was removed on 2026-12-25 by the owner's decision
+        // (docs/RULES.md, training = KILL). Nothing is queued, so there is no
+        // worker to drop here.
+        BootTracer.step(this, "init_engine_repo")
+        engineRepository = EngineRepository()
 
         // M6 (code review, 2026-11): track whether any activity is started —
         // the heartbeat backs off while the app sits in the background.
@@ -422,15 +405,6 @@ class VorvApplication : Application() {
 
         WorkManager.getInstance(this).enqueue(request)
         Log.e(TAG, "CrashReportWorker enqueued. Thread=${thread.name}, exception=${throwable.javaClass.name}")
-    }
-
-    override fun onTrimMemory(level: Int) {
-        super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-            appScope.launch {
-                runCatching { modelRepository.onTrimMemory() }
-            }
-        }
     }
 
     /**

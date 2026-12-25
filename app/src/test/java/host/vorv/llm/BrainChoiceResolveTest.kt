@@ -1,8 +1,6 @@
 package host.vorv.llm
 
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -10,22 +8,20 @@ import org.junit.Test
  * 0.9.18 — the four screenshots of 2026-11-17, turned into rules.
  *
  * Each test is a state the owner actually saw, and the answer the app must
- * give now instead of "I have no brain to think with yet".
+ * give now instead of "I have no brain to think with yet". With the on-phone
+ * model removed on 2026-12-25 there is exactly one kind of brain left: the
+ * cloud provider. These pin the cloud half.
  */
 class BrainChoiceResolveTest {
 
     private fun facts(
-        mode: String = "cloud",
         key: Boolean = false,
         model: String = "",
-        local: Boolean = false,
         probe: BrainFacts.Exchange? = null,
         exchange: BrainFacts.Exchange? = null,
         keyError: String? = null,
         baseUrl: String = "https://openrouter.ai/api/v1",
-        unit: String? = null,
     ) = BrainFacts(
-        llmMode = mode,
         providerId = "openrouter",
         providerLabel = "OpenRouter",
         baseUrl = baseUrl,
@@ -34,10 +30,6 @@ class BrainChoiceResolveTest {
         keyReadError = keyError,
         lastProbe = probe,
         lastExchange = exchange,
-        localModelId = "omnicoder9b",
-        localModelName = "Qwen2.5-Coder-7B-Instruct",
-        localDownloaded = local,
-        localComputeUnit = unit,
     )
 
     private fun ok200(text: String, at: Long = 1_000L) = BrainFacts.Exchange(
@@ -48,31 +40,6 @@ class BrainChoiceResolveTest {
         body = """{"choices":[{"message":{"content":"$text"}}]}""",
         at = at,
     )
-
-    // A-162: every other case starts in cloud mode, so the chosen-local branch
-    // and both of its outcomes were never run. The label is what the header
-    // shows, including the compute-unit suffix.
-    @Test
-    fun `a downloaded local coder is the local brain, with its compute unit`() {
-        val r = BrainChoice.resolve(facts(mode = "local", local = true, unit = "Hexagon NPU"))
-        assertEquals("local", r.mode)
-        assertTrue(r.usable)
-        assertEquals(
-            "Qwen2.5-Coder-7B-Instruct (on-phone, offline, Hexagon NPU)",
-            r.label,
-        )
-    }
-
-    @Test
-    fun `a local mode without the model names the download, not the cloud`() {
-        val r = BrainChoice.resolve(facts(mode = "local", local = false))
-        assertEquals("local", r.mode)
-        assertFalse(r.usable)
-        assertEquals(
-            "Qwen2.5-Coder-7B-Instruct is not downloaded yet — Setup → download it, or choose the cloud.",
-            r.reason,
-        )
-    }
 
     // A-56: a custom address with no model is refused by BrainTarget.refusal,
     // so the header must not call it usable and let the send fail later.
@@ -168,13 +135,10 @@ class BrainChoiceResolveTest {
     }
 
     @Test
-    fun `a custom model with no key is labelled and refused with the same reason`() {
+    fun `a custom model with no key is labelled and refused`() {
         val r = BrainChoice.resolve(facts(key = false, model = "NVIDIA: Nemotron 3 Ultra"))
         assertFalse(r.usable)
-        // The header may not claim a brain that is not there; the explanation
-        // underneath must name the exact missing thing.
-        assertTrue(r.label.contains("No brain"))
-        assertTrue(r.notice!!.contains("no key"))
+        assertTrue(r.label, r.label.contains("no key"))
         assertTrue(r.reason!!.contains("no key saved for OpenRouter"))
     }
 
@@ -203,18 +167,8 @@ class BrainChoiceResolveTest {
     fun `an unreadable key is never reported as a missing key`() {
         val r = BrainChoice.resolve(facts(key = false, model = "m", keyError = "Keystore error"))
         assertFalse(r.usable)
-        assertTrue(r.label.contains("No brain"))
-        assertTrue(r.notice!!.contains("unreadable"))
+        assertTrue(r.label.contains("unreadable"))
         assertTrue(r.reason!!.contains("could not be read"))
-    }
-
-    @Test
-    fun `a cloud failure hands over to a downloaded coder, and says why`() {
-        val r = BrainChoice.resolve(facts(key = true, model = "m", local = true, probe = ok200("")))
-        assertEquals("local", r.mode)
-        assertTrue(r.usable)
-        assertNotNull(r.notice)
-        assertTrue(r.notice!!.startsWith("cloud:"))
     }
 
     @Test
@@ -237,12 +191,11 @@ class BrainChoiceResolveTest {
     }
 
     @Test
-    fun `nothing at all names both fixes in one sentence`() {
+    fun `nothing at all says plainly what to fix`() {
         val r = BrainChoice.resolve(facts())
         assertFalse(r.usable)
-        assertTrue(r.label.contains("No brain yet"))
-        assertTrue(r.notice!!.contains("no key"))
-        assertTrue(r.notice!!.contains("on-phone coder"))
+        assertTrue(r.label, r.label.contains("no key"))
+        assertTrue(r.reason!!, r.reason!!.contains("no key"))
     }
 
     @Test

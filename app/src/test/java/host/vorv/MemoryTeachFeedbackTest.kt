@@ -11,7 +11,7 @@ import com.google.gson.JsonObject
 import host.vorv.data.SecretsStore
 import host.vorv.data.VorvDatabase
 import host.vorv.data.VorvPrefs
-import host.vorv.llm.ModelRepository
+import host.vorv.llm.EngineRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -60,7 +60,7 @@ class MemoryTeachFeedbackTest {
             base,
             base.getSharedPreferences("teach-feedback-test-${System.nanoTime()}", Context.MODE_PRIVATE),
         )
-        vm = AgentViewModel(db, prefs, secrets, ModelRepository(sandbox), sandbox)
+        vm = AgentViewModel(db, prefs, secrets, EngineRepository(), sandbox)
     }
 
     @After

@@ -13,7 +13,7 @@ import host.vorv.data.SecretsStore
 import host.vorv.data.VorvDatabase
 import host.vorv.data.VorvPrefs
 import host.vorv.data.entity.KnowledgeNodeEntity
-import host.vorv.llm.ModelRepository
+import host.vorv.llm.EngineRepository
 import host.vorv.tools.MemoryWebTool
 import host.vorv.tools.Tool
 import host.vorv.tools.ToolContext
@@ -165,9 +165,9 @@ class KnowledgeWebRule3Test {
             c.parameterCount == 6 && c.parameterTypes[5].isInstance(embedder)
         }
         val vm = if (ctor != null) {
-            ctor.newInstance(db, prefs, secrets, ModelRepository(sandbox), sandbox, embedder) as AgentViewModel
+            ctor.newInstance(db, prefs, secrets, EngineRepository(), sandbox, embedder) as AgentViewModel
         } else {
-            AgentViewModel(db, prefs, secrets, ModelRepository(sandbox), sandbox)
+            AgentViewModel(db, prefs, secrets, EngineRepository(), sandbox)
         }
         // Only the prompt builder is under test here. Stop the boot collectors
         // before they touch the arm64 GenieX SDK, which has no JVM library.

@@ -1,4 +1,32 @@
+## 2026-12-25 (4) — the on-phone model is gone (0.9.79-beta, code 126)
+
+**What the owner decided.** In his words: "And smarter and more capable, so I guess we can get rid of the local model." This entry is that removal, on branch `remove-local-model` off `99a9466`. It is **not committed or pushed yet**.
+
+**What the on-phone model actually was.** Not one file: Qualcomm's GenieX NPU runtime (46 native `.so` files, 199.7 MB inside the old 378 MB APK) plus the 5.31 GB OmniCoder-9B Q4_0 GGUF on disk, its download/settings UI, the self-repair path that preferred it, and — because training existed only to produce a model to run — the on-phone trainer, the char-level `brain` tool, and the Brain screen.
+
+**Removed.**
+
+- `libs.geniex.android` from `app/build.gradle.kts` and `gradle/libs.versions.toml` (drops the GenieX AAR, and with it the ~200 MB of bundled `.so` files).
+- Source: `llm/LocalLlm.kt`, `ModelManager.kt`, `LegacyModels.kt`, `FallbackLlm.kt`, `ModelRepository.kt`, `healer/RepairModelResolver.kt` (rewritten cloud-only), `llm/EngineRepository.kt` (new cloud-only owner), `llm/LocalModelFiles.kt` (new; clears `filesDir/geniex` and `filesDir/models` on first boot so an upgrading phone loses the stale 5.31 GB).
+- The whole on-phone trainer and GPU import path: `host/vorv/learn/{Trainer,TrainingWorker,Tensor,Tokenizer,VorvCore,Inference,EvalSuite,PromotionGate,SpeedRecord,GenerationStore,WeightsStore,GpuIntake,GpuImport,GpuBundleZip,BrainReport,BrainPaths}.kt`; `host/vorv/brain/{CharBrain,Value}.kt`; `tools/BrainTool.kt`; `ui/screen/BrainScreen.kt`.
+- Their tests (32 learn/brain/BrainTool files) and every test that pinned local-mode behavior.
+- Local-mode state and settings: `AgentState`'s brain fields, `VorvPrefs`' `llmMode`/`autoFallback`/`localModelId`, `BrainFacts`' `local*` fields, the Settings "Local Models" block and the Local/Cloud chips, the "brain" bottom-nav item, the Brain route.
+
+**Kept — the owner's call.** Every chat turn and tool result still goes into the learning ledger, and Memory still exports it as JSONL. It now says plainly: "This is a JSONL file you can use to train a model elsewhere. Vorv no longer trains on the phone." The ledger is **not** deleted. `AtomicFiles.kt` is kept (used by `FixPlan` and `BootTracer`). `TrainingRunEntity`/`TrainingRunDao` stay in the schema but are unused, so existing databases open without a destructive migration.
+
+**Consequence stated honestly.** With no on-phone model, Vorv needs internet and a provider key to think at all and to write a self-repair patch. No key or no signal means no answer. There is no offline fallback any more.
+
+**Checked.**
+
+- `:app:compileDebugKotlin` — BUILD SUCCESSFUL.
+- `LANG=C.utf8 ./gradlew :app:testDebugUnitTest` — **1,869 tests, 0 failures, 6 skipped** (was 2,185 before; the difference is the deleted trainer/brain/local-model tests).
+- The `SilentFailureGuardTest` caught a real new swallowed failure in `LocalModelFiles.kt`; fixed to use `Attempt.of`, and the guard is green.
+- `versionCode` 126, `versionName "0.9.79-beta"`.
+
+**Not yet proven.** The APK-size drop (~200 MB native + 5.31 GB weights) is **believed**, not measured: no `assembleRelease` or device install was run in this session. The next real build on `main` is the proof; until then this entry claims only what the compiler and unit suite showed.
+
 ## 2026-12-25 (3) — the install road is proven: run 51761133447 published 0.9.78-beta
+
 
 The previous entry ended with "not yet proven: that the publish step succeeds on GitHub". It is proven now.
 

@@ -61,7 +61,6 @@ class CoreFaults0951Test {
     @Test
     fun `a streamed answer saved as plain text still counts as answered`() {
         val facts = BrainFacts(
-            llmMode = "cloud",
             providerId = "nvidia",
             providerLabel = "NVIDIA build",
             baseUrl = "https://integrate.api.nvidia.com/v1",

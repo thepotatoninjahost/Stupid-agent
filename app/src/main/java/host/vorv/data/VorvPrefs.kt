@@ -35,17 +35,6 @@ class VorvPrefs(
     /** URI of the SAF-granted workspace folder. Empty until user picks one in Files screen. */
     val workspaceUri: Flow<String> = store.data.map { it[WORKSPACE_URI] ?: "" }
 
-    /** "local" | "cloud" — which reasoning engine to use. */
-    val llmMode: Flow<String> = store.data.map { it[LLM_MODE] ?: "cloud" }
-
-    /**
-     * v0.7.0 — when true and a local model is downloaded, cloud tasks wrap
-     * their engine in FallbackLlm: if the cloud call fails mid-task (signal
-     * drop, 5xx, exhausted retries), the same step reruns on the offline
-     * engine instead of killing the task. Auth errors never fall back.
-     */
-    val autoFallback: Flow<Boolean> = store.data.map { it[AUTO_FALLBACK] ?: true }
-
     /**
      * 0.9.13 — any address that speaks the OpenAI chat format
      * (`POST <base>/chat/completions`, `Authorization: Bearer <key>`).
@@ -58,13 +47,6 @@ class VorvPrefs(
      * address is set: the app never sends one provider's model id to another.
      */
     val cloudCustomModel: Flow<String> = store.data.map { it[CLOUD_CUSTOM_MODEL] ?: "" }
-
-    /**
-     * Which local model to use when llmMode = "local". Only "omnicoder9b"
-     * exists in this build; an id from an older build is mapped to it by
-     * ModelChoice.fromId and rewritten once by the boot scan.
-     */
-    val localModelId: Flow<String> = store.data.map { it[LOCAL_MODEL_ID] ?: "omnicoder9b" }
 
     /** Which cloud provider is selected ("" = [ProviderRegistry.DEFAULT_ID], OpenRouter). */
     val cloudProviderId: Flow<String> = store.data.map { it[CLOUD_PROVIDER_ID] ?: "" }
@@ -115,19 +97,6 @@ class VorvPrefs(
         }
     }
 
-    suspend fun setLlmMode(mode: String) {
-        store.edit { it[LLM_MODE] = if (mode == "local") "local" else "cloud" }
-    }
-
-    /** v0.7.0 — arms/disarms the offline fallback for cloud tasks. */
-    suspend fun setAutoFallback(enabled: Boolean) {
-        store.edit { it[AUTO_FALLBACK] = enabled }
-    }
-
-    suspend fun setLocalModelId(id: String) {
-        store.edit { it[LOCAL_MODEL_ID] = id }
-    }
-
     suspend fun markNotifPermissionAsked() {
         store.edit { it[NOTIF_ASKED] = true }
     }
@@ -175,13 +144,10 @@ class VorvPrefs(
         private val BRAIN_FACTS = stringPreferencesKey("brain_facts_json")
         private val CLOUD_PROVIDER_ID = stringPreferencesKey("cloud_provider_id")
         private val WORKSPACE_URI = stringPreferencesKey("workspace_uri")
-        private val LLM_MODE = stringPreferencesKey("llm_mode")
         private val CLOUD_BASE_URL = stringPreferencesKey("cloud_base_url")
         private val CLOUD_CUSTOM_MODEL = stringPreferencesKey("cloud_custom_model")
         private val CUSTOM_BASE_URL = stringPreferencesKey("custom_base_url")
         private val CUSTOM_MODEL = stringPreferencesKey("custom_model")
-        private val AUTO_FALLBACK = booleanPreferencesKey("auto_fallback")
-        private val LOCAL_MODEL_ID = stringPreferencesKey("local_model_id")
         private val NOTIF_ASKED = booleanPreferencesKey("notif_permission_asked")
         private val SCHEDULED = stringPreferencesKey("scheduled_reminders")
         private val SEARCH_PAGE = stringPreferencesKey("search_page_url")

@@ -59,18 +59,10 @@ fun ToolsScreen(state: AgentState) {
         "web_test" to "Serve a built web app on loopback, load it in a real WebView, run your checks and save a screenshot — a pass/fail verdict, not a guess",
         "build_app" to "Compile a project (AndroidManifest.xml, Kotlin sources, res/ resources) into a signed APK, run native_test on that exact APK, and report what it saw — ok only when the phone test passes",
         "native_test" to "Install the APK you built, open it, and tap through your steps with a pass/fail for each — needs Vorv app testing enabled in Settings > Accessibility",
-        "brain" to "Train and query Vorv's own small on-device model (train/generate/status), reporting the loss before and after; the weights persist across restarts",
         "self_update" to "Change Vorv's own code through GitHub: push files, watch the build machine test and rebuild it, then install the new APK after it is hash-checked and you approve",
-        "self_fix" to "Fix or modify Vorv's own code: Vorv writes a plan naming each class it will change, you approve that plan ONCE, then the on-device coder writes each class, Vorv's own compiler builds it, the public API is checked, it is signed, and a crash rolls it back. Nothing outside the plan is touched; a step that fails stops the plan",
+        "self_fix" to "Fix or modify Vorv's own code: Vorv writes a plan naming each class it will change, you approve that plan ONCE, then the configured provider writes each class, Vorv's own compiler builds it, the public API is checked, it is signed, and a crash rolls it back. Nothing outside the plan is touched; a step that fails stops the plan",
     )
     val engines = listOf(
-        "local_llm" to if (state.localModelReady) {
-            val m = host.vorv.llm.ModelChoice.fromId(state.selectedModelId)
-            "${m.displayName.substringBefore("(").trim()} via GenieX/llama.cpp — downloaded, offline ready"
-        } else {
-            val m = host.vorv.llm.ModelChoice.fromId(state.selectedModelId)
-            "${m.displayName.substringBefore("(").trim()} via GenieX/llama.cpp — download in Setup (~${"%,.1f".format(m.approxBytes / 1_000_000_000.0)} GB, one time)"
-        },
         "cloud_llm" to if (state.hasApiKey) {
             val model = state.cloudCustomModel.ifBlank { host.vorv.llm.provider.BrainTarget.DEFAULT_MODEL }
             "$model on your provider with native function calling"
@@ -106,8 +98,7 @@ fun ToolsScreen(state: AgentState) {
 
         item { Text("Reasoning engines", color = Primary, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp)) }
         items(engines) { (name, desc) ->
-            val isLocal = name == "local_llm"
-            val ok = if (isLocal) state.localModelReady else state.hasApiKey
+            val ok = state.hasApiKey
             Surface(shape = RoundedCornerShape(10.dp), color = SurfaceVariant, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(10.dp)) {
                     Row {

@@ -16,7 +16,6 @@ import host.vorv.healer.PlanStore
 import host.vorv.healer.RepairModelResolver
 import host.vorv.healer.consentText
 import host.vorv.llm.Llm
-import host.vorv.llm.ModelChoice
 import host.vorv.llm.provider.ProviderChainLlm
 import host.vorv.watchdog.PatchRegistry
 import kotlinx.coroutines.Dispatchers
@@ -56,19 +55,15 @@ import kotlinx.coroutines.flow.first
  * budget and the 15-minute local-mode task timeout, audit N-L7,
  * VRA-2026-1103: the previous 21-minute figure was unreachable).
  *
- * MODEL: patch generation uses the downloaded on-device coder model
- * (OmniCoder-9B) when present; otherwise it uses the configured cloud provider
- * through the provider chain (for example NVIDIA). A missing model of every
- * kind is reported honestly and nothing is generated.
+ * MODEL: patch generation uses the configured cloud provider through the
+ * provider chain (for example NVIDIA). With no configured provider key there is
+ * no model to write a patch, and the owner is told so plainly.
  */
 class SelfFixTool(
     private val appContext: Context,
     private val prefs: VorvPrefs? = null,
     private val secrets: SecretsStore? = null,
     /** Test seams; production defaults use the real model resolver and healer. */
-    private val localRepairModel: suspend () -> ModelChoice? = {
-        RepairModelResolver.localRepairModelOrNull()
-    },
     private val readinessError: suspend (Context) -> String? = {
         host.vorv.forge.ForgeProbe.readinessError(it)
     },
@@ -85,14 +80,13 @@ class SelfFixTool(
             "e.g. 'make notify use a different sound', 'fix the bug where schedule " +
             "loses entries'). Name the steps: which classes change and what changes in " +
             "each. The user approves the PLAN once (one dialog listing every step), then " +
-            "each step is written by the on-device coder model or the configured cloud " +
-            "provider (for example NVIDIA) through the provider chain, compiled on device, " +
+            "each step is written by the configured cloud provider (for example NVIDIA) " +
+            "through the provider chain, compiled on device, " +
             "verified to keep the complete public API and change the method body, and " +
             "signed. Nothing outside the plan is touched — a repair for another class is " +
             "refused, not added. Approved patches become active at the next app start and " +
             "are rolled back automatically if the app crashes in the patched class. " +
-            "Requires: an on-device coder model downloaded (OmniCoder-9B; Setup tab) or a " +
-            "cloud provider key configured, and the app's own compiler " +
+            "Requires: a cloud provider key configured, and the app's own compiler " +
             "(tools/forge/fetch-runtime.sh)."
 
     /**
@@ -219,17 +213,16 @@ class SelfFixTool(
                     "Use 'Retry normal boot' from the safe-mode screen first.",
             )
         }
-        // Patches are written by the downloaded on-device model when present,
-        // otherwise by the configured cloud provider through the provider chain.
-        val localModel = localRepairModel()
+        // Patches are written by the configured cloud provider through the
+        // provider chain.
         val resolvedPrefs = prefs ?: app?.prefs
         val resolvedSecrets = secrets ?: app?.secrets
-        val cloudRoutes = if (localModel == null && resolvedPrefs != null && resolvedSecrets != null) {
+        val cloudRoutes = if (resolvedPrefs != null && resolvedSecrets != null) {
             RepairModelResolver.cloudRoutes(resolvedPrefs, resolvedSecrets)
         } else {
             emptyList()
         }
-        if (localModel == null && cloudRoutes.isEmpty()) {
+        if (cloudRoutes.isEmpty()) {
             return ToolResult(
                 ok = false, output = "", durationMs = elapsed(t0),
                 error = RepairModelResolver.NO_MODEL_MESSAGE,
@@ -249,21 +242,19 @@ class SelfFixTool(
             )
         }
 
-        // Local first (ModelRepository owns its lifecycle), then cloud through
-        // the provider chain. Refuse only when no route can be reached.
+        // Cloud through the provider chain. Refuse only when no route can be
+        // reached.
         val resolved = RepairModelResolver.resolve(
             context = appContext,
             prefs = resolvedPrefs,
             secrets = resolvedSecrets,
-            localModel = localModel,
             cloudEngineFor = cloudEngineFor,
         ) ?: return ToolResult(
             ok = false, output = "", durationMs = elapsed(t0),
             error = RepairModelResolver.NO_MODEL_MESSAGE,
         )
         val llm = resolved.llm
-        val ownedLocal = resolved.ownedLocal
-        return try {
+        return run {
             // Patch-aware construction: a verified, approved patch may
             // override the healer itself (the heal-the-healer case).
             val healer: HealerApi = healerFor?.invoke(llm)
@@ -400,10 +391,6 @@ class SelfFixTool(
                         "not run. Report exactly what the plan lines say; do not claim the rest."
                 } else null,
             )
-        } finally {
-            // Owned engines are released; a REUSED resident engine belongs
-            // to ModelRepository and must survive this call.
-            if (ownedLocal != null) ownedLocal.release()
         }
     }
 

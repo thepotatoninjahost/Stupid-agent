@@ -24,6 +24,7 @@
         <exclude domain="file" path="hotpatch" />
         <exclude domain="file" path="hotpatch_quarantine" />
         <exclude domain="file" path="geniex" />
+        <exclude domain="file" path="models" />
         <exclude domain="file" path="brain" />
         <exclude domain="file" path="forge" />
         <exclude domain="file" path="linux" />
@@ -44,6 +45,7 @@
         <exclude domain="file" path="hotpatch" />
         <exclude domain="file" path="hotpatch_quarantine" />
         <exclude domain="file" path="geniex" />
+        <exclude domain="file" path="models" />
         <exclude domain="file" path="brain" />
         <exclude domain="file" path="forge" />
         <exclude domain="file" path="linux" />

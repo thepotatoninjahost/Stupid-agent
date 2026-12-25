@@ -94,16 +94,16 @@ fun MemoryScreen(
             }
         }
         item { Spacer(Modifier.height(8.dp)) }
-        item { Text("Vorv's brain — what it is learning", color = OnBackground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+        item { Text("Vorv's training file — what it can give you", color = OnBackground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
         item {
             Surface(shape = RoundedCornerShape(10.dp), color = SurfaceVariant, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(10.dp)) {
                     Text(
                         if (state.ledgerRows == 0) {
-                            "No lessons recorded yet. Every chat turn and every correction is saved here automatically."
+                            "Nothing recorded yet. Every chat turn and every correction is saved here automatically."
                         } else {
-                            "${state.ledgerExamples} lessons to learn from · " +
-                                "${state.ledgerValRows} kept back to check it actually improved · " +
+                            "${state.ledgerExamples} answerable exchanges · " +
+                                "${state.ledgerValRows} held back as a check set · " +
                                 "${state.ledgerRows} rows in total"
                         },
                         color = OnSurfaceVariant,
@@ -115,11 +115,16 @@ fun MemoryScreen(
                         enabled = state.ledgerExamples > 0,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(50),
-                    ) { Text("Save training file") }
+                    ) { Text("Export training file") }
                     if (state.exportNote.isNotBlank()) {
                         Spacer(Modifier.height(6.dp))
                         Text(state.exportNote, color = OnSurfaceVariant, fontSize = 10.sp)
                     }
+                    Text(
+                        "This is a JSONL file you can use to train a model elsewhere. Vorv no longer trains on the phone.",
+                        color = OnSurfaceVariant,
+                        fontSize = 10.sp,
+                    )
                 }
             }
         }

@@ -8,8 +8,7 @@ import host.vorv.data.entity.ToolCall
 import host.vorv.kernel.CognitiveKernel
 import host.vorv.kernel.KernelEventSink
 import host.vorv.llm.BrainState
-import host.vorv.llm.ModelChoice
-import host.vorv.llm.ModelRepository
+import host.vorv.llm.EngineRepository
 import host.vorv.tools.Tool
 import host.vorv.tools.ToolContext
 import host.vorv.tools.ToolResult
@@ -37,7 +36,7 @@ import org.robolectric.annotation.Config
 import java.util.concurrent.TimeUnit
 
 /**
- * 0.9.51 end-to-end proof. Real [ModelRepository], real [host.vorv.llm.CloudLlm]
+ * 0.9.51 end-to-end proof. Real [EngineRepository], real [host.vorv.llm.CloudLlm]
  * HTTP client, real [CognitiveKernel], real tool, and a real localhost HTTP
  * server. No mock of the Llm interface.
  *
@@ -123,11 +122,8 @@ class CoreEndToEnd0951Test {
     private fun done(): String = "data: [DONE]"
 
     private fun engine(): host.vorv.llm.Llm = runBlocking {
-        ModelRepository(context, OkHttpClient()).activeEngine(
-            mode = "cloud",
+        EngineRepository(OkHttpClient()).engine(
             apiKey = "nv-test-key",
-            choice = ModelChoice.OMNICODER9B,
-            autoFallback = false,
             baseUrl = server.url("/v1").toString().trimEnd('/'),
             customModel = model,
         )

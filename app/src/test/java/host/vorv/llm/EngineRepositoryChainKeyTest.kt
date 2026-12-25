@@ -1,26 +1,16 @@
 package host.vorv.llm
 
-import android.content.Context
-import androidx.test.core.app.ApplicationProvider
 import host.vorv.llm.provider.ProviderChainLlm
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
 /**
  * #106: `require(apiKey.isNotBlank())` ran BEFORE the provider chain was built,
  * so an owner whose key is on a fallback provider (and not on the chosen one)
  * was refused even though the chain had a working route.
  */
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = android.app.Application::class)
-class ModelRepositoryChainKeyTest {
-
-    private val context = ApplicationProvider.getApplicationContext<Context>()
+class EngineRepositoryChainKeyTest {
 
     private fun route(id: String, key: String) = ProviderChainLlm.Route(
         providerId = id,
@@ -31,14 +21,11 @@ class ModelRepositoryChainKeyTest {
     )
 
     @Test
-    fun `a key on a fallback provider is enough to build the chain`() = runBlocking {
-        val repository = ModelRepository(context)
+    fun `a key on a fallback provider is enough to build the chain`() {
+        val repository = EngineRepository()
 
-        val engine = repository.activeEngine(
-            mode = "cloud",
+        val engine = repository.engine(
             apiKey = "", // the chosen provider has no key
-            choice = ModelChoice.OMNICODER9B,
-            autoFallback = false,
             baseUrl = "https://openrouter.ai/api/v1",
             customModel = "openrouter/free",
             providerFallbacks = listOf(route("chosen", ""), route("fallback", "fallback-key")),
@@ -48,15 +35,12 @@ class ModelRepositoryChainKeyTest {
     }
 
     @Test
-    fun `a key nowhere is still refused before any request`() = runBlocking {
-        val repository = ModelRepository(context)
+    fun `a key nowhere is still refused before any request`() {
+        val repository = EngineRepository()
 
         try {
-            repository.activeEngine(
-                mode = "cloud",
+            repository.engine(
                 apiKey = "",
-                choice = ModelChoice.OMNICODER9B,
-                autoFallback = false,
                 baseUrl = "https://openrouter.ai/api/v1",
                 customModel = "openrouter/free",
                 providerFallbacks = listOf(route("chosen", ""), route("fallback", "")),

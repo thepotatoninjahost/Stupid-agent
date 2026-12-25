@@ -16,20 +16,8 @@ class BrainDoctorTest {
         model: String = "openrouter/free",
         probe: BrainFacts.Exchange? = null,
         exchange: BrainFacts.Exchange? = null,
-        downloaded: Boolean = true,
-        bytes: Long = 4_444_000_000L,
-        expected: Long = 4_444_121_888L,
-        engineError: String? = null,
-        initError: String? = null,
-        unit: String? = null,
-        runtimeError: String? = null,
-        abis: List<String> = listOf("arm64-v8a"),
         buildLabel: String = "v0.9.30+abc1234",
-        localModelFile: String = "",
-        localWindowTokens: Int = 0,
-        lastPromptTokens: Int = 0,
     ) = BrainFacts(
-        llmMode = "cloud",
         providerId = "openrouter",
         providerLabel = "OpenRouter",
         baseUrl = base,
@@ -38,57 +26,12 @@ class BrainDoctorTest {
         keyReadError = keyError,
         lastProbe = probe,
         lastExchange = exchange,
-        localModelId = "omnicoder9b",
-        localModelName = "Qwen2.5-Coder-7B-Instruct",
-        localDownloaded = downloaded,
-        localBytes = bytes,
-        localExpectedBytes = expected,
-        localEngineError = engineError,
-        localInitError = initError,
-        localComputeUnit = unit,
-        lastRuntimeError = runtimeError,
         buildLabel = buildLabel,
-        localModelFile = localModelFile,
-        localWindowTokens = localWindowTokens,
-        lastPromptTokens = lastPromptTokens,
         freeStorageBytes = 50_000_000_000L,
-        abis = abis,
     )
 
     private fun check(f: BrainFacts, name: String) =
         BrainDoctor.diagnose(f).firstOrNull { it.name == name } ?: error("no check named $name")
-
-    // A-164: the fields a failed local session actually fills were never
-    // fixtures, so four diagnose rows never ran.
-    @Test
-    fun `a model engine that never started is reported as a failure`() {
-        val c = check(facts(initError = "dlopen failed: library not found"), "model engine")
-        assertEquals(State.FAIL, c.state)
-        assertTrue(c.detail.contains("did not start"))
-        assertTrue(c.detail.contains("dlopen failed"))
-    }
-
-    @Test
-    fun `the compute unit is reported when the engine names one`() {
-        val c = check(facts(unit = "Hexagon NPU"), "compute unit")
-        assertEquals(State.OK, c.state)
-        assertTrue(c.detail.contains("Hexagon NPU"))
-    }
-
-    @Test
-    fun `the last chat error is quoted instead of claiming none`() {
-        val c = check(facts(runtimeError = "stream ended before the first token"), "last chat error")
-        assertEquals(State.FAIL, c.state)
-        assertTrue(c.detail.contains("stream ended before the first token"))
-    }
-
-    @Test
-    fun `a non-arm64 device is named as unable to run the local coder`() {
-        val c = check(facts(abis = listOf("x86_64")), "device")
-        assertEquals(State.FAIL, c.state)
-        assertTrue(c.detail.contains("x86_64"))
-        assertTrue(c.detail.contains("arm64-v8a"))
-    }
 
     @Test
     fun `an empty 200 is reported with what the provider sent, never called retired`() {
@@ -144,21 +87,6 @@ class BrainDoctorTest {
     }
 
     @Test
-    fun `a short download is called short, with both sizes`() {
-        val c = check(facts(bytes = 2_000_000_000L), "on-phone coder")
-        assertEquals(State.FAIL, c.state)
-        assertTrue(c.detail.contains("4.4 GB"))
-        assertTrue(c.detail.contains("2.0 GB"))
-    }
-
-    @Test
-    fun `an engine build failure is reported with its text`() {
-        val c = check(facts(engineError = "model file is not a GGUF"), "model engine")
-        assertEquals(State.FAIL, c.state)
-        assertTrue(c.detail.contains("GGUF"))
-    }
-
-    @Test
     fun `a healthy brain is all OK`() {
         val checks = BrainDoctor.diagnose(
             facts(
@@ -176,23 +104,12 @@ class BrainDoctorTest {
     }
 
     @Test
-    fun `the build names itself, and a prompt with no room to answer is a failure`() {
+    fun `the build names itself, and a nameless build warns`() {
         val healthy = BrainDoctor.diagnose(facts(buildLabel = "v0.9.30+abc1234"))
         assertTrue(healthy.any { it.name == "build" && it.detail.contains("v0.9.30+abc1234") })
 
         val nameless = BrainDoctor.diagnose(facts(buildLabel = ""))
         assertTrue(nameless.any { it.name == "build" && it.state == State.WARN })
-
-        val tight = BrainDoctor.diagnose(
-            facts(localModelFile = "omnicoder-9b-q4_0.gguf", localWindowTokens = 8192, lastPromptTokens = 8100),
-        )
-        assertTrue(tight.any { it.name == "prompt fits" && it.state == State.FAIL })
-
-        val roomy = BrainDoctor.diagnose(
-            facts(localModelFile = "omnicoder-9b-q4_0.gguf", localWindowTokens = 8192, lastPromptTokens = 2400),
-        )
-        assertTrue(roomy.any { it.name == "prompt fits" && it.state == State.OK })
-        assertTrue(roomy.any { it.name == "model file" && it.detail == "omnicoder-9b-q4_0.gguf" })
     }
 
     /**
@@ -206,25 +123,6 @@ class BrainDoctorTest {
         assertEquals(State.OK, c.state)
         assertTrue(c.detail, c.detail.contains("default"))
         assertTrue(c.detail, c.detail.contains("OpenRouter"))
-    }
-
-    /**
-     * #109: a purely local owner was shown red cloud rows for a cloud they
-     * never use — the address check even FAILED a valid default route.
-     */
-    @Test
-    fun `a purely local owner is not shown cloud failures`() {
-        val local = facts(key = false).copy(llmMode = "local")
-        val checks = BrainDoctor.diagnose(local)
-
-        assertTrue("cloud checks must not run in local mode", checks.none { it.name == "key" })
-        assertTrue(checks.none { it.name == "address" })
-        assertTrue(checks.none { it.name == "model" })
-        assertTrue(checks.any { it.name == "cloud" && it.state == State.OK })
-        assertTrue(
-            "the cloud row says why it is not shown",
-            checks.first { it.name == "cloud" }.detail.contains("not in use"),
-        )
     }
 
     @Test

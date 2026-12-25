@@ -63,7 +63,6 @@ class TransportPolicyTest {
 
         val check = BrainDoctor.diagnose(
             BrainFacts(
-                llmMode = "cloud",
                 providerLabel = "OpenRouter",
                 baseUrl = "http://api.example/v4",
                 modelId = "some-model",

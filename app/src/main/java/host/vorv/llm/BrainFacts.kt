@@ -11,7 +11,6 @@ package host.vorv.llm
  * No Android types live here, so every rule below is unit-tested off-device.
  */
 data class BrainFacts(
-    val llmMode: String = "cloud",
     val providerId: String = "",
     val providerLabel: String = "",
     val baseUrl: String = "",
@@ -22,20 +21,6 @@ data class BrainFacts(
     val lastProbe: Exchange? = null,
     /** The most recent chat request, redacted: never the key, only whether it was sent. */
     val lastExchange: Exchange? = null,
-    val localModelId: String = "",
-    val localModelName: String = "",
-    val localDownloaded: Boolean = false,
-    val localBytes: Long = 0,
-    val localExpectedBytes: Long = 0,
-    val localInitError: String? = null,
-    val localEngineError: String? = null,
-    val localComputeUnit: String? = null,
-    val lastRuntimeError: String? = null,
-    /** The file the local engine actually loaded (not what the menu thinks). */
-    val localModelFile: String = "",
-    /** The window the engine was actually built with, and the last prompt size. */
-    val localWindowTokens: Int = 0,
-    val lastPromptTokens: Int = 0,
     /** "0.9.30+abc1234" — which build produced these facts. */
     val buildLabel: String = "",
     val abis: List<String> = emptyList(),

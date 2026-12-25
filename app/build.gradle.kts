@@ -28,7 +28,7 @@ android {
         applicationId = "host.vorv"
         minSdk = 31
         targetSdk = 35
-        versionCode = 125
+        versionCode = 126
         // The build names itself: "0.9.30+<git sha>". A screenshot of the app
         // is then evidence of which code is running, instead of a guess.
         val gitSha = runCatching {
@@ -38,13 +38,13 @@ android {
                 .start()
             p.inputStream.bufferedReader().readText().trim().ifEmpty { "nogit" }
         }.getOrDefault("nogit")
-        versionName = "0.9.78-beta"
+        versionName = "0.9.79-beta"
         buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
         ndk {
-            // GenieX AAR only ships arm64-v8a libs (Hexagon NPU is ARM-only).
-            // x86_64 stripped to halve APK size on emulators / no-NPU devices.
+            // The proot userland and the embedded JDK/ChaquoPy native libs are
+            // arm64-v8a only. x86_64 is stripped to halve APK size on emulators.
             abiFilters += listOf("arm64-v8a")
         }
     }
@@ -138,9 +138,8 @@ android {
     }
     packaging {
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
-        // Required by GenieX — extracts .so files to local filesystem at install
-        // time so the model manager can find them at runtime. Verified pattern
-        // from Qualcomm's official geniex_chat_android sample (build.gradle line 41).
+        // The proot loader and ChaquoPy need their .so files extracted to the
+        // local filesystem at install time, so keep the legacy packaging mode.
         jniLibs { useLegacyPackaging = true }
     }
 }
@@ -577,7 +576,6 @@ dependencies {
     implementation(libs.coroutines.core)
     implementation(libs.coroutines.android)
     implementation(libs.rhino)
-    implementation(libs.geniex.android)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.security.crypto)
     implementation(libs.jsoup)

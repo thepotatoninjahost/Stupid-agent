@@ -154,7 +154,6 @@ class SelfFixToolCloudTest {
                 appContext = context,
                 prefs = prefs,
                 secrets = secrets,
-                localRepairModel = { null },
                 readinessError = { null },
                 cloudEngineFor = { routes ->
                     capturedRoutes += routes
@@ -201,15 +200,13 @@ class SelfFixToolCloudTest {
                 appContext = context,
                 prefs = prefs,
                 secrets = secrets,
-                localRepairModel = { null },
                 readinessError = { null },
             )
             val r = tool.run(input("NotifyTool crashes when the title is empty"), ctx())
             assertFalse("no model of any kind must be refused", r.ok)
             assertTrue(
-                "the refusal must explain both routes: ${r.error}",
-                r.error.orEmpty().contains("no cloud provider has a key") &&
-                    r.error.orEmpty().contains("No coder model"),
+                "the refusal must explain the missing cloud key: ${r.error}",
+                r.error.orEmpty().contains("No cloud provider has a key"),
             )
         } finally {
             scope.cancel()

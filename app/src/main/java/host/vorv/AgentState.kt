@@ -86,22 +86,8 @@ data class AgentState(
     val teachNote: String = "",
     /** Changes once per finished teach, so only that success clears the fields. */
     val teachAttempt: Int = 0,
-    /** Step 9 — what the Brain screen shows: champion, generations, runs. */
-    val brain: host.vorv.learn.BrainReport.View? = null,
     /** The running or last app build, in the five lines the owner reads. */
     val appBuild: host.vorv.appbuild.AppBuildCard? = null,
-    /** A training run is going right now (read back from the run log). */
-    val brainBusy: Boolean = false,
-    /**
-     * A-270 — a GPU bundle is being copied, unwrapped, graded and recorded.
-     * Kept separate from [brainBusy]: that field is recomputed from the run
-     * log on every refresh, which used to clear the only guard an import had.
-     */
-    val brainImporting: Boolean = false,
-    /** The last thing the Brain screen did, in the owner's words. */
-    val brainNote: String = "",
-    /** A-88: a failed brain read has its own banner, so a success can clear it. */
-    val brainReadError: String? = null,
     /** Step 7 — what the learning ledger actually holds, read from the table. */
     val ledgerRows: Int = 0,
     val ledgerExamples: Int = 0,
@@ -115,7 +101,6 @@ data class AgentState(
     val recentTasks: List<AgentTask> = emptyList(),
     val skills: List<Skill> = emptyList(),
     val episodes: List<Episode> = emptyList(),
-    val llmMode: String = "cloud",       // "local" | "cloud"
     val hasApiKey: Boolean = false,
     /** The results page web_search opens; a normal setting, no key. */
     val searchPageUrl: String = host.vorv.data.DEFAULT_SEARCH_PAGE,
@@ -131,19 +116,10 @@ data class AgentState(
     val cloudBaseUrl: String = "",
     /** 0.9.13 — that provider's model name; required when an address is set. */
     val cloudCustomModel: String = "",
-    /** v0.7.0 — cloud→offline fallback armed (needs a downloaded local model). */
-    val autoFallback: Boolean = true,
     /** v0.7.0 — key+model probe in flight (Setup screen). */
     val keyTesting: Boolean = false,
     /** v0.7.0 — verbatim result of the last key/model probe (Setup screen). */
     val keyTestResult: String? = null,
-    val localModelReady: Boolean = false,
-    /** #168: bytes measured on disk, never the catalogue's approximate size. */
-    val localBytesOnDisk: Long = 0,
-    val downloadingModel: Boolean = false,
-    val downloadProgress: Int = 0,
-    val selectedModelId: String = "omnicoder9b",
-    val downloadedModelIds: Set<String> = emptySet(),
     val workspaceUri: String = "",
     /** Which provider the cloud brain uses ("" = [ProviderRegistry.DEFAULT_ID]). */
     val providerId: String = host.vorv.llm.provider.ProviderRegistry.DEFAULT_ID,
@@ -167,12 +143,6 @@ data class AgentState(
     /** 0.9.18 — the Copy-button text for Brain health. */
     val brainReport: String = "",
     val currentLlmLabel: String = host.vorv.llm.provider.BrainTarget.DEFAULT_MODEL + " (cloud)",
-    /**
-     * Which engine the next chat request will really use: "local" or "cloud".
-     * Resolved once from the same facts as the send gate, so Setup and the
-     * header cannot disagree.
-     */
-    val resolvedMode: String = "cloud",
     /**
      * The one plain sentence Setup shows under LLM Engine. Built from the same
      * resolution and label as [currentLlmLabel] and Brain health.
@@ -262,31 +232,9 @@ fun AgentState.withResolvedLlmLabel(resolvedLabel: String): AgentState =
     copy(currentLlmLabel = failoverLabel ?: resolvedLabel)
 
 /**
- * A-88: a successful brain read clears the READ error only. `brainNote` also
- * carries live operation notes ("Training started…", an import result), which
- * a refresh must not erase.
- */
-fun AgentState.brainReadSucceeded(): AgentState = copy(brainReadError = null)
-
-fun AgentState.brainReadFailed(reason: String): AgentState = copy(brainReadError = reason)
-
-/**
  * A-91: the calls to render on a task card. Null means "the query for THIS
  * task has not returned", so the screen cannot show the previous task's log
  * under the newly expanded one. A non-null list belongs to [taskId].
  */
 fun AgentState.toolCallsForTask(taskId: String): List<ToolCall>? =
     toolCallsForTask.takeIf { toolCallsLoadedFor == taskId }
-
-/**
- * A-270 — training and a GPU import are separate long operations, but they
- * must not overlap: both pick a generation path from the same run log, and
- * two imports would compute the same next id and stream into one `model.gguf`.
- * The Brain screen reads these two rules, so they can be tested without a
- * ViewModel or a device.
- */
-val AgentState.canTrainBrain: Boolean
-    get() = !brainBusy && !brainImporting && ledgerRows > 0
-
-val AgentState.canImportBrainZip: Boolean
-    get() = !brainBusy && !brainImporting

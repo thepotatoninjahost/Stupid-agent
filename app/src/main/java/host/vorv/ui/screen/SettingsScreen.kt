@@ -16,19 +16,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import host.vorv.AgentState
 import host.vorv.llm.BrainDoctor
-import host.vorv.llm.ModelChoice
 import host.vorv.ui.theme.*
 
 @Composable
 fun SettingsScreen(
     state: AgentState,
     onSaveKey: (String) -> Unit,
-    onSetMode: (String) -> Unit,
     onSetCloudProvider: (String, String) -> Unit = { _, _ -> },
-    onSetAutoFallback: (Boolean) -> Unit,
-    onSetLocalModel: (String) -> Unit,
-    onDownloadModel: () -> Unit,
-    onDeleteModel: (ModelChoice) -> Unit,
     onClearSetupError: () -> Unit = {},
     onClearAllData: () -> Unit = {},
     onTestLinuxSystem: () -> Unit = {},
@@ -106,123 +100,10 @@ fun SettingsScreen(
             }
         }
 
-        // ------------------------------------------------ local models
-        Text("Local Models (offline engine)", color = OnBackground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Text(
-            "Sized for the Galaxy S25 — Snapdragon 8 Elite, 12 GB RAM. " +
-                "First download needs internet; after that, inference runs fully offline in airplane mode.",
-            color = OnSurfaceVariant, fontSize = 11.sp,
-        )
-
-        if (state.busy) {
-            Surface(shape = RoundedCornerShape(10.dp), color = Warning.copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    "A task is running — model switching and deletion are disabled until it finishes.",
-                    color = Warning, fontSize = 11.sp, modifier = Modifier.padding(10.dp)
-                )
-            }
-        }
-
-        ModelChoice.entries.forEach { choice ->
-            val isDownloaded = choice.id in state.downloadedModelIds
-            val isSelected = state.selectedModelId == choice.id
-            val isDownloading = state.downloadingModel && isSelected
-
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = if (isSelected) Primary.copy(alpha = 0.08f) else SurfaceVariant,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(
-                            selected = isSelected,
-                            onClick = { onSetLocalModel(choice.id) },
-                            // Busy-gated (audit H-4): the repository refuses swaps
-                            // mid-task; the UI reflects the same rule.
-                            enabled = !state.busy && (isDownloaded || !state.downloadingModel),
-                            colors = RadioButtonDefaults.colors(selectedColor = Primary),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                choice.displayName,
-                                color = OnBackground,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(choice.shortDesc, color = OnSurfaceVariant, fontSize = 11.sp)
-                        }
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-
-                    when {
-                        isDownloaded -> {
-                            Text("✓ Downloaded — ready for offline inference", color = Success, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                            if (isSelected && state.llmMode == "local") {
-                                Text("Active local engine.", color = Primary, fontSize = 11.sp)
-                            }
-                            TextButton(
-                                onClick = { onDeleteModel(choice) },
-                                enabled = !state.busy,
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                            ) {
-                                Text("Delete (frees ~${choice.approxBytes / 1_000_000_000} GB)", color = Error, fontSize = 11.sp)
-                            }
-                        }
-                        isDownloading -> {
-                            Text("Downloading… ${state.downloadProgress}%", color = Primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.height(6.dp))
-                            LinearProgressIndicator(
-                                progress = { state.downloadProgress / 100f },
-                                color = Primary,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Text(
-                                "One-time download from HuggingFace (~${"%,.1f".format(choice.approxBytes / 1_000_000_000.0)} GB). Keep the app open. Resumable if interrupted.",
-                                color = OnSurfaceVariant, fontSize = 10.sp,
-                            )
-                        }
-                        else -> {
-                            Text(
-                                "Not downloaded — ~${"%,.1f".format(choice.approxBytes / 1_000_000_000.0)} GB. " +
-                                    "Official, un-gated release from HuggingFace.",
-                                color = OnSurfaceVariant, fontSize = 11.sp,
-                            )
-                            if (!state.downloadingModel && !state.busy) {
-                                Button(
-                                    onClick = {
-                                        onSetLocalModel(choice.id)
-                                        onDownloadModel()
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(50),
-                                ) { Text("Download ${choice.displayName.substringBefore("(").trim()}") }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // ------------------------------------------------ engine picker
+        // ------------------------------------------------ engine summary
         Text("LLM Engine", color = OnBackground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = state.llmMode == "local",
-                onClick = { if (state.localModelReady) onSetMode("local") },
-                enabled = state.localModelReady && !state.busy,
-                label = { Text("Local (offline)", fontSize = 11.sp) },
-            )
-            FilterChip(
-                selected = state.llmMode == "cloud",
-                onClick = { onSetMode("cloud") },
-                label = { Text("Cloud", fontSize = 11.sp) },
-            )
-        }
         Text(
-            state.engineSummary.ifBlank { "Checking which model will answer…" },
+            state.engineSummary.ifBlank { "Checking which provider will answer…" },
             color = OnSurfaceVariant,
             fontSize = 11.sp,
         )

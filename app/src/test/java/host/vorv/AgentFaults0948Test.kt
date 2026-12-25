@@ -13,7 +13,7 @@ import host.vorv.data.VorvPrefs
 import host.vorv.data.entity.AgentTask
 import host.vorv.data.entity.TrainingRunEntity
 import host.vorv.llm.BrainState
-import host.vorv.llm.ModelRepository
+import host.vorv.llm.EngineRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -71,7 +71,7 @@ class AgentFaults0948Test {
     }
 
     private fun launchVm() {
-        vm = AgentViewModel(db, prefs, secrets, ModelRepository(sandbox), sandbox)
+        vm = AgentViewModel(db, prefs, secrets, EngineRepository(), sandbox)
     }
 
     private fun await(what: String, timeoutMs: Long = 4_000, condition: () -> Boolean): Boolean {
@@ -92,36 +92,6 @@ class AgentFaults0948Test {
         db.close()
         Dispatchers.resetMain()
         BrainState.resetForTest()
-    }
-
-    @Test
-    fun `refresh turns a dead worker's running row into a failed row`() {
-        val id = runBlocking {
-            db.trainingRunDao().insert(
-                TrainingRunEntity(
-                    startedAt = System.currentTimeMillis() - 60_000,
-                    state = "running",
-                    rung = "",
-                    corpusRows = 12,
-                    message = "Training started.",
-                ),
-            )
-        }
-        launchVm()
-
-        vm.refreshBrain()
-        val shown = await("refresh shows the run") {
-            vm.state.value.brain?.runs?.any { it.id == id } == true
-        }
-        assertTrue("the refresh never produced the run row", shown)
-        val run = vm.state.value.brain!!.runs.first { it.id == id }
-        assertEquals(
-            "no worker is running this row, so Refresh must not keep showing RUNNING",
-            "failed",
-            run.state,
-        )
-        assertFalse("brainBusy must follow the active worker, not the stale row", vm.state.value.brainBusy)
-        assertTrue("the row must explain why it stopped", run.message.contains("no worker", ignoreCase = true))
     }
 
     @Test

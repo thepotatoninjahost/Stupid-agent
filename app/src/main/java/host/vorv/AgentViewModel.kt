@@ -20,14 +20,10 @@ import host.vorv.llm.BrainFacts
 import host.vorv.llm.LlmHttpException
 import host.vorv.llm.explainLlmFailure
 import host.vorv.llm.CloudLlm
-import host.vorv.llm.FallbackLlm
 import host.vorv.llm.Llm
-import host.vorv.llm.ModelChoice
-import host.vorv.llm.ModelManager
-import host.vorv.llm.ModelRepository
+import host.vorv.llm.EngineRepository
 import host.vorv.watchdog.PatchRegistry
 import host.vorv.tools.AppIntentTool
-import host.vorv.tools.BrainTool
 import host.vorv.tools.BrowserAutomateTool
 import host.vorv.tools.ComputerTool
 import host.vorv.tools.WebTestTool
@@ -71,7 +67,7 @@ class AgentViewModel(
     internal val db: VorvDatabase,
     internal val prefs: VorvPrefs,
     internal val secrets: SecretsStore,
-    private val modelRepository: ModelRepository,
+    private val engineRepository: EngineRepository,
     internal val appContext: Context,
     /** Tests can inject a deterministic embedding seam; the app uses the saved provider. */
     private val webEmbedderOverride: host.vorv.knowledge.Embedder? = null,
@@ -93,10 +89,10 @@ class AgentViewModel(
         db: VorvDatabase,
         prefs: VorvPrefs,
         secrets: SecretsStore,
-        modelRepository: ModelRepository,
+        engineRepository: EngineRepository,
         appContext: Context,
         webEmbedderOverride: host.vorv.knowledge.Embedder?,
-    ) : this(db, prefs, secrets, modelRepository, appContext, webEmbedderOverride, null)
+     ) : this(db, prefs, secrets, engineRepository, appContext, webEmbedderOverride, null)
 
     internal val reminderRegistry = ReminderRegistry(prefs)
 
@@ -350,9 +346,11 @@ class AgentViewModel(
     }
 
     /**
-     * Step 7 — write the corpus to a file the owner can send to the trainer,
-     * then show what happened. An empty ledger produces no file and a sentence
-     * that says why, never a green button over nothing.
+     * Step 7 — write the corpus to a JSONL file the owner can use to train a
+     * model elsewhere, then show what happened. Vorv no longer trains on the
+     * phone (2026-12-25), so this is an export, not a training trigger. An
+     * empty ledger produces no file and a sentence that says why, never a green
+     * button over nothing.
      */
     fun saveTrainingFile() {
         viewModelScope.launch(Dispatchers.IO) {
@@ -365,7 +363,7 @@ class AgentViewModel(
             val jsonl = host.vorv.learn.LearningLedger.exportJsonl(rows)
             if (jsonl.isBlank()) {
                 _state.update {
-                    it.copy(exportNote = "Nothing to export yet: no answerable rows in the ledger. Talk to Vorv first.")
+                    it.copy(exportNote = "Nothing to export yet: no answerable rows. Talk to Vorv first.")
                 }
                 return@launch
             }
@@ -557,18 +555,6 @@ class AgentViewModel(
         @Suppress("LeakingThis")
         SessionGrants.auditSink = installedAuditSink
 
-        modelRepository.onTelemetry = { tps, ms ->
-            viewModelScope.launch { kernel.emitTelemetry(tps.toFloat(), ms.toLong(), "local") }
-        }
-
-        // 0.9.48: the Brain screen follows the run row as the worker writes
-        // progress, so a live run visibly moves even before the owner taps
-        // Refresh.
-        viewModelScope.launch(Dispatchers.IO) {
-            host.vorv.tools.Attempt.of("observe training runs for the Brain screen") {
-                db.trainingRunDao().observeRecent(30).collect { reloadBrain() }
-            }
-        }
 
         viewModelScope.launch {
             db.knowledgeDao().observeRecent(100).collect { entries ->
@@ -636,18 +622,6 @@ class AgentViewModel(
             }
         }
         viewModelScope.launch {
-            prefs.llmMode.collect { mode ->
-                val id = prefs.localModelId.first()
-                val choice = ModelChoice.fromId(id)
-                val ready = ModelManager.isDownloaded(choice)
-                val bytes = if (ready) ModelManager.bytesOnDisk(choice) else 0L
-                _state.update { prev ->
-                    val next = prev.copy(llmMode = mode, localModelReady = ready, localBytesOnDisk = bytes)
-                    refresh(next, choice)
-                }
-            }
-        }
-        viewModelScope.launch {
             prefs.cloudBaseUrl.collect { url ->
                 _state.update { prev ->
                     val next = prev.copy(cloudBaseUrl = url)
@@ -659,14 +633,6 @@ class AgentViewModel(
             prefs.cloudCustomModel.collect { name ->
                 _state.update { prev ->
                     val next = prev.copy(cloudCustomModel = name)
-                    refresh(next)
-                }
-            }
-        }
-        viewModelScope.launch {
-            prefs.autoFallback.collect { enabled ->
-                _state.update { prev ->
-                    val next = prev.copy(autoFallback = enabled)
                     refresh(next)
                 }
             }
@@ -740,38 +706,6 @@ class AgentViewModel(
                     learnable = false,
                 )
                 _state.update { it.copy(messages = it.messages + notice) }
-            }
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            // One-shot cleanup of orphaned files from prior versions. Safe to
-            // call every boot — only deletes files matching the LEGACY list.
-            ModelManager.cleanupLegacyModelsDir(appContext)
-            // Owner decision (2026-11): the Qwen 7B/3B weights are deleted from
-            // devices that still hold them, before anything can pull again.
-            ModelManager.cleanupRemovedModels(appContext)
-            // A prefs value from an older build ("qwen7b"/"qwen3b") is not a
-            // model this build has; normalise it once instead of carrying aliases.
-            val stored = prefs.localModelId.first()
-            if (ModelChoice.entries.none { it.id == stored }) {
-                prefs.setLocalModelId(ModelChoice.OMNICODER9B.id)
-            }
-            val downloaded = mutableListOf<ModelChoice>()
-            for (m in ModelChoice.entries) {
-                if (ModelManager.isDownloaded(m)) downloaded.add(m)
-            }
-            _state.update { it.copy(downloadedModelIds = downloaded.map { m -> m.id }.toSet()) }
-        }
-        viewModelScope.launch {
-            prefs.localModelId.collect { id ->
-                val choice = ModelChoice.fromId(id)
-                // Engine lifecycle is owned by ModelRepository (audit H-4) —
-                // it serializes swaps behind a mutex and refuses to swap mid-task.
-                val ready = ModelManager.isDownloaded(choice)
-                val bytes = if (ready) ModelManager.bytesOnDisk(choice) else 0L
-                _state.update { prev ->
-                    val next = prev.copy(selectedModelId = id, localModelReady = ready, localBytesOnDisk = bytes)
-                    refresh(next, choice)
-                }
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -858,219 +792,8 @@ class AgentViewModel(
         }
     }
 
-    // ---- Step 9: the Brain screen -------------------------------------------------
-
-    /** Re-reads the brain from disk and the run log from the database. */
-    fun refreshBrain() {
-        viewModelScope.launch(Dispatchers.IO) { reloadBrain() }
-    }
-
-    /**
-     * 0.9.48: a "running" row whose worker is gone is not a live run. Refresh
-     * used to re-read that same row and show no change, and brainBusy stayed
-     * true from it. Repair it to a failed row with an honest sentence before
-     * rendering, so Refresh always reflects reality.
-     */
-    private suspend fun reloadBrain() {
-        val view = try {
-            val dao = db.trainingRunDao()
-            var rows = dao.recent(30)
-            var repaired = false
-            val now = System.currentTimeMillis()
-            for (row in rows) {
-                // 0.9.51: a row inserted a moment ago is not stale. The worker
-                // inserts "running" and only then registers its id, so the old
-                // check could mark a live run failed in that window. Fifteen
-                // seconds is far longer than the insert-to-register gap and
-                // far shorter than a real run.
-                val young = now - row.startedAt < 15_000L
-                if (row.state == "running" && !young && !host.vorv.learn.TrainingWorker.isActive(row.id)) {
-                    dao.finish(
-                        id = row.id,
-                        state = "failed",
-                        finishedAt = now,
-                        generation = row.generation,
-                        steps = row.steps,
-                        trainLoss = row.trainLoss,
-                        valLoss = row.valLoss,
-                        seconds = row.seconds,
-                        message = "Training stopped before this run finished: no worker is running it now. " +
-                            "Nothing was saved; start a new run.",
-                        decision = "",
-                        corpusRows = row.corpusRows,
-                    )
-                    repaired = true
-                }
-            }
-            if (repaired) rows = dao.recent(30)
-            val runs = rows.map {
-                host.vorv.learn.BrainReport.Run(
-                    id = it.id, startedAt = it.startedAt, state = it.state,
-                    generation = it.generation, rung = it.rung, corpusRows = it.corpusRows,
-                    trainLoss = it.trainLoss, valLoss = it.valLoss, seconds = it.seconds,
-                    message = it.message,
-                )
-            }
-            host.vorv.tools.Attempt.of("refresh ledger counts on Brain refresh") { refreshLedgerCounts() }
-            host.vorv.learn.BrainReport.build(host.vorv.learn.BrainPaths.dir(appContext), runs)
-        } catch (t: Throwable) {
-            // A-88: a read failure has its own banner. Writing it into
-            // brainNote mixed it with live notes and nothing could clear it
-            // without also erasing things like "Training started…".
-            _state.update { it.brainReadFailed("Could not read the brain: ${t.javaClass.simpleName}: ${t.message}") }
-            return
-        }
-        _state.update {
-            it.copy(
-                brain = view,
-                // 0.9.51: a running row is shown as running. Stale rows were
-                // repaired above, so this no longer keeps a dead run alive.
-                brainBusy = view.runs.any { r -> r.state == "running" },
-            ).brainReadSucceeded()
-        }
-    }
-
-    /** The owner's own run: allowed on battery, it starts now; nothing waits for a charger. */
-    fun trainNow(steps: Int = host.vorv.learn.TrainingWorker.DEFAULT_STEPS) {
-        viewModelScope.launch {
-            val rows = try {
-                learningStore.count()
-            } catch (t: Throwable) {
-                android.util.Log.w("Vorv/Learn", "ledger count failed: ${t.message}", t)
-                -1
-            }
-            if (rows == 0) {
-                _state.update {
-                    it.copy(brainNote = "Nothing to learn from yet: the ledger is empty. Talk to Vorv first.")
-                }
-                return@launch
-            }
-            if (rows < 0) {
-                _state.update { it.copy(brainNote = "Could not read the learning table, so no training was started.") }
-                return@launch
-            }
-            _state.update {
-                it.copy(
-                    brainBusy = true,
-                    brainNote = "Training started on $rows ledger rows. It starts now and is allowed on battery; " +
-                        "it keeps going if you leave the app.",
-                )
-            }
-            try {
-                host.vorv.learn.TrainingWorker.enqueue(appContext, steps = steps)
-                // 0.9.51: show the new run row now, not after a manual Refresh.
-                refreshBrain()
-            } catch (t: Throwable) {
-                // The state flag must not stay true when the work could not be
-                // queued; say what happened instead of showing a fake start.
-                _state.update {
-                    it.copy(
-                        brainBusy = false,
-                        brainNote = "Could not start training: ${t.message ?: t.javaClass.simpleName}",
-                    )
-                }
-            }
-        }
-    }
-
-    /** One tap back to the previous accepted generation. */
-    fun rollbackBrain() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val root = try {
-                host.vorv.learn.BrainPaths.dir(appContext)
-            } catch (t: Throwable) {
-                _state.update { it.copy(brainNote = "Could not open the brain folder: ${t.message}") }
-                return@launch
-            }
-            val result = host.vorv.learn.GenerationStore(root).rollback()
-            var note = when (result) {
-                is host.vorv.learn.GenerationStore.Result.Ok -> result.message
-                is host.vorv.learn.GenerationStore.Result.Refused -> result.message
-            }
-            if (result is host.vorv.learn.GenerationStore.Result.Ok) {
-                result.generation?.let { gen ->
-                    // The generation store already moved its pointer; this
-                    // mirrors it for the weights reader and a failure is shown.
-                    try {
-                        host.vorv.learn.WeightsStore.setActive(root, gen.id)
-                    } catch (t: Throwable) {
-                        note += " The weights pointer could not be updated: ${t.message}"
-                    }
-                }
-            }
-            _state.update { it.copy(brainNote = note) }
-            refreshBrain()
-        }
-    }
-
-    /**
-     * Step 10: the owner picks the zip a GPU run produced. The phone copies it,
-     * unwraps it, hashes the model, grades it with its own suite and records the
-     * result — accepted or refused, in words. Nothing here trusts the file.
-     */
-    fun importBrainZip(uri: android.net.Uri) {
-        // A-270: an import is its own operation. The training flag is
-        // recomputed from the run log by refreshBrain(), so a trip to the
-        // Brain tab used to clear it and let a second import run.
-        if (_state.value.brainImporting) return
-        viewModelScope.launch(Dispatchers.IO) {
-            _state.update { it.copy(brainImporting = true, brainNote = "Copying the GPU bundle…") }
-            val root = try {
-                host.vorv.learn.BrainPaths.dir(appContext)
-            } catch (t: Throwable) {
-                _state.update { it.copy(brainImporting = false, brainNote = "Could not open the brain folder: ${t.message}") }
-                return@launch
-            }
-            val copy = java.io.File(appContext.cacheDir, "gpu-bundle-${System.currentTimeMillis()}.zip")
-            try {
-                val input = appContext.contentResolver.openInputStream(uri)
-                    ?: throw java.io.IOException("the file picker returned nothing for this file")
-                input.use { from -> copy.outputStream().use { to -> from.copyTo(to) } }
-            } catch (t: Throwable) {
-                copy.delete()
-                _state.update {
-                    it.copy(
-                        brainImporting = false,
-                        brainNote = "The bundle could not be copied into the app: " +
-                            "${t.javaClass.simpleName}: ${t.message}. Nothing was imported.",
-                    )
-                }
-                return@launch
-            }
-
-            val champion = try {
-                host.vorv.learn.GenerationStore(root).champion()?.let { gen ->
-                    host.vorv.learn.Trainer(root).evalRecord(gen.id)
-                        ?: host.vorv.learn.PromotionGate.Report(gen.id, emptyMap(), emptyMap(), gen.valLoss)
-                }
-            } catch (t: Throwable) {
-                android.util.Log.w("Vorv/Learn", "could not read the champion's evaluation: ${t.message}", t)
-                null
-            }
-
-            val result = try {
-                host.vorv.learn.GpuIntake.import(copy, root, champion)
-            } catch (t: Throwable) {
-                android.util.Log.e("Vorv/Learn", "GPU import failed: ${t.message}", t)
-                host.vorv.learn.GpuIntake.Result.Failed(
-                    "The bundle was not imported: ${t.javaClass.simpleName}: ${t.message}"
-                )
-            }
-            copy.delete()
-            val note = when (result) {
-                is host.vorv.learn.GpuIntake.Result.Done ->
-                    "GPU generation ${result.outcome.generation}: ${result.outcome.message}"
-
-                is host.vorv.learn.GpuIntake.Result.Failed -> result.message
-            }
-            _state.update { it.copy(brainImporting = false, brainNote = note) }
-            refreshBrain()
-        }
-    }
-
     fun setScreen(screen: String) {
         _state.update { it.copy(screen = screen) }
-        if (screen == "brain") refreshBrain()
     }
 
     /**
@@ -1134,10 +857,9 @@ class AgentViewModel(
                 _state.update {
                     it.copy(
                         keyTesting = false,
-                        keyTestResult = "✓ ${target.modelId} replied “${(probe.getOrNull() ?: "").take(40)}” — key works. Cloud mode switched ON.",
+                        keyTestResult = "✓ ${target.modelId} replied “${(probe.getOrNull() ?: "").take(40)}” — key works.",
                     )
                 }
-                prefs.setLlmMode("cloud")
             } else {
                 val reason = probe.exceptionOrNull()?.message ?: "unknown error"
                 _state.update { it.copy(keyTesting = false, keyTestResult = "✗ $reason") }
@@ -1527,11 +1249,6 @@ class AgentViewModel(
      */
 
 
-    /** v0.7.0 — arm/disarm the cloud→offline fallback (cloud mode only). */
-    fun setAutoFallback(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) { prefs.setAutoFallback(enabled) }
-    }
-
     /** docs/RULES.md: notes found by meaning (on) or by words only (off). */
     fun setMeaningRecall(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) { prefs.setMeaningRecall(enabled) }
@@ -1661,117 +1378,13 @@ class AgentViewModel(
         }
     }
 
-    fun setLlmMode(mode: String) {
-        viewModelScope.launch(Dispatchers.IO) { prefs.setLlmMode(mode) }
-    }
-
-    /**
-     * Switch the active local model via ModelRepository — refuses while a
-     * task is running and surfaces the honest reason in setupError.
-     */
-    fun setLocalModel(id: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val choice = ModelChoice.fromId(id)
-            try {
-                modelRepository.swapModel(choice)
-                // #167: only a swap that happened may move the saved selection.
-                // Saved first, a refusal (a task is running) left the preference
-                // pointing at a model that was never loaded, and the next send
-                // built from it.
-                prefs.setLocalModelId(id)
-                val ready = ModelManager.isDownloaded(choice)
-                val bytes = if (ready) ModelManager.bytesOnDisk(choice) else 0L
-                _state.update { prev ->
-                    val next = prev.copy(
-                        selectedModelId = id,
-                        localModelReady = ready,
-                        localBytesOnDisk = bytes,
-                        setupError = null,
-                    )
-                    refresh(next, choice)
-                }
-            } catch (e: IllegalStateException) {
-                // The refusal stands and the previous selection stays selected.
-                _state.update { it.copy(setupError = e.message) }
-            }
-        }
-    }
-
     fun setWorkspaceUri(uri: String) {
         viewModelScope.launch(Dispatchers.IO) { prefs.setWorkspaceUri(uri) }
-    }
-
-    /** One-time download of the selected local model, with real progress in state. */
-    fun downloadLocalModel() {
-        if (_state.value.downloadingModel || _state.value.busy) return
-        val choice = ModelChoice.fromId(_state.value.selectedModelId)
-        _state.update { it.copy(downloadingModel = true, downloadProgress = 0, setupError = null) }
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                if (ModelManager.isDownloaded(choice)) {
-                    _state.update { it.copy(downloadingModel = false, downloadProgress = 100) }
-                    return@launch
-                }
-                ModelManager.pull(choice).collect { pct ->
-                    _state.update { it.copy(downloadProgress = pct) }
-                }
-                // Engine creation is lazy now — activeEngine() builds it under
-                // the repository lock on first use. No release/create race here.
-                val newDownloaded = _state.value.downloadedModelIds + choice.id
-                _state.update { prev ->
-                    val next = prev.copy(
-                        localModelReady = true,
-                        localBytesOnDisk = ModelManager.bytesOnDisk(choice),
-                        downloadingModel = false,
-                        downloadedModelIds = newDownloaded,
-                        setupError = null,
-                    )
-                    refresh(next, choice)
-                }
-                db.episodeDao().insert(Episode(kind = "lesson", summary = "Local model downloaded: ${choice.id} — NPU offline mode available"))
-            } catch (e: Exception) {
-                _state.update {
-                    it.copy(
-                        downloadingModel = false,
-                        downloadProgress = 0,
-                        setupError = "Download failed: ${e.message ?: "unknown error"}",
-                    )
-                }
-                db.episodeDao().insert(Episode(kind = "error", summary = "Model download failed for ${choice.id}: ${e.message}"))
-            }
-        }
     }
 
     /** Clear the setup error after the user dismisses it. */
     fun clearSetupError() {
         _state.update { it.copy(setupError = null) }
-    }
-
-    fun deleteLocalModel(choice: ModelChoice) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                modelRepository.deleteModel(choice)
-            } catch (e: IllegalStateException) {
-                _state.update { it.copy(setupError = e.message) }
-                return@launch
-            }
-            val activeId = _state.value.selectedModelId
-            if (activeId == choice.id) {
-                val newDownloaded = _state.value.downloadedModelIds - choice.id
-                _state.update { prev ->
-                    val next = prev.copy(
-                        localModelReady = false,
-                        localBytesOnDisk = 0L,
-                        llmMode = "cloud",
-                        downloadedModelIds = newDownloaded,
-                    )
-                    refresh(next, choice)
-                }
-                prefs.setLlmMode("cloud")
-            } else {
-                _state.update { it.copy(downloadedModelIds = it.downloadedModelIds - choice.id) }
-            }
-        }
     }
 
     // ------------------------------------------------------- consent bridge
@@ -1999,7 +1612,7 @@ class AgentViewModel(
         val job = currentTaskJob
         // 0.9.48: GenieX's native generation does not stop just because the
         // coroutine is cancelled; tell the local engine to stop now too.
-        modelRepository.stopActiveGeneration()
+        
         if (job == null) {
             if (_state.value.busy) {
                 val msg = ChatMessage(
@@ -2329,15 +1942,9 @@ class AgentViewModel(
         val engineAvailable = resolved.usable
         if (!engineAvailable) {
             val why = resolved.reason ?: "no brain is configured yet"
-            val hint = if (s.llmMode == "local") {
-                "I cannot answer: $why\n\nOpen Setup → download the on-phone coder " +
-                    "(5.31 GB for OmniCoder-9B, one time), or add a cloud key there. Then I work."
-            } else {
-                "I cannot answer: $why\n\nTwo ways to give me a brain:\n\n" +
-                    "1. Setup → your provider key → Save & Test (a real reply is required before it counts).\n" +
-                    "2. Setup → download the on-phone coder (~5.31 GB, one time) — offline, no key.\n\n" +
-                    "Setup → Brain health lists every piece and what is wrong with it."
-            }
+            val hint = "I cannot answer: $why\n\nOpen Setup → your provider key → " +
+                "Save & Test (a real reply is required before it counts).\n\n" +
+                "Setup → Brain health lists every piece and what is wrong with it."
             val echo = ChatMessage(role = "user", content = trimmed)
             val hintMsg = ChatMessage(role = "assistant", content = hint, learnable = false)
             _state.update {
@@ -2479,19 +2086,10 @@ class AgentViewModel(
                 // Android throw ForegroundServiceDidNotStartInTimeException.
                 host.vorv.service.AgentService.start(appContext, "Working: ${trimmed.take(40)}")
 
-                val chosenMode = prefs.llmMode.first()
                 // 0.9.18 — the key belongs to the SELECTED provider.
                 val providerId = prefs.cloudProviderId.first()
                     .let(::normalizeProviderId)
                 val key = secrets.keyFor(providerId)
-                val choice = ModelChoice.fromId(prefs.localModelId.first())
-                // No cloud key but an on-phone coder in storage: the coder answers,
-                // and the header says so. Never a silent engine switch — the label
-                // and the episode log both name the brain that actually ran.
-                //
-                // 0.9.19 — the gate and the header now read the SAME answer. When
-                // nothing can reply, the task stops with the reason in the chat
-                // instead of spending a minute discovering it.
                 // #240: a removed model id saved in Setup used to be sent
                 // first on every task, 404, and be saved again — a cycle that
                 // nothing broke. Clear it (and an address saved for the
@@ -2523,7 +2121,6 @@ class AgentViewModel(
                     ?: host.vorv.llm.provider.ProviderRegistry
                         .byIdOrCustom(effectiveProviderId, route?.baseUrl ?: cloudBaseUrl)
                 val facts = brainFacts(_state.value).copy(
-                    llmMode = chosenMode,
                     providerId = effectiveProviderId,
                     providerLabel = effectiveProvider.label,
                     keyPresent = route?.let { it.keyOptional || it.apiKey.isNotBlank() } ?: key.isNotBlank(),
@@ -2531,67 +2128,32 @@ class AgentViewModel(
                     baseUrl = route?.baseUrl ?: cloudBaseUrl,
                     modelId = route?.modelId ?: host.vorv.llm.provider.BrainTarget
                         .resolveFor(savedBaseUrl, customModel, providerId).modelId,
-                    localModelId = choice.id,
-                    localDownloaded = ModelManager.isDownloaded(choice),
                 )
+                // 0.9.19 — the gate and the header read the SAME answer. When
+                // nothing can reply, the task stops with the reason in the chat
+                // instead of spending a minute discovering it.
                 val resolved = BrainChoice.resolve(facts)
                 if (!resolved.usable) {
                     throw IllegalStateException(resolved.reason ?: resolved.notice ?: "no brain can answer yet")
                 }
-                val mode = resolved.mode
-                if (mode != chosenMode) {
-                    runCatching {
-                        db.episodeDao().insert(
-                            Episode(
-                                kind = "lesson",
-                                summary = "No cloud key — this task ran on the on-phone coder (${choice.id})",
-                            )
-                        )
-                    }
-                }
-                val autoFallback = prefs.autoFallback.first()
                 val wsUri = _state.value.workspaceUri.ifBlank { null }
 
-                modelRepository.markBusy(true)
-                val llm: Llm = modelRepository.activeEngine(
-                    mode, key, choice, autoFallback, cloudBaseUrl, customModel,
+                engineRepository.markBusy(true)
+                val llm: Llm = engineRepository.engine(
+                    apiKey = key,
+                    baseUrl = cloudBaseUrl,
+                    customModel = customModel,
                     providerFallbacks = providerFallbacks(cloudBaseUrl, customModel),
                     onFailover = ::recordProviderFailover,
                     router = router,
                 )
-
-                // v0.7.0: every cloud→offline takeover is recorded with its
-                // REAL reason in the episode log — a fallback is visible,
-                // never a silent engine swap.
-                (llm as? FallbackLlm)?.onEngineSwitch = { from, to, reason ->
-                    viewModelScope.launch(Dispatchers.IO) {
-                        runCatching {
-                            db.episodeDao().insert(
-                                Episode(
-                                    kind = "fallback",
-                                    summary = if (to.contains("offline", ignoreCase = true) ||
-                                        to.contains("on-device", ignoreCase = true) ||
-                                        to.contains("NPU", ignoreCase = true)
-                                    ) {
-                                        "Cloud engine failed mid-task — continuing on the offline engine"
-                                    } else {
-                                        "Offline engine could not fit the prompt — continuing on the online engine"
-                                    },
-                                    detailsJson = "{\"from\":\"${from.replace("\"", "'")}\"," +
-                                        "\"to\":\"${to.replace("\"", "'")}\"," +
-                                        "\"reason\":\"${reason.replace("\"", "'").take(300)}\"}",
-                                )
-                            )
-                        }
-                    }
-                }
 
                 // Night session 2026-11-08 — conversation continuity: the
                 // model used to receive ONLY this message (kernel.run starts
                 // a fresh [system, user(prompt)] every task), so "try again"
                 // arrived as two words in a void. Recent turns now ride
                 // along, budget-aware per engine — see buildPromptWithContext.
-                val promptWithContext = buildPromptWithContext(trimmed, localEngine = mode == "local")
+                val promptWithContext = buildPromptWithContext(trimmed)
                 // The owner's rule: once a task is accepted it runs until it is
                 // done, it fails, or he presses STOP. No wall clock cuts it off.
                 // A timed-out model request is reported and retried inside the
@@ -2768,7 +2330,7 @@ class AgentViewModel(
                     currentTaskJob = null
                     activeTaskState = null
                     resumedArchiveThisTask = false
-                    modelRepository.markBusy(false)
+                    engineRepository.markBusy(false)
                     host.vorv.service.AgentService.stop(appContext)
                 }
                 // v0.6.17: the task may have tripped the dead-shell breaker
@@ -2795,7 +2357,7 @@ class AgentViewModel(
      * memory). runCatching guards the whole wake-up: a brain that fails to
      * wake must never kill the task — the prompt ships without the web.
      */
-    internal suspend fun buildPromptWithContext(newMessage: String, localEngine: Boolean): String {
+    internal suspend fun buildPromptWithContext(newMessage: String, localEngine: Boolean = false): String {
         val base = host.vorv.kernel.ConversationPrompt.build(
             newMessage = newMessage,
             // The current user message was ALREADY appended to state by
@@ -3049,11 +2611,9 @@ class AgentViewModel(
             runCatching { taskStateStore.checkpoint(bootState) }
             host.vorv.service.AgentService.start(appContext, "Working: boot self-diagnosis")
             try {
-                val chosenMode = prefs.llmMode.first()
                 val bootPid = prefs.cloudProviderId.first()
                     .let(::normalizeProviderId)
                 val key = secrets.keyFor(bootPid)
-                val choice = ModelChoice.fromId(prefs.localModelId.first())
                 val bootSavedBase = prefs.cloudBaseUrl.first()
                 val bootTaskModel = host.vorv.llm.provider.ProviderRegistry.normalizeSavedModel(
                     bootPid,
@@ -3072,7 +2632,6 @@ class AgentViewModel(
                     ?: host.vorv.llm.provider.ProviderRegistry
                         .byIdOrCustom(bootEffectivePid, bootRoute?.baseUrl ?: cloudBaseUrl)
                 val bootFacts = brainFacts(_state.value).copy(
-                    llmMode = chosenMode,
                     providerId = bootEffectivePid,
                     providerLabel = bootProvider.label,
                     keyPresent = bootRoute?.let { it.keyOptional || it.apiKey.isNotBlank() } ?: key.isNotBlank(),
@@ -3080,30 +2639,18 @@ class AgentViewModel(
                     baseUrl = bootRoute?.baseUrl ?: cloudBaseUrl,
                     modelId = bootRoute?.modelId ?: host.vorv.llm.provider.BrainTarget
                         .resolveFor(bootSavedBase, customModel, bootPid).modelId,
-                    localModelId = choice.id,
-                    localDownloaded = ModelManager.isDownloaded(choice),
                 )
                 val resolved = BrainChoice.resolve(bootFacts)
                 if (!resolved.usable) {
                     throw IllegalStateException(resolved.reason ?: resolved.notice ?: "no brain can answer yet")
                 }
-                val mode = resolved.mode
-                if (mode != chosenMode) {
-                    runCatching {
-                        db.episodeDao().insert(
-                            Episode(
-                                kind = "lesson",
-                                summary = "No cloud key — this task ran on the on-phone coder (${choice.id})",
-                            )
-                        )
-                    }
-                }
-                val autoFallback = prefs.autoFallback.first()
                 val wsUri = _state.value.workspaceUri.ifBlank { null }
 
-                modelRepository.markBusy(true)
-                val llm: Llm = modelRepository.activeEngine(
-                    mode, key, choice, autoFallback, cloudBaseUrl, customModel,
+                engineRepository.markBusy(true)
+                val llm: Llm = engineRepository.engine(
+                    apiKey = key,
+                    baseUrl = cloudBaseUrl,
+                    customModel = customModel,
                     providerFallbacks = providerFallbacks(cloudBaseUrl, customModel),
                     onFailover = ::recordProviderFailover,
                     router = router,
@@ -3251,7 +2798,7 @@ class AgentViewModel(
                 if (currentTaskJob === self) {
                     currentTaskJob = null
                     activeTaskState = null
-                    modelRepository.markBusy(false)
+                    engineRepository.markBusy(false)
                     host.vorv.service.AgentService.stop(appContext)
                 }
                 refreshSessionGrants()
@@ -3426,15 +2973,6 @@ class AgentViewModel(
      */
     fun clearAllData() {
         if (_state.value.busy) return
-        // A GPU import is writing into files/brain right now. Deleting the tree
-        // underneath it can leave the generation it is streaming behind, so the
-        // wipe waits instead of claiming a total it cannot make.
-        if (_state.value.brainImporting) {
-            _state.update {
-                it.copy(brainNote = "A GPU bundle is still being imported. Let it finish, then delete.")
-            }
-            return
-        }
         viewModelScope.launch(Dispatchers.IO) {
             _state.update { it.copy(dataWipeNote = null) }
             // A-41: a Boolean could not tell a refusal from a dialog nobody
@@ -3460,10 +2998,6 @@ class AgentViewModel(
                 return@launch
             }
 
-            // #169: a queued or paused training run would recreate the brain
-            // folder after the wipe, so it is stopped before the files go.
-            runCatching { host.vorv.learn.TrainingWorker.cancelPending(appContext) }
-
             // 1. Cancel every registered reminder's WorkManager unique work.
             runCatching {
                 val wm = androidx.work.WorkManager.getInstance(appContext)
@@ -3486,14 +3020,9 @@ class AgentViewModel(
             // after a total wipe would be impossible and misleading.
             runCatching { taskStateStore.clear() }
             // A-269: the ledger counts are not Room flows, so the wipe must
-            // re-read them; otherwise "Train now" stays enabled on an empty
-            // table. (#176: no pairing fields remain in memory — the prompt
-            // travels on the message itself.)
+            // re-read them. (#176: no pairing fields remain in memory — the
+            // prompt travels on the message itself.)
             refreshLedgerCounts()
-            // #169: the Brain screen must not keep showing the champion that
-            // was just deleted. refreshBrain re-reads the now-missing folder
-            // and reports an empty brain.
-            refreshBrain()
             db.episodeDao().insert(Episode(kind = "boot", summary = "All data cleared by user"))
         }
     }
@@ -3511,12 +3040,7 @@ class AgentViewModel(
         stopWatchdogExecutor.shutdownNow()
         // Release native memory + the headless WebView (audit L-7).
         tools.filterIsInstance<BrowserAutomateTool>().forEach { it.destroy() }
-        modelRepository.markBusy(false)
-        // shutdown() is suspend — run it on the application scope, which
-        // outlives the ViewModel.
-        (appContext as? VorvApplication)?.appScope?.launch(Dispatchers.IO) {
-            runCatching { modelRepository.shutdown() }
-        }
+        engineRepository.markBusy(false)
         super.onCleared()
     }
 
@@ -3526,7 +3050,6 @@ class AgentViewModel(
      * in prefs can never be labelled while the gate refuses it (screenshot 3).
      */
     private fun brainFacts(s: AgentState): BrainFacts {
-        val choice = ModelChoice.fromId(s.selectedModelId)
         val base = host.vorv.llm.BrainState.facts.value
         val providerId = s.providerId.let(::normalizeProviderId)
         val savedBase = host.vorv.llm.provider.BrainTarget.baseFor(s.cloudBaseUrl, providerId)
@@ -3542,7 +3065,6 @@ class AgentViewModel(
             ?: host.vorv.llm.provider.ProviderRegistry
                 .byIdOrCustom(effectiveProviderId, route?.baseUrl ?: savedBase)
         return base.copy(
-            llmMode = s.llmMode,
             providerId = effectiveProviderId,
             providerLabel = provider.label,
             keyReadError = s.keyReadError,
@@ -3550,26 +3072,18 @@ class AgentViewModel(
             modelId = route?.modelId ?: savedModel,
             keyPresent = route?.let { it.keyOptional || it.apiKey.isNotBlank() } ?: secrets.keyFor(providerId).isNotBlank(),
             buildLabel = "v${host.vorv.BuildConfig.VERSION_NAME}+${host.vorv.BuildConfig.GIT_SHA}",
-            localModelId = choice.id,
-            localModelName = choice.displayName.substringBefore("(").trim(),
-            localDownloaded = s.localModelReady,
-            localExpectedBytes = choice.approxBytes,
-            // #168: the bytes on disk are a measurement, never the catalogue's
-            // approximate size. Nothing measured means nothing shown.
-            localBytes = if (s.localModelReady) s.localBytesOnDisk else 0L,
         )
     }
 
     /** Applies the one resolution to the state: label, sentence, health rows. */
-    private fun refresh(s: AgentState, choice: ModelChoice = ModelChoice.fromId(s.selectedModelId)): AgentState {
-        val facts = brainFacts(s.copy(selectedModelId = choice.id))
+    private fun refresh(s: AgentState): AgentState {
+        val facts = brainFacts(s)
         val r = BrainChoice.resolve(facts)
         // A-267: the facts emission that follows a failover must not put the
         // chosen provider's name back over the notice; only a new turn does.
         val labelled = s.withResolvedLlmLabel(r.label)
         val resolved = labelled.copy(
-            resolvedMode = r.mode,
-            engineSummary = BrainChoice.setupSummary(facts, r, labelled.currentLlmLabel, labelled.autoFallback),
+            engineSummary = BrainChoice.setupSummary(facts, r, labelled.currentLlmLabel),
         )
         return resolved.copy(
             brainChecks = BrainDoctor.diagnose(facts),
@@ -3592,7 +3106,7 @@ class AgentViewModel(
                 restingUntil = router.restingUntil(p.id),
             )
         }
-        val current = if (s.resolvedMode == "local") s.currentLlmLabel else inUseLabel(s)
+        val current = inUseLabel(s)
         return host.vorv.llm.provider.ProviderPool.statusText(
             current = current,
             doors = doors,
@@ -3702,12 +3216,12 @@ class AgentViewModel(
             db: VorvDatabase,
             prefs: VorvPrefs,
             secrets: SecretsStore,
-            modelRepository: ModelRepository,
+            engineRepository: EngineRepository,
             ctx: Context,
         ) = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                AgentViewModel(db, prefs, secrets, modelRepository, ctx.applicationContext) as T
+                AgentViewModel(db, prefs, secrets, engineRepository, ctx.applicationContext) as T
         }
     }
 }

@@ -185,9 +185,12 @@ data class LearningRowEntity(
 )
 
 /**
- * Step 9: one row per training run. The Brain screen reads this table, so a
- * run that refuses to start, gets refused by the gate, or dies in the middle
- * leaves a visible record instead of vanishing.
+ * Step 9: one row per training run.
+ *
+ * The on-phone trainer was removed on 2026-12-25 (owner's ruling: training is
+ * killed), so nothing writes or reads this table any more. It stays in the
+ * schema so existing databases open without a destructive migration; the
+ * table is simply unused.
  */
 @Entity(tableName = "training_runs", indices = [Index("startedAt"), Index("generation")])
 data class TrainingRunEntity(

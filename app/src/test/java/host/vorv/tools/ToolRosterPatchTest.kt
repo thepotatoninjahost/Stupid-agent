@@ -11,7 +11,7 @@ import host.vorv.AgentViewModel
 import host.vorv.data.SecretsStore
 import host.vorv.data.VorvDatabase
 import host.vorv.data.VorvPrefs
-import host.vorv.llm.ModelRepository
+import host.vorv.llm.EngineRepository
 import host.vorv.testutil.JavacFixture
 import host.vorv.watchdog.PatchRegistry
 import host.vorv.watchdog.UrlShadowLoader
@@ -60,7 +60,7 @@ class ToolRosterPatchTest {
             base,
             base.getSharedPreferences("roster-patch-test-secrets", Context.MODE_PRIVATE),
         )
-        vm = AgentViewModel(db, prefs, secrets, ModelRepository(sandbox), sandbox)
+        vm = AgentViewModel(db, prefs, secrets, EngineRepository(), sandbox)
     }
 
     @After

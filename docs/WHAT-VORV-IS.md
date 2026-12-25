@@ -1,5 +1,13 @@
 # What Vorv is
 
+> **Update, 25 December 2026.** The owner removed the on-phone model (OmniCoder-9B /
+> Qualcomm GenieX) and the on-phone trainer on this date ("training is killed").
+> The app is now cloud-only: it must have internet and a provider key to think.
+> Everything below was accurate for the 10 December 2026 tree it describes; line
+> references to `LocalLlm.kt`, `ModelManager.kt`, `Trainer.kt`, `TrainingWorker.kt`,
+> `GpuImport.kt`, `VorvCore.kt` and the "Download"/"Train" screens now point at files
+> that no longer exist. See `WORKLOG.md` entry "2026-12-25 (4)".
+
 A plain-language map of this app, for its owner. Written on 10 December 2026 from the code in this repository. No app code was changed. Nothing was built or run: I did not open the app, start a task, or run the tests.
 
 All paths are from the project root. In the proof lines below, a short name like `AgentViewModel.kt:1504` means `app/src/main/java/host/vorv/AgentViewModel.kt`, line 1504. Documents keep their `docs/` path. A "line" is one numbered line in a text file.

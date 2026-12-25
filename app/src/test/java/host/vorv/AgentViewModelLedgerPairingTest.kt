@@ -12,7 +12,7 @@ import host.vorv.data.VorvDatabase
 import host.vorv.data.VorvPrefs
 import host.vorv.data.entity.LearningRowEntity
 import host.vorv.learn.LearningLedger
-import host.vorv.llm.ModelRepository
+import host.vorv.llm.EngineRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -70,7 +70,7 @@ class AgentViewModelLedgerPairingTest {
             base,
             base.getSharedPreferences("ledger-pairing-test-secrets", Context.MODE_PRIVATE),
         )
-        vm = AgentViewModel(db, prefs, secrets, ModelRepository(sandbox), sandbox)
+        vm = AgentViewModel(db, prefs, secrets, EngineRepository(), sandbox)
     }
 
     @After

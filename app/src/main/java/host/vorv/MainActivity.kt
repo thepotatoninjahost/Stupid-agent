@@ -53,7 +53,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.geniex.sdk.GenieXSdk
 import host.vorv.healer.CrashParser
 import host.vorv.healer.FixPlan
 import host.vorv.healer.FixStep
@@ -65,7 +64,6 @@ import host.vorv.healer.HealingAgent
 import host.vorv.healer.PatchProposal
 import host.vorv.watchdog.PatchApprovalBroker
 import host.vorv.watchdog.PatchConsent
-import host.vorv.llm.ModelManager
 import host.vorv.ui.VorvApp
 import host.vorv.ui.theme.VorvTheme
 import host.vorv.watchdog.PatchRegistry
@@ -172,51 +170,14 @@ class MainActivity : ComponentActivity() {
         // Probation rollbacks from this boot's VorvApplication (patch gate).
         val rolledBack = app.rolledBackPatches
 
-        // Clean up legacy model files. A device upgraded from v0.4.0 can hold a
-        // multi-GB GGUF under filesDir/models and the recursive delete is one
-        // blocking syscall per file, so it runs on a worker thread, never on
-        // the one drawing the first frame (#178/A-1).
+        // Remove the on-phone model the owner deleted on 2026-12-25. A device
+        // that pulled OmniCoder-9B (5.31 GB) still holds the weights under
+        // filesDir/geniex; the recursive delete is one blocking syscall per
+        // file, so it runs on a worker thread, never on the frame thread.
         lifecycleScope.launch(Dispatchers.IO) {
-            BootTracer.step(this@MainActivity, "cleanup_legacy_models_begin")
-            ModelManager.cleanupLegacyModelsDirOnBoot(applicationContext)
-            BootTracer.step(this@MainActivity, "cleanup_legacy_models_end")
-        }
-
-        // Initialize GenieX SDK — skip it in safe mode, and skip it for one
-        // boot when the previous launch died while it was starting (the
-        // crash-repair pass decided that; without this the app crashes in the
-        // same place forever).
-        if (app.safeMode) {
-            BootTracer.step(this, "geniex_init_SKIPPED", "safe mode")
-            Log.w(TAG, "SAFE MODE: skipping GenieX init")
-        } else if (app.suppressNativeThisBoot) {
-            BootTracer.step(this, "geniex_init_SKIPPED", "crash repair: died mid-init last boot")
-            Log.w(TAG, "CRASH REPAIR: skipping GenieX init for this boot")
-        } else {
-            BootTracer.step(this, "geniex_init_begin")
-            GenieXSdk.getInstance().init(this, object : GenieXSdk.InitCallback {
-                override fun onSuccess() {
-                    BootTracer.step(this@MainActivity, "geniex_init_success")
-                    Log.i(TAG, "GenieX SDK initialized")
-                    lifecycleScope.launch(Dispatchers.IO) {
-                        // Step 4: one gate, and a failure that is neither thrown
-                        // away nor retried silently forever.
-                        runCatching { ModelManager.ensureInit() }
-                            .onFailure {
-                                BootTracer.step(this@MainActivity, "geniex_modelmgr_init_failed", it.message)
-                                Log.e(TAG, "GenieX ModelManager init failed: ${it.message}", it)
-                            }
-                            .onSuccess {
-                                BootTracer.step(this@MainActivity, "geniex_modelmgr_init_ok")
-                            }
-                    }
-                }
-                override fun onFailure(reason: String) {
-                    BootTracer.step(this@MainActivity, "geniex_init_failed", reason)
-                    Log.e(TAG, "GenieX SDK init failed: $reason")
-                }
-            })
-            BootTracer.step(this, "geniex_init_after_call")
+            BootTracer.step(this@MainActivity, "cleanup_local_model_begin")
+            host.vorv.llm.LocalModelFiles.removeAll(applicationContext)
+            BootTracer.step(this@MainActivity, "cleanup_local_model_end")
         }
 
         // Ask for notification permission once.
@@ -286,7 +247,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             VorvTheme {
                 val vm: AgentViewModel = viewModel(factory = AgentViewModel.factory(
-                    app.db, app.prefs, app.secrets, app.modelRepository, applicationContext
+                    app.db, app.prefs, app.secrets, app.engineRepository, applicationContext
                 ))
 
                 // Load crash log text for the dialog.
@@ -599,8 +560,8 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * On-device crash ANALYSIS (audit H-4): runs the healer in THIS (main)
-     * process, on explicit user request, and writes a diagnostic bundle.
+     * Crash ANALYSIS (audit H-4): runs the healer in THIS (main) process, on
+     * explicit user request, and writes a diagnostic bundle.
      * It never compiles or applies anything — the output is a report for the
      * user. The watchdog no longer runs the LLM itself (audit M-8).
      */
@@ -608,40 +569,27 @@ class MainActivity : ComponentActivity() {
         if (crashText.isBlank()) return
         val app = application as VorvApplication
         if (app.safeMode) {
-            Toast.makeText(this, "Safe mode — GenieX is not initialized, analysis unavailable.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Safe mode is active, so analysis is unavailable.", Toast.LENGTH_LONG).show()
             return
         }
-        // N-L8 (VRA-2026-1103): refuse when a chat task is running — the
-        // repair builds its own native engine; running it next to the
-        // task's engine doubles NPU memory for no benefit.
-        if (app.modelRepository.busy) {
-            Toast.makeText(this, "A task is running — wait for it to finish before on-device analysis.", Toast.LENGTH_LONG).show()
+        // Refuse when a chat task is running: analysis would compete with the
+        // task's own engine for the same key and rate budget.
+        if (app.engineRepository.busy) {
+            Toast.makeText(this, "A task is running — wait for it to finish before analysis.", Toast.LENGTH_LONG).show()
             return
         }
-        Toast.makeText(this, "Analyzing crash on-device…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Analyzing crash…", Toast.LENGTH_SHORT).show()
         lifecycleScope.launch(Dispatchers.IO) {
             try {
-                // Analysis runs on the on-device model, when it is downloaded.
-                val repairModel = ModelManager.bestRepairModel()
-                if (repairModel == null) {
-                    toastMain("No coder model is downloaded — analysis needs one (Setup tab).")
+                // Analysis runs on the configured cloud provider.
+                val resolved = host.vorv.healer.RepairModelResolver.resolve(
+                    context = app, prefs = app.prefs, secrets = app.secrets,
+                )
+                if (resolved == null) {
+                    toastMain(host.vorv.healer.RepairModelResolver.NO_MODEL_MESSAGE)
                     return@launch
                 }
-                // M-3 (code review, 2026-11): engine acquisition through the
-                // repository — single H-4 ledger, and REUSE of the resident
-                // engine when it already is the strongest repair model (no
-                // second native instance on the NPU).
-                val handle = app.modelRepository.acquireRepairEngine()
-                val repairLlm = handle.llm
-                if (repairLlm == null) {
-                    toastMain("No coder model is downloaded — analysis needs one (Setup tab).")
-                    return@launch
-                }
-                val bundle = try {
-                    healAgent(repairLlm).produceDiagnosticBundle(crashText, bootTrace)
-                } finally {
-                    if (handle.owned) repairLlm.release()
-                }
+                val bundle = healAgent(resolved.llm).produceDiagnosticBundle(crashText, bootTrace)
                 toastMain("Analysis saved to ${bundle.bundleDir.absolutePath}")
             } catch (e: Exception) {
                 Log.e(TAG, "crash analysis failed: ${e.message}", e)
@@ -684,26 +632,23 @@ class MainActivity : ComponentActivity() {
         return lifecycleScope.launch(Dispatchers.IO) {
             try {
                 if (app.safeMode) {
-                    onDone(false, "Safe mode is active — GenieX is not initialized, " +
-                        "self-repair unavailable. Use 'Retry normal boot' first.", false)
+                    onDone(false, "Safe mode is active, " +
+                        "so self-repair is unavailable. Use 'Retry normal boot' first.", false)
                     return@launch
                 }
-                // N-L8 (VRA-2026-1103): refuse while a chat task is running —
-                // the repair engine plus the task engine would be two native
-                // GenieX instances on the NPU at once.
-                if (app.modelRepository.busy) {
+                // Refuse while a chat task is running: the repair engine plus
+                // the task engine would spend the same key and rate budget.
+                if (app.engineRepository.busy) {
                     onDone(false, "A task is running — wait for it to finish before " +
                         "self-repair. Nothing was changed.", false)
                     return@launch
                 }
-                // Local on-device coder model first, else the configured cloud
-                // provider chain (for example NVIDIA). Refuse only when no
-                // model of any kind can be reached.
-                val localModel = host.vorv.healer.RepairModelResolver.localRepairModelOrNull()
+                // The configured cloud provider chain (for example NVIDIA).
+                // Refuse only when no provider can be reached.
                 val cloudRoutes = host.vorv.healer.RepairModelResolver.cloudRoutes(
                     app.prefs, app.secrets,
                 )
-                if (localModel == null && cloudRoutes.isEmpty()) {
+                if (cloudRoutes.isEmpty()) {
                     onDone(false, host.vorv.healer.RepairModelResolver.NO_MODEL_MESSAGE, false)
                     return@launch
                 }
@@ -770,45 +715,37 @@ class MainActivity : ComponentActivity() {
                     return@launch
                 }
 
-                // M-3 (code review, 2026-11): local engine acquisition goes
-                // through the repository (single H-4 ledger, REUSE of the
-                // resident engine); a cloud-only setup uses the provider
-                // chain through the same resolver as self_fix.
+                // The provider chain goes through the same resolver as self_fix.
                 val resolved = host.vorv.healer.RepairModelResolver.resolve(
                     context = applicationContext,
                     prefs = app.prefs,
                     secrets = app.secrets,
-                    localModel = localModel,
                 )
                 if (resolved == null) {
                     onDone(false, host.vorv.healer.RepairModelResolver.NO_MODEL_MESSAGE, false)
                     return@launch
                 }
                 val repairLlm = resolved.llm
-                val result = try {
-                    // allowedTargets keeps the heal inside the approved plan;
-                    // the device still signs each patch (requestPatchConsent),
-                    // because an in-app "yes" is not a verifiable token.
-                    healAgent(repairLlm).modify(
-                        HealRequest(
-                            problem = "Vorv crashed. Fix the bug that caused this crash.\n" +
-                                "Stack trace:\n" + crashText.take(20_000) +
-                                (if (bootTrace.isNotBlank()) {
-                                    "\nBoot breadcrumbs before the crash:\n" +
-                                        bootTrace.take(20_000)
-                                } else {
-                                    ""
-                                }),
-                            diagnostics = crashText.take(20_000),
-                            targetClass = crashed,
-                            patchIdPrefix = "heal",
-                            allowedTargets = plan.targetClasses,
-                        ),
-                        workspaceUri,
-                    ) { proposal -> requestPatchConsent(proposal) }
-                } finally {
-                    resolved.ownedLocal?.release()
-                }
+                // allowedTargets keeps the heal inside the approved plan;
+                // the device still signs each patch (requestPatchConsent),
+                // because an in-app "yes" is not a verifiable token.
+                val result = healAgent(repairLlm).modify(
+                    HealRequest(
+                        problem = "Vorv crashed. Fix the bug that caused this crash.\n" +
+                            "Stack trace:\n" + crashText.take(20_000) +
+                            (if (bootTrace.isNotBlank()) {
+                                "\nBoot breadcrumbs before the crash:\n" +
+                                    bootTrace.take(20_000)
+                            } else {
+                                ""
+                            }),
+                        diagnostics = crashText.take(20_000),
+                        targetClass = crashed,
+                        patchIdPrefix = "heal",
+                        allowedTargets = plan.targetClasses,
+                    ),
+                    workspaceUri,
+                ) { proposal -> requestPatchConsent(proposal) }
                 PlanStore.recordStep(
                     applicationContext, plan.id, 1,
                     if (result.success) "patched" else "failed", result.patchId, result.error,
