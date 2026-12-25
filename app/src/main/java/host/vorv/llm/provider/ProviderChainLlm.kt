@@ -123,6 +123,29 @@ class ProviderChainLlm(
      */
     internal fun routesForThisStep(): List<Route> =
         ordered.filter { !router.isResting(it.providerId) && !router.keyRefused(it.providerId) }
+            .mapNotNull { liveRoute(it) }
+
+    /**
+     * A route with any model the router has put to rest removed. A bad model
+     * (a retired id, a "degraded function") rests only that model, so the same
+     * working door must still answer on another of its models; when every
+     * model at the door is resting, the door is left out for this step.
+     */
+    private fun liveRoute(route: Route): Route? {
+        val all = (listOf(route.modelId) + route.alternateModels)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        val models = all.filter { !router.isModelResting(route.providerId, it) }
+        if (models.isEmpty()) return null
+        if (models == all) return route
+        val prefix = route.label.removeSuffix(route.modelId)
+        return route.copy(
+            modelId = models.first(),
+            label = prefix + models.first(),
+            alternateModels = models.drop(1),
+        )
+    }
 
     override suspend fun step(messages: List<Llm.Message>, tools: List<Llm.ToolSpec>): Llm.LlmResponse =
         runStep(messages, tools, null)
@@ -204,6 +227,8 @@ class ProviderChainLlm(
                         continue
                     }
                     router.record(route.providerId, 200)
+                    // This model answered, so any earlier rest on it is over.
+                    router.recordModel(route.providerId, attemptRoute.modelId, 200)
                     answeredBy = attemptRoute.label
                     lastFailure = if (failures.isEmpty()) null else failures.joinToString("; ")
                     if (failures.isNotEmpty()) {
@@ -240,7 +265,17 @@ class ProviderChainLlm(
                     lastFailure = "${attemptRoute.label}: ${e.message}"
                     throw e
                 } catch (e: LlmHttpException) {
-                    router.record(route.providerId, e.code, e.message ?: "", keyless = route.keyOptional)
+                    // A refusal that is about THIS model (a retired id, a
+                    // "degraded function", an id the key may not use) rests the
+                    // model, not the whole door: the same door's other models
+                    // must still be usable, and the door must not be taken out
+                    // for hours because one id is wrong. Key, quota and outage
+                    // refusals stay facts about the door.
+                    if (modelMayDiffer(e)) {
+                        router.recordModel(route.providerId, attemptRoute.modelId, e.code, e.message ?: "")
+                    } else {
+                        router.record(route.providerId, e.code, e.message ?: "", keyless = route.keyOptional)
+                    }
                     lastCode = e.code
                     if (emittedThisRoute) {
                         lastFailure = "${attemptRoute.label}: ${e.message} (after partial text)"

@@ -53,6 +53,122 @@ class ProviderRouter(
     /** It refused the key it was given; only a new key clears this. */
     fun keyRefused(id: String): Boolean = state(id).health == Health.BROKEN_KEY
 
+    // ---------------------------------------------------------- one model's health
+    //
+    // A door can be fine while ONE model at it is refused or retired (HTTP 404
+    // "no such model", 410 "gone", 400 "degraded function", an id the key may
+    // not use). The owner's rule is to move on and keep working, so that is a
+    // fact about the MODEL, not the whole door: it must not take a working
+    // door out for hours, and it must not be retried on the next step. This
+    // table remembers the bad ids per door. A success on the same id clears it.
+
+    private val modelStates = LinkedHashMap<String, State>()
+
+    private fun modelKey(id: String, model: String): String = id + "\u0000" + model.trim()
+
+    /** One model's health at one door. */
+    fun modelState(id: String, model: String): State = modelStates[modelKey(id, model)] ?: State()
+
+    /** True while this MODEL at this door should not be tried. */
+    fun isModelResting(id: String, model: String): Boolean = modelState(id, model).until > clock()
+
+    /** When this model's rest ends, or null when it is not resting. */
+    fun modelRestingUntil(id: String, model: String): Long? =
+        modelState(id, model).until.takeIf { it > clock() }
+
+    /**
+     * Records the outcome of a call that failed because of the MODEL, not the
+     * key or the door's quota: 404/410 (bad or retired id), a 400/422 that
+     * blames the model ("degraded function"), or a model that timed out. A
+     * structural refusal rests the id for the door's daily time; a transient
+     * one for its rate-limit time. A 200 clears it.
+     */
+    fun recordModel(
+        id: String,
+        model: String,
+        code: Int?,
+        errorText: String = "",
+        timedOut: Boolean = false,
+    ): State {
+        val now = clock()
+        val key = modelKey(id, model)
+        val prev = modelStates[key] ?: State()
+        val daily = looksDaily(errorText) || code == 404 || code == 410 || code == 402
+        val next = when {
+            code in 200..299 -> prev.copy(health = Health.OK, detail = "", until = 0L, wins = prev.wins + 1, code = code)
+            code == null && timedOut -> prev.copy(
+                health = Health.BUSY,
+                detail = "it did not answer in time",
+                until = now + restMs(id, daily = false),
+                losses = prev.losses + 1,
+                code = null,
+            )
+            code == null -> prev.copy(
+                health = Health.BUSY,
+                detail = errorText.ifBlank { "the model did not answer" },
+                until = now + restMs(id, daily = false),
+                losses = prev.losses + 1,
+                code = null,
+            )
+            code == 404 || code == 410 -> prev.copy(
+                health = Health.NOT_FOUND,
+                detail = errorText.ifBlank { "this door does not serve that model" },
+                until = now + restMs(id, daily = true),
+                losses = prev.losses + 1,
+                code = code,
+            )
+            code == 402 -> prev.copy(
+                health = Health.NO_CREDIT,
+                detail = "it is out of free credit for that model",
+                until = now + restMs(id, daily = true),
+                losses = prev.losses + 1,
+                code = code,
+            )
+            code == 429 && daily -> prev.copy(
+                health = Health.NO_CREDIT,
+                detail = "that model used up its free allowance for today",
+                until = now + restMs(id, daily = true),
+                losses = prev.losses + 1,
+                code = code,
+            )
+            code == 429 -> prev.copy(
+                health = Health.BUSY,
+                detail = "the door is rate-limiting this model",
+                until = now + restMs(id, daily = false),
+                losses = prev.losses + 1,
+                code = code,
+            )
+            code in 400..499 -> prev.copy(
+                health = Health.BUSY,
+                detail = errorText.ifBlank { "that model could not run (HTTP $code)" },
+                until = now + restMs(id, daily = true),
+                losses = prev.losses + 1,
+                code = code,
+            )
+            code in 500..599 -> prev.copy(
+                health = Health.BUSY,
+                detail = "the door is having an outage (HTTP $code)",
+                until = now + restMs(id, daily = false),
+                losses = prev.losses + 1,
+                code = code,
+            )
+            else -> prev.copy(
+                health = Health.BUSY,
+                detail = errorText,
+                until = now + restMs(id, daily = true),
+                losses = prev.losses + 1,
+                code = code,
+            )
+        }
+        modelStates[key] = next
+        return next
+    }
+
+    /** Forget one model's rest (e.g. the owner edited the id). */
+    fun forgetModel(id: String, model: String) {
+        modelStates.remove(modelKey(id, model))
+    }
+
     /**
      * Records the outcome of one Setup probe. A passing probe is a real HTTP
      * 200, not a transport failure: recording `code = null` here used to put
@@ -209,10 +325,13 @@ class ProviderRouter(
 
     fun forget(id: String) {
         states.remove(id)
+        val prefix = "$id\u0000"
+        modelStates.keys.removeIf { it.startsWith(prefix) }
     }
 
     fun clear() {
         states.clear()
+        modelStates.clear()
         switchDay = -1L
         switchCount = 0
     }

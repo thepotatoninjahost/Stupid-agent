@@ -1,4 +1,33 @@
+## 2026-12-25 (8) — skip the models that are paid, refused or resting, and use the real model list (0.9.83-beta, code 130)
+
+**What he asked for.** "Build it" — the gap named at the end of entry (7): Vorv should skip a model that is paid, refused, or resting **for his specific keys**, using the real `GET /models` list and the router's rest state, and try the benchmark order only among models that actually work right now.
+
+**A real bug this fixed.** Before this change, a 404/410 on ONE model id (a retired or wrong id) was recorded as a fault of the whole DOOR, and a 404 rested that door for six hours. So one stale id could take a working provider out of service even though the same key served other models fine. Now that is a fact about the MODEL, not the door.
+
+**What changed.**
+
+- `ProviderRouter` keeps per-model health (`recordModel`, `isModelResting`, `modelRestingUntil`, `forgetModel`), keyed by door + model id. A structural refusal (404/410/degraded 400/422) rests that id for the door's daily time; a burst (429) for its short time; a 200 clears it. `forget(door)` and `clear()` wipe model rests too.
+- `ProviderChainLlm` now records a model-specific refusal against the model (not the door), clears it on success, and `routesForThisStep` drops any model the router has put to rest and promotes the door's next working model. When every model at a door is resting the door is left out for that step — but the door itself is never put to rest for a model fault. Key, quota and outage refusals stay facts about the door, exactly as before.
+- `ProviderPool.routes` builds each door's candidate models from the curated ids **plus** the door's real cached `GET /models` list, keeps only free-or-unknown-price ids (a model whose listed price is known and non-zero is dropped), drops ids the router says are resting, ranks by `CodingRanking`, and keeps up to three working alternates. The saved model is still a candidate, so the owner's own custom address is never dropped for being absent from a list.
+- `routesFor` takes the `ModelCatalog` and `ProviderRouter`; `AgentViewModel` passes both at its six call sites (send path, app-build list, boot diagnosis, header facts, status, in-use label).
+- A throttled (at most once every six hours per door), non-blocking background refresh fetches each keyed free door's `GET /models`, so the real list is used on later sends without making him wait. A failed fetch is kept as an errored listing and the route builder falls back to the curated ids.
+
+**Honest limits.**
+
+- The live list only helps once a listing is cached. On the very first send after install Vorv uses the curated ids (Setup → Test, or the new background refresh, fills the list; the next send uses it). Nothing pretends otherwise.
+- A door's real list is only as good as what the provider returns; if it errors or is empty, Vorv keeps the curated free ids.
+- The background refresh makes real network calls to the model-list endpoints (no chat, no key spent on tokens) for free doors that have a key.
+
+**Checked.**
+
+- `:app:compileDebugKotlin` — BUILD SUCCESSFUL.
+- `LANG=C.utf8 ./gradlew :app:testDebugUnitTest` — **1,903 tests, 0 failures, 0 errors, 6 skipped** across 352 result files (15 more than 0.9.82's 1,888). New: `ProviderRouterModelRestTest` (6), `ProviderChainModelRestTest` (3), `ProviderPoolCatalogTest` (6).
+- `versionCode` 130, `versionName "0.9.83-beta"`, `app/vorv-debug.pin` `version-code=130` in the same change.
+
+**Not proven on the phone.** No install, no live provider call, and no real `GET /models` watched this session. The skipping, model-level rest, catalog filtering and ranking are proven by unit tests (including a local HTTP-free fake engine and a seeded catalog) and by reading every call site — not by watching it run on the S25. The next `main` build is the proof.
+
 ## 2026-12-25 (7) — free means free: no paid model is ever used, and the arrows are gone (0.9.82-beta, code 129)
+
 
 **A correction I owed him.** 0.9.81 shipped up/down arrows so he could reorder the best-coder list himself. He pushed back: *"What was the point of you putting together a list ... if I have to go behind you and reorder them."* He is right. Handing him a maintenance chore is not what he asked for. The arrows, the saved `coder_order` setting, the `AgentState` field and the `moveCoderUp`/`moveCoderDown` code are all removed. The list is read-only again: keeping it right is the app's job.
 

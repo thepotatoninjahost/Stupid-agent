@@ -42,6 +42,13 @@ object ProviderPool {
     /** Rest after a used-up daily quota for a door with no preset of its own. */
     const val DEFAULT_DAILY_REST_MINUTES = 6 * 60L
 
+    /**
+     * How many other models one door may be asked to try after its first one
+     * is refused. Enough to find a live coder, small enough that one bad door
+     * cannot spend a whole step on itself (the chain tries each in turn).
+     */
+    const val MAX_ALTERNATES = 3
+
     /** The doors in try order. Every preset appears once; unknown ids are ignored. */
     fun providers(): List<Provider> = order.mapNotNull { ProviderRegistry.byId(it) }
 
@@ -75,6 +82,16 @@ object ProviderPool {
         keyFor: (Provider) -> String,
         modelFor: (Provider) -> String = { it.defaultModel.ifBlank { it.suggestions.firstOrNull() ?: "" } },
         others: List<Provider> = ProviderRegistry.presets,
+        /**
+         * The models this door is really known to serve, from a cached
+         * `GET /models` (null when nothing is cached yet). Used to widen the
+         * candidate set beyond the curated ids, so the best-ranked model among
+         * the ones the door actually lists is the one tried. Known-paid ids are
+         * still dropped, so this can never introduce a paid model.
+         */
+        catalogFor: (String) -> List<ModelCatalog.Entry>? = { null },
+        /** True when the router has put this model at this door to rest. */
+        modelResting: (String, String) -> Boolean = { _, _ -> false },
     ): List<ProviderChainLlm.Route> {
         /**
          * The chosen door keeps its own place in the pool order. A door the
@@ -103,26 +120,44 @@ object ProviderPool {
                     p.suggestions.firstOrNull { !ProviderRegistry.isRemovedModelId(it) }.orEmpty()
                 }
             }
-            // The owner's rule: "I only use free models." A saved or suggested
-            // id that is not a free one is replaced by a free id this door
-            // offers; if the door offers none, it is left out entirely.
-            if (!FreeModels.isFree(p.id, model)) {
-                model = FreeModels.firstFree(p.id, listOf(p.defaultModel) + p.suggestions).orEmpty()
-            }
+            // The models this door can really serve for free: the curated ids
+            // it ships, plus the ids its own live list contains when one is
+            // known. A listed model whose price is known and not zero is
+            // dropped — free and "price unknown" pass, "known-paid" does not.
+            val curated = (listOf(p.defaultModel) + p.suggestions)
+                .map { it.trim() }
+                .filter { it.isNotBlank() && !ProviderRegistry.isRemovedModelId(it) }
+            val live = catalogFor(p.id).orEmpty()
+                .asSequence()
+                .filter { it.id.isNotBlank() && !ProviderRegistry.isRemovedModelId(it.id) }
+                .filter { it.free || !it.priceKnown }
+                .map { it.id.trim() }
+                .toList()
+            // The saved model is always a candidate too, so an id the owner
+            // typed himself (his custom address) is never dropped for being
+            // absent from a list.
+            val candidatePool = (curated + live + listOf(model))
+                .filter { FreeModels.isFree(p.id, it) }
+                .filter { !modelResting(p.id, it) }
+                .distinct()
+            // Best coder first among the ids this door can still serve. A saved
+            // model that is free, listed and not resting is kept; otherwise the
+            // best-ranked working model takes its place. No working free model
+            // at all means the door is left out.
+            val universe = candidatePool.sortedBy { CodingRanking.rankOf(it) }
+            if (model !in universe) model = universe.firstOrNull().orEmpty()
             if (model.isBlank()) return@mapNotNull null
             val key = keyFor(p).trim()
-            if ((p.needsKey && key.isBlank()) || model.isBlank() || base.isBlank()) return@mapNotNull null
+            if ((p.needsKey && key.isBlank()) || base.isBlank()) return@mapNotNull null
             // A placeholder account id is not an address yet.
             if (base.contains("{account_id}")) return@mapNotNull null
             // Order 8: if this model is degraded at this door, the same key
-            // may still serve another of the door's own suggested models.
-            // One Route per door is kept, so the pool order and status line
-            // are unchanged.
-            val alternates = p.suggestions
-                .map { it.trim() }
-                .filter { it.isNotBlank() && it != model && !ProviderRegistry.isRemovedModelId(it) }
-                .filter { FreeModels.isFree(p.id, it) }
-                .distinct()
+            // may still serve another of the door's own working models. The
+            // cap keeps one bad door from spending the whole step on itself.
+            val alternates = universe
+                .filter { it != model }
+                .take(MAX_ALTERNATES)
+                .toList()
             ProviderChainLlm.Route(
                 providerId = p.id,
                 label = "${p.label} · $model",
@@ -157,6 +192,17 @@ object ProviderPool {
          * is unchanged.
          */
         includeKeyless: Boolean = false,
+        /**
+         * The model list cache, when the caller has one. A cached, valid
+         * `GET /models` per door widens the free candidate models so the best
+         * working one is chosen; null keeps the curated ids only.
+         */
+        catalog: ModelCatalog? = null,
+        /**
+         * The pool's health table. Its per-model rest is honored here, so a
+         * model that was refused on an earlier turn is not put back first.
+         */
+        router: ProviderRouter? = null,
     ): List<ProviderChainLlm.Route> {
         val pid = if (ProviderRegistry.byId(providerId) == null) ProviderRegistry.DEFAULT_ID else providerId
         val chosen = ProviderRegistry.byIdOrCustom(pid, cloudBaseUrl)
@@ -167,6 +213,8 @@ object ProviderPool {
             chosenBaseUrl = target.baseUrl,
             chosenModelId = target.modelId,
             keyFor = { p -> keys[p.id]?.trim().orEmpty() },
+            catalogFor = { id -> catalog?.cached(id)?.takeIf { it.error == null }?.entries },
+            modelResting = { id, model -> router?.isModelResting(id, model) == true },
         )
         // The owner's rule: the best coding model every time. So the keyed
         // doors are upgraded to the strongest model each can serve and ordered

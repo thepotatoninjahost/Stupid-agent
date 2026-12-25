@@ -1206,9 +1206,44 @@ class AgentViewModel(
                 cloudCustomModel = customModel,
                 keys = secrets.keys.value,
                 includeKeyless = true,
+                catalog = catalog,
+                router = router,
             )
         }
+        // The routes above already use any model list Vorv has cached. Keep the
+        // cache fresh for the NEXT send, off the main path, so the real free
+        // models at each keyed free door are known and ranked — without making
+        // the owner wait on a network call before this answer.
+        refreshModelCatalogInBackground()
         return routes ?: emptyList()
+    }
+
+    /**
+     * Best-effort, throttled (once every six hours per door) refresh of the
+     * live `GET /models` list for every free door that has a key. It never
+     * blocks a send and never throws: [host.vorv.llm.provider.ModelCatalog.fetch]
+     * keeps a failure as a listing with an error, and the route builder treats
+     * an errored listing as "no list", falling back to the curated ids.
+     */
+    private fun refreshModelCatalogInBackground() {
+        val keysNow = secrets.keys.value
+        val now = System.currentTimeMillis()
+        val stale = host.vorv.llm.provider.ProviderRegistry.presets
+            .filter { host.vorv.llm.provider.FreeModels.doorIsFree(it.id) }
+            .filter { !it.needsKey || keysNow[it.id]?.isNotBlank() == true }
+            .filter { it.baseUrl.isNotBlank() && !it.baseUrl.contains("{account_id}") }
+            .filter { door ->
+                val cached = catalog.cached(door.id)
+                cached == null || now - cached.fetchedAt > CATALOG_REFRESH_EVERY_MS
+            }
+        if (stale.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            for (door in stale) {
+                host.vorv.tools.Attempt.of("refresh ${door.label}'s model list") {
+                    catalog.fetch(door, keysNow[door.id]?.trim().orEmpty())
+                }
+            }
+        }
     }
 
     /**
@@ -1731,6 +1766,8 @@ class AgentViewModel(
                         prefs.cloudCustomModel.first(),
                         secrets.keys.value,
                         includeKeyless = true,
+                        catalog = catalog,
+                        router = router,
                     ).map { r ->
                         host.vorv.appbuild.AppBuildModel.Route(
                             label = r.label,
@@ -2113,7 +2150,10 @@ class AgentViewModel(
                 val customModel = host.vorv.llm.provider.BrainTarget
                     .modelFor(taskModel, providerId)
                 val route = host.vorv.llm.provider.ProviderPool
-                    .routesFor(providerId, savedBaseUrl, taskModel, secrets.keys.value, includeKeyless = true)
+                    .routesFor(
+                        providerId, savedBaseUrl, taskModel, secrets.keys.value,
+                        includeKeyless = true, catalog = catalog, router = router,
+                    )
                     .firstOrNull()
                 val effectiveProviderId = route?.providerId ?: providerId
                 val effectiveProvider = host.vorv.llm.provider.ProviderRegistry
@@ -2624,7 +2664,10 @@ class AgentViewModel(
                 val customModel = host.vorv.llm.provider.BrainTarget
                     .modelFor(bootTaskModel, bootPid)
                 val bootRoute = host.vorv.llm.provider.ProviderPool
-                    .routesFor(bootPid, bootSavedBase, bootTaskModel, secrets.keys.value, includeKeyless = true)
+                    .routesFor(
+                        bootPid, bootSavedBase, bootTaskModel, secrets.keys.value,
+                        includeKeyless = true, catalog = catalog, router = router,
+                    )
                     .firstOrNull()
                 val bootEffectivePid = bootRoute?.providerId ?: bootPid
                 val bootProvider = host.vorv.llm.provider.ProviderRegistry
@@ -3058,7 +3101,10 @@ class AgentViewModel(
         // It may be a different provider from the selected chip when only that
         // door has a key, so every label reads this same answer.
         val route = host.vorv.llm.provider.ProviderPool
-            .routesFor(providerId, s.cloudBaseUrl, s.cloudCustomModel, secrets.keys.value, includeKeyless = true)
+            .routesFor(
+                providerId, s.cloudBaseUrl, s.cloudCustomModel, secrets.keys.value,
+                includeKeyless = true, catalog = catalog, router = router,
+            )
             .firstOrNull()
         val effectiveProviderId = route?.providerId ?: providerId
         val provider = host.vorv.llm.provider.ProviderRegistry.byId(effectiveProviderId)
@@ -3122,7 +3168,10 @@ class AgentViewModel(
         s.failoverLabel?.let { return it.removeSuffix(" (cloud)") }
         val pid = s.providerId.let(::normalizeProviderId)
         val route = host.vorv.llm.provider.ProviderPool
-            .routesFor(pid, s.cloudBaseUrl, s.cloudCustomModel, secrets.keys.value, includeKeyless = true)
+            .routesFor(
+                pid, s.cloudBaseUrl, s.cloudCustomModel, secrets.keys.value,
+                includeKeyless = true, catalog = catalog, router = router,
+            )
             .firstOrNull()
         if (route != null) return route.label
         if (!host.vorv.llm.provider.FreeModels.doorIsFree(pid)) return null
@@ -3205,6 +3254,8 @@ class AgentViewModel(
         /** 0.9.48: how long STOP waits before saying plainly it did not stop. */
         internal const val STOP_WATCHDOG_MS = 2_000L
         private const val RETENTION_DAYS = 30
+        /** How often one door's live model list is re-fetched while Vorv runs. */
+        private const val CATALOG_REFRESH_EVERY_MS = 6 * 60 * 60 * 1000L
         /**
          * Setup → TEST runs exactly this inside the guest: it answers whether
          * the Debian root filesystem boots, which release it is, and whether the
