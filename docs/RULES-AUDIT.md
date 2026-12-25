@@ -2,7 +2,7 @@
 
 This page checks the app against `docs/RULES.md`, one rule at a time, in the order the rules page states them.
 
-**Last checked: 2026-12-20, after order 9 (role-based app builder, resume card repair and model failover in app jobs), version 0.9.75-beta.** Earlier revisions of this page were written against 0.9.40 and were stale; each line below was rechecked against the source now. Paths are under `app/src/main/java/host/vorv/` unless full test paths are shown.
+**Last checked: 2026-12-20, after order 9 (role-based app builder, resume card repair and model failover in app jobs), version 0.9.75-beta.** Rule 6 was re-read on 2026-12-25 against 0.9.78-beta (code 125) after order 11, the model-owned app builder; every other line on this page is still the 0.9.75 check. Earlier revisions of this page were written against 0.9.40 and were stale; each line below was rechecked against the source now. Paths are under `app/src/main/java/host/vorv/` unless full test paths are shown.
 
 Status counts: **16 OBEYED, 1 NEEDS MR.ZEDMIN (rule 13), 0 BROKEN, 0 UNKNOWN.**
 
@@ -68,6 +68,8 @@ The "Waiting for his decision" list on the rules page is a list of questions, no
 - `BuildAppTool` requires non-empty `steps` and always runs `NativeTestTool` on the exact built APK.
 - It returns `BUILD OK` only when the phone test passed; a failed test returns `BUILD NOT PROVEN` with the test output and the reason.
 - `NativeTestTool` refuses a run with no steps (`no steps ran, so the app is not proven to work`) and needs the owner to enable the accessibility service.
+- Order 11 (0.9.78): an app job's phone test is built from the model's own plan, not from an app-specific script — it opens the launcher, then clicks and asserts each planned screen's title (`AppJob.testOnPhone`, `appbuild/AppJob.kt:1476-1523`). A failed test **parks the job and asks** rather than finishing it: "The app was built and signed, but it is not proven on the phone: … Shall I install it and run the phone test again?" (`AppJob.kt:1014-1018`).
+- The "N of M steps passed" on the card is counted from the test's own `ok ` / `FAIL` lines, and each failure message carries the same counts (`AppJob.kt:1543-1548`, `appbuild/AppBuildCard.kt:52-53`), so the card cannot print a fixed number. Read on 2026-12-25; the end-to-end build test asserts the built APK independently with `apksigner verify` and `aapt2` (`app/src/test/java/host/vorv/appbuild/AppJobEndToEndTest.kt:152-172`).
 
 ## 7. Vorv's own Linux computer (Debian 12 inside the app): KEEP
 
