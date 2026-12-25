@@ -29,6 +29,8 @@
 
 **Not proven.** No `assembleRelease`, no device install, no live provider call this session. The best-first ordering is proven by unit tests against the real pool and by reading every call site; it is not yet watched running on the S25. The next real `main` build is the proof.
 
+**The 0.9.79 build landed — and the shrink is now measured, not believed.** The push of `3887f1a` ran "Build Vorv APK" `51794654849` to **completed / success**, and the `ci-latest` release now carries `build-facts.txt`: `versionCode: 126`, `versionName: 0.9.79-beta`, `bytes: 281523248`, sha256 `750b9723…26bc`. Against 0.9.78-beta's `378652222` bytes, the on-phone-model removal cut the APK by **97,128,974 bytes (~92.6 MiB)**. The earlier entry's "~200 MB" was the size of the bundled GenieX `.so` files, not the net APK change; the 5.31 GB of weights were never inside the APK. The `0.9.80-beta` build from `15016fe` is queued; its facts are the proof for this change and are not assumed here.
+
 **The ranking has no on-phone editor yet.** Changing the order is a source change in `CodingRanking.kt`, shipped in the next build; the Setup card says so plainly rather than claiming a live control.
 
 ## 2026-12-25 (4) — the on-phone model is gone (0.9.79-beta, code 126)
