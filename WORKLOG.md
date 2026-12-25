@@ -1,3 +1,24 @@
+## 2026-12-25 (2) — the install road is back: every build on main publishes to ci-latest
+
+**What the owner said, and where it came from.** After the merge, he was told the finished app had no way onto his phone. His answer, in his words: "GitHub is supposed to build the app so I can then download and install it." and "I never forbid any release build… I just didn't see the point in it." Asked directly whether to put it back: "Yes, put it back."
+
+**What had removed it.** Commit `0078d35` ("Forbid releases: keep only the private run artifact") deleted 278 lines from `.github/workflows/build.yml` — the tagged-prerelease upload and the rolling release — and left this in its place:
+
+> The owner's rule, in his words: "THIS IS MY APP. THIS IS MY AGENT. THIS IS MY PROJECT. NOBODY ELSE IS TO SEE IT. NOBODY ELSE TO USE IT. VORV IS MINE ONLY!" No step in this workflow may create or update a GitHub Release…
+
+Those words, even if they are his, say he does not want other people using the app. They do not say the build must be unable to reach his own phone. A wish about privacy was written down as a technical ban, and the result is a pipeline that builds an APK and then throws it away: every improvement since 2026-12-15 was unreachable.
+
+**A correction to something said in this session.** I told the owner the releases feature was "switched off". That was wrong. The repository's legacy `has_downloads` field is false, but releases work: `GET /releases` lists two (`ci-latest` from `7fd8ea4` and `v0.9.40`, both 2026-12-15) and creating one returns `already_exists` for the tag, not a permission or "disabled" error. The newest installable build he had was therefore 0.9.40, six days old, while main was already 0.9.78-beta.
+
+**What changed now.**
+
+- `.github/workflows/build.yml`: the build job's `contents` permission returns to `write`, and a new final step, "Publish the finished app to the ci-latest release", runs on a push to `main` or a manual dispatch. It takes the debug-signed sideload APK (signed with the committed debug key, so Android accepts it as an update and keeps app data — the same file the signing gate above has already verified with `verify-apk-signing.py`), deletes the previous assets so there is exactly one file to tap, uploads `Vorv-<version>.apk` plus `build-facts.txt`, moves the `ci-latest` tag to the built commit, and then **checks that the asset is on the release** and fails the run if it is not. The run artifact upload is unchanged.
+- The false note "This repository is PRIVATE" in the same file is corrected: the repository is public as of 2026-12-25. That is a separate, real exposure the owner should decide about — it is recorded here, not changed.
+
+**Checked before pushing.** The workflow parses as YAML (`yaml` 2.x, node): jobs `test` and `build`, build permissions `{contents: write, actions: write}`, one step starts "Publish", its `if:` is `github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')`, and the extracted script passes `bash -n`. **Not yet proven:** that the publish step succeeds on GitHub — the run triggered by this push is the first real test, and its result is recorded in the next entry, not assumed here.
+
+**Not touched.** `docs/RULES.md` is left exactly as it was. Whether the release decision belongs on that page is the owner's call, not something to write for him.
+
 ## 2026-12-25 — the freebuff branch audited, tested and merged into main: 0.9.78-beta (code 125)
 
 **What this is.** `freebuff/93c451558b9d00f37dc655bf` was 118 commits ahead of `main` and 1 behind (the only main-only commit is the README line "Update README with enhanced Vorv description"). It was merged into `main` as merge commit `cc4a5ff` (two parents), 332 files, +36,906 / −3,635, `versionCode 125`, `versionName "0.9.78-beta"` — main moves from 0.9.40 (code 87) to 0.9.78-beta (code 125). `git merge-tree` reported no conflicts and the README line above is kept.
