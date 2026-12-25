@@ -149,6 +149,12 @@ data class AgentState(
      */
     val engineSummary: String = "",
     /**
+     * The best-coder order in force, as CodingRanking family ids, best first.
+     * Setup renders each with [host.vorv.llm.provider.CodingRanking.labelFor]
+     * and the owner moves them with the arrows.
+     */
+    val coderOrder: List<String> = host.vorv.llm.provider.CodingRanking.currentOrder(),
+    /**
      * A-267 — the provider that answered after the chosen one did not. The
      * brain-facts refresh keeps this label instead of recomputing the chosen
      * provider's, and a new turn clears it, so the notice lives exactly as

@@ -73,6 +73,13 @@ class VorvPrefs(
      */
     val finishNotify: Flow<Boolean> = store.data.map { it[FINISH_NOTIFY] ?: true }
 
+    /**
+     * The owner's own "best coder first" order, as comma-joined family ids from
+     * [host.vorv.llm.provider.CodingRanking.matchKeys]. Empty means the built-in
+     * order. It is a plain setting, not a secret.
+     */
+    val coderOrder: Flow<String> = store.data.map { it[CODER_ORDER] ?: "" }
+
     suspend fun setWorkspaceUri(uri: String) {
         store.edit { it[WORKSPACE_URI] = uri }
     }
@@ -120,6 +127,11 @@ class VorvPrefs(
         store.edit { it[FINISH_NOTIFY] = enabled }
     }
 
+    /** The owner's own best-coder order. Empty restores the built-in order. */
+    suspend fun setCoderOrder(joined: String) {
+        store.edit { it[CODER_ORDER] = joined.trim() }
+    }
+
     /** Last observed brain facts, so Setup → Brain health survives a restart. */
     suspend fun readBrainFactsJson(): String =
         store.data.first()[BRAIN_FACTS] ?: ""
@@ -153,6 +165,7 @@ class VorvPrefs(
         private val SEARCH_PAGE = stringPreferencesKey("search_page_url")
         private val MEANING_RECALL = booleanPreferencesKey("meaning_recall")
         private val FINISH_NOTIFY = booleanPreferencesKey("finish_notify")
+        private val CODER_ORDER = stringPreferencesKey("coder_order")
     }
 }
 

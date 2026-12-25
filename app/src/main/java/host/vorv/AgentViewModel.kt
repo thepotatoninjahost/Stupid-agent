@@ -649,6 +649,16 @@ class AgentViewModel(
                 _state.update { it.copy(finishNotify = enabled) }
             }
         }
+        viewModelScope.launch {
+            // The owner's own "best coder first" order, saved on this phone.
+            // Empty means the built-in order. Loaded before the pool is built so
+            // the first request already ranks by his choice.
+            prefs.coderOrder.collect { raw ->
+                val saved = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                host.vorv.llm.provider.CodingRanking.setOrder(saved)
+                _state.update { it.copy(coderOrder = host.vorv.llm.provider.CodingRanking.currentOrder()) }
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             // M1 (code review, 2026-11): chat history is PERSISTENT. Reload
             // the conversation on startup — a restart used to lose every
@@ -1257,6 +1267,20 @@ class AgentViewModel(
     /** docs/RULES.md: a message when a task ends, even with the app closed. */
     fun setFinishNotify(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) { prefs.setFinishNotify(enabled) }
+    }
+
+    /** Setup: move one best-coder family one place up, and save it for next start. */
+    fun moveCoderUp(match: String) = moveCoder(match, up = true)
+
+    /** Setup: move one best-coder family one place down, and save it for next start. */
+    fun moveCoderDown(match: String) = moveCoder(match, up = false)
+
+    private fun moveCoder(match: String, up: Boolean) {
+        val next = host.vorv.llm.provider.CodingRanking.move(match, up)
+        _state.update { it.copy(coderOrder = next) }
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.setCoderOrder(next.joinToString(","))
+        }
     }
 
     // ------------------------------------------------ telling him a task ended

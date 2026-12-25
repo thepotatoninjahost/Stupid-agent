@@ -1,3 +1,25 @@
+## 2026-12-25 (6) — the owner can reorder the coder list on the phone (0.9.81-beta, code 128)
+
+**What he chose.** Asked what to do next, he picked: "Let you reorder the coder list on the phone." Before this, the best-coder order lived only in `CodingRanking.kt`, so changing it needed a new build.
+
+**What changed.**
+
+- `CodingRanking` now keeps one process-wide order (`currentOrder`) that starts as the built-in list and can be replaced at runtime. New `matchKeys`, `labelFor`, `normalize`, `setOrder`, `move`; `rankOf`, `bestOf`, `bestRoute`, `prioritize` and `displayOrder` all read the active order, so the send path, header and Setup agree.
+- `VorvPrefs` gains a plain setting `coder_order` (comma-joined family ids). Empty means the built-in order.
+- `AgentViewModel` loads it at startup (a collector next to the other settings) and applies it before the pool is used; `moveCoderUp`/`moveCoderDown` move one family, update the screen immediately, and save it.
+- Setup → "Best coder first" now shows each family with an up and a down arrow; the ends are disabled instead of wrapping. The line no longer says a change waits for the next update — it takes effect at once.
+
+**Honest limits.** The order is held in memory and filled from the saved setting as the app starts; for the first moment of a cold start it is the built-in order. A move is immediate and survives a restart because it is saved. There is still no automatic "best coder" signal — this is the owner's order, not a benchmark the app computes. Adding or renaming a family is still a code change.
+
+**Checked.**
+
+- `:app:compileDebugKotlin` — BUILD SUCCESSFUL.
+- `CodingRankingTest` — green, including the new move/normalize/restore tests; `@Before`/`@After` reset the process-wide order so no test leaks an order into the pool tests.
+- `LANG=C.utf8 ./gradlew :app:testDebugUnitTest` — **1,883 tests, 0 failures, 0 errors, 6 skipped** (four more than 0.9.80: the reorder tests).
+- `versionCode` 128, `versionName "0.9.81-beta"`, `app/vorv-debug.pin` `version-code=128` in the same change.
+
+**Not proven.** The arrows have not been tapped on the S25; the move logic is proven by unit tests, not by use. Whether CI publishes `0.9.81-beta` cleanly is not assumed here — it follows the commit of this entry.
+
 ## 2026-12-25 (5) — the best coder every time, and the removal's leftover lies (0.9.80-beta, code 127)
 
 **What the owner asked for.** In his words: "I want the very best model for coding each and every time. If it's not the best coder, whatever I'm working on gets screwed up." He has keys for many providers and wants Vorv to cycle through them so the work never stops. He chose: a ranked list he can see and ask to change; the top-ranked model tried first; if it is busy or offline, the next-best; and the model that actually answered shown on screen, never a silent swap.

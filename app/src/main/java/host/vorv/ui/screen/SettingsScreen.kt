@@ -5,6 +5,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -40,6 +43,8 @@ fun SettingsScreen(
     onSaveSearchPage: (String) -> Unit = {},
     onSetMeaningRecall: (Boolean) -> Unit = {},
     onSetFinishNotify: (Boolean) -> Unit = {},
+    onMoveCoderUp: (String) -> Unit = {},
+    onMoveCoderDown: (String) -> Unit = {},
 ) {
     var key by remember { mutableStateOf("") }
     var searchPage by remember { mutableStateOf(state.searchPageUrl) }
@@ -199,12 +204,13 @@ fun SettingsScreen(
                 )
             }
         }
-        // The owner asked to see the ranked list and be able to ask for a move.
-        // It is the same order the send path uses — shown, not hidden in code.
+        // The owner asked to see the ranked list and reorder it himself. The
+        // arrows move a family immediately; the order is saved for next start
+        // and is the same one the send path ranks by.
         Text("Best coder first", color = OnBackground, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Text(
             "Vorv always tries the top coder your keys can reach, then the next one down. " +
-                "This is that order:",
+                "Use the arrows to move one; your order is kept.",
             color = OnSurfaceVariant, fontSize = 10.sp,
         )
         Surface(
@@ -213,14 +219,42 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                host.vorv.llm.provider.CodingRanking.displayOrder().forEachIndexed { i, name ->
-                    Text("${i + 1}. $name", color = OnSurfaceVariant, fontSize = 11.sp)
+                state.coderOrder.forEachIndexed { i, match ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "${i + 1}. ${host.vorv.llm.provider.CodingRanking.labelFor(match)}",
+                            color = OnSurfaceVariant,
+                            fontSize = 11.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = { onMoveCoderUp(match) },
+                            enabled = i > 0,
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.KeyboardArrowUp,
+                                contentDescription = "Move up",
+                                tint = if (i > 0) Primary else OnSurfaceVariant.copy(alpha = 0.3f),
+                            )
+                        }
+                        IconButton(
+                            onClick = { onMoveCoderDown(match) },
+                            enabled = i < state.coderOrder.lastIndex,
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Move down",
+                                tint = if (i < state.coderOrder.lastIndex) Primary
+                                else OnSurfaceVariant.copy(alpha = 0.3f),
+                            )
+                        }
+                    }
                 }
-                Text(
-                    "Want one moved up or down? Say so; the new order arrives in the next update.",
-                    color = OnSurfaceVariant, fontSize = 10.sp,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
             }
         }
         host.vorv.llm.provider.ProviderRegistry.byId(state.providerId)

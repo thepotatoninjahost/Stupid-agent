@@ -1,8 +1,10 @@
 package host.vorv.llm.provider
 
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 /**
@@ -10,6 +12,14 @@ import org.junit.Test
  * it, and an unknown alias never preferred over a model we know.
  */
 class CodingRankingTest {
+
+    // The order is process-wide, so every test starts and ends on the default
+    // and cannot leak a custom order into the pool tests.
+    @Before
+    fun resetBefore() = CodingRanking.setOrder(null)
+
+    @After
+    fun resetAfter() = CodingRanking.setOrder(null)
 
     @Test
     fun `the ultra coder ranks above everything else`() {
@@ -24,6 +34,43 @@ class CodingRankingTest {
         assertTrue("the owner must be able to see the list", order.isNotEmpty())
         assertTrue("the strongest coder is listed first", order.first().contains("Nemotron 3 Ultra 550B"))
         assertTrue("every line is a plain name", order.all { it.isNotBlank() })
+    }
+
+    @Test
+    fun `the owner can move a family and it changes the leader`() {
+        val before = CodingRanking.currentOrder().indexOf("gemini-3.8")
+        CodingRanking.move("gemini-3.8", up = true)
+        assertTrue(CodingRanking.currentOrder().indexOf("gemini-3.8") < before)
+        // The ultra model is untouched until he moves something above it.
+        assertEquals(0, CodingRanking.rankOf("nvidia/nemotron-3-ultra-550b-a55b"))
+
+        // Step the small 8B to the top; it stops at the top, never wraps.
+        repeat(CodingRanking.currentOrder().size) { CodingRanking.move("llama-3.1-8b", up = true) }
+        assertEquals(0, CodingRanking.rankOf("@cf/meta/llama-3.1-8b-instruct"))
+        assertEquals("Llama 3.1 8B", CodingRanking.displayOrder().first())
+    }
+
+    @Test
+    fun `a move at the top or bottom is a no-op`() {
+        val before = CodingRanking.currentOrder()
+        assertEquals(before, CodingRanking.move("nemotron-3-ultra-550b", up = true))
+        assertEquals(before, CodingRanking.move("llama-3.1-8b", up = false))
+    }
+
+    @Test
+    fun `a saved order ignores unknown ids and keeps every known family`() {
+        val normalized = CodingRanking.normalize(listOf("not-a-model", "gemini-3.8"))
+        assertEquals("Gemini 3.8", CodingRanking.labelFor(normalized.first()))
+        assertEquals(CodingRanking.matchKeys().size, normalized.size)
+        assertTrue(normalized.none { it == "not-a-model" })
+    }
+
+    @Test
+    fun `clearing the saved order restores the built-in order`() {
+        CodingRanking.setOrder(listOf("llama-3.1-8b"))
+        assertEquals(0, CodingRanking.rankOf("llama-3.1-8b"))
+        CodingRanking.setOrder(null)
+        assertEquals("NVIDIA Nemotron 3 Ultra 550B", CodingRanking.displayOrder().first())
     }
 
     @Test
