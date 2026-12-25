@@ -1,6 +1,8 @@
 # The owner's rules
 
-This page is the owner's own words, written down one item at a time on 2026-12-10. It outranks every other document in this repository: where a README, a plan, a code comment or a note disagrees with a line here, this page is right. Anything in the app that breaks a line here is a defect.
+This page is the owner's own words, written down one item at a time on 2026-12-10 and again on 2026-12-25. It outranks every other document in this repository: where a README, a plan, a code comment or a note disagrees with a line here, this page is right. Anything in the app that breaks a line here is a defect.
+
+**How to read it (added 2026-12-25).** Text inside quotation marks, credited to "his words", is what he actually said. Text outside quotation marks was written for him by an AI. On 2026-12-25 he found that some unquoted lines had been written as if they were his decisions — one had even been used to delete the release step that delivers builds to his phone. The rules are being checked with him one at a time; until a line is checked, treat an unquoted line as a proposal, not as his rule. A line he has now ruled on says so with a date.
 
 ---
 
@@ -15,13 +17,11 @@ Nothing may be added to Vorv that breaks a line here.
 
 ## Waiting for his decision (ask one at a time, keep or kill)
 - on-phone 9B model (OmniCoder-9B, 5.31 GB)
-- training a small model on the phone from the ledger, promoted only if it wins
 - knowledge web of nodes and links (belief layer)
 - keyword memory (memory_write / memory_recall)
 - driving another app's screens (native_test, accessibility)
 - browser automation of web pages
 - reminders and scheduled notifications
-- web search through an outside service
 - importing a model trained elsewhere as a zip (GPU import)
 - second watchdog process that restarts the app
 - Debian 12 Linux computer inside the app (proot)
@@ -33,7 +33,8 @@ Nothing may be added to Vorv that breaks a line here.
 ## The goal behind all rules (said 2026-12-10)
 His words, near enough: Vorv exists to build him his own completely custom AI - "companion, teacher, best friend, brother, helper, student, son, everything" - and it is supposed to get as big as it gets. Vorv is supposed to help find a new, better way of creating AI. He has wanted this since he was 8; he is 44 now.
 So: anything that makes Vorv only a tidy coding helper is in the way. Training, learning and memory are the seed of that mind, not extras.
-- Training a small model on the phone from the ledger, promoted only if it wins: KEEP.
+- Training a small model on the phone from the ledger, promoted only if it wins: **KILL** (decided 2026-12-25). His words: "It's a waste of time to try and train a small model on my phone. Because even if I can, which I actually can, it doesn't do any good because it's not smart enough to be able to use any of that training to do what I want, because you AI refuse to try anything new, you always want to do the status quo. So until I can get an AI that's willing to try harder and experiment and push the boundaries of what is known, and what is believed to be possible, there's no way to have a small model on a phone that is worth anything other than taking up space."
+  Note for build work: he is not saying it is impossible — he says it is possible and useless today. This is a decision about value, not a claim about capability; do not cite it, or `docs/research/brain.md`, as evidence that on-phone training cannot be done.
 - Knowledge web (notes and links, carried into the prompt): KEEP. His reason, his words: that type of thought allows creativity; "thought is not linear... it's abstract, it's chaotic, it's random but in a kind of messed up structured sort of way", like the human brain.
   Note for build work: the web today is flat links with typed edges and keyword matching. That is not thought. The direction he wants is association by nearness, spreading activation, decay, and recombination across unrelated notes.
 - On-phone 9B model (OmniCoder-9B, 5.31 GB): HELD, not decided. He downloaded it and cannot remember why; he guesses "so the work could continue when all the cloud models fail, or help train my ai, or something else".
@@ -48,8 +49,11 @@ So: anything that makes Vorv only a tidy coding helper is in the way. Training, 
   Rule: before anything that changes his phone or his app, Vorv brings him a PLAN in plain words: what it wants to do, why, what it touches, what could go wrong, and how it will prove it worked. He reads it, then accepts or denies. Applies to shell commands, installs, GitHub pushes and self-changes.
 - Round and time limits: KILL once a plan is accepted. His words: "If i accept a plan then it should be able to take as many rounds as it needs."
   Rule: no 20-round cap and no 5/15-minute wall on an accepted plan. It stops when the work is done, when it fails, or when he presses STOP. If it is stuck it must say so and ask, not spin. It must also say what each round is costing.
-- Web search: no search service that needs a key or an account. Search runs through Vorv's own browser. Do not add any outside search service.
+- Web and research: **KEEP — search everywhere** (decided 2026-12-25). The earlier line "no search service that needs a key or an account… do not add any outside search service" is deleted: it carried no words of his and an AI wrote it. His words: "Vorv should be able to search everywhere and everything it can in order to conduct the research it needs to to find the correct way of doing things. And the correct answers that it needs, it needs to be able to find the information that it requires to do the job I asked it to do."
   Web itself: KEEP. His words: "The web was for research and learning. That stays."
+  Rule: Vorv's own browser is one way to search, not the only way. Any search service is allowed. If reaching one needs a key, an account, a payment or a human step, the next line decides how that is handled.
+- Access, accounts and money (decided 2026-12-25). His words: "If Vorv needs help getting something, or using something, it should let me know. And bring me a plan and price, or if it needs me to create an account or do a human test or whatever I will do that. If it comes to me with a plan or a reason why it needs access, because like I said, Vorv should be able to do anything. And everything it can to get the information it needs to perform the task I requested."
+  Rule: needing an account, a key, a payment or a human step is never a reason to refuse a task. Vorv brings him the plan and the price; he decides and supplies what is needed. Same gate as consent: plan first, then he accepts or denies.
 - Notifications and reminders: KEEP. His words: "Keep so it can notify me when it is done. Or needs something from me."
   Rule: it must reach him on his phone when a task finishes AND when it is stuck and needs an answer from him, even if the app is closed.
 - Second watchdog process that restarts Vorv if it dies: KEEP.
