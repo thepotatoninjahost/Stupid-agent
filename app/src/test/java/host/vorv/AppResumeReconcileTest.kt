@@ -144,12 +144,26 @@ class AppResumeReconcileTest {
         )
         vm = AgentViewModel(db, prefs, secrets, EngineRepository(), sandbox)
 
-        val settled = await("the resumed job finishes and repairs the old row") {
+        // Wait for the WHOLE outcome, not just the task row. The resume writes
+        // the row and the job state first and rewrites the old chat card a
+        // moment later; on a loaded CI runner the card write can land after the
+        // row/job are already "finished". Waiting only on the row used to let
+        // the later card assertion run in that gap and flake (the "Built: not
+        // yet" failure in run 51831461773). This waits until the card — both
+        // the stored one and the live chat — is repaired too, then asserts.
+        val settled = await("the resumed job finishes and repairs the old row and card", timeoutMs = 10_000) {
             val row = runBlocking { db.taskDao().get(oldTask.id) }
             val saved = host.vorv.appbuild.JobStore.load(project)
-            row?.status == "completed" && saved?.finished == true
+            val card = runBlocking {
+                db.chatMessageDao().loadRecent().firstOrNull { it.id == "old-card" }
+            }
+            val live = vm.state.value.messages.firstOrNull { it.id == "old-card" }
+            row?.status == "completed" &&
+                saved?.finished == true &&
+                card != null && !card.content.contains("Built: not yet") &&
+                live != null && !live.content.contains("Built: not yet")
         }
-        assertTrue("the old failed row was not completed by the resume", settled)
+        assertTrue("the resumed job did not finish and repair the old row and card", settled)
 
         val rows = db.taskDao().observeRecent(50).first().filter { it.prompt == sentence }
         assertEquals("resume must reuse the old row, not add a second one", 1, rows.size)
