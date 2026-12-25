@@ -24,7 +24,9 @@
 
 **Not proven on the phone.** No install and no live provider call this session. The self-repair ranking is proven by unit tests and by reading the call path, not by watching a repair run on the S25. The next `main` build is the proof.
 
-**Believed, not yet checked.** That the release-variant suite stays green on this commit — only the debug suite ran locally this time; the CI job runs both, and its result is the check.
+**Proven on the build road.** After the flaky-test fix, run `51833253947` (the push of `d13eb07`) finished **completed / success — both jobs green**: "Unit tests + sandbox self-test" (debug **and** release variants, 0 failures) and "Build debug + release APKs" (every gate passed). The APK that run published was `Vorv-0.9.84-beta.apk`, `versionCode: 131`, `versionName: 0.9.84-beta`, `bytes: 281599499`, sha256 `11d86db0…b58`. (A later WORKLOG-only push rebuilds the same version to a fresh byte-for-byte copy; the numbers here describe that green run.)
+
+**Checked on the phone? No.** As above: unit tests and the CI build are the evidence this session, not a run on the S25.
 
 ## 2026-12-25 (8) — skip the models that are paid, refused or resting, and use the real model list (0.9.83-beta, code 130)
 
