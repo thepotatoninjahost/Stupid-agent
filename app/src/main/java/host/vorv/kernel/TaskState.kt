@@ -32,6 +32,8 @@ data class TaskState(
         val error: String? = null,
         val durationMs: Long = 0,
         val ts: Long = 0,
+        /** The bounded call arguments, so resume can see WHAT was run. */
+        val input: String? = null,
     )
 
     fun withStep(step: Step, now: Long): TaskState =
@@ -45,6 +47,9 @@ data class TaskState(
 
         /** Per-output cap. The cut is always announced with exact counts. */
         const val MAX_STEP_CHARS = 8_000
+
+        /** Per-input cap for resume checkpoints. */
+        const val MAX_INPUT_CHARS = 2_000
 
         /**
          * Cuts [text] to [max] characters and states how many were removed.

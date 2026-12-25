@@ -2,13 +2,11 @@
 
 This page checks the app against `docs/RULES.md`, one rule at a time, in the order the rules page states them.
 
-How each line was decided: I read the source file named in the evidence myself. A status of OBEYED or BROKEN always carries a file and a line from that read. I did not run a build, a test, or the app on a phone, so this page says what the source does, not what the owner's Galaxy S25 does with it.
+**Last checked: 2026-12-20, after order 9 (role-based app builder, resume card repair and model failover in app jobs), version 0.9.75-beta.** Earlier revisions of this page were written against 0.9.40 and were stale; each line below was rechecked against the source now. Paths are under `app/src/main/java/host/vorv/` unless full test paths are shown.
 
-Path shortcut: `AgentViewModel.kt:1504` means `app/src/main/java/host/vorv/AgentViewModel.kt:1504`. The same shortcut applies to every Kotlin file below. Test paths are written in full.
+Status counts: **16 OBEYED, 1 NEEDS MR.ZEDMIN (rule 13), 0 BROKEN, 0 UNKNOWN.**
 
-The "Waiting for his decision" list on the rules page is a list of questions, not rules. Each of those questions is audited at the decision that settles it. The goal paragraph and the "pass is done" summary state no separate rule, so they have no section here.
-
-Status counts: **8 OBEYED, 9 BROKEN, 0 UNKNOWN**.
+The "Waiting for his decision" list on the rules page is a list of questions, not rules. The goal paragraph and the "pass is done" summary state no separate rule, so they have no section here.
 
 ---
 
@@ -16,167 +14,152 @@ Status counts: **8 OBEYED, 9 BROKEN, 0 UNKNOWN**.
 
 **Status: OBEYED.**
 
-- A self-fix shows the plan first and asks: `SelfFixTool.kt:268` (`ctx.askConsent(planMessage(plan))`), then asks again before the patch is applied: `SelfFixTool.kt:321`.
-- A crash in a patched class is rolled back: `HotPatcher.kt:381` (`quarantineIfCrashed`), with the rollback reason at `HotPatcher.kt:405-406`.
-- A push of Vorv's own code asks first: `SelfUpdateTool.kt:303` (`ctx.askConsent(selfChangeConsent(...))`).
-- The set of classes a patch may replace is fixed on purpose: `PatchRegistry.kt:42` (`DISPATCH_BASES`, 20 classes).
+- `SelfFixTool` asks for consent with the plan before changing anything (`ctx.askConsent(planMessage(plan))`) and asks again before applying the patch.
+- `HotPatcher.quarantineIfCrashed` rolls back a patched class that crashes during probation.
+- `SelfUpdateTool` asks before a push (`ctx.askConsent(selfChangeConsent(...))`); `SelfUpdate` enforces path rules and drift reporting.
+- `PatchRegistry.DISPATCH_BASES` is the fixed list of classes a patch may replace.
 
 ## 2. Training a small model on the phone from the ledger, promoted only if it wins: KEEP
 
 **Status: OBEYED.**
 
-- The worker reads the learning ledger: `TrainingWorker.kt:57` (`ledger.rows()`), runs the trainer on this phone: `TrainingWorker.kt:78` (`Trainer(...).run`), and records the gate's decision: `TrainingWorker.kt:103` (`PromotionGate.explain`).
-- The gate refuses a candidate that is worse on any measured axis, or better on none: `PromotionGate.kt:53` (`decide`).
+- `TrainingWorker` reads the learning ledger (`ledger.rows()`), runs `Trainer(...).run` on the phone, and records `PromotionGate.explain`.
+- `PromotionGate.decide` refuses a candidate that is worse on any measured axis, or better on none.
 
 ## 3. Knowledge web: KEEP
 
 **Status: OBEYED.**
 
-- The web is built into every prompt: `AgentViewModel.kt:1900` (`knowledgeSection`), formatted by `KnowledgePrompt.kt:24` (`section`).
-- Activation spreads over edges and decays: `KnowledgeGraph.kt:74` (`activate`), `KnowledgeGraph.kt:144` (`decay`).
-
-The rules page adds a note for build work: the web is still flat links with keyword matching, and the direction he wants is association by nearness, spreading activation, decay, and recombination. Spreading activation and decay exist in `KnowledgeGraph.kt:74` and `KnowledgeGraph.kt:144`. Recombination across unrelated notes is not in that class; that gap is a build note, not a separate rule.
+- The web is built into every prompt (`AgentViewModel.knowledgeSection`, `KnowledgePrompt.section`).
+- `KnowledgeGraph.activate` spreads activation over edges and `KnowledgeGraph.decay` decays salience.
+- Association by nearness: `KnowledgeWebMeaning` stores web node vectors in `memory_vectors` under `web:<node id>` and `MemoryLearner`/`MemoryWriteTool` wire `related` edges by meaning closeness (word overlap is only the fallback when meaning is off/unavailable).
+- Meaning-based seeding: `AgentViewModel.knowledgeSection` passes meaning nearness into `KnowledgeGraph.activate`, so a node with no shared word wakes when it means the same thing. The prompt path is pinned by `KnowledgeWebRule3Test`.
+- `memory_web` query seeds by meaning (word matches fill spare slots), shows `--near` associations from stored vectors on the phone (no cloud call, so nearness still works when the provider is down), and shows `--through` paths for notes related through another note; `node` lists meaning-near and through-notes too.
+- Explicit word/phrase request: `memory_web` query with `match='words'` returns only notes that literally contain the requested whole word or phrase in order (no substring or reordered-word matches).
+- Recombination across unrelated notes: meaning-remote notes get a weak `recombines` edge and awake notes are paired with remote real notes in a `Recombination` block in the prompt; no new note text is invented. Pinned by `KnowledgeWebRule3Test` (5 tests failed on old HEAD, pass after the change) and `MemoryRule6Test` (6 tests failed on old HEAD, pass after the change); `MemoryRule6OfflineNearTest` pins nearness from stored vectors when the cloud times out (2 tests failed before that change, pass after).
+- Order 7 research fixes: `KnowledgeGraph.activate` fuses word and meaning evidence instead of max(), damps spread into many-link hubs (synaptic scaling toward two links), and fades old edge weights on read (`agedWeight`, floor 0.2, no deletion); `relationPaths` applies the same fade. Edge timestamps are passed at every call site. Pinned by `KnowledgeGraphOrder7Test` (4 tests failed to compile before the change, pass after).
 
 ## 4. On-phone 9B model (OmniCoder-9B, 5.31 GB): HELD
 
 **Status: OBEYED (held, no action).** The code uses the model for the two jobs the rules page names, and nothing else.
 
-- It is the only on-device model, at 5.31 GB: `LocalLlm.kt:27-28`, `LocalLlm.kt:36`.
-- It answers a chat in local mode: `ModelRepository.kt:230` (`LocalLlm(...)`).
-- It writes self-repair patches: `SelfFixTool.kt:226` (`LocalLlm(...)`).
-- Training does not use it. The trainer builds a new small generation from ledger rows: `TrainingWorker.kt:78`, `Trainer.kt:21`, `Trainer.kt:66`.
+- It is the only on-device model, at 5.31 GB (`LocalLlm`).
+- It answers a chat in local mode (`ModelRepository`) and writes self-repair patches (`SelfFixTool`).
+- Training does not use it; `Trainer` builds a new small generation from ledger rows.
 
 ## 5. Memory: KEEP. Keyword matching as the way to find it: KILL
 
-**Status: BROKEN.**
+**Status: OBEYED.**
 
-- The recall tool says it searches by keyword: `MemoryTools.kt:132` ("Search long-term memory by keyword").
-- The candidates come from FTS4 word matching and a `LIKE` fallback: `MemoryTools.kt:195`, `Daos.kt:62` (`searchFtsActive`), `Daos.kt:82` (`searchLikeActive`).
-- The ranker then orders those candidates by shared tokens: `MemoryRanker.kt:47` (`score`), `MemoryRanker.kt:50` (`overlap`).
+- `MemoryRecallTool` asks `MeaningRecall` first and only fills remaining slots with word matches (`MemoryTools.kt`, `meaningPrimary` before `wordExtra`). A meaning-only note can no longer be crowded out by a word hit when `limit` is reached.
+- Explicit word/phrase request (owner's correction, 2026-12-18): `memory_recall` with `match='words'` returns only notes that literally contain the requested whole word or phrase in order, and says so.
+- Relation: `memory_recall` shows related memories seeded from the direct hits — near in meaning through stored vectors (`MeaningRecall.near`, including notes with no shared words; no cloud call, so it still works when the provider is down) and linked directly or through another note via the knowledge web (`KnowledgeGraph.relationPaths`, two hops, path named).
+- Exact identifiers such as error codes and file names still match directly through the word path when meaning finds nothing (or when the setting is off/no key is available).
+- `MemoryMeaningIndex` stores vectors on the phone and catches up new or changed notes in batches; `MemoryWriteTool` indexes a note as it is written.
+- When meaning is unavailable or off, the answer says plainly that word matching was used (`WORD_ONLY_NO_KEY` / `WORD_ONLY_UNAVAILABLE`), never silently.
+- New tests: `MemoryMeaningPrimaryTest` (meaning keeps the first slot; exact identifier still found), `MemoryMeaningRecallTest` contracts, `MemoryRule6Test` (literal word/phrase, near-in-meaning relation, and through-other-notes relation for recall and the web; all 6 failed on old HEAD), `MemoryRule6OfflineNearTest` (nearness from stored vectors during a cloud timeout; 2 failed before the change), and `KnowledgeGraphOrder7Test` (hybrid word+meaning seeding, hub fan-in dampening, and edge fading on read; 4 tests failed before the change).
 
-What would have to change: recall must find candidates by meaning (an embedding or a model-scored pass over the stored rows), with a direct exact-match path kept only for identifiers such as error codes and file names.
+`memory_web` query and `KnowledgeGraph.activate` seed by meaning through `KnowledgeWebMeaning`; `memory_web` query also shows near and through-other-notes relations and supports the explicit `match='words'` path (token matching remains only as the fallback when meaning is off/unavailable or for exact identifiers).
 
 ## 6. Testing what it built (native_test): KEEP. A build is not done until Vorv has run it and seen it work
 
-**Status: BROKEN.**
+**Status: OBEYED.**
 
-- `build_app` reports success as soon as the APK is signed: `BuildAppTool.kt:87` (`output = "BUILD OK\n..."`). It never calls `native_test`.
-- `native_test` is a separate tool that the model may or may not call: `NativeTestTool.kt:27`, `ToolRoster.kt:39`.
-
-What would have to change: `build_app` must not report a build as done until `native_test` has run that exact APK and passed, or its result must say plainly "compiled, not tested".
+- `BuildAppTool` requires non-empty `steps` and always runs `NativeTestTool` on the exact built APK.
+- It returns `BUILD OK` only when the phone test passed; a failed test returns `BUILD NOT PROVEN` with the test output and the reason.
+- `NativeTestTool` refuses a run with no steps (`no steps ran, so the app is not proven to work`) and needs the owner to enable the accessibility service.
 
 ## 7. Vorv's own Linux computer (Debian 12 inside the app): KEEP
 
 **Status: OBEYED.**
 
-- It runs its own userland with no root and no Termux: `LinuxSystem.kt:21`, `LinuxSystem.kt:29` (Debian 12 root filesystem).
-- The Linux payload is part of the APK: `LinuxSystem.kt:27` ("Everything the system needs travels in the APK").
-- The 203 MB of build tools are downloaded once, not shipped: `LinuxToolchain.kt:16-17`. The download is checked against apt's sha256 and refuses a mismatch: `LinuxToolchain.kt:231-233`.
+- It runs its own userland with no root and no Termux (`LinuxSystem`, Debian 12 root filesystem).
+- The Linux payload is part of the APK; build tools are fetched/verified with apt's sha256 and checked against the package inventory (`LinuxToolchain`, `ToolchainInventoryTest`).
+- `LinuxRunTool` now checks `guest.isAvailable()` before asking for consent or using the session grant (new `LinuxRunToolAvailabilityTest`).
 
 ## 8. Consent: a PLAN in plain words, not a raw command with yes/no
 
-**Status: BROKEN.**
+**Status: OBEYED.**
 
-- The shell dialog is the raw command: `ShellTool.kt:116` (`"$CONSENT_PREFIX\n\n$command\n\nAllow?"`). The prefix is a heading, not a plan: `ShellTool.kt:199`.
-- The install dialog names the package, path and size, and then asks yes/no: `NativeTestTool.kt:360`. It has no section for why, what could go wrong, or how the result will be proved.
-- The self-fix path does carry a plan, which shows the shape the rule wants: `FixPlan.kt:52` (`FixPlan.consentText`: why, what changes, what happens on approve, what happens on deny).
-
-What would have to change: every shell command, install, GitHub push and self-change must first build a plan with the five fields the rule names (what, why, what it touches, what could go wrong, how it will prove it worked) and show that plan before any yes/no.
+- `ConsentPlan` carries the five plain lines (what, why, what it touches, what can go wrong, how it will prove it worked); `ToolContext.askConsent` refuses an unexplained action without opening a dialog.
+- `ShellTool`, `LinuxRunTool`, `ComputerFileTools` writes, installs, pushes and self-changes all go through the plan-aware consent path.
+- `ShellTool` and `LinuxRunTool` offer the session grant only through the same gate, and every auto-run is audited.
 
 ## 9. Round and time limits: KILL once a plan is accepted
 
-**Status: OBEYED.** The fixed caps were removed on 2026-12-10.
+**Status: OBEYED.**
 
-- The loop has no round cap: `CognitiveKernel.kt:307` (`while (true)`).
-- The 5/15-minute task wall is gone. The send path calls the kernel directly: `AgentViewModel.kt:1706`; the boot path does too: `AgentViewModel.kt:2077`. No `CLOUD_TASK_TIMEOUT_MS` or `LOCAL_TASK_TIMEOUT_MS` remains.
-- STOP still cancels at once: `AgentViewModel.kt:1490`.
-- A repeated identical call stops and asks: `CognitiveKernel.kt:611`.
-- Three timed-out requests in a row stop and ask: `CognitiveKernel.kt:387`.
-- A long task reports its cost in the chat: `CognitiveKernel.kt:316-330`, `AgentViewModel.kt:603`, `KernelApi.kt:82`.
+- The kernel loop has no round cap (`CognitiveKernel.kt` `while (true)`), and the 5/15-minute task wall is gone.
+- STOP still cancels at once.
+- Repeated identical calls, repeated failed calls, exhausted tool budgets and repeated model timeouts stop and ask instead of spinning.
+- A long task reports its measured cost (rounds, requests, tool calls, wall time) in the chat.
 
 ## 10. Web search: no service that needs a key or an account. Web itself: KEEP
 
-**Status: OBEYED.** Changed on 2026-12-10.
+**Status: OBEYED.**
 
-- `web_search` does not call an outside search service. It opens the results page set in Setup in Vorv's own browser and reads its links: `WebTools.kt:48`, `WebTools.kt:130`. No key and no account are used.
-- Setup has an ordinary "Web search page" field, not a secret field: `SettingsScreen.kt:364`.
-- The key store has no live slot for a search service. On upgrade it deletes every saved entry that is not a provider key (`key.<id>`), and every provider key is kept: `SecretsStore.kt`.
-- The owner can change the search page at any time; the query is added as `?q=`.
-- `web_fetch` is unchanged.
-
-No outside search service is named anywhere in this repository now. The upgrade deletion is by shape alone: any entry that is not `key.<id>` is removed, so no old slot name is needed.
+- `web_search` opens the configured results page in Vorv's own browser and reads its links (`WebTools.kt`); no outside search service, key or account is used.
+- Setup has an ordinary "Web search page" field; `SecretsStore` keeps only provider keys.
 
 ## 11. Notifications and reminders: KEEP. Reach him when a task finishes AND when it is stuck, even if the app is closed
 
-**Status: BROKEN.**
+**Status: OBEYED.**
 
-- While a task runs, the app starts a foreground service whose notification says "Working: ...": `AgentViewModel.kt:1592`. At the end of the task it stops that service: `AgentViewModel.kt:1826`. No completion notification replaces it.
-- A notification is posted only when the model calls the `notify` tool and the owner approves the dialog: `SystemTools.kt:295`.
-- Reminders do have their own scheduled path: `ScheduleTool.kt:178`, `ToolRoster.kt:50`. That does not cover a finished task or a task that is waiting for an answer.
-
-What would have to change: the task's end path must post a completion notification, and the consent/stuck path must post a "needs your answer" notification. Both must use a notification that the owner can receive with no Vorv screen open.
+- `FinishNotifier` posts a notification on its own channel with the task name and result; `FinishNotice` has FINISHED, FAILED and NEEDS_YOU outcomes.
+- `AgentViewModel` posts a notice at task end (`tellHim`), on failure (`tellHimFailed`), and before a consent/question waits for an answer (`tellHimNeedsYou`).
+- `FinishBootReceiver` reposts an unposted notice after boot; when Android blocks notifications or battery saver may hold them, the chat says so plainly.
 
 ## 12. Second watchdog process that restarts Vorv if it dies: KEEP
 
 **Status: OBEYED.**
 
-- The service runs in its own process: `AndroidManifest.xml:133` (`android:process=":watchdog"`).
-- On main-process death it captures diagnostics, posts a notification and tries to relaunch: `WatchdogService.kt:26`, `WatchdogService.kt:544` (`notifyStoppedUnexpectedly`), `WatchdogService.kt:483-492` (the relaunch).
+- `WatchdogService` runs in its own process (`android:process=":watchdog"` in `AndroidManifest.xml`).
+- On main-process death it captures diagnostics, posts a notification and tries to relaunch.
 
 ## 13. Growing the model: Vorv rents a cloud machine, trains, brings it back and tests it on the phone
 
-**Status: BROKEN.**
+**Status: NEEDS MR.ZEDMIN.**
 
-- What exists is a zip the owner has to bring from elsewhere: `AgentViewModel.kt:759` (`GpuIntake.import(copy, root, champion)`), `GpuIntake.kt:15`.
-- The other training path runs on the phone itself: `TrainingWorker.kt:78`.
-- Neither path rents a machine, shows a price, or asks for money before spending it. I found no rental client and no price approval anywhere in `app/src/main/java`.
-
-What would have to change: add a cloud job that shows the plan and the price first, waits for his approval, rents the machine, trains there, brings the result back, and runs `native_test` on the phone.
+- What exists is a zip the owner imports (`GpuIntake.import`) and on-phone training (`TrainingWorker`, `Trainer`).
+- No cloud rental client, pricing and approval flow exists. Choosing a paid GPU provider and approving spending is Mr.Zedmin's decision; per the order no fake client was built and no money was spent.
 
 ## 14. Project reader: KEEP AND FIX. It must read both his picked folder and Vorv's own computer folder
 
-**Status: BROKEN.**
+**Status: OBEYED.**
 
-- The prompt section reads one folder only: `AgentViewModel.kt:1884-1892` uses `_state.value.workspaceUri` and nothing else.
-- The index is built from that one tree: `ProjectIndexCache.kt:35` (`get(context, treeUri)`).
-
-What would have to change: index both the SAF folder he picked and the app's own computer folder (where his projects and built apps live), and merge the two outlines for the prompt.
+- `ProjectContext.build` includes the picked SAF folder's outline plus the `## Vorv's own computer` section (`ProjectContext.computerSection`, `ProjectIndexCache`).
+- `ComputerFiles.forApp` reads `filesDir/linux/rootfs`, the proot home `filesDir/linux/home` as `/root`, and now exposes built app projects in `filesDir/computer/projects` as `/projects`.
+- Path traversal and symlink escape out of either root are refused (`inside` check); `ComputerProjectReaderTest` pins listing and reading `/projects/notesapp/...` and the traversal refusals.
+- `ComputerFiles.readOutcome` distinguishes NotFound from a real read failure (for example a folder), so `file_read` no longer reports a failed read as "File not found".
 
 ## 15. Top rule: "Vorv is an honest app. Vorv does not lie or hide things."
 
-**Status: BROKEN.**
+**Status: OBEYED.**
 
-- `build_app` says "BUILD OK" from a signed APK alone: `BuildAppTool.kt:87`. It has not run the app and does not say the app was not run.
-
-What would have to change: no success sentence may claim more than the check that produced it. An untested build must say "compiled, not tested"; a tested build must name the test that passed.
+- `BuildAppTool` says `BUILD OK` only after `native_test` passed; an untested/failed build says `BUILD NOT PROVEN` with the real failure.
+- `ComputerFileTools.computerReadResult` reports a failed read with its reason instead of claiming the file is missing.
+- `MemoryRecallTool` says when words were used instead of meaning; `Supervisor`/brain/error paths avoid silent success claims and `SilentFailureGuardTest` guards swallowed failures.
 
 ## 16. Source markers on claims: KEEP
 
 **Status: OBEYED.**
 
-- An answer with no tool citation and no inline citation is prefixed `[uncited]`: `CognitiveKernel.kt:428-431`.
-- The chat shows an "uncited — no tool evidence" chip and a chip for every captured source: `ChatScreen.kt:109-117`, `ChatScreen.kt:119-126`.
+- An answer with no tool citation and no inline citation is prefixed `[uncited]` (`CognitiveKernel.kt`); `CitationStripper` strips only validated markers.
+- The chat shows the "uncited — no tool evidence" chip and a chip for every captured source (`ChatScreen.kt`).
 
 ## 17. Driving a web page in a built-in browser window: KEEP
 
 **Status: OBEYED.**
 
-- A built-in WebView is driven by the agent: `BrowserAutomateTool.kt:60`.
-- A built web app is served on loopback and exercised in that WebView, with a pass/fail result: `WebTestTool.kt:23`, `WebAppHarness.kt:42`.
+- `BrowserAutomateTool` drives a built-in WebView.
+- `WebTestTool` serves a built web app on loopback and exercises it with pass/fail checks (`LocalAppServer`, `WebAppHarness`).
 
 ---
 
 ## Summary
 
-- OBEYED: 10 (rules 1, 2, 3, 4, 7, 9, 10, 12, 16, 17).
-- BROKEN: 7 (rules 5, 6, 8, 11, 13, 14, 15).
-- UNKNOWN: 0.
+- OBEYED: 16 (rules 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17).
+- NEEDS MR.ZEDMIN: 1 (rule 13 — choose and approve a paid cloud GPU provider; nothing was spent).
+- BROKEN: 0. UNKNOWN: 0.
 
-Of the six breaks the rules page names, four remain. Numbers 1 and 2 are fixed.
-
-1. Web search: FIXED on 2026-12-10. Search uses the browser and a page setting, with no key.
-2. Round and time walls: FIXED on 2026-12-10 at `CognitiveKernel.kt:307`, `AgentViewModel.kt:1706`.
-3. Consent is a raw command: `ShellTool.kt:116`.
-4. A finish or stuck notification needs the app: `AgentViewModel.kt:1592`, `AgentViewModel.kt:1826`, `SystemTools.kt:295`.
-5. Memory is found by keyword: `MemoryTools.kt:132`, `MemoryTools.kt:195`.
-6. The project reader cannot see the computer folder: `AgentViewModel.kt:1884-1892`, `ProjectIndexCache.kt:35`.
+All six breaks listed on the rules page are fixed in code and covered by tests: web search uses the browser page; round and time walls are gone; consent carries a five-line plan; finish/stuck/needs-you notices use `FinishNotifier`; memory recall is meaning-first with exact-identifier fallback; the project reader reaches `computer/projects` as `/projects`. Rule 13 is not a code defect that can be finished without Mr.Zedmin's provider/payment choice.

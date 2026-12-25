@@ -37,7 +37,8 @@ object ProjectContext {
         }
         if (snapshot.files.isEmpty()) {
             return "## Project\nA project folder is open but nothing in it could be indexed " +
-                "(${snapshot.skipped.size} files skipped). Say so rather than guessing its contents."
+                "(${snapshot.skipped.size} files skipped). Say so rather than guessing its contents." +
+                computerSection(computer)
         }
 
         val budgetChars = budgetTokens * CHARS_PER_TOKEN
@@ -99,6 +100,10 @@ object ProjectContext {
      * section is one plain line, never an empty heading — an empty computer is
      * a fact the model must state, not something to invent around.
      */
+    /** Adds the computer section to an already-written project statement. */
+    fun withComputer(section: String, computer: ComputerFiles.Summary?): String =
+        section + computerSection(computer)
+
     private fun computerSection(computer: ComputerFiles.Summary?): String {
         if (computer == null) return ""
         val sb = StringBuilder("\n## Vorv's own computer\n")

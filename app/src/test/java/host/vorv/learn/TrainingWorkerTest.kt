@@ -80,6 +80,10 @@ class TrainingWorkerTest {
 
         override suspend fun recent(limit: Int): List<TrainingRunEntity> = error("not part of this path")
 
+        override fun observeRecent(limit: Int) = error("not part of this path")
+
+        override fun updateProgress(id: Long, message: String, seconds: Double?) = Unit
+
         override suspend fun runningCount(): Int = error("not part of this path")
 
         override suspend fun failStale(now: Long, why: String) = error("not part of this path")
@@ -161,6 +165,26 @@ class TrainingWorkerTest {
         assertTrue(
             "the progress notification must stay ongoing while the run is live",
             NotificationCompat.getOngoing(info.notification),
+        )
+    }
+
+    @Test
+    fun `the foreground notification channel exists before WorkManager starts it`() {
+        // 0.9.54 real screen: tapping "Train now" started TrainingWorker as a
+        // foreground job before notify() ever ran. The system rejected the
+        // notification (No Channel found for vorv_training), killed the process
+        // with CannotPostForegroundServiceNotificationException, and the app
+        // vanished to the launcher.
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        assertTrue("test must start with no channel", nm.getNotificationChannel(TrainingWorker.CHANNEL_ID) == null)
+        val foregroundInfo = TrainingWorker::class.java.getDeclaredMethod(
+            "foregroundInfo", String::class.java,
+        )
+        foregroundInfo.isAccessible = true
+        foregroundInfo.invoke(worker(), "Preparing generation")
+        assertTrue(
+            "the channel must be created before setForeground uses the notification",
+            nm.getNotificationChannel(TrainingWorker.CHANNEL_ID) != null,
         )
     }
 }

@@ -1,0 +1,59 @@
+package host.vorv.data.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import host.vorv.data.entity.BeliefEntity
+import host.vorv.data.entity.EvidenceEntity
+import host.vorv.data.entity.ProcedureEntity
+import host.vorv.data.entity.ProcedureUseEntity
+
+/** Indexed queries for the reasoning core. No destructive operations. */
+@Dao
+interface ReasonDao {
+    @Query("SELECT * FROM beliefs WHERE termKey = :key LIMIT 1")
+    fun belief(key: String): BeliefEntity?
+
+    @Query("SELECT * FROM evidence WHERE beliefKey = :key ORDER BY at ASC, id ASC")
+    fun evidenceFor(key: String): List<EvidenceEntity>
+
+    @Query("SELECT * FROM beliefs ORDER BY updatedAt ASC, termKey ASC")
+    fun allBeliefs(): List<BeliefEntity>
+
+    @Query("SELECT * FROM evidence ORDER BY beliefKey ASC, at ASC, id ASC")
+    fun allEvidence(): List<EvidenceEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun upsertBelief(belief: BeliefEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun upsertEvidence(rows: List<EvidenceEntity>)
+
+    @Query("DELETE FROM evidence WHERE beliefKey = :key")
+    fun deleteEvidence(key: String)
+
+    @Query("DELETE FROM beliefs WHERE termKey = :key")
+    fun deleteBelief(key: String)
+
+    @Query("SELECT * FROM procedures WHERE name = :name LIMIT 1")
+    fun procedureByName(name: String): ProcedureEntity?
+
+    @Query("SELECT * FROM procedures WHERE id = :id LIMIT 1")
+    fun procedureById(id: String): ProcedureEntity?
+
+    @Query("SELECT * FROM procedures ORDER BY updatedAt ASC, id ASC")
+    fun allProcedures(): List<ProcedureEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun upsertProcedure(row: ProcedureEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun insertUse(row: ProcedureUseEntity)
+
+    @Query("SELECT * FROM procedure_uses WHERE procedureId = :procedureId ORDER BY at ASC, id ASC")
+    fun usesFor(procedureId: String): List<ProcedureUseEntity>
+
+    @Query("SELECT * FROM procedure_uses ORDER BY at ASC, id ASC")
+    fun allUses(): List<ProcedureUseEntity>
+}

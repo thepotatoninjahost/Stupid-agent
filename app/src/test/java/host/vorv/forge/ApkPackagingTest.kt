@@ -45,6 +45,36 @@ class ApkPackagingTest {
         return f
     }
 
+    /**
+     * The packer that the phone actually runs (packApk, no template) must put
+     * resources.arsc on a 4-byte boundary even when the entry before it leaves
+     * an odd offset and the JVM adds its own extended-timestamp extra. On the
+     * bundled JDK 17 the old packer wrote resources.arsc at offset 537 on the
+     * emulator ("stored but not 4-byte aligned"), which the installer refuses.
+     */
+    @Test
+    fun `packApk aligns resources arsc after an odd-sized neighbour`() {
+        val dir = tempDir()
+        val out = File(dir, "built.apk")
+        val dex = File(dir, "classes.dex").apply { writeBytes(ByteArray(65) { 3 }) }
+        val manifest = ByteArray(301) { 1 }
+        val arsc = ByteArray(688) { 2 }
+        packApk(
+            manifest = manifest,
+            resources = mapOf("res/values/strings.xml" to ByteArray(17) { 4 }),
+            arsc = arsc,
+            dex = dex,
+            out = out,
+        )
+        assertEquals("resources.arsc must start on a 4-byte boundary", 0L, dataOffset(out, "resources.arsc") % 4)
+        assertTrue("the fresh APK must pass its own install gate", packagingProblems(out).isEmpty())
+        ZipFile(out).use { z ->
+            assertEquals("AndroidManifest.xml", manifest.size, z.getEntry("AndroidManifest.xml").size.toInt())
+            assertEquals(688, z.getEntry("resources.arsc").size.toInt())
+            assertNotNull(z.getEntry("classes.dex"))
+        }
+    }
+
     @Test
     fun `packing keeps resources arsc stored and 4-byte aligned`() {
         val dir = tempDir()

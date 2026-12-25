@@ -32,6 +32,19 @@ interface KnowledgeDao {
     suspend fun get(id: String): KnowledgeEntry?
 
     /**
+     * Active row by id: not forgotten and not replaced by a correction.
+     * Finding 13: recall by id must use this, never the unfiltered [get].
+     */
+    @Query("""
+        SELECT k.* FROM knowledge k
+        WHERE k.id = :id
+          AND k.forgottenAt IS NULL
+          AND NOT EXISTS (SELECT 1 FROM knowledge s WHERE s.supersedesId = k.id)
+        LIMIT 1
+    """)
+    suspend fun getActive(id: String): KnowledgeEntry?
+
+    /**
      * FTS search across topic + content. Returns top-K by recency.
      * Used by memory_recall tool.
      */
@@ -105,6 +118,15 @@ interface KnowledgeDao {
         LIMIT :limit
     """)
     suspend fun activeRecent(limit: Int = 200): List<KnowledgeEntry>
+
+    /** Every active row, with no window: the upgrade repair mirrors all of them. */
+    @Query("""
+        SELECT k.* FROM knowledge k
+        WHERE k.forgottenAt IS NULL
+          AND NOT EXISTS (SELECT 1 FROM knowledge s WHERE s.supersedesId = k.id)
+        ORDER BY k.ts DESC
+    """)
+    suspend fun activeAll(): List<KnowledgeEntry>
 
     /**
      * Explicit forget. The row stays for audit; every active query excludes it.
@@ -207,6 +229,30 @@ interface TaskDao {
     suspend fun complete(id: String, summary: String, status: String = "completed", ts: Long = System.currentTimeMillis())
     @Query("UPDATE tasks SET error = :error, status = 'failed', completedAt = :ts WHERE id = :id")
     suspend fun fail(id: String, error: String, ts: Long = System.currentTimeMillis())
+    /** Order 9: a resumed app job reuses its earlier failed row instead of adding a second one. */
+    @Query("SELECT * FROM tasks WHERE prompt = :prompt AND status != 'completed' ORDER BY createdAt DESC LIMIT 1")
+    suspend fun latestReopenableForPrompt(prompt: String): AgentTask?
+    @Query(
+        "UPDATE tasks SET status = 'in_progress', summary = NULL, error = NULL, completedAt = NULL, " +
+            "startedAt = :ts WHERE id = :id",
+    )
+    suspend fun reopen(id: String, ts: Long = System.currentTimeMillis())
+    /** Order 9: a finished saved job corrects old failed rows with the same request. */
+    @Query(
+        "UPDATE tasks SET summary = :summary, error = NULL, status = 'completed', completedAt = :ts " +
+            "WHERE prompt = :prompt AND status != 'completed'",
+    )
+    suspend fun completeOpenForPrompt(prompt: String, summary: String, ts: Long = System.currentTimeMillis())
+    /**
+     * 0.9.48: a process that died left its task row IN_PROGRESS. No task can
+     * still be running before this process starts one, so boot fails them with
+     * an honest sentence instead of leaving them looking active forever.
+     */
+    @Query(
+        "UPDATE tasks SET error = :error, status = 'failed', completedAt = :ts " +
+            "WHERE status = 'in_progress' AND (startedAt IS NULL OR startedAt < :before)",
+    )
+    suspend fun failRunningBefore(before: Long, error: String, ts: Long = System.currentTimeMillis()): Int
     /** Retention cleanup (audit: data retention). Returns rows removed. */
     @Query("DELETE FROM tasks WHERE completedAt IS NOT NULL AND completedAt < :cutoff")
     suspend fun deleteCompletedBefore(cutoff: Long): Int
@@ -341,6 +387,14 @@ interface TrainingRunDao {
 
     @Query("SELECT * FROM training_runs ORDER BY startedAt DESC, id DESC LIMIT :limit")
     suspend fun recent(limit: Int = 20): List<host.vorv.data.entity.TrainingRunEntity>
+
+    /** 0.9.48: the Brain screen follows a live run instead of waiting for a tap. */
+    @Query("SELECT * FROM training_runs ORDER BY startedAt DESC, id DESC LIMIT :limit")
+    fun observeRecent(limit: Int = 20): Flow<List<host.vorv.data.entity.TrainingRunEntity>>
+
+    /** 0.9.48: worker progress written while the synchronous trainer is still running. */
+    @Query("UPDATE training_runs SET message = :message, seconds = :seconds WHERE id = :id AND state = 'running'")
+    fun updateProgress(id: Long, message: String, seconds: Double?)
 
     @Query("SELECT COUNT(*) FROM training_runs WHERE state = 'running'")
     suspend fun runningCount(): Int

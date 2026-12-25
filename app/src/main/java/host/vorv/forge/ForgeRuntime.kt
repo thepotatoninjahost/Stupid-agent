@@ -23,16 +23,16 @@ import java.util.concurrent.TimeUnit
  * installer unpacks them into `nativeLibraryDir`, a read-only executable
  * location, and that is what gets started.
  */
-class ForgeRuntime(private val context: Context) {
+class ForgeRuntime(private val context: Context) : ForgeToolchain {
 
-    val home: File get() = File(context.filesDir, "forge/jvm")
+    override val home: File get() = File(context.filesDir, "forge/jvm")
 
     /** Jars shipped with the payload: the Android API, the dexer, the signer. */
-    val toolsDir: File get() = File(context.filesDir, "forge/tools")
+    override val toolsDir: File get() = File(context.filesDir, "forge/tools")
 
-    val androidJar: File get() = File(toolsDir, ForgeJars.ANDROID)
-    val d8Jar: File get() = File(toolsDir, ForgeJars.D8)
-    val apksignerJar: File get() = File(toolsDir, ForgeJars.APKSIGNER)
+    override val androidJar: File get() = File(toolsDir, ForgeJars.ANDROID)
+    override val d8Jar: File get() = File(toolsDir, ForgeJars.D8)
+    override val apksignerJar: File get() = File(toolsDir, ForgeJars.APKSIGNER)
 
     private val launcher: File
         get() = File(context.applicationInfo.nativeLibraryDir, "libforge-java.so")
@@ -43,11 +43,13 @@ class ForgeRuntime(private val context: Context) {
     val kotlinCompilerJar: File get() = File(toolsDir, ForgeJars.KOTLIN_COMPILER)
 
     fun isProvisioned(): Boolean =
-        androidJar.isFile && kotlinCompilerJar.isFile && File(home, "lib/modules").isFile
+        androidJar.isFile && kotlinCompilerJar.isFile && forgeJvmLayoutProblems(home) == null
 
     private val stamp: File get() = File(context.filesDir, "forge/payload")
 
-    suspend fun provision(payloadRevision: String? = null): Result<File> = withContext(Dispatchers.IO) {
+    override suspend fun provision(): Result<File> = provisionPayload(null)
+
+    suspend fun provisionPayload(payloadRevision: String? = null): Result<File> = withContext(Dispatchers.IO) {
         // #79: the revision used to be a hardcoded constant, so a repackaged
         // payload that forgot to bump it was never re-extracted and the old
         // jars kept running. The shipped inventory IS the payload's identity:
@@ -74,21 +76,19 @@ class ForgeRuntime(private val context: Context) {
                 stage = File(context.filesDir, "forge/jvm.new"),
                 populate = { dir ->
                     copyAssets("forge/jvm", dir)
-                    val libDir = File(dir, "lib").apply { mkdirs() }
-                    File(libDir, "server").mkdirs()
-                    File(context.applicationInfo.nativeLibraryDir)
-                        .listFiles { f -> f.name.endsWith(".so") && !f.name.startsWith("libforge-") }
-                        ?.forEach { lib ->
-                            val target =
-                                if (lib.name == "libjvm.so") File(libDir, "server/${lib.name}")
-                                else File(libDir, lib.name)
-                            lib.copyTo(target, overwrite = true)
-                        }
+                    // The launchers stay in nativeLibraryDir (Android forbids
+                    // executing app-home files) but libjli finds the JVM home
+                    // from realpath(argv[0]): <home>/bin/<tool> must exist and
+                    // be a real file, so a copy of each launcher lives here.
+                    // Only the JVM's own libraries move into the home; the
+                    // APK's other native libs (GenieX/QNN, ~300 MB) have no
+                    // business there.
+                    for ((from, to) in forgeJvmNativeCopies(File(context.applicationInfo.nativeLibraryDir), dir)) {
+                        to.parentFile?.mkdirs()
+                        from.copyTo(to, overwrite = true)
+                    }
                 },
-                verify = { dir ->
-                    if (File(dir, "lib/modules").isFile) null
-                    else "payload incomplete: lib/modules missing"
-                },
+                verify = { dir -> forgeJvmLayoutProblems(dir) },
             )
             staged.exceptionOrNull()?.let { return@withContext Result.failure(it) }
 
@@ -119,7 +119,7 @@ class ForgeRuntime(private val context: Context) {
      * `forge/toolchain.manifest`, and a build that ships no inventory fails
      * closed rather than trusting whatever is on disk.
      */
-    fun verifyToolchain(files: List<File>): List<String> {
+    override fun verifyToolchain(files: List<File>): List<String> {
         val text = try {
             context.assets.open("forge/toolchain.manifest").bufferedReader().use { it.readText() }
         } catch (e: java.io.IOException) {
@@ -139,12 +139,14 @@ class ForgeRuntime(private val context: Context) {
     }
 
     /** Argv for a payload tool (`java`, `javac`, `jar`, `keytool`). */
-    fun tool(name: String, vararg args: String): List<String> {
-        val exe = File(context.applicationInfo.nativeLibraryDir, "libforge-$name.so")
-        require(exe.isFile) { "this build has no $name" }
-        val tmp = File(context.filesDir, "forge/tmp").apply { mkdirs() }
-        return listOf(exe.absolutePath, "-Djava.home=${home.absolutePath}", "-Djava.io.tmpdir=${tmp.absolutePath}") +
-            args.toList()
+    override fun tool(name: String, vararg args: String): List<String> {
+        File(context.filesDir, "forge/tmp").mkdirs()
+        return forgeToolArgv(
+            nativeLibraryDir = File(context.applicationInfo.nativeLibraryDir),
+            home = home,
+            name = name,
+            args = args.toList(),
+        )
     }
 
     /**
@@ -163,7 +165,7 @@ class ForgeRuntime(private val context: Context) {
      * budgets summed to 1,320 s. It now waits in short slices and checks the
      * caller's job between them; a cancelled build kills the child process.
      */
-    suspend fun exec(argv: List<String>, timeoutMs: Long = 300_000): Exec = withContext(Dispatchers.IO) {
+    override suspend fun exec(argv: List<String>, timeoutMs: Long): Exec = withContext(Dispatchers.IO) {
         val started = System.currentTimeMillis()
         val process = ProcessBuilder(argv).redirectErrorStream(true).start()
         // L-12: the cap holds per CHARACTER, not per line — see CappedOutput.
@@ -222,6 +224,111 @@ class ForgeRuntime(private val context: Context) {
         /** A-74: how often a running tool checks for cancellation. */
         const val POLL_MS = 250L
     }
+}
+
+/** The launchers the JDK ships: java, javac, jar and keytool. */
+private val JVM_LAUNCHERS = listOf("java", "javac", "jar", "keytool")
+
+/**
+ * Runs `a0="$1"; shift; exec -a "$a0" "$@"` (mksh, Android's /system/bin/sh).
+ *
+ * Android refuses to execve a file in the app's home directory, so the
+ * launcher must stay in nativeLibraryDir. But libjli derives java.home from
+ * realpath(argv[0]) two directories up, so started as
+ * `.../lib/arm64/libforge-java.so` it looked for a JDK in `/data/app/.../lib`
+ * and never found lib/jvm.cfg. Passing argv[0] = <files>/forge/jvm/bin/java
+ * (a plain copy of the launcher, never executed) makes libjli resolve the
+ * right home. ProcessBuilder cannot set argv[0], and this shell builtin can;
+ * every argument after the executable stays a separate argv element, so no
+ * path is ever parsed as shell syntax.
+ */
+internal const val EXEC_WITH_ARGV0 = "a0=\"\$1\"; shift; exec -a \"\$a0\" \"\$@\""
+
+/**
+ * Argv for a bundled JDK launcher. Pure so the exact command line can be
+ * pinned by unit tests without Android.
+ *
+ * `-XX:-UseBlockZeroing` is always passed: HotSpot's AArch64
+ * `is_zva_enabled()` accepts _zva_length == 0 (DC ZVA prohibited, as on an
+ * x86_64 emulator's ARM translation), then generates `andr(..., -1)`, which
+ * aborts with "Field too big for insn" during startup. The javac/jar/keytool
+ * launchers take JVM options only through -J.
+ */
+internal fun forgeToolArgv(
+    nativeLibraryDir: File,
+    home: File,
+    name: String,
+    args: List<String>,
+): List<String> {
+    val exe = File(nativeLibraryDir, "libforge-$name.so")
+    require(exe.isFile) { "this build has no $name" }
+    val argv0 = File(home, "bin/$name")
+    val tmp = File(home.parentFile ?: home, "tmp")
+    val jvmOpts = if (name == "java") {
+        listOf(
+            "-XX:-UseBlockZeroing",
+            "-Djava.home=${home.absolutePath}",
+            "-Djava.io.tmpdir=${tmp.absolutePath}",
+        )
+    } else {
+        listOf(
+            "-J-XX:-UseBlockZeroing",
+            "-J-Djava.io.tmpdir=${tmp.absolutePath}",
+        )
+    }
+    return listOf(
+        "/system/bin/sh",
+        "-c",
+        EXEC_WITH_ARGV0,
+        "vorv-$name",
+        argv0.absolutePath,
+        exe.absolutePath,
+    ) + jvmOpts + args
+}
+
+/** Libraries in the payload that the bundled JDK loads at runtime. */
+private val JVM_NATIVE_LIBS = listOf(
+    "libjava.so", "libjimage.so", "libjli.so", "libnet.so", "libnio.so",
+    "libverify.so", "libzip.so", "libmanagement.so", "libmanagement_ext.so",
+    "libmanagement_agent.so", "libinstrument.so", "libattach.so", "librmi.so",
+    "libprefs.so", "libjaas.so", "libj2pkcs11.so", "libsyslookup.so", "libextnet.so",
+    "libandroid-shmem.so", "libandroid-spawn.so", "libc++_shared.so",
+)
+
+/**
+ * Which file in nativeLibraryDir goes where in the JVM home. Pure, so the
+ * copy list can be pinned by a unit test. libjvm.so must sit in lib/server
+ * (jvm.cfg says `-server KNOWN` and libjli looks there); its dependencies sit
+ * in lib/, which libjvm reaches through its $ORIGIN/.. runpath.
+ */
+internal fun forgeJvmNativeCopies(nativeLibraryDir: File, home: File): List<Pair<File, File>> {
+    val out = ArrayList<Pair<File, File>>()
+    for (tool in JVM_LAUNCHERS) {
+        val lib = File(nativeLibraryDir, "libforge-$tool.so")
+        if (lib.isFile) out += lib to File(home, "bin/$tool")
+    }
+    for (name in JVM_NATIVE_LIBS) {
+        val lib = File(nativeLibraryDir, name)
+        if (lib.isFile) out += lib to File(home, "lib/$name")
+    }
+    val jvm = File(nativeLibraryDir, "libjvm.so")
+    if (jvm.isFile) out += jvm to File(home, "lib/server/libjvm.so")
+    return out
+}
+
+/**
+ * What the JVM home must contain for the launcher to boot: HotSpot reads
+ * lib/modules, lib/jvm.cfg and lib/libjimage.so, and libjli resolves the home
+ * from bin/java. A payload missing any of these is refused at provision time
+ * instead of failing later inside the build with a JVM crash.
+ */
+internal fun forgeJvmLayoutProblems(dir: File): String? {
+    if (!File(dir, "lib/modules").isFile) return "payload incomplete: the JVM image (lib/modules) is missing"
+    if (!File(dir, "lib/jvm.cfg").isFile) return "payload incomplete: lib/jvm.cfg is missing"
+    if (!File(dir, "lib/jrt-fs.jar").isFile) return "payload incomplete: lib/jrt-fs.jar is missing"
+    if (!File(dir, "lib/tzdb.dat").isFile) return "payload incomplete: lib/tzdb.dat is missing"
+    if (!File(dir, "bin/java").isFile) return "payload incomplete: bin/java is missing"
+    return null
 }
 
 /**

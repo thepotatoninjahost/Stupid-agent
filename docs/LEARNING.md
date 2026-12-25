@@ -19,11 +19,11 @@ against a real 10,000-file folder on the phone — the tests use synthetic trees
 | Model | `learn/VorvCore.kt` | Small decoder transformer with grouped-query attention. Four rungs — labelled 4M, 33M, 80M and 150M — with measured parameter counts 4,984,064 / 26,219,008 / 62,929,152 / 118,520,832, each with its measured training-memory requirement. |
 | Tokenizer | `learn/Tokenizer.kt` | Byte-level BPE trained from this owner's own ledger text. |
 | Weights store | `learn/WeightsStore.kt` | One folder per generation, big-endian CRC32 in the file, SHA-256 in the manifest, atomic writes. |
-| Inference | `learn/Inference.kt` | Perplexity, generation, tokens/second, bits-per-byte. |
+| Inference | `learn/Inference.kt` | Perplexity, generation, tokens/second, bits per token (`bitsPerToken`; not normalised per byte). |
 | Trainer | `learn/Trainer.kt` | Trains a candidate from the ledger, measures held-out loss, asks the promotion gate. |
 | Gate | `learn/PromotionGate.kt` | Refuses a candidate that is not non-decreasing on every axis. |
 | Generations | `learn/GenerationStore.kt` | Numbered generations, a champion pointer, one-tap rollback by pointer swap. |
-| When it runs | `learn/TrainingWorker.kt` | WorkManager job with charging + idle + battery-not-low constraints, and its own foreground service while it trains. |
+| When it runs | `learn/TrainingWorker.kt` | WorkManager job enqueued on the owner's tap with **no** charging, idle or battery-not-low constraints, and its own foreground service while it trains. |
 | What the owner sees | `ui/screen/BrainScreen.kt`, `learn/BrainReport.kt` | Champion, generations, refusal sentences, run history, loss chart, rollback. |
 
 ## Rungs, and what each costs
@@ -41,7 +41,7 @@ not silently substituted.
 
 ## What has been measured
 
-- 203 local JVM tests in `learn/`: gradients match finite differences (tolerance 0.02),
+- 244 local JVM tests in `learn/` (counted 2026-12-19, including `EvalSuiteVersionProbeTest`): gradients match finite differences (tolerance 0.02),
   AdamW converges on a toy problem, weights reload byte-for-byte, a truncated
   file is refused by CRC and by SHA-256, a tokenizer wider than the model is
   refused instead of crashing, the gate refuses flat and regressing candidates,

@@ -91,11 +91,22 @@ class MainActivity : ComponentActivity() {
      * never called bindService at all, so the documented binder-death signal
      * did not exist; stale heartbeats were the only (self-poisoned) signal.
      */
+    /**
+     * #177: the death token must stay strongly reachable for as long as the
+     * connection lives. It used to be a local in onServiceConnected, so the
+     * garbage collector could finalize it and release its binder node while
+     * the main process was alive — the watchdog then saw "binder died" and
+     * falsely recorded a crash. Holding it here keeps the node alive until
+     * the activity is destroyed or the service disconnects.
+     */
+    private var watchdogDeathToken: Binder? = null
+
     private val watchdogConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             runCatching {
                 // Register our death token via the binder protocol (code 1).
                 val token = Binder()
+                watchdogDeathToken = token
                 val data = Parcel.obtain()
                 val reply = Parcel.obtain()
                 try {
@@ -107,6 +118,7 @@ class MainActivity : ComponentActivity() {
                 }
                 Log.i(TAG, "Registered death token with the watchdog")
             }.onFailure {
+                watchdogDeathToken = null
                 Log.w(TAG, "Watchdog registration failed: ${it.message} — " +
                     "stale-heartbeat fallback remains active")
             }
@@ -114,6 +126,7 @@ class MainActivity : ComponentActivity() {
 
         override fun onServiceDisconnected(name: ComponentName?) {
             // The watchdog process died; Android will restart it (START_STICKY).
+            watchdogDeathToken = null
             Log.w(TAG, "Watchdog service disconnected (it will restart)")
         }
     }
@@ -225,6 +238,49 @@ class MainActivity : ComponentActivity() {
             }
         }
         BootTracer.step(this, "notif_perm_check_end")
+
+        // Debug-only Phase 4 head-to-head trigger (docs/PLAN-REASONING-CORE.md §12):
+        // `adb shell am start -n host.vorv/.MainActivity --es run_reasoning_bench 1`
+        // runs the device benchmark on the real configured cloud model and writes
+        // filesDir/reasoning-bench.json (no keys, no release path).
+        if (BuildConfig.DEBUG && intent?.getStringExtra("run_reasoning_bench") == "1") {
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    app.secrets.awaitSeedForTest(10_000)
+                    val pid = app.prefs.cloudProviderId.first()
+                        .takeIf { host.vorv.llm.provider.ProviderRegistry.byId(it) != null }
+                        ?: host.vorv.llm.provider.ProviderRegistry.DEFAULT_ID
+                    val route = host.vorv.llm.provider.ProviderPool.routesFor(
+                        pid,
+                        app.prefs.cloudBaseUrl.first(),
+                        app.prefs.cloudCustomModel.first(),
+                        app.secrets.keys.value,
+                    ).firstOrNull { it.apiKey.isNotBlank() && it.baseUrl.isNotBlank() && it.modelId.isNotBlank() }
+                        ?: error("no keyed cloud route is configured")
+                    val provider = host.vorv.llm.provider.ProviderRegistry.byId(route.providerId)
+                    val cloud = host.vorv.llm.CloudLlm(
+                        apiKey = route.apiKey,
+                        baseUrl = route.baseUrl,
+                        modelName = route.modelId,
+                        provider = provider,
+                    )
+                    val bench = host.vorv.reason.ReasoningDeviceBench(applicationContext, cloud)
+                    val report = bench.run()
+                    bench.writeJson(report)
+                    Log.i("Vorv/ReasonBench", "done: legacy=${report.legacy.correct}/${report.legacy.tasks} " +
+                        "core=${report.core.correct}/${report.core.tasks} ${report.speedVerdict}")
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e("Vorv/ReasonBench", "failed: ${e.javaClass.simpleName}: ${e.message}")
+                    host.vorv.tools.Attempt.of("writing the reasoning bench error") {
+                        val clean = (e.message ?: e.javaClass.simpleName).replace("\"", "'").take(300)
+                        java.io.File(filesDir, host.vorv.reason.ReasoningDeviceBench.FILE_NAME)
+                            .writeText("{\"error\":\"$clean\"}")
+                    }
+                }
+            }
+        }
 
         BootTracer.step(this, "setcontent_begin")
         setContent {
@@ -375,6 +431,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         PatchApprovalBroker.detach()
         runCatching { unbindService(watchdogConnection) }
+        watchdogDeathToken = null
         super.onDestroy()
     }
 
@@ -526,7 +583,9 @@ class MainActivity : ComponentActivity() {
                             result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult,
                         ) {
                             val sig = result.cryptoObject?.signature
-                            val token = sig?.let { PatchConsent.encode(it) }
+                            // The patch text is what gets signed, so the
+                            // approval means this patch and no other.
+                            val token = sig?.let { PatchConsent.encode(it, statement) }
                             if (cont.isActive) cont.resume(token)
                         }
 
@@ -637,12 +696,15 @@ class MainActivity : ComponentActivity() {
                         "self-repair. Nothing was changed.", false)
                     return@launch
                 }
-                // Patches are written by the on-device model (OmniCoder-9B).
-                val repairModel = ModelManager.bestRepairModel()
-                if (repairModel == null) {
-                    onDone(false, "No coder model is downloaded — self-repair needs the " +
-                        "on-device coder model (OmniCoder-9B; Setup tab). " +
-                        "Nothing was changed.", false)
+                // Local on-device coder model first, else the configured cloud
+                // provider chain (for example NVIDIA). Refuse only when no
+                // model of any kind can be reached.
+                val localModel = host.vorv.healer.RepairModelResolver.localRepairModelOrNull()
+                val cloudRoutes = host.vorv.healer.RepairModelResolver.cloudRoutes(
+                    app.prefs, app.secrets,
+                )
+                if (localModel == null && cloudRoutes.isEmpty()) {
+                    onDone(false, host.vorv.healer.RepairModelResolver.NO_MODEL_MESSAGE, false)
                     return@launch
                 }
                 val workspaceUri = app.prefs.workspaceUri.first()
@@ -708,18 +770,21 @@ class MainActivity : ComponentActivity() {
                     return@launch
                 }
 
-                // M-3 (code review, 2026-11): engine acquisition through the
-                // repository — single H-4 ledger, and REUSE of the resident
-                // engine when it already is the strongest repair model (no
-                // second native instance on the NPU).
-                val handle = app.modelRepository.acquireRepairEngine()
-                val repairLlm = handle.llm
-                if (repairLlm == null) {
-                    onDone(false, "No coder model is downloaded — self-repair needs the " +
-                        "on-device coder model (OmniCoder-9B; Setup tab). " +
-                        "Nothing was changed.", false)
+                // M-3 (code review, 2026-11): local engine acquisition goes
+                // through the repository (single H-4 ledger, REUSE of the
+                // resident engine); a cloud-only setup uses the provider
+                // chain through the same resolver as self_fix.
+                val resolved = host.vorv.healer.RepairModelResolver.resolve(
+                    context = applicationContext,
+                    prefs = app.prefs,
+                    secrets = app.secrets,
+                    localModel = localModel,
+                )
+                if (resolved == null) {
+                    onDone(false, host.vorv.healer.RepairModelResolver.NO_MODEL_MESSAGE, false)
                     return@launch
                 }
+                val repairLlm = resolved.llm
                 val result = try {
                     // allowedTargets keeps the heal inside the approved plan;
                     // the device still signs each patch (requestPatchConsent),
@@ -742,7 +807,7 @@ class MainActivity : ComponentActivity() {
                         workspaceUri,
                     ) { proposal -> requestPatchConsent(proposal) }
                 } finally {
-                    if (handle.owned) repairLlm.release()
+                    resolved.ownedLocal?.release()
                 }
                 PlanStore.recordStep(
                     applicationContext, plan.id, 1,
@@ -754,15 +819,17 @@ class MainActivity : ComponentActivity() {
                     // gates (signature, hash, version, consent) run at the NEXT
                     // start — claiming they had already passed was untrue.
                     val surface = if (result.surfaceVerified) {
-                        "The patched class matched the original's public surface."
+                        "The patched class matched the original's public surface and " +
+                            "changed its method body."
                     } else {
-                        "The patched class was NOT compared with the original's public " +
-                            "surface — if it differs, the next start will refuse it and say why."
+                        "The patched class was NOT fully verified against the original's public " +
+                            "surface and method body — if it differs, the next start will refuse " +
+                            "it and say why."
                     }
                     onDone(
                         true,
                         "Patch ${result.patchId} for ${result.targetClass} was generated " +
-                            "with ${repairModel.displayName.substringBefore("(").trim()} and " +
+                            "with ${resolved.label.substringBefore("(").trim()} and " +
                             "approved by you. $surface Signature, hash, version and consent are " +
                             "checked at the next start; if any fails, the patch will not load " +
                             "and the boot trace will name the reason. Restart to try it.",

@@ -1,7 +1,14 @@
 # Independent apps: per-app package names and labels
 
-**Status: plan. None of this is implemented.** Written 2026-11-28, before any
-code, because installing app #2 currently replaces app #1 and that has to stop
+**Status (updated 2026-12-19): Stages 1, 3 and 4 are implemented** —
+`AppIdentity.kt`, `Axml.kt`, manifest rewriting in `PhoneBuilder`, and the
+`apps.json` identity claim in `AppJob` (stage 1); resources, layouts and
+adaptive/PNG icons in `AppScaffold`/`ResCompiler`/`ResTableWriter` (stage 3);
+and Kotlin scaffolding/compilation (stage 4) are in the tree. Stage 2 (optional
+`vorv-app.json` overrides, permissions and a bumped version) is still not
+implemented: the generated manifest keeps hardcoded `versionCode="1"` and
+`versionName="1.0"` (`AppScaffold.kt`).
+Written 2026-11-28, before any code, because installing app #2 currently replaces app #1 and that has to stop
 in a way that does not break the working build.
 
 ## 1. What a build produces today (measured, not assumed)
@@ -148,11 +155,14 @@ project (`name`, `package`, `version_name`), `versionCode` written and bumped so
 a reinstall is never `INSTALL_FAILED_VERSION_DOWNGRADE`, and permissions from a
 list. Needs a writer that can add strings and attributes, not just replace.
 
-**Stage 3 — icon**: needs a resource table, i.e. aapt2 (in the guest or a
-native build) or our own `resources.arsc` writer. Out of scope now.
+**Stage 3 — icon (implemented)**: the app now has its own resource table and
+binary XML writers (`ResCompiler`, `ResTableWriter`, `BinaryXml`);
+`AppScaffold` generates adaptive and PNG icons and layouts/resources.
 
-**Stage 4 — Kotlin**: separate plan; the builder still filters `.java` and
-requires `Main.java`.
+**Stage 4 — Kotlin (implemented)**: `AppScaffold` writes Kotlin (`Main.kt`,
+`Store.kt`, screen activities, `Screens.kt`), `PhoneBuilder` compiles it with
+the packaged Kotlin compiler, and the launcher still starts
+`host.vorv.app.Main`.
 
 ## 7. What this deliberately does not do
 

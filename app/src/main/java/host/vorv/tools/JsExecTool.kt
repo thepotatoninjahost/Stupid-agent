@@ -65,6 +65,22 @@ import kotlinx.coroutines.withContext
  *     to script. (The v0.5.x ScriptableObject pattern silently exposed NO
  *     methods — console.log never worked; caught by the new test suite.)
  */
+/** JavaScript-visible text for a Rhino value: undefined/null add nothing, integral
+ *  numbers read as JS numbers (391, not 391.0), and Rhino's Undefined wrapper
+ *  never leaks its Java object identity into the tool output. */
+internal fun jsValueText(v: Any?): String? = when (v) {
+    null -> null
+    is org.mozilla.javascript.Undefined -> null
+    is Number -> jsNumberText(v)
+    else -> v.toString().takeIf { it != "undefined" && it != "null" }
+}
+
+private fun jsNumberText(v: Number): String = when (v) {
+    is Double -> if (v.isFinite() && v == Math.rint(v) && Math.abs(v) < 1e15) v.toLong().toString() else v.toString()
+    is Float -> if (v.isFinite() && v == Math.rint(v.toDouble()) && Math.abs(v) < 1e15) v.toLong().toString() else v.toString()
+    else -> v.toString()
+}
+
 class JsExecTool(
     /**
      * How far the sandbox may grow the process heap past the post-globals
@@ -211,7 +227,8 @@ class JsExecTool(
         private fun fmt(v: Any?): String = when (v) {
             null -> "null"
             is String -> v
-            is Number, is Boolean -> v.toString()
+            is Number -> jsNumberText(v)
+            is Boolean -> v.toString()
             else -> v.toString()
         }
 
@@ -353,7 +370,7 @@ class JsExecTool(
                 factory.deadline = System.currentTimeMillis() + SANDBOX_TIMEOUT_MS
                 try {
                     val result = cx.evaluateString(child, code, "vorv-sandbox.js", 1, null)
-                    resultRef.set(result?.toString())
+                    resultRef.set(jsValueText(result))
                 } catch (e: EvaluatorException) {
                     errorRef.set(e.message ?: e.toString())
                 } catch (_: OutOfMemoryError) {

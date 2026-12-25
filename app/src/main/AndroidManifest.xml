@@ -141,6 +141,14 @@
                 android:value="Training the on-device model while the phone charges" />
         </service>
 
+        <!-- JavaScript evaluator in its own killable process (review #16).
+             A stuck native call ends with this process; the main app and the
+             next script are unaffected. Non-exported and only bound by the app. -->
+        <service
+            android:name=".computer.JsSandboxService"
+            android:process=":js"
+            android:exported="false" />
+
         <service
             android:name=".watchdog.WatchdogService"
             android:process=":watchdog"

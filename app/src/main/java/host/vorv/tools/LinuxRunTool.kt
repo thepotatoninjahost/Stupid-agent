@@ -81,6 +81,15 @@ class LinuxRunTool(private val guest: GuestShell) : Tool {
                 return@withContext fail(ShellTool.blockedShellMessage(reason))
             }
 
+            // #74: a build with no Linux system can never run the command, so
+            // check availability BEFORE the consent dialog or session grant.
+            if (!guest.isAvailable()) {
+                return@withContext fail(
+                    "This build carries no Linux system, so there is nothing to run the command on. " +
+                        "Do not claim the command ran.",
+                )
+            }
+
             val budget = (input.get("timeout_ms")?.asLong ?: DEFAULT_TIMEOUT_MS)
                 .coerceIn(1_000L, MAX_TIMEOUT_MS)
 
@@ -118,6 +127,9 @@ class LinuxRunTool(private val guest: GuestShell) : Tool {
 
             val shell = try {
                 guest.run(command, budget, emptyList(), "/root")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // 0.9.51 STOP: a cancelled command is a stop, not a dead shell.
+                throw e
             } catch (e: Exception) {
                 // The dispatch never came back: this is the wedge the dead-shell
                 // wall exists for (#6), so arm it rather than retrying.

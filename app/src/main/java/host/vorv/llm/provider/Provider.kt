@@ -33,6 +33,12 @@ data class Provider(
     /** How this provider wants the key presented. Sent only when it is not BEARER. */
     val authStyle: AuthStyle = AuthStyle.BEARER,
     /**
+     * Whether this door needs a key from the owner. Kilo's anonymous free door
+     * needs none; every keyed preset keeps the default so a blank key still
+     * skips it.
+     */
+    val needsKey: Boolean = true,
+    /**
      * Minutes this provider rests after it says "too many requests". Each
      * door has its own pace (NVIDIA allows 40 a minute, SambaNova 20 a day),
      * so the rest is a property of the door, not one number for all of them.
@@ -76,10 +82,24 @@ object ProviderRegistry {
 
     /**
      * The route an install starts on, and where an unknown saved id lands.
-     * It stays OpenRouter because the owner's own key lives there; the try
-     * ORDER is [ProviderPool.order], which is a different question.
+     * Owner order (2026-12-15): NVIDIA's big free 550B model is the default.
+     * The try ORDER is [ProviderPool.order], which is a different question.
      */
-    const val DEFAULT_ID = "openrouter"
+    const val DEFAULT_ID = "nvidia"
+
+    /**
+     * The big free NVIDIA model the owner asked for: 550B total, 55B active,
+     * 1M context. The free NVIDIA endpoint serves it with the same key
+     * (https://build.nvidia.com/nvidia/nemotron-3-ultra-550b-a55b/apireference).
+     */
+    const val NVIDIA_BIG_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+
+    /**
+     * The smaller E4B model that older builds saved automatically when the
+     * NVIDIA chip was picked. It is still a valid NVIDIA fallback, but it is
+     * not what the owner wants as the default.
+     */
+    const val NVIDIA_LEGACY_SMALL_MODEL = "nvidia/nemotron-3.5-bolt-e4b"
 
     /**
      * Ids the owner does not want offered, whatever the provider's live list
@@ -118,6 +138,22 @@ object ProviderRegistry {
     fun hiddenModelCount(ids: List<String>): Int = ids.count { isRemovedModelId(it) }
 
     /**
+     * The model a saved value really means. Removed ids become blank, and the
+     * old small NVIDIA default is upgraded to the big free model so a saved
+     * value from an older build cannot keep the app on the small model or on a
+     * model the owner has no key for.
+     */
+    fun normalizeSavedModel(providerId: String, rawModel: String): String {
+        val trimmed = rawModel.trim()
+        val usable = if (isRemovedModelId(trimmed)) "" else trimmed
+        return if (providerId == "nvidia" && usable == NVIDIA_LEGACY_SMALL_MODEL) {
+            NVIDIA_BIG_MODEL
+        } else {
+            usable
+        }
+    }
+
+    /**
      * Every free door Vorv ships with, in the order he asked for: best
      * quality first, all free, none needing a card. The addresses, models and
      * limits were read from each vendor's own pages (2026-12-11).
@@ -131,9 +167,14 @@ object ProviderRegistry {
             baseUrl = "https://integrate.api.nvidia.com/v1",
             freeTier = true,
             capability = Provider.Capability.CODE,
-            defaultModel = "nvidia/nemotron-3.5-bolt-e4b",
+            defaultModel = NVIDIA_BIG_MODEL,
             suggestions = listOf(
-                "nvidia/nemotron-3.5-bolt-e4b",
+                NVIDIA_BIG_MODEL,
+                // Live on this key (tested 2026-12-20 through Setup → Test),
+                // so a degraded big model falls to a working one on the same
+                // turn instead of waiting on the legacy small model.
+                "nvidia/nemotron-3.5-lightning-30b-a3b",
+                NVIDIA_LEGACY_SMALL_MODEL,
                 "nvidia/llama-3.3-nemotron-super-49b-v1",
             ),
             // Their own site: a free trial tier, no credit card, rate limited.
@@ -203,7 +244,7 @@ object ProviderRegistry {
             dailyRestMinutes = 6 * 60L,
         ),
         Provider(
-            id = DEFAULT_ID,
+            id = "openrouter",
             label = "OpenRouter",
             baseUrl = "https://openrouter.ai/api/v1",
             freeTier = true,
@@ -266,14 +307,65 @@ object ProviderRegistry {
         ),
     )
 
-    fun byId(id: String): Provider? = presets.firstOrNull { it.id == id }
+    /**
+     * Order 10: Kilo's anonymous gateway. It answers without any key from the
+     * owner, free models only, and is kept outside [presets] because that list
+     * is the owner's keyed pool contract. Runtime routes append this real door
+     * as the fallback after every keyed door.
+     *
+     * Sources (2026-12-20):
+     *  - https://kilo.ai/docs/gateway/authentication — anonymous access is for
+     *    free models only, limited to 200 requests per hour per IP.
+     *  - https://ai-gateway.kilo.ai/api/v1/models — kilo-auto/free costs 0,
+     *    supports tools, rotates free upstream models, and warns
+     *    mayTrainOnYourPrompts=true. It is free access that can change or end;
+     *    not a paid guarantee and not for secrets.
+     */
+    const val KILO_ID = "kilo"
+    val keyless: Provider = Provider(
+        id = KILO_ID,
+        label = "Kilo AI Gateway (no key)",
+        baseUrl = "https://ai-gateway.kilo.ai/api/v1",
+        freeTier = true,
+        capability = Provider.Capability.CODE,
+        // Live 2026-12-20: this free id answers text and real tool_calls
+        // anonymously. kilo-auto/free is kept as the next same-door model.
+        defaultModel = "upstage/solar-mini-4-5-free",
+        suggestions = listOf(
+            "upstage/solar-mini-4-5-free",
+            "kilo-auto/free",
+            "recursive/flint-v1.1:free",
+        ),
+        notes = "No key needed: anonymous free models only, about 200 requests an hour " +
+            "per IP. Free models: prompts may be logged and used to improve their " +
+            "services. Free access can change or stop — do not send secrets.",
+        authStyle = Provider.AuthStyle.NONE,
+        needsKey = false,
+        rateRestMinutes = 1L,
+        dailyRestMinutes = 6 * 60L,
+    )
+
+    fun byId(id: String): Provider? =
+        presets.firstOrNull { it.id == id } ?: keyless.takeIf { it.id == id }
+
+    /** Every shipped door a runtime can offer, keyed presets first, keyless last. */
+    fun allDoors(): List<Provider> = presets + keyless
 
     /** The preset the app starts on; an unknown or legacy id lands here too. */
     fun orDefault(id: String): Provider = byId(id) ?: byId(DEFAULT_ID)!!
 
     /** A preset, or an ad-hoc provider at the address the owner typed. */
-    fun byIdOrCustom(id: String, baseUrl: String): Provider =
-        byId(id) ?: Provider.custom(baseUrl, if (id.isBlank()) "your provider" else id)
+    fun byIdOrCustom(id: String, baseUrl: String): Provider {
+        val preset = byId(id)
+        // The "custom" chip is a preset with a blank address. Its address is
+        // whatever the owner saved; returning the blank preset made Refresh
+        // list build a schemeless URL ("Expected URL scheme http or https").
+        if (preset != null && preset.baseUrl.isNotBlank()) return preset
+        return Provider.custom(
+            baseUrl.trim(),
+            preset?.label ?: if (id.isBlank()) "your provider" else id,
+        )
+    }
 
     /** Presets first, then any provider the owner added. */
     fun all(custom: Provider? = null): List<Provider> =

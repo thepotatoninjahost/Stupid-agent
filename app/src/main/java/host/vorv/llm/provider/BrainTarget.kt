@@ -12,13 +12,12 @@ package host.vorv.llm.provider
 object BrainTarget {
 
     /**
-     * The default route a blank address resolves to. It is a FREE id on
-     * purpose: the owner will never pay for a model, so a paid default meant
-     * the app could not work for him at all. `openrouter/free` is OpenRouter's
-     * alias that routes to whichever free model is currently serving.
+     * The default route a blank address resolves to. Owner order
+     * (2026-12-15): NVIDIA's big free 550B model, not a router alias. It is a
+     * FREE model on purpose: the owner will never pay for a model.
      */
-    const val DEFAULT_BASE = "https://openrouter.ai/api/v1"
-    const val DEFAULT_MODEL = "openrouter/free"
+    const val DEFAULT_BASE = "https://integrate.api.nvidia.com/v1"
+    const val DEFAULT_MODEL = ProviderRegistry.NVIDIA_BIG_MODEL
 
     data class Engine(val baseUrl: String, val modelId: String)
 
@@ -53,9 +52,17 @@ object BrainTarget {
                 .ifBlank { DEFAULT_BASE }
         }
 
-    /** The model a chosen provider serves when the owner typed none. */
-    fun modelFor(model: String, providerId: String): String =
-        model.trim().ifBlank { ProviderRegistry.orDefault(providerId).defaultModel }
+    /**
+     * The model a chosen provider serves when the owner typed none. A saved
+     * value from an older build is normalized here too: the old small NVIDIA
+     * default becomes the big free model, and a removed id becomes blank so the
+     * provider's own default takes over.
+     */
+    fun modelFor(model: String, providerId: String): String {
+        val provider = ProviderRegistry.orDefault(providerId)
+        val saved = ProviderRegistry.normalizeSavedModel(provider.id, model)
+        return saved.ifBlank { provider.defaultModel }
+    }
 
     /** [resolve] with the provider's own address and default model filled in. */
     fun resolveFor(baseUrl: String, model: String, providerId: String): Engine =

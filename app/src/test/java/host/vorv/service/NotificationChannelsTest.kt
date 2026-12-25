@@ -86,6 +86,13 @@ class NotificationChannelsTest {
             JsonObject().apply {
                 addProperty("title", "Task done")
                 addProperty("text", "report.csv saved")
+                add("plan", com.google.gson.JsonObject().apply {
+                    addProperty("what", "Post a phone notification")
+                    addProperty("why", "Tell the owner the report is saved")
+                    addProperty("touches", "The phone notification shade")
+                    addProperty("can_go_wrong", "A notification you did not expect")
+                    addProperty("proof", "The notification appears in the shade")
+                })
             },
             ToolContext(taskId = "test", iteration = 1, workspaceUri = null, confirm = { true }),
         )
@@ -117,6 +124,13 @@ class NotificationChannelsTest {
             JsonObject().apply {
                 addProperty("title", "Task done")
                 addProperty("text", "report.csv saved")
+                add("plan", com.google.gson.JsonObject().apply {
+                    addProperty("what", "Post a phone notification")
+                    addProperty("why", "Tell the owner the report is saved")
+                    addProperty("touches", "The phone notification shade")
+                    addProperty("can_go_wrong", "A notification you did not expect")
+                    addProperty("proof", "The notification appears in the shade")
+                })
             },
             ToolContext(taskId = "test", iteration = 1, workspaceUri = null, confirm = { true }),
         )

@@ -10,9 +10,12 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.net.ServerSocket
+import kotlin.concurrent.thread
 
 /**
  * C-2 (code review, 2026-11-20): a model call must not outlive its task.
@@ -65,6 +68,69 @@ class CloudLlmTimeoutTest {
     }
 
     @Test
+    fun `stopping the task cancels a stalled SSE stream at once`() = runBlocking {
+        // 0.9.54 real-screen: STOP during a streaming reply waited for the
+        // stalled socket (up to 20 s). The old hook fired only when the
+        // coroutine completed, which a blocked read never did.
+        val sock = ServerSocket(0)
+        var release: () -> Unit = {}
+        val gate = java.util.concurrent.CountDownLatch(1)
+        release = { gate.countDown() }
+        val serverThread = thread(isDaemon = true) {
+            runCatching {
+                sock.accept().use { s ->
+                    val reader = s.getInputStream().bufferedReader()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                    }
+                    val out = s.getOutputStream()
+                    out.write(
+                        ("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n" +
+                            "Transfer-Encoding: chunked\r\n\r\n").toByteArray(),
+                    )
+                    val event = "data: {\"choices\":[{\"delta\":{\"content\":\"FIRST\"}}]}\n\n"
+                    val bytes = event.toByteArray()
+                    out.write((Integer.toHexString(bytes.size) + "\r\n").toByteArray())
+                    out.write(bytes)
+                    out.write("\r\n".toByteArray())
+                    out.flush()
+                    gate.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                }
+            }
+        }
+        val streaming = CloudLlm(
+            apiKey = "k",
+            baseUrl = "http://127.0.0.1:${sock.localPort}/v1",
+            modelName = "m",
+            client = OkHttpClient(),
+            maxAttempts = 1,
+            backoffMs = 0L,
+            requestBudgetMs = 60_000,
+        )
+        var gotFirst = false
+        val job = launch(Dispatchers.IO) {
+            runCatching {
+                streaming.stepStreaming(
+                    listOf(Llm.Message("user", "hi")), emptyList(),
+                ) { if (it == "FIRST") gotFirst = true }
+            }
+        }
+        var waited = 0L
+        while (!gotFirst && waited < 5_000) {
+            delay(10)
+            waited += 10
+        }
+        assertTrue("the stream never delivered its first token", gotFirst)
+        val started = System.currentTimeMillis()
+        job.cancelAndJoin()
+        val elapsed = System.currentTimeMillis() - started
+        release()
+        runCatching { sock.close() }
+        assertTrue("STOP waited ${elapsed}ms for the stalled stream", elapsed < 3_000)
+    }
+
+    @Test
     fun `stopping the task cancels the in-flight call at once`() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         val call = llm(budgetMs = 60_000)
@@ -83,6 +149,8 @@ class CloudLlmTimeoutTest {
         job.cancelAndJoin()
         val elapsed = System.currentTimeMillis() - started
 
-        assertTrue("cancellation waited ${elapsed}ms for the blocked read", elapsed < 2_000)
+        // A-260: the defect waits for the full 60 s read budget, so 5 s still
+        // catches it while a loaded runner can be slow without a false red.
+        assertTrue("cancellation waited ${elapsed}ms for the blocked read", elapsed < 5_000)
     }
 }

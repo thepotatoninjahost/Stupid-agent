@@ -61,9 +61,20 @@ object ConversationPrompt {
         val keptNewestFirst = mutableListOf<Pair<String, String>>() // role -> text
         var used = 0
         for (turn in window.asReversed()) {
-            val text = turn.content.replace("\n", " ").take(perMsgChars)
-            if (keptNewestFirst.isNotEmpty() && used + text.length > totalBudget) break
-            used += text.length
+            val raw = turn.content.replace("\n", " ")
+            // 0.9.51: a cut turn says it was cut. The old code took 200/400
+            // chars and said nothing, so the model read half a sentence as the
+            // whole message. The marker is not charged to the budget, so the
+            // number of turns kept does not change.
+            val text = if (raw.length > perMsgChars) {
+                raw.take(perMsgChars) +
+                    " …[cut at $perMsgChars chars: ${raw.length - perMsgChars} of ${raw.length} omitted]"
+            } else {
+                raw
+            }
+            val charged = minOf(raw.length, perMsgChars)
+            if (keptNewestFirst.isNotEmpty() && used + charged > totalBudget) break
+            used += charged
             keptNewestFirst.add(turn.role to text)
         }
         val omittedOldest = window.size - keptNewestFirst.size

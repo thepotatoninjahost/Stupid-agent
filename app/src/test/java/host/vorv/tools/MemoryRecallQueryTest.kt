@@ -51,6 +51,34 @@ class MemoryRecallQueryTest {
     }
 
     @Test
+    fun `the 8-char id printed by recall fetches the full memory`() = runBlocking {
+        // 0.9.54 real-screen: recall output showed [id=first8 ...], but passing
+        // that displayed id back failed with "No memory with id ... is active".
+        val shown = "id-porch-light".take(8)
+        val r = tool.run(JsonObject().apply { addProperty("id", shown) }, ctx)
+        assertTrue(r.error, r.ok)
+        assertTrue(r.output, r.output.contains("porch light is controlled"))
+        assertTrue("the full id must be named: ${r.output}", r.output.contains("[id=id-porch-light]"))
+    }
+
+    @Test
+    fun `an ambiguous short id is refused instead of guessing`() = runBlocking {
+        runBlocking {
+            for (id in listOf("abcdefgh-1", "abcdefgh-2")) {
+                db.knowledgeDao().upsert(
+                    KnowledgeEntry(
+                        id = id, topic = id, content = "Memory $id",
+                        source = "memory_write", citationType = "memory",
+                    ),
+                )
+            }
+        }
+        val r = tool.run(JsonObject().apply { addProperty("id", "abcdefgh") }, ctx)
+        assertFalse(r.ok)
+        assertTrue(r.error!!, r.error!!.contains("ambiguous", ignoreCase = true))
+    }
+
+    @Test
     fun `an unknown id is an honest miss`() = runBlocking {
         val r = tool.run(JsonObject().apply { addProperty("id", "id-missing") }, ctx)
         assertFalse(r.ok)

@@ -23,8 +23,12 @@ import host.vorv.data.entity.*
         LearningRowEntity::class,
         TrainingRunEntity::class,
         MemoryVectorEntity::class,
+        BeliefEntity::class,
+        EvidenceEntity::class,
+        ProcedureEntity::class,
+        ProcedureUseEntity::class,
     ],
-    version = 9,
+    version = 10,
     // Schema JSON export is deliberately OFF: it's tooling sugar, and the
     // KSP arg-based export path is flaky across variants in clean CI
     // environments (Room 2.6.1 "Empty schema file" in kspReleaseKotlin).
@@ -45,6 +49,7 @@ abstract class VorvDatabase : RoomDatabase() {
     abstract fun learningDao(): LearningDao
     abstract fun trainingRunDao(): TrainingRunDao
     abstract fun memoryVectorDao(): MemoryVectorDao
+    abstract fun reasonDao(): ReasonDao
 
     companion object {
         /**
@@ -263,9 +268,92 @@ abstract class VorvDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v9 → v10: the reasoning core tables — beliefs, append-only evidence,
+         * verified procedures and their uses. Fresh tables only; existing rows
+         * in every earlier table stay untouched.
+         */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """CREATE TABLE IF NOT EXISTS `beliefs` (
+                        `termKey` TEXT NOT NULL,
+                        `subject` TEXT NOT NULL,
+                        `relation` TEXT NOT NULL,
+                        `objectValue` TEXT NOT NULL,
+                        `positive` REAL NOT NULL,
+                        `negative` REAL NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `salience` REAL NOT NULL,
+                        `accessCount` INTEGER NOT NULL,
+                        `lastAccessedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`termKey`)
+                    )""".trimIndent()
+                )
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_beliefs_subject` ON `beliefs` (`subject`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_beliefs_relation` ON `beliefs` (`relation`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_beliefs_updatedAt` ON `beliefs` (`updatedAt`)")
+                database.execSQL(
+                    """CREATE TABLE IF NOT EXISTS `evidence` (
+                        `id` TEXT NOT NULL,
+                        `beliefKey` TEXT NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `weight` REAL NOT NULL,
+                        `negated` INTEGER NOT NULL,
+                        `taskId` TEXT,
+                        `citationType` TEXT NOT NULL,
+                        `citationRef` TEXT,
+                        `at` INTEGER NOT NULL,
+                        `retractedAt` INTEGER,
+                        PRIMARY KEY(`id`)
+                    )""".trimIndent()
+                )
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_evidence_beliefKey` ON `evidence` (`beliefKey`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_evidence_at` ON `evidence` (`at`)")
+                database.execSQL(
+                    """CREATE TABLE IF NOT EXISTS `procedures` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `stepsJson` TEXT NOT NULL,
+                        `preconditionsJson` TEXT NOT NULL,
+                        `postcondition` TEXT NOT NULL,
+                        `toolFingerprint` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `verifiedTaskId` TEXT NOT NULL,
+                        `successCount` INTEGER NOT NULL,
+                        `failCount` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )""".trimIndent()
+                )
+                database.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_procedures_name` ON `procedures` (`name`)"
+                )
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_procedures_updatedAt` ON `procedures` (`updatedAt`)")
+                database.execSQL(
+                    """CREATE TABLE IF NOT EXISTS `procedure_uses` (
+                        `id` TEXT NOT NULL,
+                        `procedureId` TEXT NOT NULL,
+                        `taskId` TEXT NOT NULL,
+                        `ok` INTEGER NOT NULL,
+                        `reason` TEXT NOT NULL,
+                        `at` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )""".trimIndent()
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_procedure_uses_procedureId` ON `procedure_uses` (`procedureId`)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_procedure_uses_taskId` ON `procedure_uses` (`taskId`)"
+                )
+            }
+        }
+
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
-            MIGRATION_7_8, MIGRATION_8_9,
+            MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
         )
     }
 }

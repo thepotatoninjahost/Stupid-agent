@@ -70,7 +70,10 @@ while IFS=$'\t' read -r name url sha prefix f dest; do
   # A-259: the destination comes from the manifest's map, so the data and the
   # fetcher cannot disagree about where a file lands.
   case "$f" in
-    lib/modules) cp "$src" "$jvm/$dest" ;;
+    # The JVM image is laid out the way the launcher expects a JDK home:
+    # $JAVA_HOME/lib/modules and $JAVA_HOME/lib/jvm.cfg (the old tree put
+    # modules at the home root, where HotSpot never looks for it).
+    lib/modules|lib/jvm.cfg|lib/jrt-fs.jar|lib/tzdb.dat) mkdir -p "$(dirname "$jvm/$dest")"; cp "$src" "$jvm/$dest" ;;
     # A-253: copy the CONTENTS. `cp -r conf jvm/conf` nests jvm/conf/conf
     # on a second run; clearing first keeps the tree flat.
     conf) rm -rf "$jvm/$dest"; cp -r "$src" "$jvm/$dest" ;;

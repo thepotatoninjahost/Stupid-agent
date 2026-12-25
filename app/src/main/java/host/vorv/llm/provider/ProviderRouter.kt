@@ -53,6 +53,19 @@ class ProviderRouter(
     /** It refused the key it was given; only a new key clears this. */
     fun keyRefused(id: String): Boolean = state(id).health == Health.BROKEN_KEY
 
+    /**
+     * Records the outcome of one Setup probe. A passing probe is a real HTTP
+     * 200, not a transport failure: recording `code = null` here used to put
+     * the working door to rest for 60 seconds right after Setup said it works.
+     */
+    fun recordProbe(id: String, error: Throwable?) {
+        if (error == null) {
+            record(id, 200)
+        } else {
+            record(id, (error as? host.vorv.llm.LlmHttpException)?.code, error.message.orEmpty())
+        }
+    }
+
     /** A saved key is a new fact, so a refusal from the old one is forgotten. */
     fun forgetKeyRefusal(id: String) {
         if (keyRefused(id)) states.remove(id)
@@ -81,7 +94,14 @@ class ProviderRouter(
      * for a transport failure or a timeout. Returns the state after recording,
      * so callers can report the same truth they store.
      */
-    fun record(id: String, code: Int?, errorText: String = "", timedOut: Boolean = false): State {
+    fun record(
+        id: String,
+        code: Int?,
+        errorText: String = "",
+        timedOut: Boolean = false,
+        /** A keyless door has no owner key to blame or replace. */
+        keyless: Boolean = false,
+    ): State {
         val now = clock()
         val prev = states[id] ?: State()
         val daily = looksDaily(errorText)
@@ -132,7 +152,15 @@ class ProviderRouter(
                 losses = prev.losses + 1,
                 code = code,
             )
-            code == 401 || code == 403 -> prev.copy(
+            code == 401 || code == 403 -> if (keyless) prev.copy(
+                health = Health.NO_CREDIT,
+                detail = "its anonymous free access was refused (HTTP $code)",
+                // Free access can stop; rest it like a used-up daily allowance,
+                // never tell the owner to paste a key for a keyless door.
+                until = now + restMs(id, daily = true),
+                losses = prev.losses + 1,
+                code = code,
+            ) else prev.copy(
                 health = Health.BROKEN_KEY,
                 detail = "this provider refused the key (HTTP $code)",
                 // Out of the way until he saves a new key — never retried.

@@ -38,7 +38,7 @@ class ForgeCompilerCancelTest {
         ).forEach { File(dir, it).writeText("x") }
 
         val compiler = ForgeCompiler(
-            javaExecutable = fakeJava.absolutePath,
+            javaCommand = listOf(fakeJava.absolutePath),
             toolchainLibDir = dir,
             androidJar = null,
             workRoot = File(dir, "work"),

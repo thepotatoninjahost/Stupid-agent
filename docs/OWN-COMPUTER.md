@@ -17,20 +17,24 @@ Owner constraints that drive every decision here:
 
 ## 1. What the "computer" is
 
-`Forge` is a private compute root under the app's own data directory:
+**Status 2026-12-19:** the app has two private roots under its own data
+directory. `filesDir/forge/` holds the extracted, sha256-verified JVM and
+compiler tools; `filesDir/computer/` is the app's computer tree (built app
+projects, scratch, bin, logs); `filesDir/linux/` holds the Debian 12 proot
+guest. Nothing here is in shared storage or SAF.
 
 ```
 filesDir/forge/
-  toolchain/            extracted, sha256-verified compiler payload
-    jre/                (mode A only) private aarch64 runtime
-    lib/kotlin-compiler-embeddable-2.4.21.jar
-    lib/d8.jar
-    lib/kotlin-stdlib-2.4.21.jar
-    lib/kotlinx-coroutines-core-jvm-1.11.0.jar
-    lib/annotations-26.0.2.jar
-  work/<runId>/         per-build working dir (source, classes, dex)
-  out/                  verified .dex artifacts
-  log/                  compiler stdout/stderr, capped
+  jvm/                  extracted, sha256-verified aarch64 JVM payload
+  tools/                compiled compiler jars (kotlinc, d8, stdlib, ...)
+  payload               extraction stamp
+filesDir/computer/
+  home/                 the computer's home
+  projects/<app>/       built app projects (exposed to the reader as /projects)
+  scratch/ bin/ log/    working files, tools, capped logs
+filesDir/linux/
+  rootfs/               Debian 12 root filesystem (proot guest)
+  home/                 guest /root bind
 ```
 
 It is *not* SAF. Nothing under `forge/` is user-visible, shareable or
@@ -54,14 +58,18 @@ bionic-linked packages and its own `RUN_COMMAND` bridge. There is no way to
 borrow that from inside another app without the second app, and there is no
 way to get it by rooting — the phone is never rooted.
 
-So the app's computer is not a Linux box. It is what an unrooted app can
-genuinely own, and it is enough to write and run real programs:
+The `Forge` JVM part is still what an unrooted app can genuinely own without
+Termux; since this section was first written, the app also carries a Debian 12
+Linux system run through proot (`LinuxSystem`, `filesDir/linux/rootfs`). That
+guest is its own Linux computer inside the app and needs no Termux either.
+Both parts are available alongside the engines:
 
 | Engine | Runs | Status |
 |---|---|---|
-| JS (`JsEngine`) | Rhino interpreter compiled into the APK | **implemented, tested** |
+| JS (`JsEngine`) | Rhino interpreter in the killable `:js` process, compiled into the APK | **implemented, tested** |
 | Python (`PythonEngine`) | CPython 3.11 via Chaquopy, compiled into the APK (bionic `.so`, no Termux) | implemented, wired to `python_exec` |
-| Kotlin patch (`ForgeCompiler`) | the APK ships its own arm64 JVM payload (`libforge-java.so` + `libjvm.so`); `HealingAgent` launches the compiler with it | implemented; an on-device compile has not been observed yet |
+| Kotlin patch (`ForgeCompiler`) | the APK ships its own arm64 JVM payload (`libforge-java.so` + `libjvm.so`); `HealingAgent` launches the compiler with it | implemented; on-device full build/patch run still needs the phone proof |
+| Debian 12 guest (`LinuxSystem`) | proot runs the bundled Debian rootfs as Vorv's own Linux computer | implemented, wired to `linux_run`; toolchain packages install through `LinuxToolchain` |
 
 `host.vorv.computer` is the single place that decides what can run: engines
 that are not present are reported as refused with a reason, never silently
@@ -149,3 +157,7 @@ permission, the second app and the injection surface alive.
 5. Delete `TermuxProbe`, the `RUN_COMMAND` permission, the Termux onboarding
    copy in Settings, and every "install Termux" string in the UI.
 6. On-device check on the S25: compile a trivial patch, load it, roll it back.
+
+**Final status 2026-12-19:** steps 1–5 are implemented and unit-tested; the
+full on-device S25 build → install → drive proof remains the owner/phone check,
+not a missing component.

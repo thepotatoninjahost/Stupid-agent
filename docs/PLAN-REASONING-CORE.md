@@ -1,6 +1,15 @@
 # Plan: a custom reasoning core for Vorv
 
-**Status:** proposed. No code has been changed for this plan.
+**Status:** reasoning core implemented and wired into `AgentViewModel` — `Truth`, `Belief`, `Evidence`,
+Room-backed `RoomBeliefStore` with `MIGRATION_9_10`, `WorkingMemory`, `Rules`, `InferenceEngine`,
+`TruthMaintenance`, `Controller`, `Extract`, `ReasoningCore`, `ReasoningPrompt`, `ReasoningKernel`,
+shared `ToolExecutor`, belief tools (`belief_assert`, `belief_query`, `belief_retract`) and
+`SkillLibrary`/`RoomProcedureStore` live in `app/src/main/java/host/vorv/{reason,kernel,tools,data}/`
+with unit tests; model-only evidence is quarantined until corroborated. The 36-case core benchmark
+(`ReasoningCoreBenchmarkTest`) measures this core: 36/36 vs legacy 15/36; `LearningMigrationTest`
+expects 9 migrations and includes `MIGRATION_9_10`; Phase 4 ran on the emulator with the real NVIDIA
+model (12/12 core vs 6/12 legacy, 16.7% tok/s drop inside the 20% rule). Results and choices are in
+`docs/REASONING-BENCH.md`.
 **Written:** 2026-12-05, by reading the current source (not the older docs).
 **Scope:** memory, inference, control, evidence revision — a reasoning core that
 runs beside the language model, not another prompt around it.

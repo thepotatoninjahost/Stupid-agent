@@ -117,8 +117,18 @@ object PatchConsent {
         }
     }
 
-    /** Encode a signature the system returned after authenticating the user. */
-    fun encode(signature: Signature): String? = try {
+    /**
+     * Sign exactly [statement] with the signature the system unlocked, and
+     * encode it as the approval token.
+     *
+     * The statement is the ONLY input to the signature. This took no statement
+     * before 0.9.44 and called `sign()` straight after `initSign`, so the phone
+     * signed an EMPTY message while [verify] checked the patch text. The two
+     * could never match: every approval was refused at boot, and a token that
+     * did exist proved nothing about which patch the owner had approved.
+     */
+    fun encode(signature: Signature, statement: String): String? = try {
+        signature.update(statement.toByteArray(Charsets.UTF_8))
         "EC:" + android.util.Base64.encodeToString(
             signature.sign(), android.util.Base64.NO_WRAP)
     } catch (t: Throwable) {

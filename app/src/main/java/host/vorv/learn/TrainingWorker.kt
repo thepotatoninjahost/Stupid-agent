@@ -14,6 +14,7 @@ import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
@@ -42,7 +43,19 @@ class TrainingWorker(
 
     override suspend fun doWork(): Result {
         val startedAt = System.currentTimeMillis()
-        val db = androidx.room.Room.databaseBuilder(
+        // 0.9.51: use the app's ONE Room instance. A second instance on the
+        // same file writes to the same rows but Room invalidation is per
+        // instance, so the Brain screen's observeRecent never fired and a live
+        // run sat on "Training started." until a manual Refresh. The fallback
+        // is for a process where VorvApplication is not the Application (tests
+        // and a WorkManager-owned process).
+        val appDb = try {
+            (applicationContext as? host.vorv.VorvApplication)?.db
+        } catch (t: Throwable) {
+            null
+        }
+        val ownsDb = appDb == null
+        val db = appDb ?: androidx.room.Room.databaseBuilder(
             applicationContext,
             VorvDatabase::class.java,
             "vorv.db",
@@ -69,12 +82,20 @@ class TrainingWorker(
                     message = "Training started.",
                 ),
             )
+            activeRuns.add(runId)
 
             val settings = Trainer.Settings(
                 budgetBytes = BrainPaths.budgetBytes(applicationContext),
                 maxSteps = stepsRequested,
             )
             setForegroundQuietly("Preparing generation from $rows ledger rows")
+            // 0.9.48: the run row is the owner's live status. The old worker
+            // wrote only "Training started." and the final outcome, so the
+            // Brain screen stayed RUNNING with no movement for the whole run.
+            // Write measured progress to the row (throttled to avoid hammering
+            // SQLite) and keep the notification in step.
+            var lastRowWrite = 0L
+            var lastNotify = 0L
             val outcome = Trainer(BrainPaths.dir(applicationContext)).run(
                 rows = ledgerRows,
                 settings = settings,
@@ -82,7 +103,17 @@ class TrainingWorker(
                 // owner touches the phone; the loop must notice, not run on.
                 shouldStop = { isStopped },
             ) { line ->
-                notify("Training the on-device brain", line)
+                val now = System.currentTimeMillis()
+                if (now - lastRowWrite >= 300L) {
+                    lastRowWrite = now
+                    host.vorv.tools.Attempt.of("write training progress to the run row") {
+                        runs.updateProgress(runId, line, (now - startedAt) / 1000.0)
+                    }
+                }
+                if (now - lastNotify >= 1_000L) {
+                    lastNotify = now
+                    notify("Training the on-device brain", line)
+                }
             }
             val state = when {
                 outcome.paused -> "paused"
@@ -130,10 +161,13 @@ class TrainingWorker(
             notify("Training failed", why)
             return Result.failure(Data.Builder().putString(KEY_MESSAGE, why).build())
         } finally {
-            try {
-                db.close()
-            } catch (t: Throwable) {
-                android.util.Log.w(TAG, "closing the database failed: ${t.message}")
+            if (runId >= 0) activeRuns.remove(runId)
+            if (ownsDb) {
+                try {
+                    db.close()
+                } catch (t: Throwable) {
+                    android.util.Log.w(TAG, "closing the database failed: ${t.message}")
+                }
             }
         }
     }
@@ -144,8 +178,8 @@ class TrainingWorker(
         rows: Int,
     ) {
         if (runId < 0) return
-        val why = "Android stopped the run before it finished. Nothing was saved; " +
-            "the next run starts over from the ledger."
+        val why = "Android stopped the run before it finished. Progress up to the last saved " +
+            "checkpoint was kept; the next run continues from it."
         // This is reached from a cancelled coroutine. Room's suspend calls check
         // the caller's job on entry and throw instead of writing, so the row
         // would silently stay "running". NonCancellable is the documented way to
@@ -188,8 +222,15 @@ class TrainingWorker(
         // the run row and the final notification-free log still say what happened.
     }
 
-    private fun foregroundInfo(text: String): ForegroundInfo =
-        ForegroundInfo(CHANNEL_ID.hashCode(), buildNotification(text, ongoing = true), FOREGROUND_TYPE)
+    private fun foregroundInfo(text: String): ForegroundInfo {
+        // Android 14 rejects a foreground notification whose channel does not
+        // exist yet (CannotPostForegroundServiceNotificationException), and the
+        // failure kills the process. Ensure it here, before WorkManager promotes
+        // the work, not later in notify().
+        val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        ensureChannel(nm)
+        return ForegroundInfo(CHANNEL_ID.hashCode(), buildNotification(text, ongoing = true), FOREGROUND_TYPE)
+    }
 
     private fun notify(title: String, text: String) {
         if (!canNotify()) return
@@ -244,6 +285,11 @@ class TrainingWorker(
         const val KEY_GENERATION = "generation"
         const val KEY_MESSAGE = "message"
         private const val WORK_NAME = "vorv-training"
+        private const val KEY_OWNER_TAP = "owner_tap"
+        private val activeRuns = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+
+        /** True while this process is actually running [runId]. */
+        fun isActive(runId: Long): Boolean = activeRuns.contains(runId)
 
         /**
          * Queues the run the owner just asked for. No constraints (WorkManager:
@@ -256,14 +302,36 @@ class TrainingWorker(
         fun enqueue(context: Context, steps: Int = DEFAULT_STEPS) {
             val request = OneTimeWorkRequestBuilder<TrainingWorker>()
                 .setInputData(workDataOf(KEY_STEPS to steps))
+                .addTag(KEY_OWNER_TAP)
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, request)
         }
 
         /**
-         * Drops any run an older build left queued (they were armed at process
-         * start) and any paused run waiting to retry. Called when the process
-         * starts, because a run must begin only from a tap.
+         * Drops an old build's armed run (no owner-tap marker) without killing
+         * a run the owner started and WorkManager restarted in a fresh process.
+         * 0.9.48: every process start used to cancel the unique work, including
+         * the process WorkManager started to continue the owner's own run.
+         */
+        fun cancelLegacyPending(context: Context) {
+            try {
+                val wm = WorkManager.getInstance(context)
+                val infos = wm.getWorkInfosForUniqueWork(WORK_NAME).get()
+                val legacy = infos.any { info ->
+                    !info.tags.contains(KEY_OWNER_TAP) &&
+                        (info.state == WorkInfo.State.ENQUEUED ||
+                            info.state == WorkInfo.State.BLOCKED ||
+                            info.state == WorkInfo.State.RUNNING)
+                }
+                if (legacy) wm.cancelUniqueWork(WORK_NAME)
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "could not check legacy training work: ${e.message}")
+            }
+        }
+
+        /**
+         * Drops all training work. Used by clear-all-data and kept for callers
+         * that intentionally want every queued or paused run gone.
          */
         fun cancelPending(context: Context) {
             try {

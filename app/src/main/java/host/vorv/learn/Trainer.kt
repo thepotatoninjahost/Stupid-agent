@@ -1,6 +1,15 @@
 package host.vorv.learn
 
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.security.MessageDigest
 import kotlin.math.ln
 import kotlin.random.Random
@@ -31,8 +40,14 @@ class Trainer(private val brainDir: File) {
         val tokenizerTarget: Int = 1024,
         /** Tests pin a tiny architecture; the phone passes null and gets the measured rung. */
         val rungOverride: VorvCore.CoreConfig? = null,
-        /** Refuse to keep training a step that would take longer than this. */
-        val maxSecondsPerStep: Double = 6.0,
+        /**
+         * Steps between saved checkpoints. A checkpoint holds the weights, the
+         * optimiser moments, the step count and the sampler state, so a slow
+         * phone or a killed process resumes from the last saved step instead of
+         * starting over. Two steps keeps the lost work small without rewriting
+         * the model on every step.
+         */
+        val checkpointEvery: Int = 2,
     )
 
     data class Outcome(
@@ -122,7 +137,7 @@ class Trainer(private val brainDir: File) {
             )
         }
 
-        val tokenizer = loadOrTrainTokenizer(corpus, settings.tokenizerTarget, rung.config.vocab, shouldStop)
+        val tokenizer = loadOrTrainTokenizer(corpus, settings.tokenizerTarget, rung.config.vocab, shouldStop, onProgress)
         val config = rung.config.copy(vocab = tokenizer.vocabSize)
         onProgress("tokenizer ${tokenizer.vocabSize} tokens; ${config.name} ${VorvCore.paramCount(config)} parameters")
 
@@ -134,8 +149,20 @@ class Trainer(private val brainDir: File) {
             )
         }
 
-        val core = VorvCore(config, settings.seed)
-        val optimiser = AdamW(core.params, lr = settings.lr)
+        val checkpointFile = File(brainDir, CHECKPOINT_FILE)
+        val corpusSha = sha256(corpus.toByteArray())
+        var core = VorvCore(config, settings.seed)
+        var optimiser = AdamW(core.params, lr = settings.lr)
+        // Resume the same training from the last saved checkpoint when its
+        // config, seed and corpus match. A checkpoint from another corpus or
+        // another rung is ignored and a fresh run starts; it is never merged.
+        val restored = TrainerCheckpoint.load(checkpointFile, config, settings.seed, corpusSha, core, optimiser)
+        if (restored == null) {
+            // The load may have failed part-way through; start from fresh
+            // weights so a torn checkpoint can never train on half a model.
+            core = VorvCore(config, settings.seed)
+            optimiser = AdamW(core.params, lr = settings.lr)
+        }
         // A-33: MAX_VALUE is finite, so a run whose eval produced NaN/Infinity
         // left it in place and looked measured. NaN means "no finite value yet".
         var bestVal = Double.NaN
@@ -144,39 +171,93 @@ class Trainer(private val brainDir: File) {
         var lastTrain = Double.NaN
         var steps = 0
         var tokens = 0
-        val rng = Random(settings.seed)
-        var stepStarted = System.nanoTime()
-        for (step in 0 until settings.maxSteps) {
+        var elapsedBefore = 0.0
+        val rng = ResumableRandom(settings.seed)
+        if (restored != null) {
+            rng.state = restored.rngState
+            lastTrain = restored.lastTrain
+            bestVal = restored.bestVal
+            bestStep = restored.bestStep
+            staleEvals = restored.staleEvals
+            tokens = restored.tokens
+            steps = restored.step
+            elapsedBefore = restored.seconds
+            onProgress("resumed at step ${restored.step} of ${settings.maxSteps} from the saved checkpoint")
+        }
+        fun saveCheckpoint() {
+            val state = TrainerCheckpoint.State(
+                step = steps,
+                rngState = rng.state,
+                lastTrain = lastTrain,
+                bestVal = bestVal,
+                bestStep = bestStep,
+                staleEvals = staleEvals,
+                tokens = tokens,
+                seconds = elapsedBefore + (System.nanoTime() - startedAt) / 1_000_000_000.0,
+            )
+            runCatching {
+                TrainerCheckpoint.save(checkpointFile, config, settings.seed, corpusSha, state, core, optimiser)
+            }.onFailure {
+                // A full disk or a refused rename must not kill the run; the
+                // next checkpoint tries again and the run still reports itself.
+                android.util.Log.w("Vorv/Train", "could not save the training checkpoint: ${it.message}")
+            }
+        }
+        val every = settings.checkpointEvery.coerceAtLeast(1)
+        val firstStep = minOf(steps, settings.maxSteps)
+        for (step in firstStep until settings.maxSteps) {
             if (shouldStop()) {
-                return paused("The phone stopped the run at step $steps. No generation was saved, so nothing changed.")
+                saveCheckpoint()
+                return Outcome(
+                    ran = false,
+                    message = "The phone stopped the run at step $steps. Progress up to step $steps " +
+                        "was saved, so the next run continues from there.",
+                    generation = 0,
+                    promoted = false,
+                    trainLoss = lastTrain,
+                    valLoss = Double.NaN,
+                    steps = steps,
+                    tokens = tokens,
+                    seconds = elapsedBefore + (System.nanoTime() - startedAt) / 1_000_000_000.0,
+                    rung = null,
+                    config = config,
+                    decision = null,
+                    eval = null,
+                    paused = true,
+                )
             }
             // A-30: a correction (weight 2.0) must be sampled more often than a
             // chat turn (0.6); before this the weight never reached the loop.
             val batch = List(settings.batchSequences) {
                 examples.train[weightedIndex(examples.trainWeights, rng)]
             }
-            // One forward pass per sequence. The old loop computed every loss
-            // once just to read its value, threw the graph away, then computed
-            // the same batch a second time for backward(): every step did twice
-            // the work and held both passes' activations at once.
-            val losses = batch.map { core.loss(it) }
-            var summed = losses.first()
-            for (i in 1 until losses.size) summed = Tensor.add(summed, losses[i])
-            val averaged = Tensor.mul(summed, 1f / batch.size)
-            averaged.backward()
+            // One graph at a time: forward, read the loss, backpropagate this
+            // sequence's share into the parameter gradients, then let the graph
+            // go before the next sequence starts. Building the whole batch
+            // first (even after removing the old double pass) kept two full
+            // forward+backward graphs alive and ran the app out of heap on a
+            // 192 MB phone with the SMALL rung. Tensor.backward(seed) adds into
+            // the existing gradients, which AdamW zeroes after its step.
+            var trainSum = 0.0
+            for (seq in batch) {
+                val loss = core.loss(seq)
+                trainSum += loss.data[0]
+                loss.backward(seed = 1f / batch.size)
+            }
             optimiser.step()
-            lastTrain = averaged.data[0].toDouble()
+            lastTrain = trainSum / batch.size
             steps++
             tokens += batch.sumOf { it.size }
-            val perStep = (System.nanoTime() - stepStarted) / 1_000_000_000.0
-            if (steps > 2 && perStep > settings.maxSecondsPerStep) {
-                return stopped(
-                    "${config.name} needs ${"%.1f".format(perStep)} s per step on this phone, over the " +
-                        "${settings.maxSecondsPerStep} s allowed: stopped at step $steps without saving a partial generation.",
-                )
+            // A slow phone is not a reason to throw the work away: the run
+            // keeps going and saves its progress so a restart resumes here.
+            if (steps % every == 0 || steps == settings.maxSteps) saveCheckpoint()
+            val isEvalStep = step % settings.evalEvery == settings.evalEvery - 1 || step == settings.maxSteps - 1
+            if (!isEvalStep) {
+                // 0.9.48: one progress line per step, not only at an evaluation
+                // every 40 steps. The Brain run row must move while training.
+                onProgress("step $steps of ${settings.maxSteps}: train ${"%.4f".format(lastTrain)}")
             }
-            stepStarted = System.nanoTime()
-            if (step % settings.evalEvery == settings.evalEvery - 1 || step == settings.maxSteps - 1) {
+            if (isEvalStep) {
                 val valLoss = averageLoss(core, examples.heldOut)
                 onProgress("step $steps: train ${"%.4f".format(lastTrain)} val ${"%.4f".format(valLoss)}")
                 if (valLoss.isFinite() && (bestVal.isNaN() || valLoss < bestVal)) {
@@ -189,7 +270,7 @@ class Trainer(private val brainDir: File) {
                 if (staleEvals >= settings.earlyStopPatience) break
             }
         }
-        val seconds = (System.nanoTime() - startedAt) / 1_000_000_000.0
+        val seconds = elapsedBefore + (System.nanoTime() - startedAt) / 1_000_000_000.0
         // #49: `core` keeps training after the best eval, so bestVal measured
         // an EARLIER set of weights. The number stored beside the artefact,
         // used by the gate and shown on the Brain screen must be the saved
@@ -248,9 +329,13 @@ class Trainer(private val brainDir: File) {
             ),
             accept = decision.isPromote,
         )
+        // The generation and its evidence are on disk now, so the run's
+        // checkpoint has served its purpose and must not resume this training
+        // again on the next start.
+        checkpointFile.delete()
         if (recorded is GenerationStore.Result.Refused) {
             // A-34: the bytes and eval.json were already written. Leaving them
-            // made WeightsStore.generations() list a generation the index does
+            // made WeightsStore.generations() list a generation the index did
             // not know about and never reclaim the space.
             saved.dir.deleteRecursively()
             return stopped("Generation $id was trained but refused by the store: ${recorded.message}")
@@ -412,6 +497,7 @@ class Trainer(private val brainDir: File) {
         target: Int,
         modelVocab: Int,
         shouldStop: () -> Boolean,
+        onProgress: (String) -> Unit,
     ): Tokenizer {
         val file = File(brainDir, "tokenizer.txt")
         val hashFile = File(brainDir, "tokenizer.corpus.sha256")
@@ -425,9 +511,17 @@ class Trainer(private val brainDir: File) {
         // The old check looked at the vocabulary size alone, so a tokenizer
         // from another corpus encoded this one and the generation's recorded
         // corpus hash did not describe the tokens that were trained.
-        val sameCorpus = runCatching { hashFile.readText().trim() }.getOrNull() == corpusHash
+        val sameCorpus = host.vorv.tools.Attempt.of("reading the corpus hash at ${hashFile.path}") {
+            hashFile.readText().trim()
+        } == corpusHash
         if (existing != null && existing.vocabSize in 257..modelVocab && sameCorpus) return existing
-        val tok = Tokenizer.train(corpus, minOf(target, modelVocab), name = "owner-bpe", shouldStop = shouldStop)
+        val tok = Tokenizer.train(
+            corpus,
+            minOf(target, modelVocab),
+            name = "owner-bpe",
+            shouldStop = shouldStop,
+            onProgress = { done, total -> onProgress("tokenizer: $done of $total merge rounds") },
+        )
         if (!brainDir.isDirectory && !brainDir.mkdirs()) throw java.io.IOException("cannot create ${brainDir.path}")
         tok.save(file)
         hashFile.writeText(corpusHash)
@@ -572,4 +666,175 @@ internal fun weightedIndex(weights: List<Double>, rng: Random): Int {
         if (pick < 0.0) return i
     }
     return weights.lastIndex
+}
+
+/**
+ * A deterministic generator whose whole state is one Long, so a checkpoint can
+ * save it and a resumed run draws the same windows as an uninterrupted one.
+ * Kotlin's default Random keeps its state private and cannot be restored.
+ * SplitMix64: one add and three xor-shift-multiplies per output.
+ */
+internal class ResumableRandom(var state: Long) : Random() {
+    override fun nextBits(bitCount: Int): Int {
+        state += -0x61c8864680b583ebL
+        var z = state
+        z = (z xor (z ushr 30)) * -0x40a7b892e31b1a47L
+        z = (z xor (z ushr 27)) * -0x6b2fb644ecceee15L
+        z = z xor (z ushr 31)
+        return (z ushr (64 - bitCount)).toInt()
+    }
+}
+
+/** Weights, optimiser moments, step counter and sampler state on disk. */
+internal object TrainerCheckpoint {
+    data class State(
+        val step: Int,
+        val rngState: Long,
+        val lastTrain: Double,
+        val bestVal: Double,
+        val bestStep: Int,
+        val staleEvals: Int,
+        val tokens: Int,
+        val seconds: Double,
+    )
+
+    fun save(
+        file: File,
+        config: VorvCore.CoreConfig,
+        seed: Long,
+        corpusSha: String,
+        state: State,
+        core: VorvCore,
+        optimiser: AdamW,
+    ) {
+        val dir = file.absoluteFile.parentFile ?: throw IOException("no directory for ${file.path}")
+        if (!dir.isDirectory && !dir.mkdirs()) throw IOException("cannot create ${dir.path}")
+        val part = File.createTempFile("part-${file.name}", ".part", dir)
+        try {
+            val raw = FileOutputStream(part)
+            try {
+                val out = DataOutputStream(BufferedOutputStream(raw, 1 shl 16))
+                out.writeInt(CP_MAGIC)
+                out.writeInt(CP_VERSION)
+                out.writeUTF(config.name)
+                out.writeInt(config.vocab)
+                out.writeInt(config.d)
+                out.writeInt(config.layers)
+                out.writeInt(config.heads)
+                out.writeInt(config.kvHeads)
+                out.writeInt(config.ff)
+                out.writeInt(config.ctx)
+                out.writeLong(seed)
+                out.writeUTF(corpusSha)
+                out.writeInt(state.step)
+                out.writeLong(state.rngState)
+                out.writeDouble(state.lastTrain)
+                out.writeDouble(state.bestVal)
+                out.writeInt(state.bestStep)
+                out.writeInt(state.staleEvals)
+                out.writeInt(state.tokens)
+                out.writeDouble(state.seconds)
+                out.writeInt(core.params.size)
+                for (p in core.params) writeFloats(out, p.data)
+                val (m, v) = optimiser.state()
+                out.writeInt(optimiser.step)
+                out.writeInt(m.size)
+                for (arr in m) writeFloats(out, arr)
+                for (arr in v) writeFloats(out, arr)
+                out.flush()
+                raw.fd.sync()
+            } finally {
+                raw.close()
+            }
+            replaceAtomically(part, file)
+        } catch (t: Throwable) {
+            part.delete()
+            throw t
+        }
+    }
+
+    /** The saved state when it matches this run exactly, or null (no checkpoint, other corpus/rung, or torn file). */
+    fun load(
+        file: File,
+        config: VorvCore.CoreConfig,
+        seed: Long,
+        corpusSha: String,
+        core: VorvCore,
+        optimiser: AdamW,
+    ): State? {
+        if (!file.isFile) return null
+        return try {
+            DataInputStream(BufferedInputStream(FileInputStream(file), 1 shl 16)).use { ins ->
+                if (ins.readInt() != CP_MAGIC) return null
+                if (ins.readInt() != CP_VERSION) return null
+                val same = ins.readUTF() == config.name &&
+                    ins.readInt() == config.vocab &&
+                    ins.readInt() == config.d &&
+                    ins.readInt() == config.layers &&
+                    ins.readInt() == config.heads &&
+                    ins.readInt() == config.kvHeads &&
+                    ins.readInt() == config.ff &&
+                    ins.readInt() == config.ctx &&
+                    ins.readLong() == seed &&
+                    ins.readUTF() == corpusSha
+                if (!same) return null
+                val state = State(
+                    step = ins.readInt(),
+                    rngState = ins.readLong(),
+                    lastTrain = ins.readDouble(),
+                    bestVal = ins.readDouble(),
+                    bestStep = ins.readInt(),
+                    staleEvals = ins.readInt(),
+                    tokens = ins.readInt(),
+                    seconds = ins.readDouble(),
+                )
+                val count = ins.readInt()
+                if (count != core.params.size) return null
+                for (p in core.params) readFloats(ins, p.data)
+                val optStep = ins.readInt()
+                val momentCount = ins.readInt()
+                val (m, v) = optimiser.state()
+                if (momentCount != m.size) return null
+                for (arr in m) readFloats(ins, arr)
+                for (arr in v) readFloats(ins, arr)
+                optimiser.restore(m to v, optStep)
+                state
+            }
+        } catch (t: Throwable) {
+            android.util.Log.w("Vorv/Train", "checkpoint at ${file.path} ignored: ${t.message}")
+            null
+        }
+    }
+}
+
+internal const val CHECKPOINT_FILE = "checkpoint.bin"
+private const val CP_MAGIC = 0x564F5256
+private const val CP_VERSION = 1
+private const val FLOAT_CHUNK = 8192
+
+private fun writeFloats(out: DataOutputStream, a: FloatArray) {
+    out.writeInt(a.size)
+    val bytes = ByteArray(FLOAT_CHUNK * 4)
+    val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+    var i = 0
+    while (i < a.size) {
+        buf.clear()
+        val end = minOf(a.size, i + FLOAT_CHUNK)
+        while (i < end) buf.putFloat(a[i++])
+        out.write(bytes, 0, buf.position())
+    }
+}
+
+private fun readFloats(ins: DataInputStream, a: FloatArray) {
+    val n = ins.readInt()
+    if (n != a.size) throw IOException("checkpoint array has $n values, this run needs ${a.size}")
+    val bytes = ByteArray(FLOAT_CHUNK * 4)
+    var i = 0
+    while (i < a.size) {
+        val count = minOf(FLOAT_CHUNK, a.size - i)
+        ins.readFully(bytes, 0, count * 4)
+        val buf = ByteBuffer.wrap(bytes, 0, count * 4).order(ByteOrder.BIG_ENDIAN)
+        val end = i + count
+        while (i < end) a[i++] = buf.getFloat()
+    }
 }

@@ -60,6 +60,54 @@ class PatchVerifierTest {
     }
 
     @Test
+    fun `a patch with the same method bodies is rejected as not a code change`() {
+        val v = PatchVerifier.verifyWithLoader(
+            patchLoader(
+                """
+                package host.vorv.healer.fixture;
+                public class FixtureTarget {
+                    public static final int ${'$'}stable = 0;
+                    public FixtureTarget() {}
+                    public String alpha() { return "original-a"; }
+                    public String beta() { return "original-b"; }
+                }
+                """.trimIndent(),
+            ),
+            FixtureTarget::class.java,
+        )
+        assertFalse(
+            "same bodies must be rejected even when the API surface matches: problems=${v.problems}",
+            v.ok,
+        )
+        assertTrue(
+            "the rejection must name the unchanged body: ${v.problems}",
+            v.problems.any { it.contains("body", ignoreCase = true) },
+        )
+    }
+
+    @Test
+    fun `a patch with a different method body is accepted when the surface is kept`() {
+        val v = PatchVerifier.verifyWithLoader(
+            patchLoader(
+                """
+                package host.vorv.healer.fixture;
+                public class FixtureTarget {
+                    public static final int ${'$'}stable = 0;
+                    public FixtureTarget() {}
+                    public String alpha() { return "fixed-a"; }
+                    public String beta() { return "original-b"; }
+                }
+                """.trimIndent(),
+            ),
+            FixtureTarget::class.java,
+        )
+        assertTrue(
+            "a different body with the same surface must pass: problems=${v.problems}",
+            v.ok,
+        )
+    }
+
+    @Test
     fun `a patch missing one public method is rejected and the method is named`() {
         val v = PatchVerifier.verifyWithLoader(
             patchLoader(

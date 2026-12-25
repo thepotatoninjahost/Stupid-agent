@@ -15,12 +15,13 @@ import java.util.concurrent.TimeUnit
  * same on a desktop JVM and on the phone's bundled runtime.
  */
 class ForgeCompiler(
-    private val javaExecutable: String,
+    /** Prefix that starts the bundled JVM (`java`, or the `/system/bin/sh -c exec -a ...` wrapper). */
+    private val javaCommand: List<String>,
     private val toolchainLibDir: File,
     private val androidJar: File?,
     private val workRoot: File,
     private val compileTimeoutMs: Long = 300_000,
-    private val dexTimeoutMs: Long = 120_000,
+    private val dexTimeoutMs: Long = 300_000,
     /**
      * A-46: the bytes about to be executed must match the APK's pinned
      * inventory. The default refuses everything, because a compiler that has
@@ -75,6 +76,15 @@ class ForgeCompiler(
         sources: List<File>,
         targetClasspath: List<File>,
         minApi: Int,
+        /**
+         * Jars whose classes go into the same dex as the compiled classes.
+         * A standalone APK needs the Kotlin runtime inside its own classes.dex:
+         * without it the app installs and crashes on first open with
+         * ClassNotFoundException: kotlin.jvm.internal.Intrinsics. A patch for
+         * this app's own process already has Kotlin from the host, so it leaves
+         * this empty.
+         */
+        runtimeJarsInDex: List<File> = emptyList(),
     ): Result {
         if (sources.isEmpty()) return Result.Failed(Stage.COMPILE, "no source files")
         val missing = toolchainProblems()
@@ -91,7 +101,7 @@ class ForgeCompiler(
 
         val compile = exec(
             ToolchainArgs.kotlincCommand(
-                javaExecutable = javaExecutable,
+                javaCommand = javaCommand,
                 compilerClasspath = compilerClasspath,
                 targetClasspath = targetClasspathWithStdlib(targetClasspath),
                 outputDir = classesDir,
@@ -104,7 +114,15 @@ class ForgeCompiler(
             return Result.Failed(Stage.COMPILE, "kotlinc exceeded ${compileTimeoutMs} ms")
         }
         if (compile.exitCode != 0) {
-            return Result.Failed(Stage.COMPILE, compile.stderr.ifBlank { "kotlinc exit ${compile.exitCode}" })
+            // kotlinc has printed its diagnostics on stdout as well as stderr
+            // across versions. Reading only stderr turned a real
+            // "e: …/Screens.kt:4: expecting ')'" into "kotlinc exit 1", so the
+            // repair step had no file to fix and stopped the job.
+            val diagnostics = (compile.stdout + "\n" + compile.stderr).trim()
+            return Result.Failed(
+                Stage.COMPILE,
+                diagnostics.ifBlank { "kotlinc exit ${compile.exitCode}" },
+            )
         }
 
         val classFiles = classesDir.walkTopDown().filter { it.isFile && it.extension == "class" }.toList()
@@ -112,11 +130,19 @@ class ForgeCompiler(
             return Result.Failed(Stage.COMPILE, "kotlinc produced no .class files")
         }
 
+        val missingRuntime = runtimeJarsInDex.filterNot { it.isFile }
+        if (missingRuntime.isNotEmpty()) {
+            return Result.Failed(
+                Stage.DEX,
+                "runtime jar missing from the dex: ${missingRuntime.joinToString { it.name }}",
+            )
+        }
+        val runtimeJars = runtimeJarsInDex
         val dex = exec(
             ToolchainArgs.d8Command(
-                javaExecutable = javaExecutable,
+                javaCommand = javaCommand,
                 d8Jar = d8Jar,
-                classFiles = classFiles,
+                classFiles = classFiles + runtimeJars,
                 outputDir = dexDir,
                 minApi = minApi,
                 androidJar = androidJar,

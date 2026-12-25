@@ -17,7 +17,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "fix-proot-deps.py"
 TERMUX = "/data/data/com.termux/files/usr/lib"
-JVM_RUNPATH = "$ORIGIN:$ORIGIN/../lib"
+JVM_RUNPATH = "$ORIGIN:$ORIGIN/..:$ORIGIN/../lib"
 
 # (file name, SONAME, expected runpath after the patch)
 LIBS = [
@@ -49,6 +49,32 @@ class FixProotDepsTest(unittest.TestCase):
                     ],
                     check=True, capture_output=True,
                 )
+            # libjli/libzip were linked against zlib's unversioned-on-Android
+            # soname libz.so.1. Build a fixture that really imports it.
+            zlib = next(
+                (Path(p) for p in ("/lib/x86_64-linux-gnu/libz.so.1", "/usr/lib/x86_64-linux-gnu/libz.so.1", "/usr/lib/aarch64-linux-gnu/libz.so.1") if Path(p).is_file()),
+                None,
+            )
+            if zlib is None:
+                self.skipTest("no libz.so.1 on the test machine to link the fixture against")
+            zip_source = root / "zip.c"
+            zip_source.write_text(
+                "extern const char *zlibVersion(void);\n"
+                "int vorv_zip(void) { return (int)zlibVersion()[0]; }\n",
+                encoding="utf-8",
+            )
+            subprocess.run(
+                [
+                    "cc", "-shared", "-fPIC", "-Wl,--enable-new-dtags",
+                    f"-Wl,-rpath,{TERMUX}", "-Wl,-soname,libzip.so",
+                    "-o", str(root / "libzip.so"), str(zip_source), str(zlib),
+                ],
+                check=True, capture_output=True,
+            )
+            before = subprocess.check_output(
+                ["readelf", "-d", str(root / "libzip.so")], text=True,
+            )
+            self.assertIn("Shared library: [libz.so.1]", before, "fixture must import libz.so.1")
 
             for run in (1, 2):
                 result = subprocess.run(
@@ -72,6 +98,11 @@ class FixProotDepsTest(unittest.TestCase):
                 ["readelf", "-d", str(root / "libtalloc.so")], text=True,
             )
             self.assertIn("Library soname: [libtalloc.so]", talloc)
+            zip_dyn = subprocess.check_output(
+                ["readelf", "-d", str(root / "libzip.so")], text=True,
+            )
+            self.assertIn("Shared library: [libz.so]", zip_dyn)
+            self.assertNotIn("libz.so.1", zip_dyn)
 
 
 if __name__ == "__main__":

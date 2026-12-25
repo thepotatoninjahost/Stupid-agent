@@ -20,10 +20,13 @@ class ToolchainPlanTest {
         assertTrue("toolchain.json is missing from the source tree", plan.isFile)
         val root = JsonParser.parseString(plan.readText()).asJsonObject
         val packages = root.getAsJsonArray("packages")
-        assertTrue("expected the full Debian closure, found ${packages.size()}", packages.size() >= 160)
+        assertTrue("expected the real Debian dependency closure, found ${packages.size()}", packages.size() >= 80)
         val names = packages.map { it.asJsonObject["name"].asString }
-        listOf("openjdk-17-jdk-headless", "aapt", "zipalign", "apksigner").forEach {
+        listOf("openjdk-17-jdk-headless", "aapt").forEach {
             assertTrue("$it is not in the plan", names.contains(it))
+        }
+        listOf("zipalign", "apksigner", "default-jre", "openjdk-17-jre", "libgtk2.0-0").forEach {
+            assertTrue("$it is an unused package and must not be in the plan", !names.contains(it))
         }
         val digests = packages.map { it.asJsonObject["sha256"].asString }
         assertEquals(

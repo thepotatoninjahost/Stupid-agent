@@ -206,6 +206,51 @@ class CognitiveKernelTest {
         assertTrue(result.answer.contains("iteration 1"))
     }
 
+    /** Screenshot field failure: 25 tools, "continue", prompt too long on iteration 1. */
+    private class PromptTooLongLlm : Llm {
+        override val label = "OmniCoder-9B (NPU, offline)"
+        var calls = 0
+            private set
+        override suspend fun step(
+            messages: List<Llm.Message>,
+            tools: List<Llm.ToolSpec>,
+        ): Llm.LlmResponse {
+            calls++
+            throw IllegalStateException("GenieX said: LLM generate failed: Input prompt too long")
+        }
+    }
+
+    @Test
+    fun `a phone prompt-too-long failure says plainly what to do instead of LLM error`() = runTest {
+        val sink = FakeSink()
+        val tools = (0 until 25).map { FakeTool("tool_$it") }
+        val llm = PromptTooLongLlm()
+
+        val result = kernel(sink, tools).run("t-continue", "continue", llm, null)
+
+        assertFalse(result.ok)
+        assertTrue(
+            "the phone model must be named plainly: ${result.answer}",
+            result.answer.contains("phone model cannot fit", ignoreCase = true),
+        )
+        assertTrue("it must say what to do: ${result.answer}", result.answer.contains("What to do"))
+        assertTrue(
+            "the engine's own words survive: ${result.answer}",
+            result.answer.contains("Input prompt too long"),
+        )
+        assertTrue("iteration 1 is named: ${result.answer}", result.answer.contains("iteration 1"))
+        assertFalse(
+            "not the old raw LLM error bubble: ${result.answer}",
+            result.answer.startsWith("LLM error"),
+        )
+        assertEquals("prompt_too_large", result.error)
+        assertEquals("prompt-too-long must not burn three identical retries", 1, llm.calls)
+        assertTrue(
+            "the plain failure is logged",
+            sink.episodes.any { it.first == "prompt_too_large" },
+        )
+    }
+
     @Test
     fun `answer with inline citation is not flagged uncited`() = runTest {
         val sink = FakeSink()
@@ -637,19 +682,18 @@ class CognitiveKernelTest {
     }
 
     @Test
-    fun `nudge fires at most once — a second code-block answer is delivered as final`() = runTest {
+    fun `a second code-block answer is nudged again, not delivered as final`() = runTest {
         val sink = FakeSink()
-        val llm = FakeLlm(listOf(
-            Llm.LlmResponse.Text("```bash\npkg update\n```", done = true),
-            Llm.LlmResponse.Text("```bash\npkg update\n```", done = true),
-        ))
+        val block = Llm.LlmResponse.Text("```bash\npkg update\n```", done = true)
+        val llm = FakeLlm(listOf(block, block, block, block))
         val result = kernel(sink, emptyList()).run("t1", "q", llm, null)
 
-        // No infinite nudge loop: exactly one nudge, then the answer.
-        assertEquals(2, llm.steps.size)
+        // More than one nudge: the kernel does not give up after the first.
+        assertTrue(CognitiveKernel.MAX_NUDGES > 1)
+        assertEquals(CognitiveKernel.MAX_NUDGES, sink.episodes.count { it.first == "nudge" })
+        assertEquals(CognitiveKernel.MAX_NUDGES + 1, llm.steps.size)
         assertTrue(result.ok)
         assertTrue(result.answer.startsWith("[uncited]"))
-        assertEquals(1, sink.episodes.count { it.first == "nudge" })
     }
 
     @Test
@@ -698,7 +742,7 @@ class CognitiveKernelTest {
     // must catch PROSE non-answers to action requests too.
 
     @Test
-    fun `prose lecture answering an action request gets one nudge then the tool runs`() = runTest {
+    fun `prose lecture answering an action request gets nudged with the real job then the tool runs`() = runTest {
         val sink = FakeSink()
         val tool = FakeTool("shell")
         val llm = FakeLlm(listOf(
@@ -719,9 +763,17 @@ class CognitiveKernelTest {
         assertEquals(3, llm.steps.size)
         val lastStep = llm.steps.last()
         assertTrue(lastStep.any { it.role == "user" && it.content.contains("no tool call") })
-        // The nudge names a REAL install command for the guest: apt-get, which is
-        // what a Debian 12 system has. (R-1)
-        assertTrue(lastStep.any { it.role == "user" && it.content.contains("apt-get install -y git") })
+        // The nudge names the REAL job, not a canned package-manager example.
+        assertTrue(
+            "the nudge must name the real job",
+            lastStep.any {
+                it.role == "user" && it.content.contains("termux works install the tools you need")
+            },
+        )
+        assertFalse(
+            "the nudge must not hard-code an apt-get example",
+            lastStep.any { it.role == "user" && it.content.contains("apt-get install -y git") },
+        )
         assertFalse("the nudge names apk, which Debian does not have",
             lastStep.any { it.role == "user" && it.content.contains("apk add") })
         // The lecture nudge is logged under its own name.
@@ -733,18 +785,18 @@ class CognitiveKernelTest {
     }
 
     @Test
-    fun `lecture nudge fires at most once - a second essay is delivered as final`() = runTest {
+    fun `a second lecture is nudged again, and the job stops honestly as not done after the nudge limit`() = runTest {
         val sink = FakeSink()
-        val llm = FakeLlm(listOf(
-            Llm.LlmResponse.Text("Step 1: Understanding Syntax. The cat eats fish.", done = true),
-            Llm.LlmResponse.Text("Step 2: Understanding Reasoning. Socrates is mortal.", done = true),
-        ))
+        val llm = FakeLlm(List(4) { i ->
+            Llm.LlmResponse.Text("Step ${i + 1}: Understanding Syntax. The cat eats fish.", done = true)
+        })
         val result = kernel(sink, emptyList()).run("t1", "install the tools", llm, null)
 
-        assertEquals(2, llm.steps.size)
-        assertEquals(1, sink.episodes.count { it.first == "nudge" })
-        assertTrue(result.ok)
-        assertTrue(result.answer.startsWith("[uncited]"))
+        assertEquals(CognitiveKernel.MAX_NUDGES, sink.episodes.count { it.first == "nudge" })
+        assertEquals(CognitiveKernel.MAX_NUDGES + 1, llm.steps.size)
+        assertFalse("a text-only reply must not be delivered as a finished job", result.ok)
+        assertEquals("not_done", result.error)
+        assertTrue(result.answer.contains("install the tools"))
     }
 
     @Test
@@ -769,6 +821,40 @@ class CognitiveKernelTest {
         assertFalse(CognitiveKernel.looksLikeActionRequest("tell me about termux"))
         // Word boundaries: "install" must not fire inside "installation".
         assertFalse(CognitiveKernel.looksLikeActionRequest("I love your installation of android"))
+    }
+
+    @Test
+    fun `context sections appended after the new message are not judged as the user's words`() {
+        // Real-screen 0.9.52 fault: the composed prompt appends the knowledge
+        // web and project sections AFTER [New message]. "No project folder is
+        // open" contains "open", so plain chat became an action request and
+        // the kernel nudged 3 times instead of showing the model's answer.
+        val base = ConversationPrompt.build(
+            "Hello Vorv",
+            emptyList(),
+            localEngine = false,
+        )
+        val withContext = base +
+            "\n\n[Knowledge web — associative memory, auto-learned; NOT a linear history]\n" +
+            "You have exactly one operator (this device's owner); their name is not yet learned.\n" +
+            "- 12345678 | fact | greeting: Hello means hello" +
+            "\n\n## Project\nNo project folder is open. Until the owner picks one, you cannot " +
+            "read their code — say so instead of guessing what it contains."
+
+        assertFalse(
+            "context after [New message] must not make plain chat look like an order",
+            CognitiveKernel.looksLikeActionRequest(withContext),
+        )
+
+        val actionWithContext = ConversationPrompt.build(
+            "run ls for me",
+            emptyList(),
+            localEngine = false,
+        ) + "\n\n## Project\nNo project folder is open. Say so instead of guessing."
+        assertTrue(
+            "a real order is still an order when context follows it",
+            CognitiveKernel.looksLikeActionRequest(actionWithContext),
+        )
     }
 
     @Test
@@ -802,6 +888,9 @@ class CognitiveKernelTest {
         assertFalse(CognitiveKernel.looksLikeActionRequest("it won't update"))
         assertFalse(CognitiveKernel.looksLikeActionRequest("the phone gets hot when I run the camera"))
         assertFalse(CognitiveKernel.looksLikeActionRequest("my build pipeline fails on deploy"))
+        // 0.9.54 real-screen: a plain sentence ending in a noun that looks
+        // like a verb ("server fix") was classified as an action order.
+        assertFalse(CognitiveKernel.looksLikeActionRequest("plain sanity after server fix"))
     }
 
     @Test
@@ -990,6 +1079,49 @@ class CognitiveKernelTest {
             delay(Long.MAX_VALUE)
             return ToolResult(true, "late", 1)
         }
+    }
+
+    /** Streams one delta, then hangs — the user presses STOP mid-reply. */
+    private class SlowStreamingLlm : Llm {
+        override val label = "slow-stream"
+        val deltas = mutableListOf<String>()
+        override suspend fun step(messages: List<Llm.Message>, tools: List<Llm.ToolSpec>): Llm.LlmResponse {
+            error("streaming path expected")
+        }
+        override suspend fun stepStreaming(
+            messages: List<Llm.Message>,
+            tools: List<Llm.ToolSpec>,
+            onDelta: suspend (String) -> Unit,
+        ): Llm.LlmResponse {
+            deltas.add("slow token 1 ")
+            onDelta("slow token 1 ")
+            delay(Long.MAX_VALUE)
+            error("unreachable")
+        }
+    }
+
+    @Test
+    fun `user stop during a streaming reply propagates and logs task_stopped`() = runTest {
+        val sink = FakeSink()
+        val llm = SlowStreamingLlm()
+        val kernel = kernel(sink, emptyList())
+
+        var rethrown = false
+        val job = launch {
+            try {
+                kernel.run("t-stream-stop", "Count slowly then STOP", llm, null)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                rethrown = true
+            }
+        }
+        runCurrent()
+        job.cancel()
+        joinAll(job)
+
+        assertEquals(listOf("slow token 1 "), llm.deltas)
+        assertTrue("STOP during a stream must propagate", rethrown)
+        assertTrue("stopped stream task is logged",
+            sink.episodes.any { it.first == "task_stopped" && it.second.contains("cancelled by user") })
     }
 
     @Test

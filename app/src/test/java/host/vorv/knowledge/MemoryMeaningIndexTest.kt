@@ -31,6 +31,7 @@ class MemoryMeaningIndexTest {
     /** Counts the texts sent, and gives car/vehicle and build/gradle one meaning each. */
     private class CountingEmbedder : Embedder {
         val calls = mutableListOf<List<String>>()
+        val queryFlags = mutableListOf<Boolean>()
 
         private fun vector(text: String): FloatArray {
             val words = text.lowercase().split(Regex("[^a-z0-9]+")).toSet()
@@ -41,8 +42,9 @@ class MemoryMeaningIndexTest {
 
         override suspend fun model() = "fake-1"
 
-        override suspend fun embed(texts: List<String>): List<FloatArray> {
+        override suspend fun embed(texts: List<String>, query: Boolean): List<FloatArray> {
             calls += texts
+            queryFlags += query
             return texts.map { vector(it) }
         }
     }
@@ -85,6 +87,7 @@ class MemoryMeaningIndexTest {
         assertEquals("the car note answers a vehicle question", "car", first.first().first.topic)
         assertEquals("the three notes were embedded in one batch", 3, embedder.calls[0].size)
         assertEquals("the question is sent on its own", listOf("my vehicle"), embedder.calls[1])
+        assertEquals("notes are passages, not questions", listOf(false, true), embedder.queryFlags)
 
         val second = index.search("my vehicle", 5)
         assertEquals("the car note is still found", "car", second.first().first.topic)
@@ -194,5 +197,93 @@ class CloudEmbedderTest {
 
         assertTrue(failure is MeaningUnavailable)
         assertTrue((failure as MeaningUnavailable).reason.contains("1 vectors for 2"))
+    }
+
+    @Test
+    fun `an NVIDIA question is sent with input_type query`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"data":[{"embedding":[0.1,0.2]}]}"""))
+        val nvidia = CloudEmbedder(
+            client = okhttp3.OkHttpClient(),
+            resolve = {
+                CloudEmbedder.Route(
+                    apiKey = "test-key",
+                    baseUrl = server.url("/v1").toString().trimEnd('/'),
+                    provider = ProviderRegistry.byIdOrCustom("nvidia", ""),
+                    model = embeddingModelFor("nvidia"),
+                )
+            },
+        )
+
+        nvidia.embed(listOf("what is my bicycle code"), query = true)
+
+        val body = JsonParser.parseString(server.takeRequest().body.readUtf8()).asJsonObject
+        assertEquals("query", body.get("input_type").asString)
+    }
+
+    @Test
+    fun `switching provider in Setup takes effect on the next embed`() = runBlocking {
+        val oldServer = MockWebServer()
+        oldServer.start()
+        try {
+            oldServer.enqueue(MockResponse().setBody("""{"data":[{"embedding":[0.1,0.2]}]}"""))
+            // The old code caches the first route, so its second call would
+            // read this reply from the old provider instead of the new one.
+            oldServer.enqueue(MockResponse().setBody("""{"data":[{"embedding":[0.9,0.9]}]}"""))
+            server.enqueue(MockResponse().setBody("""{"data":[{"embedding":[0.3,0.4]}]}"""))
+            var switched = false
+            val changing = CloudEmbedder(
+                client = okhttp3.OkHttpClient(),
+                resolve = {
+                    if (!switched) {
+                        CloudEmbedder.Route(
+                            apiKey = "old-key",
+                            baseUrl = oldServer.url("/v1").toString().trimEnd('/'),
+                            provider = ProviderRegistry.byIdOrCustom("custom", "https://old.example/v1"),
+                            model = "text-embedding-3-small",
+                        )
+                    } else {
+                        CloudEmbedder.Route(
+                            apiKey = "new-key",
+                            baseUrl = server.url("/v1").toString().trimEnd('/'),
+                            provider = ProviderRegistry.byIdOrCustom("nvidia", ""),
+                            model = embeddingModelFor("nvidia"),
+                        )
+                    }
+                },
+            )
+
+            changing.embed(listOf("first note"))
+            switched = true
+            val vectors = changing.embed(listOf("second note"))
+
+            assertEquals("the next embed must use the newly selected provider", 0.3f, vectors[0][0], 0.0001f)
+            assertEquals("the old provider was called only once", 1, oldServer.requestCount)
+            assertEquals("Bearer new-key", server.takeRequest().getHeader("Authorization"))
+        } finally {
+            oldServer.shutdown()
+        }
+    }
+
+    @Test
+    fun `the NVIDIA route sends the current embedding model with an input type`() = runBlocking {
+        assertEquals("nvidia/nemotron-3.5-embed-1b", embeddingModelFor("nvidia"))
+        server.enqueue(MockResponse().setBody("""{"data":[{"embedding":[0.1,0.2]}]}"""))
+        val nvidia = CloudEmbedder(
+            client = okhttp3.OkHttpClient(),
+            resolve = {
+                CloudEmbedder.Route(
+                    apiKey = "test-key",
+                    baseUrl = server.url("/v1").toString().trimEnd('/'),
+                    provider = ProviderRegistry.byIdOrCustom("nvidia", ""),
+                    model = embeddingModelFor("nvidia"),
+                )
+            },
+        )
+
+        nvidia.embed(listOf("the bicycle code is river five"))
+
+        val body = JsonParser.parseString(server.takeRequest().body.readUtf8()).asJsonObject
+        assertEquals("nvidia/nemotron-3.5-embed-1b", body.get("model").asString)
+        assertEquals("passage", body.get("input_type").asString)
     }
 }

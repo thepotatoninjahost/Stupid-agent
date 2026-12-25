@@ -145,6 +145,8 @@ class SelfUpdateTool(
                     "install" -> install(repo, input, ctx)
                     else -> fail("Unknown action '$action'. Use status, read_source, push, check or install.")
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: GitHubRepo.GitHubError) {
                 fail(e.message ?: "GitHub request failed.")
             } catch (e: Exception) {
@@ -169,6 +171,8 @@ class SelfUpdateTool(
         var releaseError: String? = null
         val rel = try {
             repo.release()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             releaseError = e.message ?: e.javaClass.simpleName
             null

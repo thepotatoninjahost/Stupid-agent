@@ -55,7 +55,7 @@ class ToolchainArgsTest {
     @Test
     fun `compiler main class and its runtime jars come before compiler arguments`() {
         val cmd = ToolchainArgs.kotlincCommand(
-            javaExecutable = "/x/libforgejvm.so",
+            javaCommand = listOf("/x/libforgejvm.so"),
             compilerClasspath = listOf(File("/tc/kotlin-compiler-embeddable-2.4.21.jar")),
             targetClasspath = listOf(File("/a.jar")),
             outputDir = File("/out"),
@@ -97,7 +97,7 @@ class ToolchainArgsTest {
     fun `compile and dex reject an incomplete toolchain before executing anything`() {
         val empty = File(System.getProperty("java.io.tmpdir"), "forge-empty-${System.nanoTime()}").apply { mkdirs() }
         val compiler = ForgeCompiler(
-            javaExecutable = "/bin/false",
+            javaCommand = listOf("/bin/false"),
             toolchainLibDir = empty,
             androidJar = null,
             workRoot = empty,

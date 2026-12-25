@@ -27,12 +27,28 @@ package host.vorv.llm
 class FallbackLlm(
     private val primary: Llm,
     private val secondary: Llm,
+    /**
+     * Which primary failures take over on the secondary. The cloud→local
+     * wrapper accepts any non-auth failure; the local→online wrapper set by
+     * ModelRepository accepts only prompt-too-long, so an ordinary local
+     * error is never hidden by a silent engine swap.
+     */
+    private val fallbackWhen: (Throwable) -> Boolean = { true },
 ) : Llm {
 
     override val label: String = "${primary.label} → ${secondary.label}"
 
     /** The kernel compacts for the primary engine; the secondary self-compacts in [step]. */
     override val contextTokenBudget: Int get() = primary.contextTokenBudget
+
+    /** The primary engine's roster-aware budget is the one the kernel must compact to. */
+    override fun promptBudget(tools: List<Llm.ToolSpec>): Int = primary.promptBudget(tools)
+
+    override suspend fun prepare() { primary.prepare() }
+
+    override val maxOutputTokens: Int get() = primary.maxOutputTokens
+
+    override val callBudgetMs: Long get() = primary.callBudgetMs
 
     /** Invoked on every primary→secondary takeover (ViewModel wires it to the episode log). */
     @Volatile
@@ -50,7 +66,7 @@ class FallbackLlm(
             // STOP button / timeout: cancellation is never a fallback trigger.
             throw e
         } catch (e: Exception) {
-            if (isAuthError(e)) throw e
+            if (isAuthError(e) || !fallbackWhen(e)) throw e
             val reason = e.message ?: e.javaClass.simpleName
             // Tell the owner a switch happened BEFORE loading anything, so a
             // secondary that fails to start cannot hide the detour.
@@ -63,6 +79,35 @@ class FallbackLlm(
             secondary.prepare()
             val compacted = compactFor(messages, secondary.promptBudget(tools))
             secondary.step(compacted, tools).also { lastEngineUsed = secondary.label }
+        }
+    }
+
+    override suspend fun stepStreaming(
+        messages: List<Llm.Message>,
+        tools: List<Llm.ToolSpec>,
+        onDelta: suspend (String) -> Unit,
+    ): Llm.LlmResponse {
+        var emitted = false
+        val forward: suspend (String) -> Unit = { text ->
+            if (text.isNotEmpty()) {
+                emitted = true
+                onDelta(text)
+            }
+        }
+        return try {
+            primary.stepStreaming(messages, tools, forward).also { lastEngineUsed = primary.label }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Never mix two engines' partial text in one live bubble.
+            if (emitted || isAuthError(e) || !fallbackWhen(e)) throw e
+            val reason = e.message ?: e.javaClass.simpleName
+            host.vorv.tools.Attempt.of("tell the owner the engine switched") {
+                onEngineSwitch?.invoke(primary.label, secondary.label, reason)
+            }
+            secondary.prepare()
+            val compacted = compactFor(messages, secondary.promptBudget(tools))
+            secondary.stepStreaming(compacted, tools, forward).also { lastEngineUsed = secondary.label }
         }
     }
 

@@ -178,6 +178,58 @@ class LocalAppServerTest {
         }
     }
 
+    /**
+     * A-260 (2026-12-14): the 405 was written after reading only the request
+     * line, and the socket was closed with the rest of the request unread. A
+     * loopback socket closed that way sends RST, so the client's own write
+     * failed with "java.io.IOException: Error writing to server" and the 405
+     * never arrived. It happened once in CI and passed on the rerun: a race
+     * between the client's write and the server's close, which is the exact
+     * shape of a flaky test that hides a real fault.
+     *
+     * This client sends the head, then waits for the server to answer before
+     * sending the body it promised. A server that answers (or closes) first
+     * fails here every time, not once in a while.
+     */
+    @Test
+    fun `a refused method must not answer while the client is still sending`() {
+        LocalAppServer(project()).start().use { server ->
+            java.net.Socket("127.0.0.1", server.port).use { s ->
+                val out = s.getOutputStream()
+                out.write(
+                    (
+                        "POST /index.html HTTP/1.1\r\nHost: x\r\n" +
+                            "Content-Length: 16\r\n\r\n"
+                        ).toByteArray(),
+                )
+                out.flush()
+
+                s.soTimeout = 1_000
+                val answeredEarly = try {
+                    s.getInputStream().read() >= 0
+                } catch (_: java.net.SocketTimeoutException) {
+                    false // the expected answer: the server is waiting for the body
+                } catch (_: java.io.IOException) {
+                    true // the server closed the connection instead
+                }
+                assertFalse(
+                    "the server answered or closed before the promised body arrived: " +
+                        "a refused method must read its body before it answers",
+                    answeredEarly,
+                )
+
+                out.write("0123456789abcdef".toByteArray())
+                out.flush()
+                s.soTimeout = 5_000
+                val response = s.getInputStream().readBytes().decodeToString()
+                assertTrue(
+                    "expected a 405, got: ${response.take(60)}",
+                    response.startsWith("HTTP/1.1 405"),
+                )
+            }
+        }
+    }
+
     @Test
     fun `a file above the cap is refused instead of loaded into the heap`() {
         val dir = project()

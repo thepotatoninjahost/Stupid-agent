@@ -63,6 +63,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 
 class AgentViewModel(
@@ -71,7 +73,30 @@ class AgentViewModel(
     internal val secrets: SecretsStore,
     private val modelRepository: ModelRepository,
     internal val appContext: Context,
+    /** Tests can inject a deterministic embedding seam; the app uses the saved provider. */
+    private val webEmbedderOverride: host.vorv.knowledge.Embedder? = null,
+    /**
+     * Tests can inject the app-build routes; the app reads them from Setup and
+     * the keyless Kilo door. Without this seam a ViewModel test with no saved
+     * key would call the real keyless model over the internet (Order 11 saw a
+     * unit test plan a live Notes app through Kilo).
+     */
+    private val appRoutesOverride: (() -> List<host.vorv.appbuild.AppBuildModel.Route>)? = null,
 ) : ViewModel() {
+
+    /**
+     * The pre-Order-11 six-argument shape, kept so code that builds the
+     * ViewModel by reflection (KnowledgeWebRule3Test) still finds the
+     * embedding seam it looks for.
+     */
+    constructor(
+        db: VorvDatabase,
+        prefs: VorvPrefs,
+        secrets: SecretsStore,
+        modelRepository: ModelRepository,
+        appContext: Context,
+        webEmbedderOverride: host.vorv.knowledge.Embedder?,
+    ) : this(db, prefs, secrets, modelRepository, appContext, webEmbedderOverride, null)
 
     internal val reminderRegistry = ReminderRegistry(prefs)
 
@@ -94,6 +119,42 @@ class AgentViewModel(
     internal val linuxSystem = host.vorv.linux.LinuxSystem(appContext)
 
     /**
+     * Meaning for the knowledge web (docs/RULES.md rule 3): the owner's
+     * existing cloud key, used for web nearness, seeding and recombination as
+     * well as flat-memory recall. One instance is shared by the prompt path,
+     * the learner and memory_web.
+     */
+    internal val knowledgeEmbedder: host.vorv.knowledge.Embedder = webEmbedderOverride ?: host.vorv.knowledge.CloudEmbedder(
+        resolve = {
+            val id = prefs.cloudProviderId.first()
+                .ifBlank { host.vorv.llm.provider.ProviderRegistry.DEFAULT_ID }
+            val provider = host.vorv.llm.provider.ProviderRegistry.byIdOrCustom(
+                id,
+                prefs.cloudBaseUrl.first(),
+            )
+            val key = secrets.keyFor(provider.id)
+            if (key.isBlank()) {
+                null
+            } else {
+                host.vorv.knowledge.CloudEmbedder.Route(
+                    apiKey = key,
+                    baseUrl = host.vorv.llm.provider.BrainTarget.baseFor(
+                        prefs.cloudBaseUrl.first(),
+                        provider.id,
+                    ),
+                    provider = provider,
+                    model = host.vorv.knowledge.embeddingModelFor(provider.id),
+                )
+            }
+        },
+    )
+    internal val knowledgeWebMeaning = host.vorv.knowledge.KnowledgeWebMeaning(
+        db = db,
+        embedder = knowledgeEmbedder,
+        enabled = { prefs.meaningRecall.first() },
+    )
+
+    /**
      * Every patchable tool is built through [PatchRegistry] so an approved
      * patch can actually run. Constructing these directly was why a "patch
      * applied" notice was true on disk and false at runtime: the app kept
@@ -107,6 +168,19 @@ class AgentViewModel(
     internal fun <T : host.vorv.tools.Tool> patched(fqcn: String, vararg args: Any?, make: () -> T): T =
         (PatchRegistry.create(host.vorv.tools.Tool::class.java, fqcn, *args) as T?) ?: make()
 
+    /**
+     * docs/PLAN-REASONING-CORE.md — task-scoped working memory, evidence-backed
+     * beliefs, inference and the controller. It is used by send()/promptSection
+     * on every real task, not a side module. Room keeps the beliefs and
+     * procedures across process restarts.
+     */
+    internal val reasoningCore = host.vorv.reason.ReasoningCore(
+        store = host.vorv.reason.RoomBeliefStore(db),
+    )
+    internal val skillLibrary = host.vorv.reason.SkillLibrary(
+        host.vorv.reason.RoomProcedureStore(db),
+    )
+
     private val tools: List<host.vorv.tools.Tool> = buildToolRoster()
 
     private val outputDir = File(appContext.cacheDir, "tool_outputs")
@@ -118,7 +192,11 @@ class AgentViewModel(
     private val memoryLearner = host.vorv.knowledge.MemoryLearner(
         db.knowledgeGraphDao(),
         db.knowledgeDao(),
+        knowledgeWebMeaning,
     )
+
+    /** Once-per-process guard for the 0.9.60 knowledge-web repair. */
+    @Volatile private var knowledgeWebRepairDone = false
 
     // Persistent task checkpoint: the running task's completed tool steps are
     // written after every call, so a process death leaves a resume point
@@ -127,6 +205,8 @@ class AgentViewModel(
     @Volatile private var activeTaskState: host.vorv.kernel.TaskState? = null
     /** True when this task's prompt carried an interrupted checkpoint. */
     @Volatile private var resumedArchiveThisTask = false
+    /** 0.9.49: arguments from the latest ToolStart, saved with its ToolEnd. */
+    @Volatile private var pendingToolInput: String? = null
 
     // v0.6.8 dispatch: the kernel is created through PatchRegistry so a
     // verified, approved patch of CognitiveKernel actually RUNS (same-FQCN
@@ -143,12 +223,28 @@ class AgentViewModel(
     // correct the generated patch was. `trace` and `emitTelemetry` now live
     // on KernelApi, so the field holds the interface type and there is no
     // cross-classloader cast left to fail.
-    private val kernel: host.vorv.kernel.KernelApi =
-        host.vorv.watchdog.PatchRegistry.create(
+    private val kernelEventSink = RoomKernelEventSink(db)
+    private val sharedToolExecutor = host.vorv.kernel.ToolExecutor(
+        tools,
+        kernelEventSink,
+        outputDir,
+        skillLibrary,
+    )
+    private val kernel: host.vorv.kernel.KernelApi = run {
+        val wrapped = host.vorv.watchdog.PatchRegistry.create(
             host.vorv.kernel.KernelApi::class.java,
             CognitiveKernel::class.java.name,
-            RoomKernelEventSink(db), tools, outputDir,
-        ) ?: CognitiveKernel(RoomKernelEventSink(db), tools, outputDir)
+            kernelEventSink, tools, outputDir,
+        ) ?: CognitiveKernel(kernelEventSink, tools, outputDir, sharedToolExecutor)
+        host.vorv.reason.ReasoningKernel(
+            wrapped = wrapped,
+            core = reasoningCore,
+            tools = tools,
+            toolExecutor = sharedToolExecutor,
+            skillLibrary = skillLibrary,
+            eventSink = kernelEventSink,
+        )
+    }
 
     private val _state = MutableStateFlow(AgentState())
     val state: StateFlow<AgentState> = _state.asStateFlow()
@@ -166,6 +262,27 @@ class AgentViewModel(
      */
     @Volatile
     private var currentTaskJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Order 10: STOP's plain "did not stop" sentence needs its own clock.
+     * Queued on Dispatchers.IO, the watchdog starved whenever the shared pool
+     * was saturated and the owner saw silence. One daemon thread does only
+     * this one check.
+     */
+    private val stopWatchdogExecutor = java.util.concurrent.Executors
+        .newSingleThreadScheduledExecutor { r ->
+            Thread(r, "vorv-stop-watchdog").apply { isDaemon = true }
+        }
+
+    @Volatile
+    private var stopWatchdogTask: ScheduledFuture<*>? = null
+
+    /**
+     * 0.9.48: task rows older than this belong to a dead process. A boot
+     * diagnosis task started after construction must never be failed by the
+     * startup cleanup that runs on a background thread.
+     */
+    private val bootStartedAt = System.currentTimeMillis()
 
     /** M1: serializer for chat-message citations (persisted as JSON). */
     private val chatGson = com.google.gson.Gson()
@@ -308,7 +425,7 @@ class AgentViewModel(
      * interrupt a task, so a failure is logged; cancellation still propagates.
      */
     /** Writes the running task's checkpoint after a completed tool call. */
-    private suspend fun checkpointToolStep(step: TraceStep.ToolEnd) {
+    private suspend fun checkpointToolStep(step: TraceStep.ToolEnd, input: String?) {
         val current = activeTaskState ?: return
         if (current.status != host.vorv.kernel.TaskState.RUNNING) return
         val now = System.currentTimeMillis()
@@ -322,6 +439,9 @@ class AgentViewModel(
                 error = step.result.error,
                 durationMs = step.result.durationMs,
                 ts = now,
+                input = input?.let {
+                    host.vorv.kernel.TaskState.bounded(it, host.vorv.kernel.TaskState.MAX_INPUT_CHARS)
+                },
             ),
             now,
         )
@@ -360,6 +480,20 @@ class AgentViewModel(
         }
 
     init {
+        // Slice 3: a job that a kill interrupted resumes by itself. The job
+        // state is on disk with every finished step marked, so the resumed job
+        // starts at the first unfinished step and never starts over. A job that
+        // stopped to ask him a question is not restarted here.
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val waiting = host.vorv.appbuild.JobStore
+                    .unfinished(host.vorv.appbuild.AppJob.projectsRoot(appContext))
+                    .firstOrNull()
+                if (waiting != null && !_state.value.busy) startAppJob(waiting.second.sentence)
+            } catch (t: Throwable) {
+                android.util.Log.w("Vorv/AppJob", "resume at start failed: ${t.message}", t)
+            }
+        }
         // The search page is a normal setting, not a secret: publish it so
         // Settings shows the saved address and never a stale field.
         viewModelScope.launch {
@@ -378,6 +512,14 @@ class AgentViewModel(
         }
         refreshLinuxStatus()
 
+        // 0.9.60: repair memory written by older builds — retire stored
+        // questions and mirror active facts that are missing from the
+        // knowledge web. Idempotent; a failure never blocks the app (the
+        // prompt's read-time filters still protect it).
+        viewModelScope.launch(Dispatchers.IO) {
+            repairKnowledgeWebOnce()
+        }
+
         // 0.9.18 — Brain health survives a restart, and every fact a brain
         // publishes re-renders the header through the ONE resolution.
         // H-4: the record lives in noBackupFilesDir, so it survives a restart
@@ -387,6 +529,18 @@ class AgentViewModel(
             runCatching { store.migrateLegacy(prefs) }
                 .onFailure { android.util.Log.w("VorvBrainFacts", "legacy brain-facts migration failed: ${it.message}") }
             host.vorv.llm.BrainState.attachStore(save = store::save, load = store::load)
+            // Upgrade the old small NVIDIA default that older builds saved
+            // automatically. Its stale test/request history belonged to a
+            // different model, so do not let it close the gate for the big
+            // free NVIDIA model.
+            val savedPid = prefs.cloudProviderId.first().let(::normalizeProviderId)
+            val savedCloudModel = prefs.cloudCustomModel.first().trim()
+            if (savedPid == "nvidia" &&
+                savedCloudModel == host.vorv.llm.provider.ProviderRegistry.NVIDIA_LEGACY_SMALL_MODEL
+            ) {
+                prefs.setCloudCustomModel(host.vorv.llm.provider.ProviderRegistry.NVIDIA_BIG_MODEL)
+                host.vorv.llm.BrainState.forgetFailures()
+            }
         }
         viewModelScope.launch {
             host.vorv.llm.BrainState.facts.collect {
@@ -405,6 +559,15 @@ class AgentViewModel(
 
         modelRepository.onTelemetry = { tps, ms ->
             viewModelScope.launch { kernel.emitTelemetry(tps.toFloat(), ms.toLong(), "local") }
+        }
+
+        // 0.9.48: the Brain screen follows the run row as the worker writes
+        // progress, so a live run visibly moves even before the owner taps
+        // Refresh.
+        viewModelScope.launch(Dispatchers.IO) {
+            host.vorv.tools.Attempt.of("observe training runs for the Brain screen") {
+                db.trainingRunDao().observeRecent(30).collect { reloadBrain() }
+            }
         }
 
         viewModelScope.launch {
@@ -437,7 +600,7 @@ class AgentViewModel(
                 _state.update { st ->
                     refresh(
                         st.copy(
-                            hasApiKey = secrets.keyFor(id).isNotBlank(),
+                            hasApiKey = providerUsableWithoutKey(id) || secrets.keyFor(id).isNotBlank(),
                             hasGitHubToken = secrets.keyFor(host.vorv.selfupdate.SelfUpdate.KEY_ID).isNotBlank(),
                         ),
                     )
@@ -458,7 +621,12 @@ class AgentViewModel(
                     host.vorv.llm.provider.ProviderRegistry.DEFAULT_ID
                 } else id
                 _state.update { st ->
-                    refresh(st.copy(providerId = real, hasApiKey = secrets.keyFor(real).isNotBlank()))
+                    refresh(
+                        st.copy(
+                            providerId = real,
+                            hasApiKey = providerUsableWithoutKey(real) || secrets.keyFor(real).isNotBlank(),
+                        ),
+                    )
                 }
             }
         }
@@ -539,10 +707,29 @@ class AgentViewModel(
                 }
                 _state.update { s -> if (s.messages.isEmpty()) s.copy(messages = restored) else s }
             }
+            // Order 9: a saved finished job corrects old failed rows and old
+            // cards that still said "Built: not yet". Nothing is guessed: the
+            // saved job state and the APK on disk provide every line.
+            try {
+                reconcileFinishedAppJobs()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                android.util.Log.w("Vorv/AppJob", "finished job reconcile failed: ${t.message}")
+            }
             // A checkpoint left in "running" belongs to a process that died.
             // Move it to the interrupted slot and say so in the chat; a
             // continuation prompt carries it (TaskStatePrompt) until the
             // resumed task succeeds.
+            // 0.9.48: a task row left IN_PROGRESS by a process that died is not
+            // running in this process. Fail it with a readable reason instead
+            // of leaving it looking active forever.
+            host.vorv.tools.Attempt.of("mark stale in-progress tasks failed at boot") {
+                db.taskDao().failRunningBefore(
+                    bootStartedAt,
+                    "Vorv stopped before this task finished; it is not running now.",
+                )
+            }
             val interrupted = runCatching { taskStateStore.markBootInterrupted() }.getOrNull()
             if (interrupted != null) {
                 val notice = ChatMessage(
@@ -594,15 +781,36 @@ class AgentViewModel(
         }
         viewModelScope.launch {
             kernel.trace.collect { step ->
-                _state.update { it.copy(liveTrace = it.liveTrace + step) }
-                // Every tool call becomes a ledger row — including the ones
-                // that failed. Without this the trainer only ever saw chat, so
-                // Vorv could learn how it talks and never how it builds.
-                if (step is TraceStep.ToolEnd) {
-                    recordToolOutcome(step)
-                    checkpointToolStep(step)
+                if (step is TraceStep.Streaming) {
+                    _state.update { s ->
+                        s.copy(liveStream = if (step.reset) "" else s.liveStream + step.delta)
+                    }
+                } else {
+                    _state.update {
+                        val clearStream = step is TraceStep.Thinking ||
+                            step is TraceStep.ToolStart ||
+                            step is TraceStep.Answer ||
+                            step is TraceStep.Error ||
+                            step is TraceStep.Done
+                        it.copy(
+                            liveTrace = it.liveTrace + step,
+                            liveStream = if (clearStream) "" else it.liveStream,
+                        )
+                    }
+                    // Every tool call becomes a ledger row — including the ones
+                    // that failed. Without this the trainer only ever saw chat, so
+                    // Vorv could learn how it talks and never how it builds.
+                    if (step is TraceStep.ToolStart) {
+                        pendingToolInput = step.input.toString()
+                    }
+                    if (step is TraceStep.ToolEnd) {
+                        val input = pendingToolInput
+                        pendingToolInput = null
+                        recordToolOutcome(step)
+                        checkpointToolStep(step, input)
+                    }
+                    if (step is TraceStep.Progress) reportProgress(step)
                 }
-                if (step is TraceStep.Progress) reportProgress(step)
             }
         }
     }
@@ -654,28 +862,71 @@ class AgentViewModel(
 
     /** Re-reads the brain from disk and the run log from the database. */
     fun refreshBrain() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val view = try {
-                val runs = db.trainingRunDao().recent(30).map {
-                    host.vorv.learn.BrainReport.Run(
-                        id = it.id, startedAt = it.startedAt, state = it.state,
-                        generation = it.generation, rung = it.rung, corpusRows = it.corpusRows,
-                        trainLoss = it.trainLoss, valLoss = it.valLoss, seconds = it.seconds,
-                        message = it.message,
+        viewModelScope.launch(Dispatchers.IO) { reloadBrain() }
+    }
+
+    /**
+     * 0.9.48: a "running" row whose worker is gone is not a live run. Refresh
+     * used to re-read that same row and show no change, and brainBusy stayed
+     * true from it. Repair it to a failed row with an honest sentence before
+     * rendering, so Refresh always reflects reality.
+     */
+    private suspend fun reloadBrain() {
+        val view = try {
+            val dao = db.trainingRunDao()
+            var rows = dao.recent(30)
+            var repaired = false
+            val now = System.currentTimeMillis()
+            for (row in rows) {
+                // 0.9.51: a row inserted a moment ago is not stale. The worker
+                // inserts "running" and only then registers its id, so the old
+                // check could mark a live run failed in that window. Fifteen
+                // seconds is far longer than the insert-to-register gap and
+                // far shorter than a real run.
+                val young = now - row.startedAt < 15_000L
+                if (row.state == "running" && !young && !host.vorv.learn.TrainingWorker.isActive(row.id)) {
+                    dao.finish(
+                        id = row.id,
+                        state = "failed",
+                        finishedAt = now,
+                        generation = row.generation,
+                        steps = row.steps,
+                        trainLoss = row.trainLoss,
+                        valLoss = row.valLoss,
+                        seconds = row.seconds,
+                        message = "Training stopped before this run finished: no worker is running it now. " +
+                            "Nothing was saved; start a new run.",
+                        decision = "",
+                        corpusRows = row.corpusRows,
                     )
+                    repaired = true
                 }
-                host.vorv.learn.BrainReport.build(host.vorv.learn.BrainPaths.dir(appContext), runs)
-            } catch (t: Throwable) {
-                // A-88: a read failure has its own banner. Writing it into
-                // brainNote mixed it with live notes and nothing could clear it
-                // without also erasing things like "Training started…".
-                _state.update { it.brainReadFailed("Could not read the brain: ${t.javaClass.simpleName}: ${t.message}") }
-                return@launch
             }
-            _state.update {
-                it.copy(brain = view, brainBusy = view.runs.any { r -> r.state == "running" })
-                    .brainReadSucceeded()
+            if (repaired) rows = dao.recent(30)
+            val runs = rows.map {
+                host.vorv.learn.BrainReport.Run(
+                    id = it.id, startedAt = it.startedAt, state = it.state,
+                    generation = it.generation, rung = it.rung, corpusRows = it.corpusRows,
+                    trainLoss = it.trainLoss, valLoss = it.valLoss, seconds = it.seconds,
+                    message = it.message,
+                )
             }
+            host.vorv.tools.Attempt.of("refresh ledger counts on Brain refresh") { refreshLedgerCounts() }
+            host.vorv.learn.BrainReport.build(host.vorv.learn.BrainPaths.dir(appContext), runs)
+        } catch (t: Throwable) {
+            // A-88: a read failure has its own banner. Writing it into
+            // brainNote mixed it with live notes and nothing could clear it
+            // without also erasing things like "Training started…".
+            _state.update { it.brainReadFailed("Could not read the brain: ${t.javaClass.simpleName}: ${t.message}") }
+            return
+        }
+        _state.update {
+            it.copy(
+                brain = view,
+                // 0.9.51: a running row is shown as running. Stale rows were
+                // repaired above, so this no longer keeps a dead run alive.
+                brainBusy = view.runs.any { r -> r.state == "running" },
+            ).brainReadSucceeded()
         }
     }
 
@@ -705,7 +956,20 @@ class AgentViewModel(
                         "it keeps going if you leave the app.",
                 )
             }
-            host.vorv.learn.TrainingWorker.enqueue(appContext, steps = steps)
+            try {
+                host.vorv.learn.TrainingWorker.enqueue(appContext, steps = steps)
+                // 0.9.51: show the new run row now, not after a manual Refresh.
+                refreshBrain()
+            } catch (t: Throwable) {
+                // The state flag must not stay true when the work could not be
+                // queued; say what happened instead of showing a fake start.
+                _state.update {
+                    it.copy(
+                        brainBusy = false,
+                        brainNote = "Could not start training: ${t.message ?: t.javaClass.simpleName}",
+                    )
+                }
+            }
         }
     }
 
@@ -908,15 +1172,26 @@ class AgentViewModel(
      */
     fun setCloudProvider(baseUrl: String, model: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            prefs.setCloudBaseUrl(baseUrl)
-            prefs.setCloudCustomModel(model)
             val pid = prefs.cloudProviderId.first()
                 .let(::normalizeProviderId)
+            val normalizedModel = host.vorv.llm.provider.ProviderRegistry
+                .normalizeSavedModel(pid, model)
+            prefs.setCloudBaseUrl(baseUrl)
+            prefs.setCloudCustomModel(normalizedModel)
+            if (pid == "custom" || host.vorv.llm.provider.ProviderRegistry.byId(pid)?.baseUrl.isNullOrBlank()) {
+                prefs.setCustomRoute(baseUrl, normalizedModel)
+            }
+            _state.update { s ->
+                refresh(s.copy(cloudBaseUrl = baseUrl.trim(), cloudCustomModel = normalizedModel))
+            }
+            // A failure from the previous provider/model says nothing about
+            // the route the owner just saved.
+            host.vorv.llm.BrainState.forgetFailures()
             val key = secrets.keyFor(pid)
             // A blank name means the selected provider's own default (the
             // large Qwen3 Coder on OpenRouter); only a provider with none
             // left blank still needs the owner to name a model.
-            val modelId = host.vorv.llm.provider.BrainTarget.modelFor(model, pid)
+            val modelId = host.vorv.llm.provider.BrainTarget.modelFor(normalizedModel, pid)
             if (modelId.isBlank()) {
                 _state.update {
                     it.copy(keyTestResult = "✓ Address saved. No model name yet — type one or tap Refresh list.")
@@ -935,6 +1210,7 @@ class AgentViewModel(
                 host.vorv.llm.provider.BrainTarget.baseFor(baseUrl, pid),
                 modelId,
             )
+            router.recordProbe(pid, probe.exceptionOrNull())
             _state.update {
                 it.copy(
                     keyTesting = false,
@@ -957,32 +1233,53 @@ class AgentViewModel(
      */
     fun selectProvider(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            prefs.setCloudProviderId(id)
+            val currentId = prefs.cloudProviderId.first().let(::normalizeProviderId)
+            // Remember the custom endpoint before a preset overwrites the
+            // shared base-url fields, so switching back restores it.
+            if (currentId == "custom" && id != "custom") {
+                prefs.setCustomRoute(prefs.cloudBaseUrl.first(), prefs.cloudCustomModel.first())
+            }
             // A 401 from the last provider says nothing about this one.
             host.vorv.llm.BrainState.forgetFailures()
             val p = host.vorv.llm.provider.ProviderRegistry.byId(id)
+            val isCustom = id == "custom" || p == null || p.baseUrl.isBlank()
             // The previous provider's model id does not exist here, so it is
             // replaced (never kept) — another vendor's id is a 404.
             // #240: never save a removed suggestion as the next route.
-            val nextModel = if (p != null && p.baseUrl.isNotBlank()) {
-                p.suggestions.firstOrNull { !host.vorv.llm.provider.ProviderRegistry.isRemovedModelId(it) }.orEmpty()
-            } else ""
-            if (p != null && p.baseUrl.isNotBlank()) {
-                prefs.setCloudBaseUrl(p.baseUrl)
-                prefs.setCloudCustomModel(nextModel)
+            val nextBase = if (isCustom) prefs.customBaseUrl() else p!!.baseUrl
+            val nextModel = if (isCustom) {
+                prefs.customModel()
+            } else {
+                p!!.suggestions.firstOrNull {
+                    !host.vorv.llm.provider.ProviderRegistry.isRemovedModelId(it)
+                }.orEmpty()
             }
+            prefs.setCloudBaseUrl(nextBase)
+            prefs.setCloudCustomModel(nextModel)
+            // Write the provider id LAST: its collector publishes the new
+            // provider immediately, so the address/model must already match.
+            prefs.setCloudProviderId(id)
             _state.update { s ->
                 refresh(
                     s.copy(
                         providerId = id,
-                        cloudBaseUrl = p?.baseUrl?.ifBlank { s.cloudBaseUrl } ?: s.cloudBaseUrl,
-                        cloudCustomModel = if (p != null && p.baseUrl.isNotBlank()) nextModel else s.cloudCustomModel,
+                        cloudBaseUrl = nextBase,
+                        cloudCustomModel = nextModel,
+                        // A result about the previous provider says nothing
+                        // about this one; leaving it on screen was stale.
+                        catalogIds = emptyList(),
+                        catalogNote = null,
+                        catalogLoading = false,
+                        catalogError = null,
+                        keyTestResult = null,
+                        keyTesting = false,
+                        hasApiKey = providerUsableWithoutKey(id) || secrets.keyFor(id).isNotBlank(),
                     ),
                 )
             }
-            // A provider with a saved key gets a real test — the header never
-            // claims a coder works because a name is on file.
-            if (secrets.keyFor(id).isNotBlank()) testProvider()
+            // A provider with a saved key (or a real keyless door) gets a real
+            // test — the header never claims a coder works because a name is on file.
+            if (providerUsableWithoutKey(id) || secrets.keyFor(id).isNotBlank()) testProvider()
         }
     }
 
@@ -1019,11 +1316,7 @@ class AgentViewModel(
             var probe = CloudLlm.probeAnswerAt(normalized, base, model)
             val provider = host.vorv.llm.provider.ProviderRegistry.byId(id)
                 ?: host.vorv.llm.provider.ProviderRegistry.byIdOrCustom(id, base)
-            router.record(
-                id,
-                code = probe.exceptionOrNull()?.let { (it as? LlmHttpException)?.code },
-                errorText = probe.exceptionOrNull()?.message ?: "",
-            )
+            router.recordProbe(id, probe.exceptionOrNull())
             var usedModel = model
             var switched: host.vorv.llm.provider.ModelRescue.Healed? = null
             if (probe.isFailure && host.vorv.llm.provider.ModelRescue.isModelFault(probe.exceptionOrNull())) {
@@ -1032,6 +1325,7 @@ class AgentViewModel(
                     usedModel = switched.model
                     prefs.setCloudCustomModel(switched.model)
                     probe = Result.success(CloudLlm.Probe(switched.reply, switched.model))
+                    router.recordProbe(id, null)
                     _state.update { s -> refresh(s.copy(cloudCustomModel = switched.model)) }
                 }
             }
@@ -1061,8 +1355,7 @@ class AgentViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             val s = _state.value
             val id = s.providerId.let(::normalizeProviderId)
-            val provider = host.vorv.llm.provider.ProviderRegistry.byId(id)
-                ?: host.vorv.llm.provider.ProviderRegistry.byIdOrCustom(id, s.cloudBaseUrl)
+            val provider = host.vorv.llm.provider.ProviderRegistry.byIdOrCustom(id, s.cloudBaseUrl)
             _state.update { it.copy(catalogLoading = true, catalogError = null) }
             val listing = catalog.fetch(provider, secrets.keyFor(id))
             // Free first: the owner never pays, so a priced id must never sit
@@ -1094,7 +1387,8 @@ class AgentViewModel(
             val s = _state.value
             val id = s.providerId.let(::normalizeProviderId)
             val key = secrets.keyFor(id)
-            if (key.isBlank()) {
+            val keyless = providerUsableWithoutKey(id)
+            if (key.isBlank() && !keyless) {
                 _state.update {
                     it.copy(keyTestResult = "✗ No key saved for ${providerLabel(id)} — paste one and tap Save & Test.")
                 }
@@ -1106,8 +1400,8 @@ class AgentViewModel(
             val model = target.modelId
             val provider = host.vorv.llm.provider.ProviderRegistry.byId(id)
                 ?: host.vorv.llm.provider.ProviderRegistry.byIdOrCustom(id, s.cloudBaseUrl)
-            var probe = CloudLlm.probeAnswerAt(key, base, model)
-            router.record(id, (probe.exceptionOrNull() as? LlmHttpException)?.code)
+            var probe = CloudLlm.probeAnswerAt(key, base, model, provider)
+            router.recordProbe(id, probe.exceptionOrNull())
             var usedModel = model
             var switched: host.vorv.llm.provider.ModelRescue.Healed? = null
             // An empty answer from one model is not a verdict on the key: ask
@@ -1160,6 +1454,10 @@ class AgentViewModel(
     private fun providerLabel(id: String): String =
         host.vorv.llm.provider.ProviderRegistry.byId(id)?.label ?: id
 
+    /** True only for a real door that needs no key (Kilo's anonymous free door). */
+    private fun providerUsableWithoutKey(id: String): Boolean =
+        host.vorv.llm.provider.ProviderRegistry.byId(id)?.needsKey == false
+
     /**
      * The name a result shows. A router alias chose a different model, so name
      * both: the alias the owner asked and the model that answered.
@@ -1180,13 +1478,12 @@ class AgentViewModel(
         val routes = host.vorv.tools.Attempt.of("list the providers this owner holds keys for") {
             val pid = prefs.cloudProviderId.first()
                 .let(::normalizeProviderId)
-            val chosen = host.vorv.llm.provider.ProviderRegistry.byIdOrCustom(pid, baseUrl)
-            val target = host.vorv.llm.provider.BrainTarget.resolveFor(baseUrl, customModel, pid)
-            host.vorv.llm.provider.ProviderChainLlm.routes(
-                chosen = chosen,
-                chosenBaseUrl = target.baseUrl,
-                chosenModelId = target.modelId,
-                keyFor = { p -> secrets.keyFor(p.id) },
+            host.vorv.llm.provider.ProviderPool.routesFor(
+                providerId = pid,
+                cloudBaseUrl = baseUrl,
+                cloudCustomModel = customModel,
+                keys = secrets.keys.value,
+                includeKeyless = true,
             )
         }
         return routes ?: emptyList()
@@ -1554,6 +1851,7 @@ class AgentViewModel(
             _state.update {
                 it.copy(
                     linuxAvailable = status.available,
+                    linuxTranslationBlocked = linuxSystem.translationBlocked(),
                     linuxPayloadInApk = status.payloadInApk,
                     linuxProvisioned = status.provisioned,
                     linuxDiagnostics = status.diagnostics,
@@ -1600,7 +1898,10 @@ class AgentViewModel(
                     shell.timedOut -> "FAILED — the guest did not answer within 180s. " +
                         (shell.error ?: "No output.") + loaderTail(guest)
                     shell.exitCode != 0 -> "FAILED — the guest answered with exit ${shell.exitCode}:\n" +
-                        shell.output.takeLast(2_000) + loaderTail(guest)
+                        listOf(shell.output, shell.error.orEmpty())
+                            .filter { it.isNotBlank() }
+                            .joinToString("\n")
+                            .takeLast(2_000) + loaderTail(guest)
                     else -> "ALL GOOD — a real command ran inside Vorv's Linux system:\n" +
                         shell.output.trim().takeLast(2_000)
                 }
@@ -1611,6 +1912,7 @@ class AgentViewModel(
                     linuxTesting = false,
                     linuxTestResult = verdict,
                     linuxAvailable = guest.isAvailable(),
+                    linuxTranslationBlocked = guest.translationBlocked(),
                     linuxPayloadInApk = guest.inspectPayload().payloadInApk,
                     linuxProvisioned = guest.isProvisioned(),
                     linuxDiagnostics = guest.diagnose(),
@@ -1694,7 +1996,295 @@ class AgentViewModel(
      // is cleared by requestConfirmation's own finally.
      */
     fun stopCurrentTask() {
-        currentTaskJob?.cancel(kotlinx.coroutines.CancellationException("stopped by user"))
+        val job = currentTaskJob
+        // 0.9.48: GenieX's native generation does not stop just because the
+        // coroutine is cancelled; tell the local engine to stop now too.
+        modelRepository.stopActiveGeneration()
+        if (job == null) {
+            if (_state.value.busy) {
+                val msg = ChatMessage(
+                    role = "assistant",
+                    content = "Stop requested, but no running task was found. The task is not running now.",
+                    learnable = false,
+                )
+                _state.update { it.copy(messages = it.messages + msg, busy = false, liveTrace = emptyList(), liveStream = "") }
+                persistChat(msg)
+            }
+            // 0.9.51: a row left IN_PROGRESS by a task whose Job is gone is not
+            // running. Mark it failed so the Tasks tab stops saying it is.
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    db.taskDao().failRunningBefore(
+                        System.currentTimeMillis() + 1,
+                        "Stopped by you; no worker was running this task.",
+                    )
+                } catch (t: Throwable) {
+                    host.vorv.tools.Attempt.note("mark stopped tasks failed", t)
+                }
+            }
+            return
+        }
+        job.cancel(kotlinx.coroutines.CancellationException("stopped by user"))
+        stopWatchdogTask?.cancel(false)
+        stopWatchdogTask = stopWatchdogExecutor.schedule({
+            if (!job.isCompleted) {
+                val msg = ChatMessage(
+                    role = "assistant",
+                    content = "Stop requested, but the task did not stop within ${STOP_WATCHDOG_MS / 1000} s. " +
+                        "It is still running. Tap STOP again or close Vorv.",
+                    learnable = false,
+                )
+                _state.update { it.copy(messages = it.messages + msg) }
+                persistChat(msg)
+            }
+        }, STOP_WATCHDOG_MS, TimeUnit.MILLISECONDS)
+    }
+
+    /**
+     * Runs one app job from the owner's sentence. The job writes files, builds,
+     * repairs and installs; this method only wires it and keeps a wake lock while
+     * it runs. The lock is released in `finally`, whatever happens.
+     */
+    private fun startAppJob(sentence: String) {
+        currentTaskJob = viewModelScope.launch(Dispatchers.IO) {
+            val projectsRoot = host.vorv.appbuild.AppJob.projectsRoot(appContext)
+            val resuming = host.vorv.appbuild.JobStore.allUnfinished(projectsRoot)
+                .any { it.second.sentence == sentence }
+            val staleCards = if (resuming) {
+                // Read the saved chat too: at boot the auto-resume can start
+                // before the transcript coroutine has restored state.messages.
+                val fromDb = try {
+                    db.chatMessageDao().loadRecent().map { e ->
+                        ChatMessage(id = e.id, role = e.role, content = e.content, ts = e.ts)
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    emptyList()
+                }
+                val all = (_state.value.messages + fromDb).distinctBy { it.id }
+                host.vorv.appbuild.AppResumeReconcile.staleCardsFor(all, sentence)
+            } else {
+                emptyList()
+            }
+            _state.update {
+                it.copy(
+                    busy = true,
+                    liveTrace = emptyList(),
+                    liveStream = "",
+                    appBuild = host.vorv.appbuild.AppBuildCard(),
+                )
+            }
+            host.vorv.service.AgentService.start(appContext, "Building an app…")
+            val power = appContext.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            val lock = power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "vorv:app-build")
+            lock.setReferenceCounted(false)
+            // A build is minutes, not seconds. The cap only stops a forgotten lock.
+            lock.acquire(30 * 60 * 1000L)
+            // Finding 16: every app build is a task row so the Tasks tab can
+            // show it, and the row ends honestly in finally below. Order 9:
+            // a resumed job reuses the earlier failed row for the same request.
+            var task = AgentTask(
+                prompt = sentence,
+                status = "in_progress",
+                startedAt = System.currentTimeMillis(),
+            )
+            var taskRecorded = false
+            try {
+                task = host.vorv.appbuild.AppResumeReconcile.taskForStart(db.taskDao(), sentence, resuming)
+                taskRecorded = true
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                host.vorv.tools.Attempt.note("record app build task", t)
+            }
+            var text = ""
+            var completed = false
+            try {
+                val ctx = host.vorv.tools.ToolContext(
+                    taskId = task.id,
+                    iteration = 0,
+                    workspaceUri = _state.value.workspaceUri,
+                    decidePlan = { request -> consent.request(request) },
+                )
+                val selectedRoutes = appRoutesOverride?.invoke() ?: host.vorv.tools.Attempt.orDefault(
+                    "reading the app-build route list",
+                    emptyList(),
+                ) {
+                    val pid = prefs.cloudProviderId.first().let(::normalizeProviderId)
+                    host.vorv.llm.provider.ProviderPool.routesFor(
+                        pid,
+                        prefs.cloudBaseUrl.first(),
+                        prefs.cloudCustomModel.first(),
+                        secrets.keys.value,
+                        includeKeyless = true,
+                    ).map { r ->
+                        host.vorv.appbuild.AppBuildModel.Route(
+                            label = r.label,
+                            baseUrl = r.baseUrl,
+                            model = r.modelId,
+                            key = r.apiKey,
+                        )
+                    }
+                }
+                val lessonMeaning = host.vorv.knowledge.MemoryMeaningIndex(db, knowledgeEmbedder)
+                val job = host.vorv.appbuild.AppJob(
+                    context = appContext,
+                    projectsRoot = projectsRoot,
+                    sentence = sentence,
+                    keyFor = { id -> secrets.keyFor(id) },
+                    selectedRoutes = selectedRoutes,
+                    ctx = ctx,
+                    onCard = { card -> _state.update { it.copy(appBuild = card) } },
+                    recallLessons = { s ->
+                        host.vorv.appbuild.JobLessons.recall(
+                            db = db,
+                            meaning = lessonMeaning,
+                            meaningEnabled = prefs.meaningRecall.first(),
+                            sentence = s,
+                        )
+                    },
+                )
+                val card = job.run()
+                // Order 11: keep what this job planned, what failed and how it
+                // was fixed, as a real memory note for later jobs. A lesson
+                // write never changes the job's result.
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    try {
+                        val dir = projectsRoot.listFiles()
+                            ?.filter { it.isDirectory }
+                            ?.sortedByDescending { it.lastModified() }
+                            ?.firstOrNull { host.vorv.appbuild.JobStore.load(it)?.sentence == sentence }
+                        val saved = dir?.let { host.vorv.appbuild.JobStore.load(it) }
+                        if (dir != null && saved != null) {
+                            val record = host.vorv.appbuild.JobLessons.record(sentence, dir.name, saved, card)
+                            val id = host.vorv.appbuild.JobLessons.remember(db, record, knowledgeWebMeaning)
+                            db.knowledgeDao().getActive(id)?.let { row ->
+                                host.vorv.tools.Attempt.of("index the app job lesson for meaning recall") {
+                                    lessonMeaning.index(listOf(row))
+                                }
+                            }
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        host.vorv.tools.Attempt.note("save app job lesson", t)
+                    }
+                }
+                text = card.summary()
+                // Only a real build with a passed phone test counts as done.
+                completed = card.built.isNotBlank() && card.tested.isNotBlank() &&
+                    card.tested.contains("passed") && !card.tested.contains("failed")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                text = "App build stopped by you. Nothing more will run."
+            } catch (e: Exception) {
+                text = "App build failed: ${e.message ?: e.javaClass.simpleName}. " +
+                    "Nothing is claimed as working."
+            } catch (e: Throwable) {
+                text = "App build failed: ${e.message ?: e.javaClass.simpleName}. " +
+                    "Nothing is claimed as working."
+            } finally {
+                if (lock.isHeld) lock.release()
+                if (taskRecorded) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                        try {
+                            if (completed) {
+                                db.taskDao().complete(task.id, text, "completed")
+                            } else {
+                                db.taskDao().fail(
+                                    task.id,
+                                    text.ifBlank { "App build failed without a message." },
+                                )
+                            }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            host.vorv.tools.Attempt.note("finish app build task row", t)
+                        }
+                    }
+                }
+            }
+            if (staleCards.isNotEmpty()) {
+                // The old card is updated in place, so it shows what really
+                // happened instead of "Built: not yet" beside a finished job.
+                val ids = staleCards.map { it.id }.toSet()
+                _state.update { st ->
+                    st.copy(
+                        messages = st.messages.map { m -> if (m.id in ids) m.copy(content = text) else m },
+                        busy = false,
+                    )
+                }
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    for (card in staleCards) {
+                        try {
+                            db.chatMessageDao().insert(
+                                host.vorv.data.entity.ChatMessageEntity(
+                                    id = card.id,
+                                    ts = card.ts,
+                                    role = "assistant",
+                                    content = text,
+                                    citationsJson = "[]",
+                                ),
+                            )
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            host.vorv.tools.Attempt.note("update old app card after resume", t)
+                        }
+                    }
+                }
+            } else {
+                val msg = ChatMessage(role = "assistant", content = text, learnable = false)
+                _state.update { it.copy(messages = it.messages + msg, busy = false) }
+                persistChat(msg)
+            }
+        }
+    }
+
+    /**
+     * Order 9: repair the older row and card left behind by an interrupted
+     * app build once its saved job is FINISHED. The summary comes from the
+     * saved steps and the APK on disk, never from a guess.
+     */
+    private suspend fun reconcileFinishedAppJobs() {
+        val root = host.vorv.appbuild.AppJob.projectsRoot(appContext)
+        val dirs = root.listFiles()?.filter { it.isDirectory }?.sortedByDescending { it.lastModified() } ?: return
+        for (dir in dirs) {
+            val state = host.vorv.appbuild.JobStore.load(dir) ?: continue
+            val summary = host.vorv.appbuild.AppResumeReconcile.finishedSummary(dir, state) ?: continue
+            try {
+                db.taskDao().completeOpenForPrompt(state.sentence, summary)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                android.util.Log.w("Vorv/AppJob", "old task row not repaired: ${t.message}")
+            }
+            val stale = host.vorv.appbuild.AppResumeReconcile
+                .staleCardsFor(_state.value.messages, state.sentence)
+            if (stale.isNotEmpty()) {
+                val ids = stale.map { it.id }.toSet()
+                _state.update { st ->
+                    st.copy(messages = st.messages.map { m -> if (m.id in ids) m.copy(content = summary) else m })
+                }
+                for (card in stale) {
+                    try {
+                        db.chatMessageDao().insert(
+                            host.vorv.data.entity.ChatMessageEntity(
+                                id = card.id,
+                                ts = card.ts,
+                                role = "assistant",
+                                content = summary,
+                                citationsJson = "[]",
+                            ),
+                        )
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        android.util.Log.w("Vorv/AppJob", "old card not repaired: ${t.message}")
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -1764,6 +2354,7 @@ class AgentViewModel(
                 messages = it.messages + userMsg,
                 busy = true,
                 liveTrace = emptyList(),
+                liveStream = "",
                 failoverLabel = null,   // A-267: this turn has not answered yet
             )
         }
@@ -1773,6 +2364,14 @@ class AgentViewModel(
         // taught facts. Learning failure must never break the task.
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { memoryLearner.ingestUserMessage(trimmed) }
+        }
+
+        // Only a clear request to build an app is a job of its own: app code
+        // owns the loop, the model writes one file per call. A message that
+        // merely mentions an app stays with the kernel.
+        if (host.vorv.appbuild.AppRequest.isAppRequest(trimmed)) {
+            startAppJob(trimmed)
+            return
         }
 
         currentTaskJob = viewModelScope.launch(Dispatchers.IO) {
@@ -1795,9 +2394,91 @@ class AgentViewModel(
             activeTaskState = started
             runCatching { taskStateStore.checkpoint(started) }
 
-            host.vorv.service.AgentService.start(appContext, "Working: ${trimmed.take(40)}")
-
             try {
+                // Reasoning core: ingest user statements/corrections before the
+                // controller or model sees the turn. Failure to learn must not
+                // stop the task.
+                host.vorv.tools.Attempt.of("learn user statement with reasoning core") {
+                    reasoningCore.ingestUserMessage(trimmed, taskId = task.id)
+                }
+                val early = host.vorv.tools.Attempt.of("ask reasoning controller") {
+                    reasoningCore.decide(
+                        trimmed,
+                        reasoningCore.workingMemory,
+                        host.vorv.reason.Controller.Budget(),
+                    )
+                }
+                when (early) {
+                    is host.vorv.reason.Controller.Action.Answer -> {
+                        val answerMsg = ChatMessage(
+                            role = "assistant",
+                            content = early.text,
+                            citations = early.derivation.evidenceIds.distinct().take(4).map {
+                                host.vorv.tools.Citation("memory", it, "reasoning evidence")
+                            },
+                            replyTo = trimmed,
+                        )
+                        _state.update {
+                            it.copy(
+                                messages = it.messages + answerMsg,
+                                busy = if (currentTaskJob === self) false else it.busy,
+                                liveTrace = if (currentTaskJob === self) emptyList() else it.liveTrace,
+                                liveStream = if (currentTaskJob === self) "" else it.liveStream,
+                            )
+                        }
+                        persistChat(answerMsg)
+                        db.taskDao().complete(task.id, early.text.take(500), "completed")
+                        tellHim(task.id, trimmed, true, early.text)
+                        host.vorv.tools.Attempt.of("record reasoning answer episode") {
+                            db.episodeDao().insert(
+                                Episode(
+                                    kind = "reasoning",
+                                    summary = "Answered from proof: ${early.term.key} " +
+                                        "confidence ${host.vorv.reason.Controller.format(early.confidence)} " +
+                                        "evidence ${early.derivation.evidenceIds.joinToString(",")}",
+                                ),
+                            )
+                        }
+                        host.vorv.tools.Attempt.of("clear task checkpoint after reasoning answer") {
+                            taskStateStore.clearCurrent()
+                        }
+                        return@launch
+                    }
+                    is host.vorv.reason.Controller.Action.Stop -> {
+                        val stopText = "Stopped: ${early.reason}"
+                        val stopMsg = ChatMessage(
+                            role = "assistant",
+                            content = stopText,
+                            learnable = false,
+                            replyTo = trimmed,
+                        )
+                        _state.update {
+                            it.copy(
+                                messages = it.messages + stopMsg,
+                                busy = if (currentTaskJob === self) false else it.busy,
+                                liveTrace = if (currentTaskJob === self) emptyList() else it.liveTrace,
+                                liveStream = if (currentTaskJob === self) "" else it.liveStream,
+                            )
+                        }
+                        persistChat(stopMsg)
+                        db.taskDao().fail(task.id, early.reason.take(300))
+                        tellHimFailed(task.id, trimmed, early.reason)
+                        host.vorv.tools.Attempt.of("record reasoning stop episode") {
+                            db.episodeDao().insert(
+                                Episode(kind = "reasoning", summary = "Stopped by controller: ${early.reason}"),
+                            )
+                        }
+                        return@launch
+                    }
+                    else -> Unit
+                }
+
+                // Start the foreground service only on the model/kernel path.
+                // A fast controller answer finishes here, and starting then
+                // stopping a foreground service before startForeground() makes
+                // Android throw ForegroundServiceDidNotStartInTimeException.
+                host.vorv.service.AgentService.start(appContext, "Working: ${trimmed.take(40)}")
+
                 val chosenMode = prefs.llmMode.first()
                 // 0.9.18 — the key belongs to the SELECTED provider.
                 val providerId = prefs.cloudProviderId.first()
@@ -1817,20 +2498,39 @@ class AgentViewModel(
                 // removed provider) before this task builds its route.
                 val savedBaseUrl = prefs.cloudBaseUrl.first()
                 val savedModel = prefs.cloudCustomModel.first()
-                val taskModel = usableSavedModel(savedModel)
-                if (taskModel != savedModel) {
+                val usableModel = usableSavedModel(savedModel)
+                if (usableModel != savedModel) {
                     prefs.setCloudCustomModel("")
                     prefs.setCloudBaseUrl("")
                 }
+                val taskModel = host.vorv.llm.provider.ProviderRegistry
+                    .normalizeSavedModel(providerId, usableModel)
+                if (taskModel != savedModel && usableModel == savedModel) {
+                    // The old small NVIDIA default is replaced in place; this
+                    // is not a removed id, so the owner's address is kept.
+                    prefs.setCloudCustomModel(taskModel)
+                }
+                val cloudBaseUrl = host.vorv.llm.provider.BrainTarget
+                    .baseFor(savedBaseUrl, providerId)
+                val customModel = host.vorv.llm.provider.BrainTarget
+                    .modelFor(taskModel, providerId)
+                val route = host.vorv.llm.provider.ProviderPool
+                    .routesFor(providerId, savedBaseUrl, taskModel, secrets.keys.value, includeKeyless = true)
+                    .firstOrNull()
+                val effectiveProviderId = route?.providerId ?: providerId
+                val effectiveProvider = host.vorv.llm.provider.ProviderRegistry
+                    .byId(effectiveProviderId)
+                    ?: host.vorv.llm.provider.ProviderRegistry
+                        .byIdOrCustom(effectiveProviderId, route?.baseUrl ?: cloudBaseUrl)
                 val facts = brainFacts(_state.value).copy(
                     llmMode = chosenMode,
-                    providerId = providerId,
-                    keyPresent = key.isNotBlank(),
+                    providerId = effectiveProviderId,
+                    providerLabel = effectiveProvider.label,
+                    keyPresent = route?.let { it.keyOptional || it.apiKey.isNotBlank() } ?: key.isNotBlank(),
                     keyReadError = null,
-                    baseUrl = host.vorv.llm.provider.BrainTarget
-                        .baseFor(savedBaseUrl, providerId),
-                    modelId = host.vorv.llm.provider.BrainTarget
-                        .resolveFor(savedBaseUrl, taskModel, providerId).modelId,
+                    baseUrl = route?.baseUrl ?: cloudBaseUrl,
+                    modelId = route?.modelId ?: host.vorv.llm.provider.BrainTarget
+                        .resolveFor(savedBaseUrl, customModel, providerId).modelId,
                     localModelId = choice.id,
                     localDownloaded = ModelManager.isDownloaded(choice),
                 )
@@ -1850,10 +2550,6 @@ class AgentViewModel(
                     }
                 }
                 val autoFallback = prefs.autoFallback.first()
-                val cloudBaseUrl = host.vorv.llm.provider.BrainTarget
-                    .baseFor(prefs.cloudBaseUrl.first(), providerId)
-                val customModel = host.vorv.llm.provider.BrainTarget
-                    .modelFor(prefs.cloudCustomModel.first(), providerId)
                 val wsUri = _state.value.workspaceUri.ifBlank { null }
 
                 modelRepository.markBusy(true)
@@ -1873,7 +2569,14 @@ class AgentViewModel(
                             db.episodeDao().insert(
                                 Episode(
                                     kind = "fallback",
-                                    summary = "Cloud engine failed mid-task — continuing on the offline engine",
+                                    summary = if (to.contains("offline", ignoreCase = true) ||
+                                        to.contains("on-device", ignoreCase = true) ||
+                                        to.contains("NPU", ignoreCase = true)
+                                    ) {
+                                        "Cloud engine failed mid-task — continuing on the offline engine"
+                                    } else {
+                                        "Offline engine could not fit the prompt — continuing on the online engine"
+                                    },
                                     detailsJson = "{\"from\":\"${from.replace("\"", "'")}\"," +
                                         "\"to\":\"${to.replace("\"", "'")}\"," +
                                         "\"reason\":\"${reason.replace("\"", "'").take(300)}\"}",
@@ -1919,6 +2622,7 @@ class AgentViewModel(
                         messages = it.messages + assistantMsg,
                         busy = if (currentTaskJob === self) false else it.busy,
                         liveTrace = if (currentTaskJob === self) emptyList() else it.liveTrace,
+                        liveStream = if (currentTaskJob === self) "" else it.liveStream,
                     )
                 }
                 persistChat(assistantMsg)   // M1
@@ -1946,6 +2650,23 @@ class AgentViewModel(
                     }
                 }
 
+                // Reasoning core: completed tool calls that wrote memory become
+                // tool-weighted evidence (0.9), stronger than a casual assertion.
+                host.vorv.tools.Attempt.of("observe task tool results with reasoning core") {
+                    val calls = db.toolCallDao().forTask(task.id)
+                    for (call in calls) {
+                        reasoningCore.observeToolResult(
+                            toolName = call.toolName,
+                            inputJson = call.inputJson,
+                            output = call.outputJson,
+                            ok = call.exitCode == 0,
+                            taskId = task.id,
+                            citationRef = call.id,
+                            now = call.ts,
+                        )
+                    }
+                }
+
                 // v0.8.0 — the task's outcome becomes a lesson node wired
                 // into the knowledge web, with the REAL tool roster.
                 runCatching {
@@ -1968,6 +2689,7 @@ class AgentViewModel(
                         messages = it.messages + stoppedMsg,
                         busy = if (currentTaskJob === self) false else it.busy,
                         liveTrace = if (currentTaskJob === self) emptyList() else it.liveTrace,
+                        liveStream = if (currentTaskJob === self) "" else it.liveStream,
                     )
                 }
                 persistChat(stoppedMsg)   // M1
@@ -1991,6 +2713,7 @@ class AgentViewModel(
                         messages = it.messages + errMsg,
                         busy = if (currentTaskJob === self) false else it.busy,
                         liveTrace = if (currentTaskJob === self) emptyList() else it.liveTrace,
+                        liveStream = if (currentTaskJob === self) "" else it.liveStream,
                     )
                 }
                 persistChat(errMsg)   // M1
@@ -2009,6 +2732,33 @@ class AgentViewModel(
                 }
                 runCatching { db.taskDao().fail(task.id, e.message ?: "unknown") }
                 tellHimFailed(task.id, trimmed, e.message)
+            } catch (e: Throwable) {
+                // 0.9.51: an Error (not an Exception) escaped this block, so the
+                // task row stayed IN_PROGRESS forever. Record it as failed.
+                val why = "${e.javaClass.simpleName}: ${e.message ?: "no message"}"
+                val errMsg = ChatMessage(role = "assistant", content = "Error: $why", learnable = false)
+                _state.update {
+                    it.copy(
+                        messages = it.messages + errMsg,
+                        busy = if (currentTaskJob === self) false else it.busy,
+                        liveTrace = if (currentTaskJob === self) emptyList() else it.liveTrace,
+                        liveStream = if (currentTaskJob === self) "" else it.liveStream,
+                    )
+                }
+                persistChat(errMsg)
+                try {
+                    activeTaskState?.let {
+                        taskStateStore.fail(it, lastAnswer = "Error: $why", replaceExisting = resumedArchiveThisTask)
+                    }
+                } catch (t: Throwable) {
+                    host.vorv.tools.Attempt.note("mark task checkpoint failed", t)
+                }
+                try {
+                    db.taskDao().fail(task.id, why)
+                } catch (t: Throwable) {
+                    host.vorv.tools.Attempt.note("mark task row failed", t)
+                }
+                tellHimFailed(task.id, trimmed, why)
             } finally {
                 // Only the OWNER of currentTaskJob may clear it. A second task
                 // started while this one wrote its result would otherwise lose
@@ -2068,7 +2818,11 @@ class AgentViewModel(
         } else {
             withWeb
         }
-        return "$withTask\n\n${projectSection(newMessage)}"
+        val reasoning = host.vorv.tools.Attempt.orDefault("build reasoning prompt section", "") {
+            reasoningCore.promptSection(newMessage, localEngine)
+        }
+        val withReasoning = if (reasoning.isBlank()) withTask else "$withTask\n\n$reasoning"
+        return "$withReasoning\n\n${projectSection(newMessage)}"
     }
 
     /**
@@ -2086,38 +2840,88 @@ class AgentViewModel(
             return host.vorv.project.ProjectContext.build(null, message, computer = computer)
         }
         val section = host.vorv.tools.Attempt.of("index the open project for this prompt") {
-            host.vorv.project.ProjectIndexCache.section(appContext, uri, message)
+            host.vorv.project.ProjectIndexCache.section(appContext, uri, message, computer = computer)
         }
-        return section ?: ("## Project\nThe project folder could not be indexed, and the reason " +
-            "was written to the log. Do not guess what is in it; say the index failed.")
+        val fallback = "## Project\nThe project folder could not be indexed, and the reason " +
+            "was written to the log. Do not guess what is in it; say the index failed."
+        return section ?: host.vorv.project.ProjectContext.withComputer(fallback, computer)
     }
 
     /**
      * Wake the knowledge web for [message]: activate, strengthen the woken
      * nodes, format the section. Blank when nothing associates.
      */
+    /**
+     * Runs the idempotent upgrade repair once per process. Called at start and
+     * before the first prompt, so a fact taught on an older build is in the
+     * web even if the user sends a message before the boot coroutine finishes.
+     */
+    private suspend fun repairKnowledgeWebOnce() {
+        if (knowledgeWebRepairDone) return
+        val ok = host.vorv.tools.Attempt.of("repair the knowledge web once at start or before the first prompt") {
+            host.vorv.knowledge.KnowledgeWebRepair.run(db)
+        } != null
+        if (ok) knowledgeWebRepairDone = true
+    }
+
     private suspend fun knowledgeSection(message: String, localEngine: Boolean): String {
+        repairKnowledgeWebOnce()
         val dao = db.knowledgeGraphDao()
-        val nodeRows = dao.recentNodes(500)
+        // Prompt filter only: a stored question is not a fact, and a lesson
+        // node repeats the task prompt. Lesson rows stay saved and active;
+        // they are just not woken into the prompt.
+        val nodeRows = dao.recentNodes(500).filterNot {
+            it.kind == "lesson" || it.source == "task-outcome" ||
+                host.vorv.knowledge.MemoryCorrections.looksLikeQuestion(it.content)
+        }
         if (nodeRows.isEmpty()) return ""
         val edgeRows = dao.recentEdges(1000)
-        val activation = host.vorv.knowledge.KnowledgeGraph.activate(
+        val nodes = nodeRows.map {
+            host.vorv.knowledge.KnowledgeGraph.Node(it.id, it.kind, it.topic, it.content, it.salience, it.accessCount)
+        }
+        val edges = edgeRows.map {
+            host.vorv.knowledge.KnowledgeGraph.Edge(it.fromId, it.toId, it.relation, it.weight, ts = it.ts)
+        }
+        // Meaning nearness seeds the web even when no word matches; when the
+        // meaning index is off/unavailable the word path still works.
+        val nearness = host.vorv.tools.Attempt.orDefault(
+            "seed the knowledge web by meaning",
+            emptyMap(),
+        ) { knowledgeWebMeaning.seedScores(message, nodeRows) }
+        val baseActivation = host.vorv.knowledge.KnowledgeGraph.activate(
             message,
-            nodeRows.map {
-                host.vorv.knowledge.KnowledgeGraph.Node(it.id, it.kind, it.topic, it.content, it.salience, it.accessCount)
-            },
-            edgeRows.map {
-                host.vorv.knowledge.KnowledgeGraph.Edge(it.fromId, it.toId, it.relation, it.weight)
-            },
+            nodes,
+            edges,
             maxNodes = if (localEngine) 8 else 16,
             maxEdges = if (localEngine) 6 else 12,
+            nearness = nearness,
+            now = System.currentTimeMillis(),
         )
-        if (activation.nodes.isEmpty()) return ""
+        if (baseActivation.nodes.isEmpty()) return ""
+        // Recombination across unrelated notes: carry real remote notes side
+        // by side in the prompt so the model can combine them in thought.
+        val recombinations = host.vorv.tools.Attempt.orDefault(
+            "recombine unrelated knowledge-web notes",
+            emptyList(),
+        ) {
+            knowledgeWebMeaning.recombinations(
+                baseActivation,
+                nodeRows,
+                maxPairs = if (localEngine) 1 else 2,
+            )
+        }
+        val activation = baseActivation.copy(recombinations = recombinations)
 
         // Use strengthens: each woken node's salience is decay-adjusted
         // then bumped; accessCount++ and lastAccessedAt=now via touch().
         val now = System.currentTimeMillis()
-        for (n in activation.nodes) {
+        val shown = LinkedHashMap<String, host.vorv.knowledge.KnowledgeGraph.Node>()
+        activation.nodes.forEach { shown[it.id] = it }
+        activation.recombinations.forEach { r ->
+            shown[r.a.id] = r.a
+            shown[r.b.id] = r.b
+        }
+        for (n in shown.values) {
             val lastAccess = nodeRows.firstOrNull { it.id == n.id }?.lastAccessedAt
             val decayed = host.vorv.knowledge.KnowledgeGraph.decay(n.salience, lastAccess, now)
             runCatching { dao.touch(n.id, (decayed + 0.05f).coerceAtMost(1f), now) }
@@ -2218,6 +3022,7 @@ class AgentViewModel(
                 messages = it.messages + kickoff,
                 busy = true,
                 liveTrace = emptyList(),
+                liveStream = "",
                 failoverLabel = null,   // A-267: this turn has not answered yet
             )
         }
@@ -2249,10 +3054,40 @@ class AgentViewModel(
                     .let(::normalizeProviderId)
                 val key = secrets.keyFor(bootPid)
                 val choice = ModelChoice.fromId(prefs.localModelId.first())
-                // No cloud key but an on-phone coder in storage: the coder answers,
-                // and the header says so. Never a silent engine switch — the label
-                // and the episode log both name the brain that actually ran.
-                val mode = BrainChoice.mode(chosenMode, key.isNotBlank(), ModelManager.isDownloaded(choice))
+                val bootSavedBase = prefs.cloudBaseUrl.first()
+                val bootTaskModel = host.vorv.llm.provider.ProviderRegistry.normalizeSavedModel(
+                    bootPid,
+                    usableSavedModel(prefs.cloudCustomModel.first()),
+                )
+                val cloudBaseUrl = host.vorv.llm.provider.BrainTarget
+                    .baseFor(bootSavedBase, bootPid)
+                val customModel = host.vorv.llm.provider.BrainTarget
+                    .modelFor(bootTaskModel, bootPid)
+                val bootRoute = host.vorv.llm.provider.ProviderPool
+                    .routesFor(bootPid, bootSavedBase, bootTaskModel, secrets.keys.value, includeKeyless = true)
+                    .firstOrNull()
+                val bootEffectivePid = bootRoute?.providerId ?: bootPid
+                val bootProvider = host.vorv.llm.provider.ProviderRegistry
+                    .byId(bootEffectivePid)
+                    ?: host.vorv.llm.provider.ProviderRegistry
+                        .byIdOrCustom(bootEffectivePid, bootRoute?.baseUrl ?: cloudBaseUrl)
+                val bootFacts = brainFacts(_state.value).copy(
+                    llmMode = chosenMode,
+                    providerId = bootEffectivePid,
+                    providerLabel = bootProvider.label,
+                    keyPresent = bootRoute?.let { it.keyOptional || it.apiKey.isNotBlank() } ?: key.isNotBlank(),
+                    keyReadError = null,
+                    baseUrl = bootRoute?.baseUrl ?: cloudBaseUrl,
+                    modelId = bootRoute?.modelId ?: host.vorv.llm.provider.BrainTarget
+                        .resolveFor(bootSavedBase, customModel, bootPid).modelId,
+                    localModelId = choice.id,
+                    localDownloaded = ModelManager.isDownloaded(choice),
+                )
+                val resolved = BrainChoice.resolve(bootFacts)
+                if (!resolved.usable) {
+                    throw IllegalStateException(resolved.reason ?: resolved.notice ?: "no brain can answer yet")
+                }
+                val mode = resolved.mode
                 if (mode != chosenMode) {
                     runCatching {
                         db.episodeDao().insert(
@@ -2264,10 +3099,6 @@ class AgentViewModel(
                     }
                 }
                 val autoFallback = prefs.autoFallback.first()
-                val cloudBaseUrl = host.vorv.llm.provider.BrainTarget
-                    .baseFor(prefs.cloudBaseUrl.first(), bootPid)
-                val customModel = host.vorv.llm.provider.BrainTarget
-                    .modelFor(prefs.cloudCustomModel.first(), bootPid)
                 val wsUri = _state.value.workspaceUri.ifBlank { null }
 
                 modelRepository.markBusy(true)
@@ -2302,6 +3133,7 @@ class AgentViewModel(
                         messages = it.messages + assistantMsg,
                         busy = if (currentTaskJob === self) false else it.busy,
                         liveTrace = if (currentTaskJob === self) emptyList() else it.liveTrace,
+                        liveStream = if (currentTaskJob === self) "" else it.liveStream,
                     )
                 }
                 persistChat(assistantMsg)
@@ -2346,6 +3178,7 @@ class AgentViewModel(
                         messages = it.messages + stoppedMsg,
                         busy = if (currentTaskJob === self) false else it.busy,
                         liveTrace = if (currentTaskJob === self) emptyList() else it.liveTrace,
+                        liveStream = if (currentTaskJob === self) "" else it.liveStream,
                     )
                 }
                 persistChat(stoppedMsg)
@@ -2370,6 +3203,7 @@ class AgentViewModel(
                         messages = it.messages + errMsg,
                         busy = if (currentTaskJob === self) false else it.busy,
                         liveTrace = if (currentTaskJob === self) emptyList() else it.liveTrace,
+                        liveStream = if (currentTaskJob === self) "" else it.liveStream,
                     )
                 }
                 persistChat(errMsg)
@@ -2383,6 +3217,36 @@ class AgentViewModel(
                 }
                 runCatching { db.taskDao().fail(task.id, e.message ?: "unknown") }
                 tellHimFailed(task.id, task.prompt, e.message)
+            } catch (e: Throwable) {
+                // 0.9.51: same fail-safe as send(): an Error must not leave the
+                // boot-diagnosis row IN_PROGRESS.
+                val why = "${e.javaClass.simpleName}: ${e.message ?: "no message"}"
+                val errMsg = ChatMessage(
+                    role = "assistant",
+                    content = "Boot self-diagnosis failed: $why. The crash reports are still " +
+                        "on disk — send \"diagnose the crash\" to retry.",
+                    learnable = false,
+                )
+                _state.update {
+                    it.copy(
+                        messages = it.messages + errMsg,
+                        busy = if (currentTaskJob === self) false else it.busy,
+                        liveTrace = if (currentTaskJob === self) emptyList() else it.liveTrace,
+                        liveStream = if (currentTaskJob === self) "" else it.liveStream,
+                    )
+                }
+                persistChat(errMsg)
+                try {
+                    activeTaskState?.let { taskStateStore.fail(it, lastAnswer = "Error: $why") }
+                } catch (t: Throwable) {
+                    host.vorv.tools.Attempt.note("mark boot checkpoint failed", t)
+                }
+                try {
+                    db.taskDao().fail(task.id, why)
+                } catch (t: Throwable) {
+                    host.vorv.tools.Attempt.note("mark boot task row failed", t)
+                }
+                tellHimFailed(task.id, task.prompt, why)
             } finally {
                 if (currentTaskJob === self) {
                     currentTaskJob = null
@@ -2469,39 +3333,83 @@ class AgentViewModel(
      */
     fun teach(topic: String, content: String) {
         if (topic.isBlank() || content.isBlank()) return
+        if (_state.value.teachRunning) return
+        _state.update { it.copy(teachRunning = true, teachOk = null, teachNote = "") }
         viewModelScope.launch(Dispatchers.IO) {
             val t0 = System.currentTimeMillis()
-            val tool = tools.firstOrNull { it.name == "memory_write" } ?: return@launch
-            val input = com.google.gson.JsonObject().apply {
-                addProperty("topic", topic)
-                addProperty("content", content)
+            var ok = false
+            var error: String? = null
+            try {
+                val tool = tools.firstOrNull { it.name == "memory_write" }
+                if (tool == null) {
+                    error = "memory storage is not available"
+                } else {
+                    val input = com.google.gson.JsonObject().apply {
+                        addProperty("topic", topic)
+                        addProperty("content", content)
+                    }
+                    val teachTaskId = "teach-${java.util.UUID.randomUUID()}"
+                    val result = tool.run(
+                        input,
+                        host.vorv.tools.ToolContext(teachTaskId, 0, _state.value.workspaceUri)
+                    )
+                    ok = result.ok
+                    error = result.error
+                    try {
+                        db.toolCallDao().insert(ToolCall(
+                            taskId = teachTaskId,
+                            iteration = 0,
+                            toolName = "memory_write",
+                            inputJson = input.toString(),
+                            outputJson = result.output.take(2000),
+                            exitCode = if (result.ok) 0 else 1,
+                            durationMs = System.currentTimeMillis() - t0,
+                            errorMessage = result.error,
+                        ))
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // The memory row itself is already saved or failed; the
+                        // result below reports the write, not the log row.
+                    }
+                    // #173: a lesson is only recorded when the write actually
+                    // landed; a failed one is recorded as an error.
+                    try {
+                        if (result.ok) {
+                            db.episodeDao().insert(Episode(kind = "lesson", summary = "User taught: $topic"))
+                        } else {
+                            db.episodeDao().insert(
+                                Episode(
+                                    kind = "error",
+                                    summary = "Could not save what the owner taught about $topic — " +
+                                        (result.error ?: "memory_write failed"),
+                                ),
+                            )
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Same: never change a saved/failed write into the other.
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _state.update { it.copy(teachRunning = false) }
+                throw e
+            } catch (e: Exception) {
+                ok = false
+                error = e.message ?: e.javaClass.simpleName
             }
-            val teachTaskId = "teach-${java.util.UUID.randomUUID()}"
-            val result = tool.run(
-                input,
-                host.vorv.tools.ToolContext(teachTaskId, 0, _state.value.workspaceUri)
-            )
-            db.toolCallDao().insert(ToolCall(
-                taskId = teachTaskId,
-                iteration = 0,
-                toolName = "memory_write",
-                inputJson = input.toString(),
-                outputJson = result.output.take(2000),
-                exitCode = if (result.ok) 0 else 1,
-                durationMs = System.currentTimeMillis() - t0,
-                errorMessage = result.error,
-            ))
-            // #173: a lesson is only recorded when the write actually landed;
-            // a failed one is recorded as an error, not as a taught lesson.
-            if (result.ok) {
-                db.episodeDao().insert(Episode(kind = "lesson", summary = "User taught: $topic"))
+            val note = if (ok) {
+                "Saved \"$topic\"."
             } else {
-                db.episodeDao().insert(
-                    Episode(
-                        kind = "error",
-                        summary = "Could not save what the owner taught about $topic — " +
-                            (result.error ?: "memory_write failed"),
-                    ),
+                "Could not save \"$topic\": ${error ?: "memory_write failed"}"
+            }
+            _state.update {
+                it.copy(
+                    teachRunning = false,
+                    teachOk = ok,
+                    teachNote = note,
+                    teachAttempt = it.teachAttempt + 1,
                 )
             }
         }
@@ -2599,6 +3507,8 @@ class AgentViewModel(
         if (SessionGrants.auditSink === installedAuditSink) {
             SessionGrants.auditSink = null
         }
+        stopWatchdogTask?.cancel(false)
+        stopWatchdogExecutor.shutdownNow()
         // Release native memory + the headless WebView (audit L-7).
         tools.filterIsInstance<BrowserAutomateTool>().forEach { it.destroy() }
         modelRepository.markBusy(false)
@@ -2619,15 +3529,26 @@ class AgentViewModel(
         val choice = ModelChoice.fromId(s.selectedModelId)
         val base = host.vorv.llm.BrainState.facts.value
         val providerId = s.providerId.let(::normalizeProviderId)
-        val provider = host.vorv.llm.provider.ProviderRegistry.byId(providerId)
+        val savedBase = host.vorv.llm.provider.BrainTarget.baseFor(s.cloudBaseUrl, providerId)
+        val savedModel = host.vorv.llm.provider.BrainTarget.modelFor(s.cloudCustomModel, providerId)
+        // The first keyed route is the door the next request will really try.
+        // It may be a different provider from the selected chip when only that
+        // door has a key, so every label reads this same answer.
+        val route = host.vorv.llm.provider.ProviderPool
+            .routesFor(providerId, s.cloudBaseUrl, s.cloudCustomModel, secrets.keys.value, includeKeyless = true)
+            .firstOrNull()
+        val effectiveProviderId = route?.providerId ?: providerId
+        val provider = host.vorv.llm.provider.ProviderRegistry.byId(effectiveProviderId)
+            ?: host.vorv.llm.provider.ProviderRegistry
+                .byIdOrCustom(effectiveProviderId, route?.baseUrl ?: savedBase)
         return base.copy(
             llmMode = s.llmMode,
-            providerId = providerId,
-            providerLabel = provider?.label ?: "your provider",
+            providerId = effectiveProviderId,
+            providerLabel = provider.label,
             keyReadError = s.keyReadError,
-            baseUrl = host.vorv.llm.provider.BrainTarget.baseFor(s.cloudBaseUrl, providerId),
-            modelId = host.vorv.llm.provider.BrainTarget.resolveFor(s.cloudBaseUrl, s.cloudCustomModel, providerId).modelId,
-            keyPresent = s.hasApiKey,
+            baseUrl = route?.baseUrl ?: savedBase,
+            modelId = route?.modelId ?: savedModel,
+            keyPresent = route?.let { it.keyOptional || it.apiKey.isNotBlank() } ?: secrets.keyFor(providerId).isNotBlank(),
             buildLabel = "v${host.vorv.BuildConfig.VERSION_NAME}+${host.vorv.BuildConfig.GIT_SHA}",
             localModelId = choice.id,
             localModelName = choice.displayName.substringBefore("(").trim(),
@@ -2645,7 +3566,11 @@ class AgentViewModel(
         val r = BrainChoice.resolve(facts)
         // A-267: the facts emission that follows a failover must not put the
         // chosen provider's name back over the notice; only a new turn does.
-        val resolved = s.withResolvedLlmLabel(r.label)
+        val labelled = s.withResolvedLlmLabel(r.label)
+        val resolved = labelled.copy(
+            resolvedMode = r.mode,
+            engineSummary = BrainChoice.setupSummary(facts, r, labelled.currentLlmLabel, labelled.autoFallback),
+        )
         return resolved.copy(
             brainChecks = BrainDoctor.diagnose(facts),
             brainReport = BrainDoctor.report(facts),
@@ -2659,16 +3584,17 @@ class AgentViewModel(
      * being sent to another one.
      */
     internal fun cloudStatusFor(s: AgentState): String {
-        val doors = host.vorv.llm.provider.ProviderRegistry.presets.map { p ->
+        val doors = host.vorv.llm.provider.ProviderRegistry.allDoors().map { p ->
             host.vorv.llm.provider.ProviderPool.Door(
                 label = p.label,
-                hasKey = secrets.keyFor(p.id).isNotBlank(),
+                hasKey = !p.needsKey || secrets.keyFor(p.id).isNotBlank(),
                 keyRefused = router.keyRefused(p.id),
                 restingUntil = router.restingUntil(p.id),
             )
         }
+        val current = if (s.resolvedMode == "local") s.currentLlmLabel else inUseLabel(s)
         return host.vorv.llm.provider.ProviderPool.statusText(
-            current = inUseLabel(s),
+            current = current,
             doors = doors,
             switchesToday = router.switchesToday(),
             now = System.currentTimeMillis(),
@@ -2678,8 +3604,13 @@ class AgentViewModel(
     /** "Groq · qwen/qwen3.8-27b", or the door that actually answered. */
     private fun inUseLabel(s: AgentState): String? {
         s.failoverLabel?.let { return it.removeSuffix(" (cloud)") }
-        val p = host.vorv.llm.provider.ProviderRegistry.byId(s.providerId) ?: return null
-        val model = s.cloudCustomModel.ifBlank { p.defaultModel }
+        val pid = s.providerId.let(::normalizeProviderId)
+        val route = host.vorv.llm.provider.ProviderPool
+            .routesFor(pid, s.cloudBaseUrl, s.cloudCustomModel, secrets.keys.value, includeKeyless = true)
+            .firstOrNull()
+        if (route != null) return route.label
+        val p = host.vorv.llm.provider.ProviderRegistry.byId(pid) ?: return null
+        val model = host.vorv.llm.provider.BrainTarget.modelFor(s.cloudCustomModel, pid)
         return if (model.isBlank()) p.label else "${p.label} · $model"
     }
 
@@ -2754,6 +3685,8 @@ class AgentViewModel(
     }
 
     companion object {
+        /** 0.9.48: how long STOP waits before saying plainly it did not stop. */
+        internal const val STOP_WATCHDOG_MS = 2_000L
         private const val RETENTION_DAYS = 30
         /**
          * Setup → TEST runs exactly this inside the guest: it answers whether

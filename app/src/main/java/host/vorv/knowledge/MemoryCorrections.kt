@@ -78,6 +78,20 @@ object MemoryCorrections {
     /** Concrete values contain a digit or an identifier character. */
     private val CONCRETE = Regex("""[\d./:_@-]""")
 
+    /** A subject that opens with a question word is a question, not a statement. */
+    private val QUESTION_SUBJECT = Regex(
+        """^(?:where|what|when|who|whom|whose|why|how|which|is|are|was|were|am|do|does|did|can|could|will|would|should|shall|may|might|must|have|has|had)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * True when [text] is a question: it ends with '?' once trailing sentence
+     * stops are removed ("Where is my kayak stored?." included). A question is
+     * never a stored fact and must never be recalled or shown as one.
+     */
+    fun looksLikeQuestion(text: String): Boolean =
+        text.trim().trimEnd('.', '!', ' ', '\n').endsWith("?")
+
     /**
      * "No, that is wrong" agrees or disagrees; it states no new value. The
      * pattern anchors on a bare pronoun subject so "the deployment key is
@@ -91,6 +105,13 @@ object MemoryCorrections {
     /** Returns null for anything that is not an explicit correction. */
     fun parse(text: String): Correction? {
         val trimmed = text.trim().trimEnd('.', '!', ';')
+        // The doc's promise: a question is never a correction. "No, where is
+        // my kayak stored?" used to parse as the fact "Where is my kayak
+        // stored." (topic "kayak-stored") because the IS pattern read
+        // "where" as the subject and "my kayak stored" as the value. That
+        // fake note then matched every word of the real question and outranks
+        // the real fact in memory_recall.
+        if (looksLikeQuestion(trimmed)) return null
         val lead = LEAD.find(trimmed)
         if (lead == null) {
             // "use <new> instead of <old>" is explicit without an opener.
@@ -164,6 +185,7 @@ object MemoryCorrections {
             .trim(',', ';', ':')
             .trimEnd('.', '!')
         if (subject.length < 2 || value.isBlank()) return null
+        if (QUESTION_SUBJECT.containsMatchIn(subject)) return null
         if (value.startsWith("not ", ignoreCase = true)) return null
 
         val sentence = "${subject.replaceFirstChar { it.uppercase() }} is $value."

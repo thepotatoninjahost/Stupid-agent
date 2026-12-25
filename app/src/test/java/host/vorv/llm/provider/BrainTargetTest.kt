@@ -21,7 +21,7 @@ class BrainTargetTest {
         val t = BrainTarget.resolve("", "")
         assertEquals(BrainTarget.DEFAULT_BASE, t.baseUrl)
         assertEquals(BrainTarget.DEFAULT_MODEL, t.modelId)
-        assertEquals("openrouter/free", t.modelId)
+        assertEquals("nvidia/nemotron-3-ultra-550b-a55b", t.modelId)
         assertNull(BrainTarget.refusal("", ""))
     }
 
@@ -69,9 +69,9 @@ class BrainTargetTest {
         // the key belonged to it, and a blank address silently sent that key
         // to another provider with a model it never chose.
         val t = BrainTarget.resolveFor("", "", ProviderRegistry.DEFAULT_ID)
-        assertEquals("https://openrouter.ai/api/v1", t.baseUrl)
+        assertEquals("https://integrate.api.nvidia.com/v1", t.baseUrl)
         // Free on purpose: the owner never pays for a model.
-        assertEquals("openrouter/free", t.modelId)
+        assertEquals("nvidia/nemotron-3-ultra-550b-a55b", t.modelId)
 
         assertEquals(
             "https://router.huggingface.co/v1",
@@ -85,5 +85,17 @@ class BrainTargetTest {
         // vendor's id: the blank stays blank, and refusal says what to do.
         assertEquals("", BrainTarget.modelFor("", "huggingface"))
         assertNotNull(BrainTarget.refusal(BrainTarget.baseFor("", "huggingface"), ""))
+    }
+
+    @Test
+    fun `the old small NVIDIA default is upgraded to the big free model`() {
+        assertEquals(
+            "nvidia/nemotron-3-ultra-550b-a55b",
+            BrainTarget.modelFor("nvidia/nemotron-3.5-bolt-e4b", "nvidia"),
+        )
+        assertEquals(
+            "nvidia/nemotron-3-ultra-550b-a55b",
+            BrainTarget.resolveFor("", "", "nvidia").modelId,
+        )
     }
 }

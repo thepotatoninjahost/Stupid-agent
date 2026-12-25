@@ -26,6 +26,12 @@ object ToolchainArgs {
         "-XX:+UseSerialGC",
         "-Dfile.encoding=UTF-8",
         "-Djava.awt.headless=true",
+        // kotlinc prints diagnostics with Jansi colour codes. On the phone's
+        // arm64 JVM the bundled jansi native library cannot load, so every
+        // compile error became an UnsatisfiedLinkError with no file name and
+        // the repair step had nothing to fix. Plain text keeps the real error.
+        "-Dkotlin.colors.enabled=false",
+        "-Djansi.graceful=true",
     )
 
     /**
@@ -63,31 +69,31 @@ object ToolchainArgs {
         classFiles.forEach { add(it.absolutePath) }
     }
 
-    /** Full argv (executable first) for the embedded Kotlin compiler. */
+    /** Full argv for the embedded Kotlin compiler; [javaCommand] starts the JVM. */
     fun kotlincCommand(
-        javaExecutable: String,
+        javaCommand: List<String>,
         compilerClasspath: List<File>,
         targetClasspath: List<File>,
         outputDir: File,
         sources: List<File>,
     ): List<String> = buildList {
-        add(javaExecutable)
+        addAll(javaCommand)
         addAll(JVM_FLAGS)
         add("-cp"); add(compilerClasspath.joinToString(File.pathSeparator) { it.absolutePath })
         add(KOTLIN_MAIN)
         addAll(kotlinc(targetClasspath, outputDir, sources))
     }
 
-    /** Full argv for D8. */
+    /** Full argv for D8; [javaCommand] starts the JVM. */
     fun d8Command(
-        javaExecutable: String,
+        javaCommand: List<String>,
         d8Jar: File,
         classFiles: List<File>,
         outputDir: File,
         minApi: Int,
         androidJar: File?,
     ): List<String> = buildList {
-        add(javaExecutable)
+        addAll(javaCommand)
         addAll(JVM_FLAGS)
         add("-cp"); add(d8Jar.absolutePath)
         add(D8_MAIN)

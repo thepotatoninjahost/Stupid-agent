@@ -48,7 +48,7 @@ class NativeTestTool(private val appContext: Context) : Tool {
             })
             add("apk", JsonObject().apply {
                 addProperty("type", "string")
-                addProperty("description", "APK path inside the project, e.g. 'build/outputs/app-debug.apk'.")
+                addProperty("description", "APK path inside the project, e.g. 'app.apk'.")
             })
             add("steps", JsonObject().apply {
                 addProperty("type", "array")
@@ -84,6 +84,12 @@ class NativeTestTool(private val appContext: Context) : Tool {
             val apkRel = input.get("apk")?.asString ?: return@withContext fail("apk is required")
             val steps = input.getAsJsonArray("steps")
                 ?: return@withContext fail("steps is required")
+            if (steps.size() == 0) {
+                return@withContext fail(
+                    "steps is empty, so this run would prove nothing. Nothing was installed or tested. " +
+                        "Add at least one step and run it again.",
+                )
+            }
             // #144: the kernel cuts the call at the tool's timeout, so a step
             // list whose own budgets cannot fit is refused BEFORE installing
             // anything, instead of dying half-way through the app.
@@ -165,7 +171,7 @@ class NativeTestTool(private val appContext: Context) : Tool {
         val open = openAndWait(pkg, 20_000)
         record("app opens", open.ok, open.detail)
         if (!open.ok) {
-            return result(checks, failures, started, pkg)
+            return result(checks, failures, steps.size(), started, pkg)
         }
 
         delay(1_200) // let the first frame settle
@@ -176,7 +182,10 @@ class NativeTestTool(private val appContext: Context) : Tool {
             val text = step.get("text")?.asString.orEmpty()
             val budget = stepBudgetMs(step)
             val label = "#${index + 1} $op${if (text.isEmpty()) "" else " '$text'"}"
-            val service = UiAutomationService.service()
+            // Installing or updating a package makes Android unbind accessibility
+            // services for a moment before it binds them again. Give the service
+            // a short reconnect window instead of calling a live run switched off.
+            val service = waitForService(SERVICE_RECONNECT_MS) { UiAutomationService.service() }
             if (service == null) {
                 record(label, false, "testing was switched off mid-run")
                 break
@@ -200,15 +209,21 @@ class NativeTestTool(private val appContext: Context) : Tool {
                     record(label, found, if (found) "" else "never appeared")
                 }
                 "click" -> {
-                    val clicked = UiAutomationService.service()
-                        ?.click(UiAutomationService.Lookup(text, exact = false)) ?: false
+                    val clicked = UiAutomationService.service()?.let { live ->
+                        clickAfterScrolling(
+                            maxScrolls = 4,
+                            pause = { delay(300) },
+                            click = { live.click(UiAutomationService.Lookup(text, exact = false)) },
+                            scroll = { live.scrollForward() },
+                        )
+                    } ?: false
                     record(label, clicked, if (clicked) "" else "nothing clickable matched")
                     if (clicked) delay(600)
                 }
                 "type" -> {
                     val into = step.get("into")?.asString?.takeIf { it.isNotBlank() } ?: text
                     val typed = UiAutomationService.service()?.type(
-                        UiAutomationService.Lookup(into, exact = false), text,
+                        typeLookupFor(pkg, into), text,
                     ) ?: false
                     record(label, typed, if (typed) "" else "no editable field matched '$into'")
                 }
@@ -225,7 +240,7 @@ class NativeTestTool(private val appContext: Context) : Tool {
             }
         }
 
-        return result(checks, failures, started, pkg)
+        return result(checks, failures, steps.size(), started, pkg)
     }
 
     private data class Opened(val ok: Boolean, val detail: String)
@@ -257,27 +272,29 @@ class NativeTestTool(private val appContext: Context) : Tool {
         val deadline = System.currentTimeMillis() + budget
         while (System.currentTimeMillis() < deadline) {
             val nodes = service.snapshot()
-            if (nodes.any { it.text.contains(text) || it.description.contains(text) }) return true
+            if (nodes.any {
+                    UiAutomationService.labelMatches(it.text, text, false) ||
+                        UiAutomationService.labelMatches(it.description, text, false)
+                }
+            ) return true
             delay(300)
         }
         return false
     }
 
-    private fun result(checks: List<String>, failures: List<String>, started: Long, pkg: String): ToolResult {
-        val ranAnything = checks.isNotEmpty()
-        val ok = failures.isEmpty() && ranAnything
-        val header = if (ok) "PASS — app installed, opened and every step behaved ($pkg)"
-        else if (!ranAnything) "FAIL — nothing was verified"
-        else "FAIL — ${failures.size} of ${checks.size} checks failed ($pkg)"
+    private fun result(
+        checks: List<String>,
+        failures: List<String>,
+        stepsRun: Int,
+        started: Long,
+        pkg: String,
+    ): ToolResult {
+        val verdict = nativeTestVerdict(checks, failures, stepsRun, pkg)
         return ToolResult(
-            ok = ok,
-            output = "$header\n" + checks.joinToString("\n"),
+            ok = verdict.ok,
+            output = "${verdict.header}\n" + checks.joinToString("\n"),
             durationMs = System.currentTimeMillis() - started,
-            error = when {
-                ok -> null
-                !ranAnything -> "no steps ran, so the app is not proven to work"
-                else -> failures.first().removePrefix("FAIL ").trim()
-            },
+            error = verdict.error,
             stderr = failures.joinToString("\n"),
             citation = Citation("exec", "native_test:$pkg", "app opened + tapped through"),
         )
@@ -286,6 +303,82 @@ class NativeTestTool(private val appContext: Context) : Tool {
     private fun fail(message: String) = ToolResult(
         ok = false, output = "", durationMs = 0, error = message, stderr = message,
     )
+
+    companion object {
+        /**
+         * Order 8: the generated form stores every field as @+id/input_<name>.
+         * An empty EditText shows only a hint, so the scaffold id is tried first
+         * and the plain field name stays as the fallback lookup.
+         */
+        internal fun typeLookupFor(pkg: String, into: String): UiAutomationService.Lookup =
+            UiAutomationService.Lookup(text = into, viewId = "$pkg:id/input_$into", exact = false)
+    }
+}
+
+/** Android rebinds a service after a package change; wait briefly before giving up. */
+internal const val SERVICE_RECONNECT_MS = 5_000L
+
+internal suspend fun <T> waitForService(
+    timeoutMs: Long,
+    pauseMs: Long = 200L,
+    lookup: () -> T?,
+): T? {
+    val deadline = System.currentTimeMillis() + timeoutMs
+    var found = lookup()
+    while (found == null && System.currentTimeMillis() < deadline) {
+        delay(pauseMs)
+        found = lookup()
+    }
+    return found
+}
+
+/**
+ * A button below the fold is not missing; scroll the form and look again.
+ * `click` returns true when the press happened, `scroll` returns true when the
+ * screen moved. `pause` lets the UI settle between the scroll and the retry.
+ */
+internal suspend fun clickAfterScrolling(
+    maxScrolls: Int,
+    pause: suspend () -> Unit,
+    click: () -> Boolean,
+    scroll: () -> Boolean,
+): Boolean {
+    if (click()) return true
+    repeat(maxScrolls) {
+        if (!scroll()) return false
+        pause()
+        if (click()) return true
+    }
+    return false
+}
+
+internal data class NativeTestVerdict(val ok: Boolean, val header: String, val error: String?)
+
+/**
+ * The verdict of one native_test run. Made pure so zero-step runs are testable:
+ * a pass needs at least one step to have run AND no failed check. With no steps
+ * run and no failures, the honest verdict is "nothing was verified", never PASS.
+ */
+internal fun nativeTestVerdict(
+    checks: List<String>,
+    failures: List<String>,
+    stepsRun: Int,
+    pkg: String,
+): NativeTestVerdict {
+    val ranSteps = stepsRun > 0
+    val ok = failures.isEmpty() && ranSteps
+    val header = when {
+        ok -> "PASS — app installed, opened and every step behaved ($pkg)"
+        !ranSteps && failures.isEmpty() -> "FAIL — nothing was verified"
+        else -> "FAIL — ${failures.size} of ${checks.size} checks failed ($pkg)"
+    }
+    val error = when {
+        ok -> null
+        !ranSteps && failures.isEmpty() -> "no steps ran, so the app is not proven to work"
+        else -> failures.firstOrNull()?.removePrefix("FAIL ")?.trim()
+            ?: "no steps ran, so the app is not proven to work"
+    }
+    return NativeTestVerdict(ok, header, error)
 }
 
 /**

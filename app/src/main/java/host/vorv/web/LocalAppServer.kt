@@ -60,11 +60,21 @@ class LocalAppServer(
             val output = c.getOutputStream()
             val requestLine = readLine(input) ?: return
             val parts = requestLine.split(' ')
+            // A-260 (2026-12-14): the head AND the body it declares are read
+            // before any answer goes out. The old code answered a refused
+            // method after reading only the request line, then closed the
+            // socket with the rest of the request still unread. A loopback
+            // socket closed that way sends RST, and the client's own write
+            // then failed with "java.io.IOException: Error writing to
+            // server" — the 405 never reached it. That happened once in CI
+            // and passed on the rerun. It was a fault in this server, not a
+            // flaky test.
+            val headers = readHeaders(input)
+            drainBody(input, headers)
             if (parts.size < 2 || parts[0] != "GET" && parts[0] != "HEAD") {
                 respond(output, 405, "text/plain", "method not allowed".toByteArray())
                 return
             }
-            drainHeaders(input)
             val target = try {
                 resolve(parts[1])
             } catch (bad: IllegalArgumentException) {
@@ -147,10 +157,44 @@ class LocalAppServer(
         }
     }
 
-    private fun drainHeaders(input: InputStream) {
+    /** Header names lowercased, first value wins. Reads the whole head. */
+    private fun readHeaders(input: InputStream): Map<String, String> {
+        val headers = HashMap<String, String>()
         while (true) {
-            val line = readLine(input) ?: return
-            if (line.isEmpty()) return
+            val line = readLine(input) ?: return headers
+            if (line.isEmpty()) return headers
+            val colon = line.indexOf(':')
+            if (colon <= 0) continue
+            val name = line.substring(0, colon).trim().lowercase()
+            if (name !in headers) headers[name] = line.substring(colon + 1).trim()
+        }
+    }
+
+    /**
+     * Reads the body the head declared, so the client can finish writing
+     * before the answer goes out (A-260). Bounded twice — by
+     * [MAX_DRAIN_BYTES] and by [DRAIN_BUDGET_MS] — so a client that declares
+     * a huge body, or stops sending, cannot hold a worker thread or this
+     * server's memory.
+     *
+     * A chunked body is not drained: only GET and HEAD are served, and a
+     * refused method must not be made to parse an upload it will not read.
+     */
+    private fun drainBody(input: InputStream, headers: Map<String, String>) {
+        val length = headers["content-length"]?.toLongOrNull() ?: return
+        if (length <= 0) return
+        var left = minOf(length, MAX_DRAIN_BYTES.toLong())
+        val deadline = System.currentTimeMillis() + DRAIN_BUDGET_MS
+        val buffer = ByteArray(4_096)
+        try {
+            while (left > 0) {
+                if (System.currentTimeMillis() > deadline) return
+                val n = input.read(buffer, 0, minOf(buffer.size.toLong(), left).toInt())
+                if (n < 0) return
+                left -= n
+            }
+        } catch (_: IOException) {
+            // The client stopped early; the answer below is still the truth.
         }
     }
 
@@ -164,6 +208,12 @@ class LocalAppServer(
     companion object {
         private const val SOCKET_TIMEOUT_MS = 5_000
         private const val MAX_LINE = 8_192
+
+        /** Most request body this server will read and discard before answering. */
+        private const val MAX_DRAIN_BYTES = 1024 * 1024
+
+        /** Wall-clock budget for reading that body, so a stalled client cannot pin a worker. */
+        private const val DRAIN_BUDGET_MS = 2_000L
 
         /** A page asset, not a disk image: keeps the phone's heap out of it. (R-5) */
         private const val MAX_FILE_BYTES = 64L * 1024 * 1024

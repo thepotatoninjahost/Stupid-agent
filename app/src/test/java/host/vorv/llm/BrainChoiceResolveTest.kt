@@ -41,7 +41,7 @@ class BrainChoiceResolveTest {
     )
 
     private fun ok200(text: String, at: Long = 1_000L) = BrainFacts.Exchange(
-        url = "https://x/v1/chat/completions",
+        url = "https://openrouter.ai/api/v1/chat/completions",
         model = "m",
         authorizationSent = true,
         code = 200,
@@ -83,6 +83,58 @@ class BrainChoiceResolveTest {
         )
         assertFalse(r.usable)
         assertTrue(r.reason!!.contains("model"))
+    }
+
+    @Test
+    fun `a 403 from a fallback door does not block the selected working provider`() {
+        // 0.9.54 real screen: custom server down -> chain tried NVIDIA's stored
+        // bad key -> lastExchange held NVIDIA's 403 -> header read "No brain yet"
+        // and every later send was refused even after the custom server returned
+        // and the provider's own probe was 200 VORV_KEY_OK.
+        val goodCustomProbe = BrainFacts.Exchange(
+            url = "https://fake.vorv.test:8443/v1/chat/completions",
+            model = "fake-vorv-1",
+            authorizationSent = true,
+            code = 200,
+            body = """{"choices":[{"message":{"content":"VORV_KEY_OK"}}]}""",
+            at = 1_000L,
+        )
+        val nvidia403 = BrainFacts.Exchange(
+            url = "https://integrate.api.nvidia.com/v1/chat/completions",
+            model = "nvidia/nemotron-3-ultra-550b-a55b",
+            authorizationSent = true,
+            code = 403,
+            body = """{"status":403,"title":"Forbidden","detail":"Authorization failed"}""",
+            at = 2_000L,
+        )
+        val r = BrainChoice.resolve(
+            facts(
+                key = true,
+                model = "fake-vorv-1",
+                baseUrl = "https://fake.vorv.test:8443/v1",
+                probe = goodCustomProbe,
+                exchange = nvidia403,
+            ),
+        )
+        assertTrue("a different door's failure must not block this key: ${r.reason}", r.usable)
+    }
+
+    @Test
+    fun `a refused-key reason never echoes the provider's raw JSON body`() {
+        val refused = BrainFacts.Exchange(
+            url = "https://api.example.com/v1/chat/completions",
+            model = "m",
+            authorizationSent = true,
+            code = 403,
+            body = """{"status":403,"title":"Forbidden","detail":"Authorization failed"}""",
+        )
+        val r = BrainChoice.resolve(
+            facts(key = true, model = "m", baseUrl = "https://api.example.com/v1", exchange = refused),
+        )
+        assertFalse(r.usable)
+        assertTrue(r.reason!!, r.reason!!.contains("refused the key"))
+        assertFalse(r.reason!!, r.reason!!.contains("Authorization failed"))
+        assertFalse(r.reason!!, r.reason!!.contains("{"))
     }
 
     @Test

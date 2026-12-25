@@ -35,8 +35,15 @@ class Tensor(val data: FloatArray, val shape: IntArray) {
         grad?.fill(0f)
     }
 
-    /** Reverse-mode pass over the graph that produced this tensor. */
-    fun backward() {
+    /**
+     * Reverse-mode pass over the graph that produced this tensor.
+     *
+     * [seed] is the gradient placed on this tensor before the walk. It
+     * defaults to 1 for a scalar loss; a caller that accumulates gradients
+     * across several graphs (one sequence at a time) passes each graph's
+     * share so only one graph has to be alive at once.
+     */
+    fun backward(seed: Float = 1f) {
         val order = ArrayList<Tensor>()
         val seen = Collections.newSetFromMap(IdentityHashMap<Tensor, Boolean>())
         fun visit(t: Tensor) {
@@ -48,7 +55,7 @@ class Tensor(val data: FloatArray, val shape: IntArray) {
         // #57: a backward pass from a non-scalar silently trained on element
         // 0 only. The API takes a LOSS; anything but one value is a bug.
         require(size == 1) { "backward needs a scalar loss; this tensor has $size values" }
-        ensureGrad()[0] = 1f
+        ensureGrad()[0] = seed
         for (i in order.indices.reversed()) {
             val t = order[i]
             val g = t.grad ?: continue

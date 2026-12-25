@@ -147,7 +147,17 @@ object ModelManager {
         // initialised, regardless of what is on disk. Initialise first; a
         // failure is recorded in [initError] and still answers honestly.
         Attempt.of("initialising the model manager") { ensureInit() }
-        return ModelManagerWrapper.getPaths(choice.hfRepo) != null
+        return try {
+            ModelManagerWrapper.getPaths(choice.hfRepo) != null
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            // A device or test environment without the arm64 GenieX library
+            // cannot have this on-device model loaded. Report that honestly
+            // instead of crashing the caller's coroutine.
+            Attempt.note("reading whether the on-device model is downloaded", t)
+            false
+        }
     }
 
     /**
@@ -168,7 +178,14 @@ object ModelManager {
 
     /** The bytes on disk for [choice], or 0 when the SDK reports no model. */
     suspend fun bytesOnDisk(choice: ModelChoice): Long =
-        measuredBytes(ModelManagerWrapper.getPaths(choice.hfRepo))
+        try {
+            measuredBytes(ModelManagerWrapper.getPaths(choice.hfRepo))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Attempt.note("measuring the on-device model bytes on disk", t)
+            0L
+        }
 
     /**
      * The repair model: the one on-device model, when it is on disk.

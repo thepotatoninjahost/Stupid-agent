@@ -56,14 +56,25 @@ data class BrainFacts(
     ) {
         /** The text a model answered with, when the body carries any. */
         val replyText: String
-            get() = runCatching {
-                val choice = com.google.gson.JsonParser.parseString(body).asJsonObject
-                    .getAsJsonArray("choices")?.firstOrNull()?.asJsonObject
-                // Same shapes the LLM code reads (content parts, reasoning,
-                // legacy "text"), so health and chat never disagree.
-                CompletionText.of(choice?.get("message"))
-                    .ifBlank { choice?.get("text")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty() }
-            }.getOrDefault("")
+            get() {
+                val parsed = runCatching {
+                    val choice = com.google.gson.JsonParser.parseString(body).asJsonObject
+                        .getAsJsonArray("choices")?.firstOrNull()?.asJsonObject
+                    // Same shapes the LLM code reads (content parts, reasoning,
+                    // legacy "text"), so health and chat never disagree.
+                    CompletionText.of(choice?.get("message"))
+                        .ifBlank { choice?.get("text")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty() }
+                }.getOrNull()
+                if (parsed != null) return parsed
+                // 0.9.51: facts saved by 0.9.49/0.9.50 kept the streamed answer
+                // as plain text, not JSON. A nonblank 2xx body is still a real
+                // answer; refusing it made the app say "probably retired"
+                // after every good streamed reply.
+                if (code in 200..299 && body.isNotBlank() && !body.trimStart().startsWith("{")) {
+                    return body
+                }
+                return ""
+            }
 
         val toolCalls: Int
             get() = runCatching {

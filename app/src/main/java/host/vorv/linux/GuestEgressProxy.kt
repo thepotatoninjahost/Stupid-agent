@@ -53,6 +53,9 @@ internal class GuestEgressProxy(
     // only the listener and left every blocked read to finish on its own.
     private val active = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
 
+    /** Connections a handler owns right now. A test waits for this, not for the clock. */
+    internal fun activeConnections(): Int = active.size
+
     /** Starts the proxy once and returns the loopback port; later calls reuse it. */
     @Synchronized
     fun ensureStarted(): Int {

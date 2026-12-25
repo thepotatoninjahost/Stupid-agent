@@ -320,6 +320,75 @@ class FallbackLlmTest {
         }
     }
 
+    // ------------------------------------- local prompt too long → online rescue
+
+    @Test
+    fun `a local prompt-too-long failure finishes the step on the online provider`() = runTest {
+        val online = FakeLlm("cloud") { text("online answer") }
+        val local = FakeLlm("OmniCoder-9B (NPU, offline)", rosterBudget = 11_500) {
+            throw IllegalStateException("GenieX said: LLM generate failed: Input prompt too long")
+        }
+        var switchedFrom: String? = null
+        var switchedTo: String? = null
+        var switchedReason: String? = null
+        val fb = FallbackLlm(local, online, fallbackWhen = { it.isPromptTooLargeError() })
+        fb.onEngineSwitch = { from, to, reason ->
+            switchedFrom = from; switchedTo = to; switchedReason = reason
+        }
+
+        val resp = fb.step(
+            listOf(msg("system", "SYS"), msg("user", "continue")),
+            List(25) { Llm.ToolSpec("tool_$it", "desc", JsonObject()) },
+        )
+
+        assertEquals("online answer", (resp as Llm.LlmResponse.Text).content)
+        assertEquals("cloud", fb.lastEngineUsed)
+        assertEquals("OmniCoder-9B (NPU, offline)", switchedFrom)
+        assertEquals("cloud", switchedTo)
+        assertTrue(switchedReason!!.contains("Input prompt too long"))
+        assertEquals(1, local.calls)
+        assertEquals(1, online.calls)
+    }
+
+    @Test
+    fun `a local prompt budget is delegated by the wrapper`() = runTest {
+        val online = FakeLlm("cloud") { text("online") }
+        val local = FakeLlm("OmniCoder-9B (NPU, offline)", rosterBudget = 11_500) { text("local") }
+        val fb = FallbackLlm(local, online, fallbackWhen = { it.isPromptTooLargeError() })
+        val tools = List(25) { Llm.ToolSpec("tool_$it", "desc", JsonObject()) }
+
+        assertEquals(11_500, fb.promptBudget(tools))
+        assertEquals(listOf(25), local.budgetAsks)
+    }
+
+    @Test
+    fun `a local failure that is not prompt-too-long does not switch when the predicate is narrow`() = runTest {
+        val online = FakeLlm("cloud") { text("online") }
+        val local = FakeLlm("OmniCoder-9B (NPU, offline)") {
+            throw IllegalStateException("the engine wedged")
+        }
+        val fb = FallbackLlm(local, online, fallbackWhen = { it.isPromptTooLargeError() })
+
+        val thrown = runCatching {
+            fb.step(listOf(msg("user", "hi")), emptyList())
+        }.exceptionOrNull()
+
+        assertTrue(thrown is IllegalStateException)
+        assertTrue(thrown!!.message!!.contains("wedged"))
+        assertEquals(0, online.calls)
+    }
+
+    @Test
+    fun `preparing the wrapper prepares the primary local engine`() = runTest {
+        val online = FakeLlm("cloud") { text("online") }
+        val local = FakeLlm("OmniCoder-9B (NPU, offline)") { text("local") }
+        val fb = FallbackLlm(local, online, fallbackWhen = { it.isPromptTooLargeError() })
+
+        fb.prepare()
+
+        assertEquals(listOf("prepare"), local.budgetSequence)
+    }
+
     @Test
     fun `auth error classifier matches the provider error shapes`() {
         assertTrue(FallbackLlm.isAuthError(RuntimeException("LLM HTTP 401: unauthorized")))

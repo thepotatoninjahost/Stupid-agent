@@ -103,6 +103,18 @@ class VorvPrefs(
         store.edit { it[CLOUD_CUSTOM_MODEL] = id.trim() }
     }
 
+    /** The owner's custom endpoint, remembered across preset switches. */
+    suspend fun customBaseUrl(): String = store.data.first()[CUSTOM_BASE_URL] ?: ""
+
+    suspend fun customModel(): String = store.data.first()[CUSTOM_MODEL] ?: ""
+
+    suspend fun setCustomRoute(baseUrl: String, model: String) {
+        store.edit {
+            it[CUSTOM_BASE_URL] = baseUrl.trim()
+            it[CUSTOM_MODEL] = model.trim()
+        }
+    }
+
     suspend fun setLlmMode(mode: String) {
         store.edit { it[LLM_MODE] = if (mode == "local") "local" else "cloud" }
     }
@@ -166,6 +178,8 @@ class VorvPrefs(
         private val LLM_MODE = stringPreferencesKey("llm_mode")
         private val CLOUD_BASE_URL = stringPreferencesKey("cloud_base_url")
         private val CLOUD_CUSTOM_MODEL = stringPreferencesKey("cloud_custom_model")
+        private val CUSTOM_BASE_URL = stringPreferencesKey("custom_base_url")
+        private val CUSTOM_MODEL = stringPreferencesKey("custom_model")
         private val AUTO_FALLBACK = booleanPreferencesKey("auto_fallback")
         private val LOCAL_MODEL_ID = stringPreferencesKey("local_model_id")
         private val NOTIF_ASKED = booleanPreferencesKey("notif_permission_asked")

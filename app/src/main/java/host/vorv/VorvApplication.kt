@@ -288,7 +288,9 @@ class VorvApplication : Application() {
         // it. A run now begins only when the owner taps Train on the Brain
         // screen (AgentViewModel.startTraining). Queued work from a build that
         // still armed runs is dropped here so it cannot fire either.
-        host.vorv.learn.TrainingWorker.cancelPending(this)
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            host.vorv.learn.TrainingWorker.cancelLegacyPending(this@VorvApplication)
+        }
         BootTracer.step(this, "init_model_repo")
         modelRepository = ModelRepository(this)
 

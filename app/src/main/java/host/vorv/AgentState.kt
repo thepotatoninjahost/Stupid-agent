@@ -75,9 +75,21 @@ data class AgentState(
     val busy: Boolean = false,
     val messages: List<ChatMessage> = emptyList(),
     val liveTrace: List<TraceStep> = emptyList(),
+    /** 0.9.49: model text arriving token by token for the live bubble. */
+    val liveStream: String = "",
     val memoryCount: Int = 0,
+    /** A direct "Teach Vorv" write is running; the button waits for it. */
+    val teachRunning: Boolean = false,
+    /** The last teach finished: true saved, false failed, null none yet. */
+    val teachOk: Boolean? = null,
+    /** Plain result of the last teach; failure keeps the typed fields. */
+    val teachNote: String = "",
+    /** Changes once per finished teach, so only that success clears the fields. */
+    val teachAttempt: Int = 0,
     /** Step 9 — what the Brain screen shows: champion, generations, runs. */
     val brain: host.vorv.learn.BrainReport.View? = null,
+    /** The running or last app build, in the five lines the owner reads. */
+    val appBuild: host.vorv.appbuild.AppBuildCard? = null,
     /** A training run is going right now (read back from the run log). */
     val brainBusy: Boolean = false,
     /**
@@ -156,6 +168,17 @@ data class AgentState(
     val brainReport: String = "",
     val currentLlmLabel: String = host.vorv.llm.provider.BrainTarget.DEFAULT_MODEL + " (cloud)",
     /**
+     * Which engine the next chat request will really use: "local" or "cloud".
+     * Resolved once from the same facts as the send gate, so Setup and the
+     * header cannot disagree.
+     */
+    val resolvedMode: String = "cloud",
+    /**
+     * The one plain sentence Setup shows under LLM Engine. Built from the same
+     * resolution and label as [currentLlmLabel] and Brain health.
+     */
+    val engineSummary: String = "",
+    /**
      * A-267 — the provider that answered after the chosen one did not. The
      * brain-facts refresh keeps this label instead of recomputing the chosen
      * provider's, and a new turn clears it, so the notice lives exactly as
@@ -175,6 +198,8 @@ data class AgentState(
     val pendingConfirmation: PendingConfirmation? = null,
     /** The app carries the Linux payload (proot + Debian rootfs). */
     val linuxAvailable: Boolean = false,
+    /** True when an x86_64 phone runs the ARM64 payload through ARM translation: proot cannot run there. */
+    val linuxTranslationBlocked: Boolean = false,
     /** The guest filesystem has been unpacked and stamped. */
     val linuxProvisioned: Boolean = false,
     /** A Linux-system test is running (Setup tab). */

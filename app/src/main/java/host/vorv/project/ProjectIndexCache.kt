@@ -96,13 +96,19 @@ object ProjectIndexCache {
     }
 
     /** The prompt section, or a plain statement of why there is none. */
-    suspend fun section(context: Context, treeUri: String, task: String, budgetTokens: Int = 1_200): String {
+    suspend fun section(
+        context: Context,
+        treeUri: String,
+        task: String,
+        budgetTokens: Int = 1_200,
+        computer: ComputerFiles.Summary? = ComputerFiles.forApp(context.filesDir).summary(),
+    ): String {
         val result = get(context, treeUri)
         val body = ProjectContext.build(
             result.snapshot,
             task,
             budgetTokens,
-            computer = ComputerFiles.forApp(context.filesDir).summary(),
+            computer = computer,
         )
         val problem = result.problem ?: return body
         return "$body\n\nIndex status: $problem"

@@ -104,17 +104,75 @@ object ProviderPool {
                 }
             }
             val key = keyFor(p).trim()
-            if (key.isBlank() || model.isBlank() || base.isBlank()) return@mapNotNull null
+            if ((p.needsKey && key.isBlank()) || model.isBlank() || base.isBlank()) return@mapNotNull null
             // A placeholder account id is not an address yet.
             if (base.contains("{account_id}")) return@mapNotNull null
+            // Order 8: if this model is degraded at this door, the same key
+            // may still serve another of the door's own suggested models.
+            // One Route per door is kept, so the pool order and status line
+            // are unchanged.
+            val alternates = p.suggestions
+                .map { it.trim() }
+                .filter { it.isNotBlank() && it != model && !ProviderRegistry.isRemovedModelId(it) }
+                .distinct()
             ProviderChainLlm.Route(
                 providerId = p.id,
                 label = "${p.label} · $model",
                 baseUrl = base,
                 apiKey = key,
                 modelId = model,
+                alternateModels = alternates,
+                keyOptional = !p.needsKey,
             )
         }
+    }
+
+    /**
+     * The routes the app's own Setup, Brain health, header and send path all
+     * use for the saved provider/address/model and the keys on this phone.
+     *
+     * `routes` skips every door with no key and puts the keyed NVIDIA door in
+     * its pool position, so this is the true order the next request will try.
+     * The saved model is normalized first: an old small NVIDIA default is
+     * upgraded to the big free model, and a removed id becomes blank so the
+     * provider's own default takes over.
+     */
+    fun routesFor(
+        providerId: String,
+        cloudBaseUrl: String,
+        cloudCustomModel: String,
+        keys: Map<String, String>,
+        /**
+         * Order 10: runtime callers append the real keyless Kilo door after
+         * every keyed route. The default stays false so the historical
+         * "no keyed door means no cloud route" contract used by existing tests
+         * is unchanged.
+         */
+        includeKeyless: Boolean = false,
+    ): List<ProviderChainLlm.Route> {
+        val pid = if (ProviderRegistry.byId(providerId) == null) ProviderRegistry.DEFAULT_ID else providerId
+        val chosen = ProviderRegistry.byIdOrCustom(pid, cloudBaseUrl)
+        val saved = ProviderRegistry.normalizeSavedModel(pid, cloudCustomModel)
+        val target = BrainTarget.resolveFor(cloudBaseUrl, saved, pid)
+        val keyed = routes(
+            chosen = chosen,
+            chosenBaseUrl = target.baseUrl,
+            chosenModelId = target.modelId,
+            keyFor = { p -> keys[p.id]?.trim().orEmpty() },
+        )
+        if (!includeKeyless) return keyed
+        if (keyed.any { it.providerId == ProviderRegistry.KILO_ID }) return keyed
+        val kilo = ProviderRegistry.keyless
+        val alternates = kilo.suggestions.filter { it.isNotBlank() && it != kilo.defaultModel }
+        return keyed + ProviderChainLlm.Route(
+            providerId = kilo.id,
+            label = "${kilo.label} · ${kilo.defaultModel}",
+            baseUrl = kilo.baseUrl,
+            apiKey = "",
+            modelId = kilo.defaultModel,
+            alternateModels = alternates,
+            keyOptional = true,
+        )
     }
 
     // ------------------------------------------------------------ the status line
@@ -150,7 +208,9 @@ object ProviderPool {
         }
         val parts = ArrayList<String>()
         parts += current?.takeIf { it.isNotBlank() }?.let { "Using $it now." } ?: "Ready to use ${usable.first().label}."
-        val resting = usable.filter { (it.restingUntil ?: 0L) > now }
+        // A refused key has its own line below; its 100-year sentinel is not a
+        // rest with an end time the owner should read.
+        val resting = usable.filter { !it.keyRefused && (it.restingUntil ?: 0L) > now }
         if (resting.isNotEmpty()) {
             val named = resting.take(4).joinToString("; ") { "${it.label} until ${whenText(it.restingUntil!!, now, zone)}" }
             val more = if (resting.size > 4) " and ${resting.size - 4} more" else ""

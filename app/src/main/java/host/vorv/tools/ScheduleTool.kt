@@ -184,7 +184,7 @@ class ScheduleTool(
         "Schedule a reminder that fires N minutes from now (1 to 10080 = 7 days), even if " +
         "the app is closed or the phone reboots. Returns the reminder's unique name."
 
-    override val timeoutMs: Long get() = 15_000L
+    override val timeoutMs: Long get() = 70_000L // confirmation dialog + dispatch
     override val maxCallsPerTask: Int get() = 10
 
     private val workManager = WorkManager.getInstance(appContext)
@@ -195,8 +195,12 @@ class ScheduleTool(
             add("title", JsonObject().apply { addProperty("type", "string"); addProperty("description", "Reminder title.") })
             add("text", JsonObject().apply { addProperty("type", "string"); addProperty("description", "Reminder body text.") })
             add("minutes", JsonObject().apply { addProperty("type", "number"); addProperty("description", "Minutes from now to fire. 1 to 10080.") })
+            // The owner reads these five lines before he allows the reminder.
+            add(host.vorv.agent.ConsentPlan.FIELD, host.vorv.agent.ConsentPlan.schema())
         })
-        add("required", com.google.gson.JsonArray().apply { add("title"); add("text"); add("minutes") })
+        add("required", com.google.gson.JsonArray().apply {
+            add("title"); add("text"); add("minutes"); add(host.vorv.agent.ConsentPlan.FIELD)
+        })
     }
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult {
@@ -212,9 +216,48 @@ class ScheduleTool(
             return ToolResult(ok = false, output = "", error = refusal, durationMs = System.currentTimeMillis() - t0)
         }
 
+        if (ctx.confirm == null && ctx.decide == null && ctx.decidePlan == null) {
+            return ToolResult(
+                ok = false, output = "",
+                error = "User confirmation bridge unavailable — refusing to schedule the reminder (fail closed).",
+                durationMs = System.currentTimeMillis() - t0,
+            )
+        }
+        val plan = host.vorv.agent.ConsentPlan.parse(
+            input.get(host.vorv.agent.ConsentPlan.FIELD),
+        )
+        when (
+            val decision = ctx.askConsent(
+                plan = plan,
+                rawLabel = "the exact reminder",
+                rawDetail = "Title:\n$title\n\nText:\n$text\n\nIn:\n$minutes minutes",
+            )
+        ) {
+            host.vorv.agent.ConsentDecision.ALLOWED -> Unit
+            host.vorv.agent.ConsentDecision.DENIED ->
+                return ToolResult(ok = false, output = "",
+                    error = "User DENIED the reminder. It was not scheduled.",
+                    durationMs = System.currentTimeMillis() - t0)
+            host.vorv.agent.ConsentDecision.NO_ANSWER ->
+                return ToolResult(ok = false, output = "",
+                    error = noAnswerText("the reminder"),
+                    durationMs = System.currentTimeMillis() - t0)
+            host.vorv.agent.ConsentDecision.UNEXPLAINED ->
+                return ToolResult(ok = false, output = "",
+                    error = noPlanText("the reminder"),
+                    durationMs = System.currentTimeMillis() - t0)
+            is host.vorv.agent.ConsentDecision.FAILED ->
+                return ToolResult(ok = false, output = "",
+                    error = consentFailureText(decision.reason, "the reminder"),
+                    durationMs = System.currentTimeMillis() - t0)
+        }
+
         return try {
             val delay = minutes.toLong()
-            val workName = "vorv_reminder_${ctx.taskId}_${ctx.iteration}"
+            // Finding 11: two reminders from the same reply share taskId and
+            // iteration. A unique suffix keeps both WorkManager entries alive.
+            val workName = "vorv_reminder_${ctx.taskId}_${ctx.iteration}_" +
+                java.util.UUID.randomUUID().toString().take(8)
             // Audit M-9 — REGISTER FIRST, ENQUEUE SECOND (with rollback):
             // the old order (enqueue → register) left a reminder enqueued in
             // WorkManager but missing from the registry when register threw
@@ -239,9 +282,20 @@ class ScheduleTool(
                 // Unique name + REPLACE: a re-run of the same iteration can't
                 // stack duplicates (audit M-5).
                 workManager.enqueueUniqueWork(workName, androidx.work.ExistingWorkPolicy.REPLACE, request)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                try {
+                    registry.rollback(workName)
+                } catch (t: Throwable) {
+                    Attempt.note("roll back reminder on STOP", t)
+                }
+                throw e
             } catch (e: Exception) {
                 // Roll the registry entry back — nothing half-registered.
-                runCatching { registry.rollback(workName) }
+                try {
+                    registry.rollback(workName)
+                } catch (t: Throwable) {
+                    Attempt.note("roll back reminder on enqueue failure", t)
+                }
                 throw e
             }
 
@@ -252,6 +306,8 @@ class ScheduleTool(
                 durationMs = System.currentTimeMillis() - t0,
                 citation = Citation("exec", ctx.taskId, "schedule iter ${ctx.iteration}"),
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             ToolResult(ok = false, output = "", error = "schedule failed: ${e.message}",
                 durationMs = System.currentTimeMillis() - t0)
@@ -340,6 +396,8 @@ class ScheduleCancelTool(
                     citation = Citation("exec", ctx.taskId, "schedule_cancel iter ${ctx.iteration}"),
                 )
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             ToolResult(ok = false, output = "", error = "schedule_cancel failed: ${e.message}",
                 durationMs = System.currentTimeMillis() - t0)

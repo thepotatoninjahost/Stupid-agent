@@ -87,8 +87,36 @@ class ProviderPoolStatusTest {
         assertEquals(listOf("nvidia", "groq"), routes.map { it.providerId })
         // Each door carries its own model and address; no vendor is sent
         // another vendor's model id.
-        assertEquals("nvidia/nemotron-3.5-bolt-e4b", routes[0].modelId)
+        assertEquals("nvidia/nemotron-3-ultra-550b-a55b", routes[0].modelId)
         assertEquals("qwen/qwen3.8-27b", routes[1].modelId)
+    }
+
+    @Test
+    fun `routesFor upgrades the old small NVIDIA default and skips keyless doors`() {
+        val routes = ProviderPool.routesFor(
+            providerId = "nvidia",
+            cloudBaseUrl = "https://integrate.api.nvidia.com/v1",
+            cloudCustomModel = "nvidia/nemotron-3.5-bolt-e4b",
+            keys = mapOf("nvidia" to "nv-key"),
+        )
+        assertEquals(listOf("nvidia"), routes.map { it.providerId })
+        assertEquals("nvidia/nemotron-3-ultra-550b-a55b", routes.single().modelId)
+        assertTrue(
+            "no keyed door means no cloud route",
+            ProviderPool.routesFor("openrouter", "", "", emptyMap()).isEmpty(),
+        )
+    }
+
+    @Test
+    fun `only a keyed NVIDIA door is offered with its big model when the chosen door has no key`() {
+        val routes = ProviderChainLlm.routes(
+            chosen = ProviderRegistry.byId("openrouter")!!,
+            chosenBaseUrl = "https://openrouter.ai/api/v1",
+            chosenModelId = "openrouter/free",
+            keyFor = { p -> if (p.id == "nvidia") "nv-key" else "" },
+        )
+        assertEquals(listOf("nvidia"), routes.map { it.providerId })
+        assertEquals("nvidia/nemotron-3-ultra-550b-a55b", routes[0].modelId)
     }
 
     @Test
@@ -135,6 +163,30 @@ class ProviderPoolStatusTest {
                 "Needs a new key: Cloudflare. Vorv moved to another door 2 times today.",
             line,
         )
+    }
+
+    @Test
+    fun `a refused key is not also shown as resting until a near date`() {
+        // 0.9.54 real screen: after NVIDIA refused a bad key the status read
+        // "Resting: NVIDIA build until 21 Nov 21:50. Needs a new key: NVIDIA
+        // build." The 100-year sentinel was formatted without its year, so it
+        // looked like a rest that ends soon; a refused key is not resting.
+        val line = ProviderPool.statusText(
+            current = null,
+            doors = listOf(
+                ProviderPool.Door(
+                    "NVIDIA build",
+                    hasKey = true,
+                    keyRefused = true,
+                    restingUntil = now + 100L * 365 * 24 * 60 * 60_000L,
+                ),
+            ),
+            switchesToday = 0,
+            now = now,
+            zone = utc,
+        )
+        assertTrue(line, line.contains("Needs a new key: NVIDIA build."))
+        assertFalse(line, line.contains("Resting:"))
     }
 
     @Test

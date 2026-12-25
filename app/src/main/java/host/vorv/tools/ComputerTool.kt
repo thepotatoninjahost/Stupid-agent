@@ -3,6 +3,7 @@ package host.vorv.tools
 import android.content.Context
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import host.vorv.computer.AndroidJsSandbox
 import host.vorv.computer.Computer
 import host.vorv.computer.ComputerHome
 import host.vorv.computer.ComputerProbe
@@ -88,7 +89,8 @@ class ComputerTool(
 
     private suspend fun runJs(code: String, budget: Long, started: Long): ToolResult {
         val home = ComputerHome(ComputerProbe.home(appContext).root)
-        val computer = Computer(home, listOf(JsEngine()), ComputerHome.DEFAULT_QUOTA)
+        // Review #16: the JS interpreter runs in the killable `:js` process.
+        val computer = Computer(home, listOf(JsEngine(sandbox = AndroidJsSandbox(appContext))), ComputerHome.DEFAULT_QUOTA)
         // A-44: the quota check needs an estimate; leaving it at the default
         // 0 made the promise "refuses work that would push past quota" true
         // only for a tree that was already full. The program text is the

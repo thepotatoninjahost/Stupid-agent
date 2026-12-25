@@ -60,6 +60,39 @@ object BrainChoice {
         )
     }
 
+    /**
+     * The one plain line Setup's LLM Engine area shows. Built from the same
+     * [Resolved] and display label as the Chat header, so Setup and the header
+     * cannot name different models.
+     */
+    fun setupSummary(
+        f: BrainFacts,
+        r: Resolved,
+        displayLabel: String,
+        autoFallback: Boolean,
+    ): String {
+        val provider = f.providerLabel.ifBlank { f.providerId.ifBlank { "the cloud" } }
+        return when {
+            r.mode == "local" && r.usable -> buildString {
+                append("Active: ").append(displayLabel)
+                append(" via GenieX. No network, no key. ")
+                append("Tool calls are parsed from the model's chat template.")
+                if (f.llmMode != "local") r.notice?.let { append(" ").append(it).append(".") }
+            }
+            r.mode == "local" ->
+                "No model can answer yet: ${r.reason ?: "the on-phone coder is not downloaded yet."}"
+            r.usable -> buildString {
+                append("Active: ").append(displayLabel).append(" on ").append(provider)
+                append(" with native function calling.")
+                if (autoFallback && f.localDownloaded) {
+                    append(" If the cloud fails mid-task, the offline engine finishes the job.")
+                }
+            }
+            else -> "No model can answer yet: " +
+                (r.reason ?: r.notice ?: "no cloud model is configured")
+        }
+    }
+
     private fun localBrain(f: BrainFacts): Resolved {
         val name = f.localModelName.ifBlank { f.localModelId.ifBlank { "on-phone coder" } }
         val unit = f.localComputeUnit?.let { ", $it" } ?: ""
@@ -110,14 +143,30 @@ object BrainChoice {
         // A hard failure in the most recent request or test is a fact, not a
         // guess: 401/403 (key refused), 404 (model not served), or a 200 with no
         // text (retired model). Anything else (429, 5xx, timeouts) is worth a try.
-        val latest = listOfNotNull(f.lastProbe, f.lastExchange).maxByOrNull { it.at }
+        //
+        // 0.9.54 real screen: after the custom server was down for a moment the
+        // chain fell back to NVIDIA and saved NVIDIA's 403 as lastExchange. It
+        // then blocked the working custom provider forever ("No brain yet",
+        // every send refused with NVIDIA's JSON). Only an exchange for THIS
+        // target may judge this target.
+        val base = f.baseUrl.trim().trimEnd('/')
+        val sameTarget = { e: BrainFacts.Exchange ->
+            val urlMatches = base.isNotEmpty() && !base.contains("{") &&
+                e.url.trim().trimEnd('/').startsWith(base, ignoreCase = true)
+            val modelMatches = f.modelId.isNotBlank() && e.model == f.modelId
+            if (base.isNotEmpty() || f.modelId.isNotBlank()) urlMatches || modelMatches else true
+        }
+        val latest = listOfNotNull(f.lastProbe, f.lastExchange)
+            .filter(sameTarget)
+            .maxByOrNull { it.at }
         val hardFailure = latest?.let { e ->
             when {
                 !e.authorizationSent && e.code in 400..499 -> "the request went out without the key header"
                 // #110: a 402 means every send is guaranteed to fail until the
                 // account/model changes, so the header must not call it usable.
                 e.code == 402 -> "HTTP 402: this account has no credit for model \"${e.model}\""
-                e.code == 401 || e.code == 403 -> "HTTP ${e.code}: the provider refused the key (${e.body.take(120)})"
+                e.code == 401 || e.code == 403 ->
+                    "HTTP ${e.code}: the provider refused the key — paste a new key in Setup"
                 e.code == 404 -> "HTTP 404: model \"${e.model}\" is not served there"
                 // A model that was cut off at its output ceiling said nothing
                 // this once but is alive: the screenshot of 2026-11-23 showed

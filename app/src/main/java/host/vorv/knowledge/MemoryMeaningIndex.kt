@@ -73,7 +73,7 @@ class MemoryMeaningIndex(
             stored = db.memoryVectorDao().byModel(model).associateBy { it.memoryId }
         }
 
-        val queryVector = embedder.embed(listOf(query)).singleOrNull()
+        val queryVector = embedder.embed(listOf(query), query = true).singleOrNull()
             ?: throw MeaningUnavailable("the provider returned no vector for the question")
 
         return active
@@ -88,6 +88,34 @@ class MemoryMeaningIndex(
             .take(limit)
     }
 
+    override suspend fun near(entry: KnowledgeEntry, limit: Int): List<Pair<KnowledgeEntry, Float>> {
+        if (limit <= 0) return emptyList()
+        val model = embedder.model()
+        val active = db.knowledgeDao().activeRecent(MAX_NOTES)
+        if (active.isEmpty()) return emptyList()
+        // Nearness is a relation between vectors already stored on the phone.
+        // It makes no cloud call, so it still works when the cloud is down; a
+        // note without a current stored vector is skipped until a query or
+        // write catches it up.
+        val stored = db.memoryVectorDao().byModel(model).associateBy { it.memoryId }
+        val targetRow = stored[entry.id]?.takeIf { it.contentHash == contentHash(entry) }
+            ?: return emptyList()
+        val target = decode(targetRow)
+        if (target.isEmpty()) return emptyList()
+        return active
+            .filter { it.id != entry.id && !MemoryCorrections.looksLikeQuestion(it.content) }
+            .mapNotNull { other ->
+                val row = stored[other.id]?.takeIf { it.contentHash == contentHash(other) }
+                    ?: return@mapNotNull null
+                val vector = decode(row)
+                if (vector.size != target.size) return@mapNotNull null
+                other to cosine(target, vector)
+            }
+            .filter { it.second >= minCloseness }
+            .sortedByDescending { it.second }
+            .take(limit)
+    }
+
     companion object {
         /**
          * The most notes one lookup reads. The whole flat memory is far smaller
@@ -95,15 +123,20 @@ class MemoryMeaningIndex(
          */
         const val MAX_NOTES = 5_000
 
-        internal fun textOf(entry: KnowledgeEntry): String =
-            (entry.topic + ". " + entry.content).trim().take(MAX_TEXT_CHARS)
+        internal fun textOf(entry: KnowledgeEntry): String = textOf(entry.topic, entry.content)
+
+        /** Same note text for a web node, so flat notes and web nodes share one rule. */
+        internal fun textOf(topic: String, content: String): String =
+            (topic + ". " + content).trim().take(MAX_TEXT_CHARS)
 
         /** Enough of a note to place its meaning; bounded so one note cannot cost a huge request. */
         internal const val MAX_TEXT_CHARS = 2_000
 
-        internal fun contentHash(entry: KnowledgeEntry): String {
+        internal fun contentHash(entry: KnowledgeEntry): String = contentHash(entry.topic, entry.content)
+
+        internal fun contentHash(topic: String, content: String): String {
             val md = MessageDigest.getInstance("SHA-256")
-            val bytes = md.digest((entry.topic + "\u0000" + entry.content).toByteArray())
+            val bytes = md.digest((topic + "\u0000" + content).toByteArray())
             return bytes.joinToString("") { "%02x".format(it) }
         }
 

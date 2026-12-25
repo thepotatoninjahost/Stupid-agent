@@ -31,6 +31,7 @@ class Tokenizer(private val merges: List<Pair<Int, Int>>, val name: String = "vo
             targetVocab: Int,
             name: String = "vorv-bpe",
             shouldStop: () -> Boolean = { false },
+            onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
         ): Tokenizer {
             require(targetVocab in FIRST_MERGE..20_000) { "target vocab $targetVocab outside $FIRST_MERGE..20000" }
             val sample = if (text.length > MAX_TRAIN_CHARS) text.substring(0, MAX_TRAIN_CHARS) else text
@@ -78,6 +79,12 @@ class Tokenizer(private val merges: List<Pair<Int, Int>>, val name: String = "vo
                     }
                 }
                 countPairs()
+                // 0.9.48: tokenizer merges are hundreds of expensive rounds
+                // before the first training step. Report them so a running
+                // row can move instead of looking frozen at "started".
+                if (learned.size == 1 || learned.size % 4 == 0) {
+                    onProgress(learned.size, (targetVocab - FIRST_MERGE).coerceAtLeast(1))
+                }
             }
             return Tokenizer(learned, name)
         }

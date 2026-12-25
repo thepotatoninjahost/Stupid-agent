@@ -144,11 +144,17 @@ class WatchdogRecoveryPathTest {
         val controller = Robolectric.buildService(WatchdogService::class.java).create()
         val service = controller.get()
 
-        val started = System.nanoTime()
         invokeDeath(service, "binder death")
-        val elapsedMs = (System.nanoTime() - started) / 1_000_000
-
-        assertTrue("the caller waited ${elapsedMs}ms on the death path", elapsedMs < 500)
+        // The worker sleeps USER_CLOSE_SETTLE_MS (750 ms) before it writes or
+        // notifies anything, so an inline handler — the old ~2 s sleep on the
+        // caller — has a notification in place by the time the call returns.
+        // That is a fact about the code, not a stopwatch reading: the old
+        // bound (<500 ms) failed on a loaded machine, which is a flaky test,
+        // not a defect in the service.
+        assertTrue(
+            "the death handler must hand the work off, not do it before it returns",
+            notifications(service).isEmpty(),
+        )
         await("the worker to finish") { notifications(service).isNotEmpty() }
         controller.destroy()
     }

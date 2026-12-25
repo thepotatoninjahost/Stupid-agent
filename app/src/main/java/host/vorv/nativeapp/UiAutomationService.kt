@@ -59,6 +59,28 @@ class UiAutomationService : AccessibilityService() {
         super.onDestroy()
     }
 
+    /**
+     * Scroll the visible form forward one page. Long generated forms keep Save
+     * below the fold, so the phone test scrolls like a person would before
+     * deciding a button is missing.
+     */
+    fun scrollForward(): Boolean {
+        if (!scopedToSession()) return false
+        val root = rootInActiveWindow ?: return false
+        val scrollable = findScrollable(root) ?: return false
+        return scrollable.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+    }
+
+    private fun findScrollable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (node == null) return null
+        if (node.isScrollable && node.isVisibleToUser) return node
+        for (i in 0 until node.childCount) {
+            val found = findScrollable(node.getChild(i))
+            if (found != null) return found
+        }
+        return null
+    }
+
     /** A flattened, readable picture of what is on screen right now. */
     data class Node(
         val packageName: String,
@@ -159,35 +181,36 @@ class UiAutomationService : AccessibilityService() {
         val candidates = buildList {
             if (lookup.text != null) addAll(root.findAccessibilityNodeInfosByText(lookup.text))
         }.filter { nodeInSession(it.packageName?.toString(), target, it.isVisibleToUser) }
-        val exact = candidates.firstOrNull { node ->
-            val t = node.text?.toString()
-            val d = node.contentDescription?.toString()
-            when {
-                lookup.text != null && lookup.exact -> t == lookup.text || d == lookup.text
-                lookup.text != null -> (t?.contains(lookup.text) == true) || (d?.contains(lookup.text) == true)
-                else -> false
-            }
+        if (lookup.text != null) {
+            // A sentence may contain the button label ("...then tap Save.").
+            // Prefer the node whose own label IS the wanted words.
+            bestLabelMatch(lookup.text, lookup.exact, candidates) { node ->
+                listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+            }?.let { return it }
         }
-        if (exact != null) return exact
         // Fall back to a full scan for descriptions the API does not index.
-        return if (lookup.text == null) null else firstMatching(root, lookup, target)
+        return if (lookup.text == null) null else firstMatching(root, lookup, target, exactOnly = true)
+            ?: if (lookup.exact) null else firstMatching(root, lookup, target, exactOnly = false)
     }
 
     private fun firstMatching(
         node: AccessibilityNodeInfo?,
         lookup: Lookup,
         target: String,
+        exactOnly: Boolean,
     ): AccessibilityNodeInfo? {
         if (node == null) return null
         if (nodeInSession(node.packageName?.toString(), target, node.isVisibleToUser)) {
             val t = node.text?.toString().orEmpty()
             val d = node.contentDescription?.toString().orEmpty()
+            val h = if (node.isEditable) node.hintText?.toString().orEmpty() else ""
             val needle = lookup.text ?: ""
-            val hit = if (lookup.exact) t == needle || d == needle else t.contains(needle) || d.contains(needle)
+            val hit = labelMatches(t, needle, exactOnly) || labelMatches(d, needle, exactOnly) ||
+                (node.isEditable && labelMatches(h, needle, exactOnly))
             if (hit) return node
         }
         for (i in 0 until node.childCount) {
-            firstMatching(node.getChild(i), lookup, target)?.let { return it }
+            firstMatching(node.getChild(i), lookup, target, exactOnly)?.let { return it }
         }
         return null
     }
@@ -212,6 +235,33 @@ class UiAutomationService : AccessibilityService() {
         private val session = AtomicReference<String?>(null)
 
         val isEnabled: Boolean get() = instance.get() != null
+
+        /**
+         * Android button themes can upper-case a label on screen ("New note"
+         * is drawn as "NEW NOTE"). Screen matching ignores case so a test
+         * step named from the app's own title still finds that label.
+         */
+        internal fun labelMatches(actual: String?, wanted: String, exact: Boolean): Boolean {
+            if (actual == null) return false
+            return if (exact) actual.equals(wanted, ignoreCase = true) else actual.contains(wanted, ignoreCase = true)
+        }
+
+        /**
+         * A substring lookup must still prefer an item whose label equals the
+         * wanted words. "Fill in the fields below, then tap Save." is not the
+         * Save button, even though it contains "Save".
+         */
+        internal fun <T> bestLabelMatch(
+            wanted: String,
+            exact: Boolean,
+            items: List<T>,
+            labels: (T) -> List<String>,
+        ): T? {
+            fun isExact(item: T) = labels(item).any { labelMatches(it, wanted, true) }
+            fun isLoose(item: T) = labels(item).any { labelMatches(it, wanted, false) }
+            if (exact) return items.firstOrNull(::isExact)
+            return items.firstOrNull(::isExact) ?: items.firstOrNull(::isLoose)
+        }
 
         fun foregroundPackage(): String? = currentPackage.get()
 

@@ -151,6 +151,70 @@ class LlmBodyLimitTest {
             assertTrue(e.message!!.contains("LLM reply was not a completion object"))
             assertTrue(e.message!!.contains("HTTP 200"))
             assertTrue(e.message!!.contains("chars read"))
+            // 0.9.54 real-screen: Gson's help URL and Java exception text
+            // leaked into the chat bubble.
+            assertTrue("must not leak Gson help URL: ${e.message}", !e.message!!.contains("github.com"))
+            assertTrue("must not leak Gson class text: ${e.message}", !e.message!!.contains("JsonSyntaxException"))
         }
+    }
+
+    @Test
+    fun `a non-streaming tool call cut at the token limit is marked truncated`() = runBlocking {
+        // 0.9.54 real-screen: the JSON (non-SSE) path forgot the length flag,
+        // so a cut js_exec call was sent to the kernel as a normal tool call.
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null," +
+                    "\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":" +
+                    "{\"name\":\"js_exec\",\"arguments\":\"{\\\"code\\\":\\\"console.log(1\"}}]}," +
+                    "\"finish_reason\":\"length\"}]}",
+            ),
+        )
+        val response = llm(attempts = 1).step(
+            listOf(Llm.Message("user", "hi")),
+            listOf(Llm.ToolSpec("js_exec", "run js", com.google.gson.JsonObject())),
+        )
+        val tool = response as? Llm.LlmResponse.ToolUse
+        assertTrue("expected ToolUse, got $response", tool != null)
+        assertTrue("finish_reason=length must mark the call truncated", tool!!.truncated)
+    }
+
+    @Test
+    fun `a Setup probe 401 is an HTTP failure, not a dead address`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("{\"error\":\"bad key\"}"))
+        val result = CloudLlm.probeAnswerAt(
+            "k", server.url("/v1").toString().trimEnd('/'), "m", client = OkHttpClient(),
+        )
+        assertTrue(result.isFailure)
+        val e = result.exceptionOrNull()
+        assertTrue("expected LlmHttpException(401), got ${e?.javaClass?.name}: ${e?.message}", e is LlmHttpException)
+        assertEquals(401, (e as LlmHttpException).code)
+    }
+
+    @Test
+    fun `a mid-stream retry resets the live bubble before the recovered answer`() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody("data: {\"choices\":[{\"delta\":{\"content\":\"FIRST-PART\"}}]}\n\n"),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"RECOVERED\"}}]}\n\n" +
+                        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+                        "data: [DONE]\n\n",
+                ),
+        )
+        val deltas = ArrayList<String>()
+        val response = llm(attempts = 2).stepStreaming(
+            listOf(Llm.Message("user", "hi")), emptyList(),
+        ) { deltas.add(it) }
+        assertEquals("RECOVERED", (response as Llm.LlmResponse.Text).content)
+        assertEquals(
+            listOf("FIRST-PART", Llm.STREAM_RESET_MARKER, "RECOVERED"),
+            deltas,
+        )
     }
 }

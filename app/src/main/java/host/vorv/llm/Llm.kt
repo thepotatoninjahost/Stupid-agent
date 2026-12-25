@@ -4,9 +4,15 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import host.vorv.llm.provider.ProviderRegistry
 import host.vorv.tools.NetworkGuard
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -20,6 +26,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -32,6 +40,17 @@ import kotlin.coroutines.resumeWithException
 interface Llm {
     /** Returns either a final answer or a tool call request. */
     suspend fun step(messages: List<Message>, tools: List<ToolSpec>): LlmResponse
+
+    /**
+     * Streaming variant: forwards each text delta to [onDelta] while the
+     * reply is generated, then returns the same final response as [step].
+     * Engines that do not stream keep the default by delegating to [step].
+     */
+    suspend fun stepStreaming(
+        messages: List<Message>,
+        tools: List<ToolSpec>,
+        onDelta: suspend (String) -> Unit,
+    ): LlmResponse = step(messages, tools)
 
     val label: String
 
@@ -86,6 +105,14 @@ interface Llm {
      */
     val callBudgetMs: Long get() = 240_000L
 
+    companion object {
+        /**
+         * Internal stream marker: a retry after partial text resets the live
+         * bubble so two attempts' fragments never appear as one answer.
+         */
+        const val STREAM_RESET_MARKER: String = "\u0000VORV_STREAM_RESET\u0000"
+    }
+
     data class Message(
         val role: String,        // "system" | "user" | "assistant" | "tool"
         val content: String,
@@ -129,12 +156,43 @@ interface Llm {
 class NonRetryableLlmException(message: String) : RuntimeException(message)
 
 /**
+ * The engine refused the prompt as too long even after the local fitter
+ * shortened tools, trimmed history and capped the reply to the room left.
+ * Typed so the kernel and the local→online fallback recognise it without
+ * depending on the exact wording of a sentence.
+ */
+class PromptTooLargeException(message: String) : RuntimeException(message)
+
+/**
+ * True when a failure means the prompt does not fit the engine's context:
+ * GenieX's "Input prompt too long", the app's own no-room refusal, or the
+ * earlier wording. Used by the kernel and FallbackLlm to switch to an online
+ * provider or to explain plainly what the user can do.
+ */
+fun Throwable.isPromptTooLargeError(): Boolean {
+    if (this is PromptTooLargeException) return true
+    val m = message?.lowercase() ?: return false
+    return m.contains("input prompt too long") ||
+        m.contains("prompt too long") ||
+        m.contains("context length exceeded") ||
+        m.contains("could not take") && m.contains("prompt tokens") ||
+        m.contains("prompt is about") && m.contains("no room to answer")
+}
+
+/**
  * #97: the model was reached (HTTP 200, the key worked) but produced no usable
  * reply. This is a MODEL fault, not a key or network fault — [ModelRescue]
  * reads the type instead of matching the wording of a sentence, which a copy
  * edit used to disable without any test noticing.
  */
 open class ModelReplyException(message: String) : RuntimeException(message)
+
+/**
+ * HTTP 200 with finish_reason=length before the model wrote any visible text.
+ * This is an output-token limit, not a dead provider or a bad key: the kernel
+ * can tell the model to split the work and continue instead of ending the task.
+ */
+class OutputTruncatedException(message: String) : ModelReplyException(message)
 
 /**
  * A failure that came back from the provider with an HTTP status, so callers can tell
@@ -168,6 +226,40 @@ class LlmHttpException(val code: Int, private val bodyText: String) :
      */
     val unknownModel: Boolean
         get() = code == 404 || (code == 400 && bodyText.lowercase().contains("model"))
+
+    /**
+     * Order 8: the provider's own service could not run the request — a
+     * degraded model function, a retired model (410), a request timeout — as
+     * opposed to the owner's message being malformed. NVIDIA's real 400
+     * "DEGRADED function cannot be invoked" lands here. A content problem
+     * names the messages/schema and is still rethrown for every provider.
+     */
+    val providerFault: Boolean
+        get() {
+            if (code == 404 || code == 408 || code == 410 || code == 425) return true
+            if (code != 400 && code != 422) return false
+            val b = bodyText.lowercase()
+            val contentProblem = listOf(
+                "messages[", "messages.", "role is invalid", "invalid role",
+                "invalid request", "malformed", "schema", "missing required",
+                "context length", "maximum context", "too many tokens",
+            ).any { b.contains(it) }
+            return !contentProblem
+        }
+
+    /** The provider's own words, without the JSON wrapper when there is one. */
+    val plainDetail: String
+        get() {
+            val obj = Attempt.of("parsing the provider error body") {
+                JsonParser.parseString(bodyText)
+            } as? JsonObject
+            val direct = obj?.get("detail")?.takeIf { it.isJsonPrimitive }?.asString
+                ?: (obj?.get("error") as? JsonObject)?.get("message")
+                    ?.takeIf { it.isJsonPrimitive }?.asString
+                ?: obj?.get("error")?.takeIf { it.isJsonPrimitive }?.asString
+                ?: obj?.get("message")?.takeIf { it.isJsonPrimitive }?.asString
+            return (direct ?: bodyText).trim().replace(Regex("\\s+"), " ").take(180)
+        }
 }
 
 /**
@@ -202,6 +294,15 @@ class CloudLlm(
      * blocking read happened to return.
      */
     private val requestBudgetMs: Long = REQUEST_BUDGET_MS,
+    /**
+     * The reply ceiling this route asks for. 8,192 tokens is the app-build size:
+     * a whole Kotlin screen file in one answer instead of four fragments. The
+     * owner's NVIDIA key serves a 1M-context model, and the free tier is not
+     * billed per token, so a larger reply costs nothing. A route that refuses
+     * 8,192 is reported by the HTTP error and the caller falls back to
+     * [SMALL_OUTPUT_TOKENS].
+     */
+    private val replyTokens: Int = MAX_OUTPUT_TOKENS,
 ) : Llm {
 
     init {
@@ -223,15 +324,21 @@ class CloudLlm(
     override val label: String
         get() = "${answeredModel ?: model} (cloud)"
 
+    /** The true reply ceiling for this route, so every message names it. */
+    override val maxOutputTokens: Int get() = replyTokens
+
     // H-5: whatever client a caller injects, a prompt is never re-sent to a
     // redirect target — so the policy is applied to the instance we use.
     private val client: OkHttpClient = (client ?: Companion.client).newBuilder()
         .followRedirects(false)
         .build()
 
+    /** A real keyless door (Kilo anonymous free models) has no key to require. */
+    private fun keyAllowed(): Boolean = apiKey.isNotBlank() || provider?.needsKey == false
+
     override suspend fun step(messages: List<Llm.Message>, tools: List<Llm.ToolSpec>): Llm.LlmResponse =
         withContext(Dispatchers.IO) {
-            require(apiKey.isNotBlank()) { "$model requires an API key — add one in Setup tab." }
+            require(keyAllowed()) { "$model requires an API key — add one in Setup tab." }
             answeredModel = null
             // L-6: a key that cannot be sent is a deterministic failure. Say it
             // once, here, instead of retrying it four times and reporting that
@@ -246,7 +353,7 @@ class CloudLlm(
             fun buildBody(withTools: Boolean): String = JsonObject().apply {
                 addProperty("model", model)
                 addProperty("temperature", 0.4)
-                addProperty("max_tokens", 2048)
+                addProperty("max_tokens", replyTokens)
                 add("messages", com.google.gson.JsonArray().apply {
                     messages.forEach { m ->
                         add(JsonObject().apply {
@@ -283,6 +390,7 @@ class CloudLlm(
                             })
                         }
                     })
+                    nvidiaToolKwargs(model)?.let { add("chat_template_kwargs", it) }
                 }
             }.toString()
 
@@ -329,7 +437,16 @@ class CloudLlm(
                                 model = model,
                                 authorizationSent = apiKey.isNotBlank(),
                                 code = res.code,
-                                body = responseBody.take(600),
+                                // 0.9.51: health reads a completion object, not
+                                // the raw body cut at 600 chars. A long reply
+                                // used to be cut mid-JSON, so every good answer
+                                // looked like "HTTP 200 with no text" and the
+                                // next send was refused as a retired model.
+                                body = if (res.isSuccessful) {
+                                    normalizeCompletionBody(responseBody)
+                                } else {
+                                    responseBody.take(600)
+                                },
                                 toolsSent = includeTools,
                             ),
                         )
@@ -353,7 +470,8 @@ class CloudLlm(
                         if (!res.isSuccessful) {
                             val b = responseBody.lowercase()
                             if (res.code == 400 && includeTools &&
-                                (b.contains("tool") || b.contains("function"))
+                                (b.contains("tool") || b.contains("function")) &&
+                                !b.contains("degraded") && !b.contains("cannot be invoked")
                             ) {
                                 // The tools schema itself was refused. That is not
                                 // a broken key and not a busy provider — it is an
@@ -379,7 +497,7 @@ class CloudLlm(
                             // told nobody which provider or how big it was.
                             throw NonRetryableLlmException(
                                 "LLM reply was not a completion object (HTTP ${res.code}, " +
-                                    "${responseBody.length} chars read): ${e.message}",
+                                    "${responseBody.length} chars read): it is not valid JSON. Nothing was run.",
                             )
                         }
 
@@ -405,10 +523,12 @@ class CloudLlm(
                                 "HTTP ${res.code} without an assistant message " +
                                     "(finish_reason=$finish): ${responseBody.take(240)}",
                             )
-                        // A gateway may send content as an array of parts;
-                        // reading only a plain string made a real answer look
-                        // empty (and retried four times for nothing).
-                        val content = CompletionText.content(msg)
+                        // A gateway may send content as an array of parts, or
+                        // put the reply text in reasoning/reasoning_content/
+                        // reasoning_details. Reading only message.content made
+                        // a real answer look empty (and retried four times).
+                        val rawContent = CompletionText.content(msg)
+                        val content = rawContent.ifBlank { CompletionText.reasoning(msg) }
                         val toolCallsEl = msg.get("tool_calls")
                         if (toolCallsEl != null && !toolCallsEl.isJsonNull && !toolCallsEl.isJsonArray) {
                             throw NonRetryableLlmException(
@@ -416,18 +536,21 @@ class CloudLlm(
                             )
                         }
                         val toolCallsArr = toolCallsEl?.takeIf { it.isJsonArray }?.asJsonArray
+                        if (finish == "length" && rawContent.isBlank() &&
+                            (toolCallsArr == null || toolCallsArr.size() == 0)
+                        ) {
+                            throw OutputTruncatedException(
+                                "HTTP ${res.code}, but model \"$model\" hit the $replyTokens-token output " +
+                                    "ceiling before saying anything (${CompletionText.emptyReplyReason(responseBody)}).",
+                            )
+                        }
                         if (content.isBlank() && (toolCallsArr == null || toolCallsArr.size() == 0)) {
                             // Never hand the kernel an empty answer as if it
                             // were one: name what the provider did. A blank
                             // bubble reads as "the agent is broken".
-                            val why = if (finish == "length") {
-                                "it hit the 2048-token output ceiling before saying anything"
-                            } else {
-                                "the provider sent an empty message"
-                            }
                             throw ModelReplyException(
-                                "HTTP ${res.code}, but model \"$model\" returned no text: $why " +
-                                    "(${CompletionText.emptyReplyReason(responseBody)}).",
+                                "HTTP ${res.code}, but model \"$model\" returned no text: the provider sent " +
+                                    "an empty message (${CompletionText.emptyReplyReason(responseBody)}).",
                             )
                         }
 
@@ -451,7 +574,11 @@ class CloudLlm(
                                     "HTTP ${res.code} reply had a malformed tool call: ${responseBody.take(240)}",
                                 )
                             }
-                            Llm.LlmResponse.ToolUse(calls, reasoning = content.takeIf { it.isNotBlank() })
+                            Llm.LlmResponse.ToolUse(
+                                calls,
+                                reasoning = content.takeIf { it.isNotBlank() },
+                                truncated = finish == "length",
+                            )
                         } else {
                             // A gateway may hand the model's own template markup
                             // through as content instead of parsed tool_calls
@@ -500,6 +627,10 @@ class CloudLlm(
                 } catch (e: NonRetryableLlmException) {
                     // #91: a malformed 200 is equally deterministic.
                     throw e
+                } catch (e: OutputTruncatedException) {
+                    // Keep the typed output-limit failure so the kernel can
+                    // tell the model to split the work instead of stopping.
+                    throw e
                 } catch (e: Exception) {
                     lastErr = e.message
                     if (attempt < maxAttempts - 1) {
@@ -513,6 +644,473 @@ class CloudLlm(
                 RuntimeException("LLM call failed after $maxAttempts attempts: $lastErr")
             }
         }
+
+    /**
+     * 0.9.49 streaming: ask the provider for SSE (`stream: true`), forward
+     * content deltas while they arrive, and return the same [LlmResponse] as
+     * [step]. Non-SSE replies still parse through [parseStreamFallback], so a
+     * gateway that ignores `stream` keeps working.
+     */
+    override suspend fun stepStreaming(
+        messages: List<Llm.Message>,
+        tools: List<Llm.ToolSpec>,
+        onDelta: suspend (String) -> Unit,
+    ): Llm.LlmResponse = withContext(Dispatchers.IO) {
+        require(keyAllowed()) { "$model requires an API key — add one in Setup tab." }
+        answeredModel = null
+        host.vorv.llm.provider.ApiKey.normalize(apiKey)
+        host.vorv.llm.provider.ProviderUrl.rejectionReason(baseUrl)?.let {
+            throw IllegalArgumentException(it)
+        }
+
+        fun buildBody(withTools: Boolean): String = JsonObject().apply {
+            addProperty("model", model)
+            addProperty("temperature", 0.4)
+            addProperty("max_tokens", replyTokens)
+            addProperty("stream", true)
+            add("messages", com.google.gson.JsonArray().apply {
+                messages.forEach { m ->
+                    add(JsonObject().apply {
+                        addProperty("role", m.role)
+                        addProperty("content", m.content)
+                        if (m.toolCalls.isNotEmpty()) {
+                            add("tool_calls", com.google.gson.JsonArray().apply {
+                                m.toolCalls.forEach { tc ->
+                                    add(JsonObject().apply {
+                                        addProperty("id", tc.id)
+                                        addProperty("type", "function")
+                                        add("function", JsonObject().apply {
+                                            addProperty("name", tc.name)
+                                            addProperty("arguments", tc.arguments)
+                                        })
+                                    })
+                                }
+                            })
+                        }
+                        m.toolCallId?.let { addProperty("tool_call_id", it) }
+                    })
+                }
+            })
+            if (withTools && tools.isNotEmpty()) {
+                add("tools", com.google.gson.JsonArray().apply {
+                    tools.forEach { spec ->
+                        add(JsonObject().apply {
+                            addProperty("type", "function")
+                            add("function", JsonObject().apply {
+                                addProperty("name", spec.name)
+                                addProperty("description", spec.description)
+                                add("parameters", spec.parameters)
+                            })
+                        })
+                    }
+                })
+                nvidiaToolKwargs(model)?.let { add("chat_template_kwargs", it) }
+            }
+        }.toString()
+
+        val bodyWithTools = buildBody(true)
+        val bodyNoTools = buildBody(false)
+        var includeTools = tools.isNotEmpty()
+        val url = ProviderRegistry.chatCompletionsUrl(baseUrl)
+        val deadline = System.currentTimeMillis() + requestBudgetMs
+        var lastErr: String? = null
+        var lastCode = 0
+        var sawHttpOk = false
+
+        suspend fun resetLiveIfPartial(partial: Boolean) {
+            if (partial) onDelta(Llm.STREAM_RESET_MARKER)
+        }
+
+        for (attempt in 0 until maxAttempts) {
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 0) break
+            var retryDelay = false
+            var streamedThisAttempt = false
+            val attemptDelta: suspend (String) -> Unit = { text ->
+                if (text.isNotEmpty()) {
+                    streamedThisAttempt = true
+                    onDelta(text)
+                }
+            }
+            try {
+                val payload = if (includeTools) bodyWithTools else bodyNoTools
+                val req = host.vorv.llm.provider.BrainHttp
+                    .applyAuth(Request.Builder().url(url), provider, apiKey)
+                    .addHeader("Accept-Language", "en-US,en")
+                    .addHeader("Accept", "text/event-stream")
+                    .addHeader("Content-Type", "application/json")
+                    .post(payload.toRequestBody("application/json".toMediaType()))
+                    .build()
+                val call = client.newCall(req)
+                val currentRes = AtomicReference<Response?>(null)
+                val result: Llm.LlmResponse? = withTimeout(remaining) {
+                    // STOP must close the socket at once, not after the next
+                    // line arrives. A child waiting for cancellation runs its
+                    // finally block as soon as the job is cancelled, closing
+                    // both the Call and the open Response.
+                    val done = AtomicBoolean(false)
+                    val cancelWatcher = launch(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            if (!done.get()) {
+                                Attempt.of("close the stream on STOP") {
+                                    // Cancel first: closing a chunked body can try
+                                    // to drain it, which blocks on a stalled server.
+                                    call.cancel()
+                                    currentRes.get()?.close()
+                                }
+                            }
+                        }
+                    }
+                    try {
+                        call.awaitResponse().use { res ->
+                            currentRes.set(res)
+                            val contentType = res.header("Content-Type")?.lowercase().orEmpty()
+                            val isSse = contentType.contains("text/event-stream")
+                            if (!res.isSuccessful) {
+                                val body = readBounded(res.body)
+                                BrainState.recordExchange(
+                                    BrainFacts.Exchange(
+                                        url = url,
+                                        model = model,
+                                        authorizationSent = apiKey.isNotBlank(),
+                                        code = res.code,
+                                        body = body.take(600),
+                                        toolsSent = includeTools,
+                                    ),
+                                )
+                                if (res.code == 429 || res.code >= 500) {
+                                    lastCode = res.code
+                                    lastErr = "HTTP ${res.code}: ${body.take(200)}"
+                                    retryDelay = true
+                                    null
+                                } else if (res.code in 300..399) {
+                                    val location = res.header("Location") ?: "(no Location header)"
+                                    lastErr = "provider redirected the request to $location — redirects are refused"
+                                    throw LlmHttpException(res.code, lastErr ?: "redirects are refused")
+                                } else {
+                                    val b = body.lowercase()
+                                    if (res.code == 400 && includeTools &&
+                                        (b.contains("tool") || b.contains("function")) &&
+                                        !b.contains("degraded") && !b.contains("cannot be invoked")
+                                    ) {
+                                        includeTools = false
+                                        lastCode = res.code
+                                        lastErr = "provider refused tool calling (HTTP 400); asking without tools"
+                                        null
+                                    } else {
+                                        throw LlmHttpException(res.code, body.take(300))
+                                    }
+                                }
+                            } else {
+                                sawHttpOk = true
+                                val response = if (isSse) {
+                                    readStreamResponse(res, tools, attemptDelta)
+                                } else {
+                                    val body = readBounded(res.body)
+                                    parseStreamFallback(res.code, body, tools).also { parsed ->
+                                        if (parsed is Llm.LlmResponse.Text && parsed.content.isNotBlank()) {
+                                            attemptDelta(parsed.content)
+                                        }
+                                    }
+                                }
+                                // 0.9.51: record a real completion object. The
+                                // old code stored the answer text (or just the
+                                // tool names), which is not JSON; BrainFacts
+                                // then read answered=false and BrainChoice
+                                // refused the next send as "probably retired".
+                                BrainState.recordExchange(
+                                    BrainFacts.Exchange(
+                                        url = url,
+                                        model = model,
+                                        authorizationSent = apiKey.isNotBlank(),
+                                        code = res.code,
+                                        body = healthBody(response),
+                                        toolsSent = includeTools,
+                                    ),
+                                )
+                                response
+                            }
+                        }
+                    } finally {
+                        done.set(true)
+                        cancelWatcher.cancel()
+                    }
+                }
+                if (result != null) return@withContext result
+                if (retryDelay && attempt < maxAttempts - 1) {
+                    delay(backoffMs * (1L shl attempt) + (Math.random() * 500).toLong())
+                }
+            } catch (e: TimeoutCancellationException) {
+                lastErr = "$model did not answer within ${requestBudgetMs / 1000}s"
+                if (attempt < maxAttempts - 1) {
+                    resetLiveIfPartial(streamedThisAttempt)
+                    streamedThisAttempt = false
+                    val left = deadline - System.currentTimeMillis()
+                    if (left > 0) delay(kotlin.math.min(backoffMs * (1L shl attempt), left))
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: LlmHttpException) {
+                throw e
+            } catch (e: NonRetryableLlmException) {
+                throw e
+            } catch (e: ModelReplyException) {
+                throw e
+            } catch (e: Exception) {
+                // A closed socket on STOP arrives as IOException: never turn
+                // user cancellation into a retry or a final error sentence.
+                currentCoroutineContext().ensureActive()
+                lastErr = e.message ?: e.javaClass.simpleName
+                if (attempt < maxAttempts - 1) {
+                    resetLiveIfPartial(streamedThisAttempt)
+                    streamedThisAttempt = false
+                    delay(backoffMs * (1L shl attempt))
+                }
+            }
+        }
+        throw if (lastCode != 0) {
+            LlmHttpException(lastCode, "after $maxAttempts attempts: $lastErr")
+        } else if (sawHttpOk) {
+            NonRetryableLlmException(
+                "The provider answered HTTP 200, but the reply could not be completed: " +
+                    "$lastErr. Nothing was run.",
+            )
+        } else {
+            RuntimeException("LLM call failed after $maxAttempts attempts: $lastErr")
+        }
+    }
+
+    private class StreamedToolCall {
+        var id: String = ""
+        val name = StringBuilder()
+        val arguments = StringBuilder()
+    }
+
+    /** Reads OpenAI-style `data: {...}` lines, emitting content as it arrives. */
+    private suspend fun readStreamResponse(
+        res: Response,
+        tools: List<Llm.ToolSpec>,
+        onDelta: suspend (String) -> Unit,
+    ): Llm.LlmResponse {
+        val content = StringBuilder()
+        val reasoning = StringBuilder()
+        val calls = sortedMapOf<Int, StreamedToolCall>()
+        var finishReason: String? = null
+        var sawDone = false
+        var sawFinish = false
+        var total = 0
+
+        fun account(added: Int) {
+            total += added
+            if (total > MAX_RESPONSE_CHARS) {
+                throw NonRetryableLlmException(
+                    "the streamed reply exceeded $MAX_RESPONSE_CHARS chars; refusing to keep it in memory",
+                )
+            }
+        }
+
+        val source = res.body?.source()
+            ?: throw NonRetryableLlmException("Provider stream had no response body")
+        // STOP cancellation is handled by the watcher in stepStreaming,
+        // which closes this Response and cancels the Call immediately.
+        source.use { src ->
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val line = (src.readUtf8Line() ?: break).trimEnd('\r')
+                if (line.isBlank() || line.startsWith(":") || !line.startsWith("data:")) continue
+                val payload = line.removePrefix("data:").trim()
+                if (payload == "[DONE]") {
+                    sawDone = true
+                    break
+                }
+                if (payload.isEmpty()) continue
+                val obj = try {
+                    JsonParser.parseString(payload).asJsonObject
+                } catch (e: Exception) {
+                    throw NonRetryableLlmException(
+                        "Provider stream sent a malformed event: ${payload.take(160)}",
+                    )
+                }
+                obj.get("model")?.takeIf { it.isJsonPrimitive }?.asString
+                    ?.trim()?.takeIf { it.isNotBlank() }?.let { answeredModel = it }
+                val errorEl = obj.get("error")
+                if (errorEl != null && !errorEl.isJsonNull) {
+                    val msg = (errorEl as? JsonObject)?.get("message")
+                        ?.takeIf { it.isJsonPrimitive }?.asString
+                        ?: errorEl.toString()
+                    throw RuntimeException("Provider stream error: ${msg.take(300)}")
+                }
+                val choices = obj.get("choices")
+                if (choices == null || !choices.isJsonArray || choices.asJsonArray.size() == 0) continue
+                val choice = choices.asJsonArray[0] as? JsonObject ?: continue
+                choice.get("finish_reason")?.takeIf { it.isJsonPrimitive && !it.isJsonNull }?.asString?.let {
+                    finishReason = it
+                    sawFinish = true
+                }
+                val delta = (choice.get("delta") as? JsonObject)
+                    ?: (choice.get("message") as? JsonObject)
+                    ?: continue
+                val text = CompletionText.content(delta)
+                if (text.isNotEmpty()) {
+                    account(text.length)
+                    content.append(text)
+                    onDelta(text)
+                }
+                val thought = CompletionText.reasoning(delta)
+                if (thought.isNotEmpty()) {
+                    account(thought.length)
+                    reasoning.append(thought)
+                }
+                val toolCallsEl = delta.get("tool_calls")
+                if (toolCallsEl != null && toolCallsEl.isJsonArray) {
+                    toolCallsEl.asJsonArray.forEachIndexed { pos, el ->
+                        val tco = el as? JsonObject ?: return@forEachIndexed
+                        val idx = tco.get("index")?.takeIf { it.isJsonPrimitive }?.asInt ?: pos
+                        val acc = calls.getOrPut(idx) { StreamedToolCall() }
+                        tco.get("id")?.takeIf { it.isJsonPrimitive }?.asString
+                            ?.takeIf { it.isNotBlank() }?.let { acc.id = it }
+                        val fn = tco.getAsJsonObject("function") ?: return@forEachIndexed
+                        fn.get("name")?.takeIf { it.isJsonPrimitive }?.asString
+                            ?.takeIf { it.isNotEmpty() && it != acc.name.toString() }
+                            ?.let { acc.name.append(it) }
+                        fn.get("arguments")?.let { argEl ->
+                            val arg = when {
+                                argEl.isJsonNull -> ""
+                                argEl.isJsonPrimitive -> argEl.asString
+                                argEl.isJsonObject || argEl.isJsonArray -> argEl.toString()
+                                else -> ""
+                            }
+                            if (arg.isNotEmpty()) {
+                                account(arg.length)
+                                acc.arguments.append(arg)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (!sawDone && !sawFinish) {
+            throw IOException("Provider stream ended before the reply was complete")
+        }
+        if (calls.isNotEmpty()) {
+            val toolCalls = calls.values.map { acc ->
+                if (acc.name.isBlank()) {
+                    throw NonRetryableLlmException("Provider stream sent a tool call with no name")
+                }
+                Llm.ToolCall(
+                    id = acc.id.ifBlank { java.util.UUID.randomUUID().toString() },
+                    name = acc.name.toString(),
+                    arguments = acc.arguments.toString().ifBlank { "{}" },
+                )
+            }
+            return Llm.LlmResponse.ToolUse(
+                toolCalls = toolCalls,
+                reasoning = content.toString().takeIf { it.isNotBlank() },
+                truncated = finishReason == "length",
+            )
+        }
+        if (finishReason == "length" && content.isBlank()) {
+            throw OutputTruncatedException(
+                "HTTP 200, but model \"$model\" hit the $replyTokens-token output ceiling before saying anything.",
+            )
+        }
+        val text = content.toString().ifBlank { reasoning.toString() }
+        if (text.isBlank()) {
+            throw ModelReplyException(
+                "HTTP 200, but model \"$model\" returned no text: the provider stream sent no text.",
+            )
+        }
+        return Llm.LlmResponse.Text(text, done = finishReason == null || finishReason == "stop")
+    }
+
+    /** Parses a non-SSE 200 body when a gateway ignores `stream: true`. */
+    private fun parseStreamFallback(
+        code: Int,
+        body: String,
+        tools: List<Llm.ToolSpec>,
+    ): Llm.LlmResponse {
+        val json = try {
+            JsonParser.parseString(body).asJsonObject
+        } catch (e: Exception) {
+            throw NonRetryableLlmException(
+                "LLM reply was not a completion object (HTTP $code, ${body.length} chars read): " +
+                    "it is not valid JSON. Nothing was run.",
+            )
+        }
+        json.get("model")?.takeIf { it.isJsonPrimitive }?.asString
+            ?.trim()?.takeIf { it.isNotBlank() }?.let { answeredModel = it }
+        val choicesEl = json.get("choices")
+        if (choicesEl == null || !choicesEl.isJsonArray || choicesEl.asJsonArray.size() == 0) {
+            throw NonRetryableLlmException(
+                "LLM returned no choices (HTTP $code, ${body.length} chars read). Nothing was run.",
+            )
+        }
+        val choice = choicesEl.asJsonArray[0].asJsonObject
+        val finish = choice.get("finish_reason")?.takeIf { !it.isJsonNull }?.asString ?: "stop"
+        val msg = choice.getAsJsonObject("message")
+            ?: throw NonRetryableLlmException(
+                "HTTP $code without an assistant message (finish_reason=$finish): ${body.take(240)}",
+            )
+        val rawContent = CompletionText.content(msg)
+        val content = rawContent.ifBlank { CompletionText.reasoning(msg) }
+        val toolCallsEl = msg.get("tool_calls")
+        if (toolCallsEl != null && !toolCallsEl.isJsonNull && !toolCallsEl.isJsonArray) {
+            throw NonRetryableLlmException(
+                "HTTP $code reply has a non-array tool_calls field: ${body.take(240)}",
+            )
+        }
+        val toolCallsArr = toolCallsEl?.takeIf { it.isJsonArray }?.asJsonArray
+        if (finish == "length" && rawContent.isBlank() &&
+            (toolCallsArr == null || toolCallsArr.size() == 0)
+        ) {
+            throw OutputTruncatedException(
+                "HTTP $code, but model \"$model\" hit the $replyTokens-token output ceiling before " +
+                    "saying anything (${CompletionText.emptyReplyReason(body)}).",
+            )
+        }
+        if (content.isBlank() && (toolCallsArr == null || toolCallsArr.size() == 0)) {
+            throw ModelReplyException(
+                "HTTP $code, but model \"$model\" returned no text: the provider sent an empty message " +
+                    "(${CompletionText.emptyReplyReason(body)}).",
+            )
+        }
+        if (toolCallsArr != null && toolCallsArr.size() > 0) {
+            val calls = try {
+                toolCallsArr.map { tcEl ->
+                    val tc = tcEl.asJsonObject
+                    val fn = tc.getAsJsonObject("function")
+                        ?: throw NonRetryableLlmException("tool_call has no function object")
+                    Llm.ToolCall(
+                        id = tc.get("id")?.takeIf { !it.isJsonNull }?.asString
+                            ?: java.util.UUID.randomUUID().toString(),
+                        name = fn.get("name").asString,
+                        arguments = fn.get("arguments")?.takeIf { !it.isJsonNull }?.asString ?: "{}",
+                    )
+                }
+            } catch (e: NonRetryableLlmException) {
+                throw e
+            } catch (e: Exception) {
+                throw NonRetryableLlmException(
+                    "HTTP $code reply had a malformed tool call. Nothing was run.",
+                )
+            }
+            return Llm.LlmResponse.ToolUse(
+                calls,
+                reasoning = content.takeIf { it.isNotBlank() },
+                truncated = finish == "length",
+            )
+        }
+        if (!content.contains("<tool_call>")) {
+            return Llm.LlmResponse.Text(content, done = finish == "stop")
+        }
+        val leaked = ToolCallParser.parse(content, tools.map { it.name }.toSet())
+        return leaked as? Llm.LlmResponse.ToolUse ?: throw NonRetryableLlmException(
+            "provider returned tool-call markup that could not be parsed " +
+                "(${content.length} chars, no call extracted); refusing to show it as an answer",
+        )
+    }
 
     /**
      * What a probe proved: the reply, and the model the provider says answered.
@@ -529,6 +1127,12 @@ class CloudLlm(
      */
     companion object {
         private const val MAX_ATTEMPTS = 4
+
+        /** The build-size reply: one screen file in one answer. */
+        const val MAX_OUTPUT_TOKENS = 8_192
+
+        /** The old ceiling, kept for a route that refuses 8,192. */
+        const val SMALL_OUTPUT_TOKENS = 2_048
         /** C-2: wall-clock budget for one [step], retries and backoff included. */
         internal const val REQUEST_BUDGET_MS = 150_000L
         /** C-2: the Setup probe asks for 8 tokens; 30 s is generous for that. */
@@ -576,6 +1180,85 @@ class CloudLlm(
         }
 
         /**
+         * 0.9.51: the exact completion object BrainFacts can read. Health used
+         * to parse the raw body (cut at 600 chars) or a streamed text fragment,
+         * so a real answer was recorded as "no text" and the next send was
+         * refused. This keeps only what diagnoses a reply: the text, the tool
+         * calls and the finish reason.
+         */
+        internal fun healthBody(response: Llm.LlmResponse): String {
+            val content = when (response) {
+                is Llm.LlmResponse.Text -> response.content
+                is Llm.LlmResponse.ToolUse -> response.reasoning.orEmpty()
+            }
+            val calls = (response as? Llm.LlmResponse.ToolUse)?.toolCalls.orEmpty()
+            val finish = when (response) {
+                is Llm.LlmResponse.Text -> if (response.done) "stop" else "length"
+                is Llm.LlmResponse.ToolUse -> if (response.truncated) "length" else "tool_calls"
+            }
+            val message = JsonObject().apply {
+                addProperty("role", "assistant")
+                addProperty("content", content)
+                if (calls.isNotEmpty()) {
+                    add("tool_calls", com.google.gson.JsonArray().apply {
+                        calls.forEach { tc ->
+                            add(JsonObject().apply {
+                                addProperty("id", tc.id)
+                                addProperty("type", "function")
+                                add("function", JsonObject().apply {
+                                    addProperty("name", tc.name)
+                                    addProperty("arguments", tc.arguments)
+                                })
+                            })
+                        }
+                    })
+                }
+            }
+            val choice = JsonObject().apply {
+                addProperty("index", 0)
+                add("message", message)
+                addProperty("finish_reason", finish)
+            }
+            return JsonObject().apply {
+                add("choices", com.google.gson.JsonArray().apply { add(choice) })
+            }.toString()
+        }
+
+        /**
+         * 0.9.51: turns a non-streaming completion into the same shape, without
+         * the 600-char cut that used to break the JSON. A body that is not a
+         * completion object is kept as-is (it is a real failure to show).
+         */
+        internal fun normalizeCompletionBody(raw: String): String {
+            return try {
+                val json = JsonParser.parseString(raw).asJsonObject
+                val choice = json.getAsJsonArray("choices")?.firstOrNull()?.asJsonObject
+                    ?: return raw.take(600)
+                val msg = choice.getAsJsonObject("message")
+                val content = CompletionText.of(msg)
+                val calls = msg?.getAsJsonArray("tool_calls")?.mapNotNull { el ->
+                    val tc = el.asJsonObject
+                    val fn = tc.getAsJsonObject("function") ?: return@mapNotNull null
+                    Llm.ToolCall(
+                        id = tc.get("id")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty(),
+                        name = fn.get("name")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty(),
+                        arguments = fn.get("arguments")?.takeIf { it.isJsonPrimitive }?.asString ?: "{}",
+                    )
+                }.orEmpty()
+                val finish = choice.get("finish_reason")?.takeIf { it.isJsonPrimitive }?.asString
+                healthBody(
+                    if (calls.isNotEmpty()) {
+                        Llm.LlmResponse.ToolUse(calls, content.takeIf { it.isNotBlank() }, finish == "length")
+                    } else {
+                        Llm.LlmResponse.Text(content, done = finish == null || finish == "stop")
+                    },
+                )
+            } catch (e: Exception) {
+                raw.take(600)
+            }
+        }
+
+        /**
          * Reads at most [maxBytes] of [body] and closes nothing (the caller's
          * `use` closes). A body that produced more is handed on with the
          * honest truncation marker instead of looking complete.
@@ -617,10 +1300,27 @@ class CloudLlm(
          * 4xx other than 429) that retrying cannot fix — [step] rethrows it
          * immediately instead of burning the retry budget on it.
          */
+        /**
+         * NVIDIA's Nemotron 3 Ultra page requires chat_template_kwargs with
+         * enable_thinking=true and force_nonempty_content=true when a request
+         * carries tools, or it can return empty content or no parsed tool call.
+         * Only NVIDIA's Nemotron 3 Ultra ids get this NVIDIA-specific field.
+         */
+        internal fun nvidiaToolKwargs(model: String): JsonObject? {
+            val id = model.trim().lowercase()
+            if (!id.startsWith("nvidia/nemotron-3-ultra")) return null
+            return JsonObject().apply {
+                addProperty("enable_thinking", true)
+                addProperty("force_nonempty_content", true)
+            }
+        }
+
         /** Shared client — one connection pool for every CloudLlm instance. */
         private val client: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
+            // Longer than one step's request budget so the budget decides
+            // when the call ends, not the transport read timeout.
+            .readTimeout(REQUEST_BUDGET_MS + 30_000, TimeUnit.MILLISECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .dns(NetworkGuard.PublicDns)
             // H-5: a 307 would re-send the prompt body (and the key) to
@@ -678,7 +1378,9 @@ class CloudLlm(
             client: OkHttpClient? = null,
         ): Result<Probe> =
             withContext(Dispatchers.IO) {
-                if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("No API key saved yet."))
+                if (apiKey.isBlank() && provider?.needsKey != false) {
+                    return@withContext Result.failure(IllegalStateException("No API key saved yet."))
+                }
                 // A-266: this function promises a Result, so a refused key is
                 // one. ApiKey.normalize throws for a value with interior
                 // whitespace; that exception used to escape here and kill the
@@ -724,18 +1426,35 @@ class CloudLlm(
                         val exchange = BrainFacts.Exchange(
                             url = url,
                             model = model,
-                            authorizationSent = true,
+                            authorizationSent = apiKey.isNotBlank(),
                             code = res.code,
-                            body = text.take(600),
+                            // 0.9.51: a probe reply is a completion too. A
+                            // reasoning model can exceed 600 chars before it
+                            // says VORV_KEY_OK; cutting that mid-JSON made a
+                            // working key look retired.
+                            body = if (res.isSuccessful) {
+                                normalizeCompletionBody(text)
+                            } else {
+                                text.take(600)
+                            },
                         )
                         BrainState.recordProbe(exchange)
                         if (!res.isSuccessful) {
                             return Result.failure(
-                                RuntimeException("HTTP ${res.code}: ${text.take(200)}"),
+                                LlmHttpException(res.code, text.take(300)),
                             )
                         }
-                        val json = JsonParser.parseString(text).asJsonObject
-                        val choices = json.getAsJsonArray("choices")
+                        val json = try {
+                            JsonParser.parseString(text).asJsonObject
+                        } catch (e: Exception) {
+                            return Result.failure(
+                                ModelReplyException(
+                                    "HTTP 200, but the reply was not valid JSON (${text.length} chars read). " +
+                                        "The key reached a server, but it did not answer like an OpenAI-compatible provider.",
+                                ),
+                            )
+                        }
+                        val choices = json.get("choices")?.takeIf { it.isJsonArray }?.asJsonArray
                         if (choices == null || choices.size() == 0) {
                             // A-182: ModelRescue only recognises ModelReplyException,
                             // so a 200 with no choices was never rescued. Name the

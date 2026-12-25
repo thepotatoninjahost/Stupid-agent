@@ -20,6 +20,10 @@ data class ComputerEntry(val path: String, val isDir: Boolean, val sizeBytes: Lo
  * is read from there. Without this, a compiled program's output would be
  * invisible to the reader.
  *
+ * Built app projects live in `filesDir/computer/projects`
+ * ([host.vorv.computer.ComputerHome.projectsDir]) and are exposed as
+ * `/projects`, so the project reader sees the apps Vorv really built.
+ *
  * Two places only: this computer and the phone folder the owner picked. A path
  * that leaves the computer's root — by `..` or by a symlink — is refused, never
  * resolved.
@@ -27,6 +31,7 @@ data class ComputerEntry(val path: String, val isDir: Boolean, val sizeBytes: Lo
 class ComputerFiles(
     private val rootfs: File,
     private val homeDir: File = File(rootfs.parentFile ?: rootfs, "home"),
+    private val projectsDir: File? = null,
 ) {
 
     companion object {
@@ -34,6 +39,8 @@ class ComputerFiles(
         const val HOME = "/root"
         /** The computer's root. */
         const val ROOT = "/"
+        /** Built app projects on Vorv's own computer. */
+        const val PROJECTS = "/projects"
         const val MAX_ENTRIES = 300
         const val MAX_READ_BYTES = 200_000
         /** How many paths travel into the prompt. */
@@ -47,12 +54,16 @@ class ComputerFiles(
         /** The app's own computer, at the paths this build really uses. */
         fun forApp(filesDir: File): ComputerFiles {
             val linux = File(filesDir, "linux")
-            return ComputerFiles(File(linux, "rootfs"), File(linux, "home"))
+            return ComputerFiles(
+                File(linux, "rootfs"),
+                File(linux, "home"),
+                File(filesDir, "computer/projects"),
+            )
         }
     }
 
-    /** True when the computer's file system exists on disk. */
-    val ready: Boolean get() = rootfs.isDirectory
+    /** True when the computer's file system or built-app projects exist on disk. */
+    val ready: Boolean get() = rootfs.isDirectory || projectsDir?.isDirectory == true
 
     /** One plain line when the computer cannot be read, or null when it can. */
     fun note(): String? = if (ready) null else NOT_READY
@@ -68,13 +79,29 @@ class ComputerFiles(
     fun resolve(path: String): File? {
         val asked = path.trim()
         if (asked.contains('\u0000')) return null
+        val relative = asked.trimStart('/')
+        if (relative == "projects" || relative.startsWith("projects/")) {
+            val projects = projectsDir ?: return null
+            val base = try {
+                projects.canonicalFile
+            } catch (e: Exception) {
+                return null
+            }
+            if (!base.isDirectory) return null
+            val rest = relative.removePrefix("projects").trimStart('/')
+            val candidate = try {
+                (if (rest.isEmpty()) base else File(base, rest)).canonicalFile
+            } catch (e: Exception) {
+                return null
+            }
+            return if (inside(base, candidate)) candidate else null
+        }
         val base = try {
             rootfs.canonicalFile
         } catch (e: Exception) {
             return null
         }
         if (!base.isDirectory) return null
-        val relative = asked.trimStart('/')
         // The guest's home is a bind of filesDir/linux/home over /root, so the
         // image's own root folder is not where a program's files land.
         if (relative == "root" || relative.startsWith("root/")) {
@@ -101,26 +128,44 @@ class ComputerFiles(
 
     fun list(path: String = HOME): List<ComputerEntry> {
         if (!ready) return emptyList()
+        // A listing inside the guest home or built-app projects is labelled
+        // by its guest path; the rest of the system keeps its own paths.
         val rootBase = try {
-            rootfs.canonicalFile
+            rootfs.takeIf { it.isDirectory }?.canonicalFile
         } catch (e: Exception) {
-            return emptyList()
+            null
         }
-        val dir = resolve(path) ?: return emptyList()
-        if (!dir.isDirectory) return emptyList()
-        // A listing inside the guest home is labelled /root/..., because that is
-        // the path the guest used; the rest of the system keeps its own paths.
         val homeBase = try {
             homeDir.canonicalFile
         } catch (e: Exception) {
             null
         }
-        val inHome = homeBase != null &&
-            (dir.path == homeBase.path || dir.path.startsWith(homeBase.path + File.separator))
-        val base = if (inHome) homeBase!! else rootBase
-        val prefix = if (inHome) HOME else ROOT
+        val projectsBase = try {
+            projectsDir?.takeIf { it.isDirectory }?.canonicalFile
+        } catch (e: Exception) {
+            null
+        }
+        if (path.trim().trimStart('/').isEmpty() && rootBase == null) {
+            return if (projectsBase != null) {
+                listOf(ComputerEntry(PROJECTS, isDir = true, sizeBytes = 0L))
+            } else emptyList()
+        }
+        val dir = resolve(path) ?: return emptyList()
+        if (!dir.isDirectory) return emptyList()
+        val inProjects = projectsBase != null && inside(projectsBase, dir)
+        val inHome = !inProjects && homeBase != null && inside(homeBase, dir)
+        val base = when {
+            inProjects -> projectsBase!!
+            inHome -> homeBase!!
+            else -> rootBase ?: return emptyList()
+        }
+        val prefix = when {
+            inProjects -> PROJECTS
+            inHome -> HOME
+            else -> ROOT
+        }
         val children = dir.listFiles()?.toList().orEmpty()
-        return children
+        val entries = children
             .mapNotNull { child ->
                 val canonical = try {
                     child.canonicalFile
@@ -140,14 +185,29 @@ class ComputerFiles(
                     sizeBytes = if (canonical.isFile) canonical.length() else 0L,
                 )
             }
+            .toMutableList()
+        if (!inProjects && !inHome && rootBase != null && dir.path == rootBase.path && projectsBase != null) {
+            entries += ComputerEntry(PROJECTS, isDir = true, sizeBytes = 0L)
+        }
+        return entries
+            .distinctBy { it.path }
             .sortedWith(compareByDescending<ComputerEntry> { it.isDir }.thenBy { it.path })
             .take(MAX_ENTRIES)
     }
 
-    fun read(path: String, maxBytes: Int = MAX_READ_BYTES): String? {
-        if (!ready) return null
-        val file = resolve(path) ?: return null
-        if (!file.isFile) return null
+    /** The outcome of reading one path, so a failure is not reported as missing. */
+    sealed interface ReadOutcome {
+        data class Text(val text: String) : ReadOutcome
+        data object NotFound : ReadOutcome
+        data class Failed(val reason: String) : ReadOutcome
+    }
+
+    fun readOutcome(path: String, maxBytes: Int = MAX_READ_BYTES): ReadOutcome {
+        if (!ready) return ReadOutcome.NotFound
+        val file = resolve(path) ?: return ReadOutcome.NotFound
+        if (!file.exists()) return ReadOutcome.NotFound
+        if (file.isDirectory) return ReadOutcome.Failed("it is a folder, not a file")
+        if (!file.isFile) return ReadOutcome.Failed("it is not a regular file")
         return try {
             FileInputStream(file).use { stream ->
                 val buffer = java.io.ByteArrayOutputStream(minOf(maxBytes, 64 * 1024))
@@ -158,12 +218,15 @@ class ComputerFiles(
                     if (read <= 0) break
                     buffer.write(chunk, 0, read)
                 }
-                String(buffer.toByteArray(), Charsets.UTF_8)
+                ReadOutcome.Text(String(buffer.toByteArray(), Charsets.UTF_8))
             }
         } catch (e: Exception) {
-            null
+            ReadOutcome.Failed(e.message ?: e.javaClass.simpleName)
         }
     }
+
+    fun read(path: String, maxBytes: Int = MAX_READ_BYTES): String? =
+        (readOutcome(path, maxBytes) as? ReadOutcome.Text)?.text
 
     /** A short version for the prompt: a few paths, or the plain line. */
     fun summary(): Summary {

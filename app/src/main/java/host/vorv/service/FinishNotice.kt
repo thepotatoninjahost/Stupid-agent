@@ -145,7 +145,11 @@ object FinishNotifier {
 
     private fun oneLine(line: String): String {
         val first = line.lineSequence()
-            .map { it.trim().replace(Regex("\\s+"), " ") }
+            .map {
+                it.trim()
+                    .replace(Regex("^\\[uncited\\]\\s*", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("\\s+"), " ")
+            }
             .firstOrNull { it.isNotEmpty() }
             ?: return "No message."
         return if (first.length > LINE_CHARS) first.take(LINE_CHARS - 1) + "…" else first

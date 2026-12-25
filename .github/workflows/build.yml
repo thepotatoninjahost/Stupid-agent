@@ -1,3 +1,6 @@
+# A warning on this project counts as a fault. The owner's sense: a warning
+# becomes a problem, a problem becomes an error, an error can ruin this
+# project. So fix a warning at its cause. Never hide it, never ignore it.
 name: Build Vorv APK
 
 on:
@@ -6,14 +9,18 @@ on:
     # branches named "dependabot/gradle/…" in THIS repo, which matched
     # neither feature/** nor fix/**: every dependency-bump PR used to get
     # ZERO CI (no tests, no compile) before being mergeable.
-    branches: [main, 'feature/**', 'fix/**', 'dependabot/**']
+    branches: [main, 'feature/**', 'fix/**', 'dependabot/**', 'freebuff/**']
+    # A tag push builds the APK and keeps it as a run artifact INSIDE this
+    # private repository. It publishes nothing: the owner forbade releases
+    # (his words are at the end of the build job).
+    tags: ['v*']
   # I-2: pull requests targeting main now run the FULL test + compile gate.
   # Fork PRs used to get nothing at all (their branches live in the fork,
   # where this workflow doesn't exist); same-repo PRs only got push CI by
   # accident of branch naming. PR runs are read-token-safe: keystore
   # decode is skipped (secrets never reach fork PRs → HAS_KEYSTORE=false),
-  # and the artifact deletion/upload/rolling-release steps are gated to
-  # push events below — a read-only fork token can never be asked to write.
+  # and the artifact deletion step is skipped for fork PRs — a read-only
+  # fork token can never be asked to write.
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -125,9 +132,7 @@ jobs:
     # publish a release.
     runs-on: ubuntu-26.04
     permissions:
-      contents: write   # rolling CI release (below): release assets live outside
-                        # the Actions-storage quota, so the installable APKs stay
-                        # downloadable even when the artifact quota is exhausted
+      contents: read    # nothing here writes to the repository or a release
       actions: write    # delete this repo's artifacts from previous runs (below)
     steps:
       - name: Checkout
@@ -165,8 +170,11 @@ jobs:
       - name: Restore forge payload cache
         id: forge-cache
         continue-on-error: true
-        # actions/cache v4
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        # actions/cache v6.1.0 — the first line on node24. v4.3.0 declared
+        # node20, and that runtime is gone: every run that used it raised the
+        # "Node.js 20 is deprecated" annotation (forced onto node24, which the
+        # owner counts as a fault, not a notice).
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             app/src/main/assets/forge
@@ -195,8 +203,8 @@ jobs:
       - name: Save forge payload cache
         if: steps.forge-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         continue-on-error: true
-        # actions/cache v4
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        # actions/cache v6.1.0 — same reason as the restore step above.
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             app/src/main/assets/forge
@@ -249,38 +257,28 @@ jobs:
 
       # --- Actions-storage quota hygiene -----------------------------------
       #
-      # Free accounts get 500 MB of artifact storage SHARED across every
-      # private repo on the account. Each run here produces ~229 MB
-      # (125 MB debug + 103 MB release), so without the two measures below
-      # the quota filled and the upload step started failing on 2026-11-06
-      # ("Artifact storage quota has been hit") while the BUILD itself had
-      # succeeded. The two measures, both applied every run:
+      # This repository is PRIVATE. Artifact storage on GitHub Free is 500 MB
+      # for the whole account (shared with GitHub Packages) and is metered as
+      # accrued GB-hours through the billing cycle: https://docs.github.com/en/billing/concepts/product-billing/github-actions
+      # One run's APK is ~375 MB. GitHub updates artifact storage usage within
+      # 6 to 12 hours, and deleting artifacts stops future accrual but does
+      # not refund GB-hours already accrued this cycle. So the APK artifact is
+      # kept for 7 days only, and every run deletes the repo's older artifacts
+      # before it uploads its own. Branch runs upload the APK too ("Keep the
+      # APK on the run page" runs on every run), so a main-only cleanup let 14
+      # branch APKs (~5.5 GB) pile up from 2026-12-15 to 2026-12-20 until the
+      # monthly allowance was spent and every upload failed with "Artifact
+      # storage quota has been hit". Deleting the old artifacts stops more
+      # accrual; uploads stay blocked until the billing cycle resets or the
+      # owner adds a payment method. (Actions caches do not count toward this
+      # quota: they have a separate 10 GB per-repository allowance.) Nothing
+      # here is published; releasing is forbidden (see the note at the end of
+      # this job).
       #
-      # Visibility note (2026-11-06): the repo is public "for now" (owner's
-      # words), which removes the quota entirely — public-repo artifacts
-      # are free and unlimited. Both measures STAY anyway:
-      #   - "for now" means visibility may flip back to private, where the
-      #     quota applies again with no warning;
-      #   - the cleanup step also keeps the artifacts page at exactly one
-      #   run's worth, private or not.
-      #
-      # 1. The step directly below deletes this repo's artifacts from
-      #    PREVIOUS runs before the new ones are uploaded. Retention-days
-      #    alone cannot do this job — it only ages artifacts out after days,
-      #    while two runs back-to-back are already ~458 MB.
-      #
-      # 2. The installable APKs are ALSO attached to a rolling GitHub
-      #    Release ("ci-latest", step after the uploads). Release assets do
-      #    not consume the Actions-storage quota at all, so the user-facing
-      #    delivery channel works even in the worst case where the shared
-      #    quota is exhausted by other repos on the account.
-      #
-      # Both artifacts remain real artifacts (7-day retention kept for CI
-      # consumers); nothing was removed.
       - name: Delete this repo's artifacts from previous runs
-        # Main only: branch runs upload nothing, so they have nothing to
-        # clean up, and deleting main's artifacts from a fix branch is noise.
-        if: github.ref == 'refs/heads/main'
+        # Every run that uploads also cleans up first. Fork PRs get a
+        # read-only token, so they are the only runs that skip this step.
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         run: |
           gh api --paginate "repos/$GH_REPO/actions/artifacts" \
             -q '.artifacts[] | select(.expired == false) | .id' \
@@ -293,13 +291,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-
-      # continue-on-error, not a silent swallow: an upload that fails because
-      # the ACCOUNT-WIDE shared quota is exhausted (other repos, out of this
-      # repo's control) must not paint a healthy build red — but the failure
-      # is still flagged as a warning annotation, and the run's real gate is
-      # the release-verification step below: if the APKs did not land on the
-      # rolling release, the run goes red. A broken build can never hide.
 
       # P1-4 (review 2026-11): nothing had ever run Android Lint here. The first
       # pass was report-only; it found two errors, both real (a missing
@@ -314,7 +305,7 @@ jobs:
       # payload, which lintDebug's asset merge needs.
       #
       # It also has to run AFTER the artifact cleanup above: that step deletes
-      # every artifact in the repo, including the lint report this one uploads.
+      # every artifact in the repo.
       - name: Android Lint (errors block, warnings do not)
         run: ./gradlew :app:lintDebug --no-daemon --stacktrace
 
@@ -336,195 +327,81 @@ jobs:
                   print(f"  {ids[i]:>3}  {i}")
           PY
 
-      - name: Upload lint report
-        if: always() && github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: lint-report
-          path: |
-            app/build/reports/lint-results-debug.html
-            app/build/reports/lint-results-debug.xml
-          if-no-files-found: warn
-          retention-days: 3
-
-      - name: Upload debug APK artifact
-        continue-on-error: true
-        # Artifacts belong to main; branch runs gate on tests + compile and
-        # upload nothing.
-        if: github.ref == 'refs/heads/main'
-        # actions/upload-artifact v7.0.2
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: Vorv-debug-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 7
-
-      - name: Upload release APK artifact
-        continue-on-error: true
-        if: github.ref == 'refs/heads/main'
-        # actions/upload-artifact v7.0.2
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: Vorv-release-APK
-          path: app/build/outputs/apk/release/app-release-unsigned.apk
-          retention-days: 7
-          if-no-files-found: warn
-
-      - name: Upload signed release APK artifact
-        if: github.ref == 'refs/heads/main' && env.HAS_KEYSTORE == 'true'
-        # actions/upload-artifact v7.0.2
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: Vorv-release-signed-APK
-          path: app/build/outputs/apk/release/app-release.apk
-          retention-days: 7
-          if-no-files-found: error
-
-      # --- Rolling CI release (main only) ----------------------------------
+      # --- The APK and its facts on the run page ---------------------------
       #
-      # H-7 discipline: the signed Release published by the `publish` job is
-      # the production installable, and it stays gated on the release
-      # keystore — a debuggable build must never be presented as the release.
-      # This step is a DIFFERENT thing, labelled honestly as what it is: a
-      # rolling prerelease of the CI output so the APKs remain installable /
-      # signable locally even when the artifact quota is exhausted. Both
-      # files carry their true names and the notes say exactly what each is
-      # (debug = debuggable, test sideload only; release = signed when the
-      # complete keystore is configured, otherwise unsigned and needs
-      # apksigner before install). Replaced on every main push.
-      - name: Publish rolling CI release (main only)
-        if: github.ref == 'refs/heads/main'
+      # The owner reads the run page. A run that built an APK but showed no
+      # artifact read as "nothing was built" on v0.9.42-beta, because every
+      # upload-artifact step in this job was gated to refs/heads/main and the
+      # tag path had none. These two steps run on every run — branch, tag and
+      # pull request — so the file is where he looks. It is the ONLY output
+      # of this workflow, and it stays inside the private repository.
+      #
+      # They sit AFTER the artifact cleanup above: that step deletes every
+      # artifact in the repo on main runs, and an upload before it would be
+      # deleted by it.
+      - name: Read the version this run ships
+        id: vorv-version
         run: |
-          SHORT_SHA=$(git rev-parse --short HEAD)
-          DEBUG_APK=app/build/outputs/apk/debug/app-debug.apk
-          # A-234: AGP names the output app-release.apk when a signing config
-          # is assigned, and app-release-unsigned.apk only when it is not.
-          if [ "$HAS_KEYSTORE" = "true" ]; then
-            RELEASE_APK=app/build/outputs/apk/release/app-release.apk
-            RELEASE_KIND="release-signed"
-            RELEASE_LINE='`app-release.apk`: SIGNED with the release keystore.'
-          else
-            RELEASE_APK=app/build/outputs/apk/release/app-release-unsigned.apk
-            RELEASE_KIND="unsigned release"
-            RELEASE_LINE='`app-release-unsigned.apk`: UNSIGNED. It will not install until signed: apksigner sign --ks <keystore> --out vorv-release.apk app-release-unsigned.apk.'
-          fi
-          test -f "$DEBUG_APK" || { echo "debug APK missing"; exit 1; }
-          test -f "$RELEASE_APK" || { echo "release APK missing: $RELEASE_APK"; exit 1; }
-          # Replace the rolling release wholesale so stale assets can never
-          # linger next to newer ones.
-          gh release delete ci-latest --yes --cleanup-tag || true
-          # Quoted heredoc: backticks stay literal; the SHA goes in via
-          # placeholder substitution so no expansion happens inside the block.
-          NOTES=$(cat <<'EOF'
-          Automated CI output of commit __SHA__ — NOT a signed release.
+          set -euo pipefail
+          NAME=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts | head -1)
+          CODE=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts | head -1)
+          test -n "$NAME"
+          test -n "$CODE"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
 
-          - `app-debug.apk`: debug-signed, debuggable. Sideloadable for testing (Settings → Apps → Special access → Install unknown apps → allow the browser, then tap the APK).
-          - __RELEASE_LINE__
-
-          A proper signed release is published by the publish job when the RELEASE_KEYSTORE_* secrets are configured.
-          EOF
-          )
-          NOTES=${NOTES/__SHA__/$SHORT_SHA}
-          NOTES=${NOTES/__RELEASE_LINE__/$RELEASE_LINE}
-          gh release create ci-latest "$DEBUG_APK" "$RELEASE_APK" \
-            --prerelease \
-            --title "Vorv CI build $SHORT_SHA (debug + $RELEASE_KIND)" \
-            --notes "$NOTES"
-          # The real gate: both APKs must be on the release. If not, red run.
-          for f in "$(basename "$DEBUG_APK")" "$(basename "$RELEASE_APK")"; do
-            gh release view ci-latest --json assets \
-              -q ".assets[].name" | grep -Fx "$f" \
-              || { echo "MISSING on ci-latest release: $f"; exit 1; }
-          done
-          echo "rolling ci-latest release verified: both APKs present"
-
-          # A versioned copy that survives the next push: ci-latest is replaced
-          # wholesale on every main push, so a link to it goes stale and the
-          # owner gets a 404 the next time he taps the bookmark on his phone.
-          # This tag is the app's own versionName, so the link for a build he is
-          # running never moves, and re-running the same version is harmless.
-          VERSION_NAME=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts | head -1)
-          TAG="v$VERSION_NAME"
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --prerelease \
-              --title "Vorv $VERSION_NAME" \
-              --notes "Vorv $VERSION_NAME, built from commit $SHORT_SHA.
-
-          The APK here is debug-signed: it installs on the phone (Settings → Apps → Special access → Install unknown apps → allow the browser, then tap the file). It is NOT release-signed, because the RELEASE_KEYSTORE_* secrets are not configured; a debug build is debuggable and must not be called a production release.
-
-          Created by an AI agent (Lemon Code) on behalf of the repository owner."
-          fi
-          # `gh release upload file#name` sets only the asset's *label*, not its
-          # file name (learned by this step failing on v0.9.9), so the file is
-          # copied to the name the phone should show and uploaded under it.
-          cp "$DEBUG_APK" "Vorv-$VERSION_NAME.apk"
-          gh release upload "$TAG" "Vorv-$VERSION_NAME.apk" --clobber
-          # One asset per version: drop anything left from an earlier attempt.
-          gh release view "$TAG" --json assets \
-            -q '.assets[] | select(.name != "Vorv-'"$VERSION_NAME"'.apk") | .name' \
-            | while read -r stale; do
-                [ -n "$stale" ] && gh release delete-asset "$TAG" "$stale" -y
-              done
-          gh release view "$TAG" --json assets -q '.assets[].name' \
-            | grep -Fx "Vorv-$VERSION_NAME.apk" \
-            || { echo "MISSING on $TAG: Vorv-$VERSION_NAME.apk"; exit 1; }
-          echo "versioned release verified: $TAG carries Vorv-$VERSION_NAME.apk"
+      # The facts file is for a reader with no computer and no tools: five
+      # lines, one fact each, readable in the GitHub file view. The values are
+      # read from the finished APK, not copied from the source tree, and the
+      # versionCode is checked against app/build.gradle.kts so the file cannot
+      # describe a different build than the one uploaded.
+      - name: Collect the installable APK and its facts
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -f "$APK" || { echo "debug APK missing"; exit 1; }
+          VERSION_NAME="${{ steps.vorv-version.outputs.name }}"
+          VERSION_CODE="${{ steps.vorv-version.outputs.code }}"
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          BADGING=$("$BT/aapt2" dump badging "$APK")
+          PKG=$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          CODE_IN_APK=$(printf '%s\n' "$BADGING" | sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p")
+          test "$CODE_IN_APK" = "$VERSION_CODE" || {
+            echo "APK versionCode $CODE_IN_APK does not match gradle $VERSION_CODE"
+            exit 1
+          }
+          BYTES=$(stat -c%s "$APK")
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          mkdir -p artifact
+          cp "$APK" "artifact/Vorv-$VERSION_NAME.apk"
+          {
+            echo "versionCode: $VERSION_CODE"
+            echo "versionName: $VERSION_NAME"
+            echo "package: $PKG"
+            echo "bytes: $BYTES"
+            echo "sha256: $SHA"
+          } > artifact/build-facts.txt
+          cat artifact/build-facts.txt
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          ANDROID_HOME: /usr/local/lib/android/sdk
 
-  # ---------------------------------------------------------------- publish
-  # Publish a Release only on main, and only when a release keystore is
-  # configured — a debuggable debug build must never be the installable
-  # artifact (audit finding H-7). Feature branches build + test only.
-  publish:
-    name: Publish signed release
-    needs: [test, build]
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout (for the short SHA)
-        # actions/checkout v7.0.1
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-      - name: Check release keystore is configured
-        if: env.HAS_KEYSTORE != 'true'
-        run: |
-          echo "::warning::RELEASE_KEYSTORE_* secrets are not configured — skipping the GitHub Release. The CI-built debug APK remains available as a workflow artifact, but it is NOT an installable release build."
-
-      - name: Download signed release APK
-        if: env.HAS_KEYSTORE == 'true'
-        # actions/download-artifact v8.0.2
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - name: Keep the APK on the run page
+        # actions/upload-artifact v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: Vorv-release-signed-APK
-          path: release/
+          name: Vorv-${{ steps.vorv-version.outputs.name }}-apk
+          path: artifact/
+          retention-days: 7
+          # An empty upload must be red, never a quiet warning: a green run
+          # with no artifact is the exact failure this step exists to end.
+          if-no-files-found: error
+          # The APK is already deflated; zipping it again only costs time.
+          compression-level: 0
 
-      - name: Compute short SHA and app version
-        if: env.HAS_KEYSTORE == 'true'
-        run: |
-          echo "SHORT_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
-          # Audit L-3: derive the release tag from the ACTUAL versionName in
-          # app/build.gradle.kts instead of a hardcoded stale version.
-          VERSION_NAME=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts | head -1)
-          echo "APP_VERSION=$VERSION_NAME" >> "$GITHUB_ENV"
-
-      - name: Publish Release
-        if: env.HAS_KEYSTORE == 'true'
-        # softprops/action-gh-release v3.0.4
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3
-        with:
-          tag_name: v${{ env.APP_VERSION }}-${{ env.SHORT_SHA }}
-          name: Vorv build ${{ env.SHORT_SHA }}
-          body: |
-            Vorv — local-first autonomous agent.
-
-            **Install:** Settings → Apps → Special access → Install unknown apps → Chrome → Allow. Then tap the APK below.
-
-            **First run:** Open Vorv → Files tab → grant a workspace folder → Setup tab → set LLM mode (cloud needs API key; local needs a one-time model download).
-
-            **Linux system:** Setup → Linux System → TEST. This build contains its own computer (Debian 12 under proot, no root, no Termux); packages install with `apt-get update && apt-get install -y <name>`. TEST prints one line per stage — loader, proot, guest start, guest output — so a failure names the stage it failed at instead of just saying "no Linux".
-          files: release/app-release.apk
-          prerelease: true
+      # --- Publishing is forbidden -----------------------------------------
+      # The owner's rule, in his words: "THIS IS MY APP. THIS IS MY AGENT. THIS
+      # IS MY PROJECT. NOBODY ELSE IS TO SEE IT. NOBODY ELSE IS TO USE IT.
+      # VORV IS MINE ONLY!" No step in this workflow may create or update a
+      # GitHub Release, upload a release asset, or share a link. The run
+      # artifact above is the only output, and only the account owner can see
+      # it inside this private repository.

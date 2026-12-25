@@ -3,7 +3,9 @@ package host.vorv.llm.provider
 import host.vorv.llm.CloudLlm
 import host.vorv.llm.Llm
 import host.vorv.llm.LlmHttpException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -95,6 +97,24 @@ class ProviderChainLlmTest {
     }
 
     @Test
+    fun `a malformed 200 reply is rethrown as itself and does not rest the door`() = runBlocking {
+        // 0.9.54 real-screen: a 200 non-JSON reply was recorded as a dead
+        // address, rested the only door for 60 s, and the next send said
+        // "Every free door is resting right now" instead of the real failure.
+        first.enqueue(MockResponse().setResponseCode(200).setBody("<html>gateway</html>"))
+        val chain = chain(route("alive", first))
+
+        val error = runCatching {
+            chain.step(messages, emptyList<Llm.ToolSpec>())
+        }.exceptionOrNull()
+
+        assertTrue("the real failure must be kept, got $error", error is host.vorv.llm.NonRetryableLlmException)
+        assertTrue(error!!.message!!.contains("not a completion object"))
+        assertFalse("an HTTP 200 reply must not put the door to rest", chain.router.cooling("alive"))
+        assertEquals(200, chain.router.state("alive").code)
+    }
+
+    @Test
     fun `a malformed request is not retried at another provider`() = runBlocking {
         first.enqueue(status(400, """{"error":"messages[0].role is invalid"}"""))
         val chain = chain(route("strict", first), route("other", second))
@@ -179,17 +199,17 @@ class ProviderChainLlmTest {
 
     @Test
     fun `the route builder puts the chosen provider first and only keyed ones after it`() {
-        val keys = mapOf("openrouter" to "okey", "huggingface" to "hkey")
+        val keys = mapOf("nvidia" to "okey", "huggingface" to "hkey")
         val routes = ProviderChainLlm.routes(
             chosen = ProviderRegistry.byId(ProviderRegistry.DEFAULT_ID)!!,
-            chosenBaseUrl = "https://openrouter.ai/api/v1",
+            chosenBaseUrl = "https://integrate.api.nvidia.com/v1",
             chosenModelId = "qwen/qwen3-coder",
             keyFor = { keys[it.id] ?: "" },
         )
 
-        assertEquals("openrouter", routes.first().providerId)
+        assertEquals("nvidia", routes.first().providerId)
         assertEquals("qwen/qwen3-coder", routes.first().modelId)
-        assertEquals(listOf("openrouter", "huggingface"), routes.map { it.providerId })
+        assertEquals(listOf("nvidia", "huggingface"), routes.map { it.providerId })
         assertTrue("the model must be named", routes[1].label.contains("·"))
         assertTrue("a keyed provider keeps its own address", routes[1].baseUrl.contains("huggingface.co"))
     }
@@ -202,7 +222,7 @@ class ProviderChainLlmTest {
     fun `a removed saved model is replaced, not sent first`() {
         val routes = ProviderChainLlm.routes(
             chosen = ProviderRegistry.byId(ProviderRegistry.DEFAULT_ID)!!,
-            chosenBaseUrl = "https://openrouter.ai/api/v1",
+            chosenBaseUrl = "https://integrate.api.nvidia.com/v1",
             chosenModelId = "openai/gpt-oss-20b",
             keyFor = { if (it.id == ProviderRegistry.DEFAULT_ID) "k" else "" },
         )
@@ -213,15 +233,15 @@ class ProviderChainLlmTest {
             "a removed model must never be sent: ${chosen.modelId}",
             ProviderRegistry.isRemovedModelId(chosen.modelId),
         )
-        assertEquals("openrouter/free", chosen.modelId)
+        assertEquals("nvidia/nemotron-3-ultra-550b-a55b", chosen.modelId)
     }
 
     @Test
     fun `a removed fallback suggestion is skipped`() {
-        val keys = mapOf("openrouter" to "okey", "huggingface" to "hkey")
+        val keys = mapOf("nvidia" to "okey", "huggingface" to "hkey")
         val routes = ProviderChainLlm.routes(
             chosen = ProviderRegistry.byId(ProviderRegistry.DEFAULT_ID)!!,
-            chosenBaseUrl = "https://openrouter.ai/api/v1",
+            chosenBaseUrl = "https://integrate.api.nvidia.com/v1",
             chosenModelId = "qwen/qwen3-coder",
             keyFor = { keys[it.id] ?: "" },
             modelFor = { "glm-4.6" },
@@ -232,6 +252,46 @@ class ProviderChainLlmTest {
             "deepseek-ai/DeepSeek-V4.1-Flash:fastest",
             routes.first { it.providerId == "huggingface" }.modelId,
         )
+    }
+
+    /**
+     * A 550B reasoning model writing a whole file can take more than 45 s to
+     * answer one tool call. The chain's per-door cut must not be shorter than
+     * the engine's own request budget (CloudLlm.REQUEST_BUDGET_MS): otherwise
+     * a working reply is thrown away, the only keyed door is put to rest, and
+     * the kernel ends the task on iteration 1.
+     */
+    @Test
+    fun `a slow reply that is inside the engine budget is not cut off`() = runTest {
+        val chain = ProviderChainLlm(
+            routes = listOf(
+                ProviderChainLlm.Route(
+                    providerId = "nvidia",
+                    label = "NVIDIA · nvidia/nemotron-3-ultra-550b-a55b",
+                    baseUrl = "https://example.invalid/v1",
+                    apiKey = "key-nvidia",
+                    modelId = "nvidia/nemotron-3-ultra-550b-a55b",
+                ),
+            ),
+            engineFor = {
+                object : Llm {
+                    override val label = "slow cloud stand-in"
+                    override suspend fun step(
+                        messages: List<Llm.Message>,
+                        tools: List<Llm.ToolSpec>,
+                    ): Llm.LlmResponse {
+                        delay(60_000L) // 60 s of model time, inside the engine's 150 s budget
+                        return Llm.LlmResponse.Text("the 550B model answered", done = true)
+                    }
+                }
+            },
+        )
+
+        val response = chain.step(messages, emptyList())
+
+        assertEquals("the 550B model answered", (response as Llm.LlmResponse.Text).content)
+        assertEquals("NVIDIA · nvidia/nemotron-3-ultra-550b-a55b", chain.answeredBy)
+        assertNull("a door that answered must not be put to rest", chain.router.restingUntil("nvidia"))
     }
 
     @Test

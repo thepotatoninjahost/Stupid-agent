@@ -56,6 +56,15 @@ class FinishNoticeTest {
         n.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
 
     @Test
+    fun `the internal uncited marker never reaches the notification body`() {
+        // 0.9.54 real screen: the background task notification preview read
+        // "[uncited] word1 word2 word3..." — the chat chip marker leaked into
+        // the system shade.
+        val body = FinishNotifier.bodyOf(notice(line = "[uncited] The build finished."))
+        assertEquals("The build finished.", body)
+    }
+
+    @Test
     fun `a finished task while Vorv is hidden posts one notice with its name, ending and result`() {
         val result = FinishNotifier.post(context, notice(), enabled = true, appVisible = false)
 

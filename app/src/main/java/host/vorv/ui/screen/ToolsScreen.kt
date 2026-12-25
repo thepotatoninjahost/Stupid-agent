@@ -19,9 +19,13 @@ import host.vorv.ui.theme.*
  * so instead of a hardcoded READY. Every other tool in this inventory has no
  * build-time system behind it.
  */
-internal fun toolBadge(name: String, linuxAvailable: Boolean): Pair<String, Boolean> =
+internal fun toolBadge(name: String, linuxAvailable: Boolean, linuxBlocked: Boolean = false): Pair<String, Boolean> =
     when {
         name != "shell" && name != "linux_run" -> "READY" to true
+        // The payload is in the APK, but this x86_64 phone runs it through ARM
+        // translation, where proot aborts before the guest starts. Saying
+        // READY here would be a claim the phone cannot keep.
+        linuxBlocked -> "CANNOT RUN" to false
         linuxAvailable -> "READY" to true
         else -> "NO SYSTEM" to false
     }
@@ -33,9 +37,9 @@ fun ToolsScreen(state: AgentState) {
     // while 24 were registered, and self_update was missing while 25 were
     // registered (#204). Register a tool and add it here in the same change.
     val ready = listOf(
-        "memory_write" to "Persist a fact for future sessions (Room + FTS4)",
-        "memory_recall" to "FTS4 keyword search + LIKE fallback",
-        "memory_web" to "Inspect the associative knowledge web: stats, keyword query, one node by id — the graph that grows from every chat and task",
+        "memory_write" to "Persist a fact for future sessions; it joins the meaning index when the find-by-meaning setting is on",
+        "memory_recall" to "Find memories by meaning and relation (near notes and notes linked through other notes), match a certain word or phrase on request, or fetch one memory in full by id",
+        "memory_web" to "Inspect the associative knowledge web: stats, meaning/relation/word-or-phrase query, one node by id, and notes linked near or through other notes — the graph that grows from every chat and task",
         "js_exec" to "Rhino sandbox: ClassShutter, no Java interop, 5s budget",
         "computer_run" to "Run a program on the app's own computer: js (sandboxed JavaScript, no file/network) or python (the sandboxed interpreter); real output under a hard deadline",
         "file_read" to "Read a file from granted workspace (SAF, 50KB cap)",
@@ -53,7 +57,7 @@ fun ToolsScreen(state: AgentState) {
         "schedule_cancel" to "Cancel pending reminders by title or all",
         "browser_automate" to "Headless WebView: http/https only, no file://, private hosts blocked",
         "web_test" to "Serve a built web app on loopback, load it in a real WebView, run your checks and save a screenshot — a pass/fail verdict, not a guess",
-        "build_app" to "Compile a project on the phone into a signed APK (Main.java entry point); the APK native_test then installs",
+        "build_app" to "Compile a project (AndroidManifest.xml, Kotlin sources, res/ resources) into a signed APK, run native_test on that exact APK, and report what it saw — ok only when the phone test passes",
         "native_test" to "Install the APK you built, open it, and tap through your steps with a pass/fail for each — needs Vorv app testing enabled in Settings > Accessibility",
         "brain" to "Train and query Vorv's own small on-device model (train/generate/status), reporting the loss before and after; the weights persist across restarts",
         "self_update" to "Change Vorv's own code through GitHub: push files, watch the build machine test and rebuild it, then install the new APK after it is hash-checked and you approve",
@@ -86,7 +90,7 @@ fun ToolsScreen(state: AgentState) {
 
         item { Text("Registered", color = Success, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
         items(ready) { (name, desc) ->
-            val (badge, readyNow) = toolBadge(name, state.linuxAvailable)
+            val (badge, readyNow) = toolBadge(name, state.linuxAvailable, state.linuxTranslationBlocked)
             Surface(shape = RoundedCornerShape(10.dp), color = SurfaceVariant, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(10.dp)) {
                     Row {

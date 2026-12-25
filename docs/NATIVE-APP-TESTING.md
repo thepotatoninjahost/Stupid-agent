@@ -42,37 +42,43 @@ Same rule as `web_test`: a run that verified nothing is reported as
 
 ## Verified here
 
-- `:app:compileDebugKotlin` and `:app:assembleDebug` succeed; the produced
-  `app-debug.apk` (host.vorv 0.8.0) was inspected with `aapt2 dump`; the current
-  0.9.37 build has not been re-inspected. At 0.8.0 it really
-  contains the accessibility service with
-  `BIND_ACCESSIBILITY_SERVICE`, its intent filter and its config meta-data, and
-  `REQUEST_INSTALL_PACKAGES`.
+- `:app:compileDebugKotlin`, `:app:assembleDebug` and the JVM/emulator tests
+  pass on the 0.9.65-beta tree; `app-debug.apk` contains the accessibility
+  service `.nativeapp.UiAutomationService` with `BIND_ACCESSIBILITY_SERVICE`,
+  its intent filter and config meta-data, and `REQUEST_INSTALL_PACKAGES`.
 - The accessibility config XML is resource-linked into the APK (a malformed one
   fails the build).
+- `NativeTestTool` refuses to run while the service is off and refuses a run
+  with no steps; `BuildAppTool` requires steps and runs `NativeTestTool` on the
+  exact APK, so `BUILD OK` means the phone test passed.
+- The workspace now has an Android emulator (`emulator-5554`); the debug APK is
+  installed and launched there as the final-sweep app check.
 
 ## Not verified here, and why
 
-This workspace has no phone and no emulator, so these can only be confirmed on
-the S25: an actual install session completing, the launch intent resolving,
-the accessibility tree being readable, and a tap landing. The code compiles
-and the APK is correct; a device run is the last step and it happens on the
-user's phone, not here.
+A complete `native_test` install → launch → read accessibility tree → tap run
+against a separate built app has not been observed in this workspace. The
+emulator is available, but the owner's S25 is the target device and the
+accessibility grant plus a real app drive still need a device run on his phone
+(or an emulator setup with the service enabled by hand). The code compiles,
+the APK is correct, and the unit tests pin the rules; that full device run is
+the last step.
 
 ## The remaining gap: building the APK on the phone
 
-Building an APK needs a compiler (`kotlinc`/`javac`), a dexer (`d8`) and a
-resource packager (`aapt2`). The APK now ships an arm64 JVM payload
-(`libforge-java.so` + `libjvm.so`) and `PhoneBuilder` packs the result, so the
-missing component is no longer the JVM. Two honest routes:
+The APK ships an arm64 JVM payload (`libforge-java.so` + `libjvm.so`), `d8`,
+and the resource compiler (`ResCompiler`, `ResTableWriter`, `BinaryXml`).
+`AppScaffold`/`AppJob` generate Kotlin, layouts, values and adaptive/PNG
+icons; `PhoneBuilder` compiles Kotlin/Java, dexes, packs resources and icons,
+and refuses a source without `host.vorv.app.Main`. `build_app` requires
+`steps` and always runs `native_test`; `AppJob.testOnPhone` is the app-build
+tab path. Two honest routes remain:
 
 1. **Build off-device, test on-device (works today).** A GitHub Actions
    workflow builds the APK on a real runner; the app downloads the artifact to
    its own computer and then `native_test` installs, opens and taps through it.
    The phone still does the part the user cares about — using the app.
-2. **Build on-device (implemented, needs the phone to verify).** `PhoneBuilder`
-   compiles Java with the packaged JVM, dexes with `d8`, packs with `aapt2`,
-   stores and 4-byte-aligns `resources.arsc`, and refuses a source that does not
-   produce `host.vorv.app.Main`. Unit tests cover the argv, packaging and
+2. **Build on-device (implemented, needs the phone to verify).** Unit tests
+   cover the scaffold, resource table, icons, compile argv, packaging and
    launcher rules; a full on-device build → install → drive run has not been
    observed yet, so it is not promised beyond that.

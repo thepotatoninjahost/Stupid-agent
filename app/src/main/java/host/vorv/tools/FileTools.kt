@@ -203,6 +203,8 @@ class FileReadTool(private val appContext: Context) : Tool {
                         citation = Citation("file", file.uri.toString(), "file: $path"),
                     )
                 } ?: ToolResult(ok = false, output = "", error = "Could not open stream", durationMs = System.currentTimeMillis() - t0)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 ToolResult(ok = false, output = "", error = "Read failed: ${e.message}", durationMs = System.currentTimeMillis() - t0)
             }

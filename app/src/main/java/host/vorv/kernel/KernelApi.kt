@@ -91,6 +91,9 @@ sealed class TraceStep {
         val toolCalls: Int,
         val elapsedMs: Long,
     ) : TraceStep()
+
+    /** Live text from a streaming model call; [reset] starts a fresh bubble. */
+    data class Streaming(val delta: String, val reset: Boolean = false) : TraceStep()
 }
 
 /** The tool list stays a plain List<Tool> — tools are dispatchable directly. */

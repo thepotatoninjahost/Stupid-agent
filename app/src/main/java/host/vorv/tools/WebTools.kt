@@ -80,7 +80,13 @@ class WebSearchTool(
         val query = input.get("query")?.takeIf { !it.isJsonNull }?.asString
             ?: return@withContext ToolResult(ok = false, output = "", error = "missing query",
                 durationMs = System.currentTimeMillis() - t0)
-        val num = (input.get("num")?.takeIf { !it.isJsonNull }?.asInt ?: 5).coerceIn(1, 10)
+        val requestedNum = input.get("num")?.takeIf { !it.isJsonNull }?.asInt ?: 5
+        val num = requestedNum.coerceIn(1, 20)
+        val numNote = if (requestedNum != num) {
+            "You asked for $requestedNum results; this search accepts 1-20, so it returned at most $num."
+        } else {
+            ""
+        }
 
         val configured = page.url().trim().ifBlank { DEFAULT_SEARCH_PAGE }
         val url = buildSearchUrl(configured, query)
@@ -93,21 +99,36 @@ class WebSearchTool(
 
         val raw = try {
             browser.results(url, ctx)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             return@withContext ToolResult(
                 ok = false, output = "", error = "web_search failed: ${e.message}",
                 durationMs = System.currentTimeMillis() - t0,
             )
         }
-        val hits = parseSearchResults(raw).distinctBy { it.url }.take(num)
+        val parsed = parseSearchResultsDetailed(raw)
+        if (parsed.error != null) {
+            return@withContext ToolResult(
+                ok = false,
+                output = "",
+                error = "web_search failed: the search page returned an unreadable result — " +
+                    "${parsed.error}. No results were read; the page may be a bot check or " +
+                    "the results scraper may have broken.",
+                durationMs = System.currentTimeMillis() - t0,
+            )
+        }
+        val hits = parsed.hits.distinctBy { it.url }.take(num)
         if (hits.isEmpty()) {
+            val noResults = "No results for '$query' on $configured. The page may be a bot check or may show no links."
             return@withContext ToolResult(
                 ok = true,
-                output = "No results for '$query' on $configured. The page may be a bot check or may show no links.",
+                output = if (numNote.isBlank()) noResults else "$noResults\n$numNote",
                 durationMs = System.currentTimeMillis() - t0,
             )
         }
         val sb = StringBuilder("Searched $url")
+        if (numNote.isNotBlank()) sb.appendLine().append(numNote)
         hits.forEach { hit ->
             sb.appendLine()
             sb.appendLine("• ${hit.title}")
@@ -139,23 +160,47 @@ internal fun buildSearchUrl(page: String, query: String): String? {
  * quoted string when the script returns a string, so both forms are accepted.
  * Bad entries are dropped; the caller sees only real http(s) links.
  */
-internal fun parseSearchResults(raw: String): List<SearchHit> {
+internal data class SearchParseResult(
+    val hits: List<SearchHit>,
+    /** Non-null when the browser reply was not readable scraper JSON. */
+    val error: String?,
+)
+
+/**
+ * Finding 12: separates a real empty list (`[]`) from a broken/blank reply.
+ * The latter is an error with its cause, never "the web had no results".
+ */
+internal fun parseSearchResultsDetailed(raw: String): SearchParseResult {
     val text = raw.trim()
-    if (text.isEmpty() || text == "null") return emptyList()
+    if (text.isEmpty()) return SearchParseResult(emptyList(), "the browser returned an empty reply")
+    if (text == "null") return SearchParseResult(emptyList(), "the browser returned null scraper data")
     val json = try {
         val e = JsonParser.parseString(text)
         if (e.isJsonPrimitive && e.asJsonPrimitive.isString) e.asString else text
     } catch (e: Exception) {
         Attempt.note("read the search page result", e)
-        text
+        return SearchParseResult(
+            emptyList(),
+            "the reply was not valid JSON (${e.javaClass.simpleName}: ${e.message ?: "no message"})",
+        )
     }
     val arr = try {
-        JsonParser.parseString(json).asJsonArray
+        val parsed = JsonParser.parseString(json)
+        if (!parsed.isJsonArray) {
+            return SearchParseResult(
+                emptyList(),
+                "the reply was JSON but not a list of results (${parsed.javaClass.simpleName})",
+            )
+        }
+        parsed.asJsonArray
     } catch (e: Exception) {
         Attempt.note("read the search page result", e)
-        return emptyList()
+        return SearchParseResult(
+            emptyList(),
+            "the reply could not be parsed (${e.javaClass.simpleName}: ${e.message ?: "no message"})",
+        )
     }
-    return arr.mapNotNull { el ->
+    val hits = arr.mapNotNull { el ->
         val o = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
         val u = o.get("u")?.takeIf { !it.isJsonNull }?.asString ?: return@mapNotNull null
         if (!u.startsWith("http://") && !u.startsWith("https://")) return@mapNotNull null
@@ -165,7 +210,11 @@ internal fun parseSearchResults(raw: String): List<SearchHit> {
             snippet = o.get("s")?.takeIf { !it.isJsonNull }?.asString.orEmpty(),
         )
     }
+    return SearchParseResult(hits, null)
 }
+
+internal fun parseSearchResults(raw: String): List<SearchHit> =
+    parseSearchResultsDetailed(raw).hits
 
 /**
  * Runs inside the loaded results page. Result containers of common engines
@@ -179,7 +228,7 @@ internal val SEARCH_RESULTS_JS = """
   var out=[], seen={};
   var strong=document.querySelectorAll('.result__a, .result__title a, .b_algo h2 a, #search a[href], .g a[href]');
   var anchors=strong.length?strong:document.querySelectorAll('a[href]');
-  for(var i=0;i<anchors.length&&out.length<10;i++){
+  for(var i=0;i<anchors.length&&out.length<20;i++){
     var a=anchors[i], u=a.href||'';
     if(!/^https?:\/\//i.test(u)) continue;
     // DuckDuckGo wraps results as //duckduckgo.com/l/?uddg=<target>; unwrap it
@@ -354,6 +403,8 @@ class WebFetchTool(
                     citation = Citation("web", res.request.url.toString(), "url"),
                 )
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: IOException) {
             ToolResult(ok = false, output = "", error = "web_fetch failed: ${e.message}",
                 durationMs = System.currentTimeMillis() - t0)
