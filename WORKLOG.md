@@ -1,3 +1,16 @@
+## 2026-12-25 (3) — the install road is proven: run 51761133447 published 0.9.78-beta
+
+The previous entry ended with "not yet proven: that the publish step succeeds on GitHub". It is proven now.
+
+- Run `51761133447` ("Build Vorv APK", commit `ac0d118`) — **completed, success**, 16 minutes, both jobs green (unit tests + sandbox self-test; build debug + release APKs, including the payload gate, the update-key gate, Android Lint and the publish step).
+- Release `ci-latest` now reads "Vorv - latest build", tag moved to `ac0d118`, and carries exactly two assets:
+  - `Vorv-0.9.78-beta.apk` — **378,652,222 bytes**, sha256 `d27010b42494463c16cf1586735e3e0815162fb82aeb0c12cf9daa2c9f95140c`
+  - `build-facts.txt` — `versionCode: 125`, `versionName: 0.9.78-beta`, `package: host.vorv`, `bytes: 378652222`, `sha256: d27010b4…140c`
+- The old assets (`app-debug.apk`, `app-release-unsigned.apk` from 2026-12-15) were deleted by the step as designed, so the page holds one app file, not a pile. `HEAD` on the asset URL returns `200` with `content-length: 378652222`, matching the facts file.
+- The byte count differs from the local build recorded in the first entry today (378,652,246) by 24 bytes: these are two separate builds of the same tree, not the same file. The published file is the CI build, and its own facts file is the authority for what shipped.
+
+**Still true, and the owner's call:** this repository is public, so the release page — and the APK on it — can be downloaded by anyone who finds the repo. Nothing here changed that; making it private again changes CI cost and needs a decision, so it was not touched.
+
 ## 2026-12-25 (2) — the install road is back: every build on main publishes to ci-latest
 
 **What the owner said, and where it came from.** After the merge, he was told the finished app had no way onto his phone. His answer, in his words: "GitHub is supposed to build the app so I can then download and install it." and "I never forbid any release build… I just didn't see the point in it." Asked directly whether to put it back: "Yes, put it back."
