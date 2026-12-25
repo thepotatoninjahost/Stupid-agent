@@ -21,6 +21,8 @@
 
 **Not proven on the phone.** No install and no live provider call this session. Dropping Hugging Face is proven by unit tests and by reading the route builder, not by watching it run on the S25. The next `main` build is the proof.
 
+**Proven on the build road.** The push of `a8b6c33` ran "Build Vorv APK" `51808724189` to **completed / success**, and `ci-latest` now carries `Vorv-0.9.82-beta.apk` with `build-facts.txt`: `versionCode: 129`, `versionName: 0.9.82-beta`, `bytes: 281565407`, sha256 `a25df46e…02ca`. That is the installable file for his phone; behaviour on the device is still not watched.
+
 **What is still not built (the real gap).** This stops paying, but Vorv does not yet skip a model that is *paid, refused or resting for his specific keys* by consulting the live model list and the router's rest/refused state. That is the next piece, and it is honest to call it not-yet-done rather than imply free-only covers it.
 
 ## 2026-12-25 (6) — the owner can reorder the coder list on the phone (0.9.81-beta, code 128)
