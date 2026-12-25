@@ -26,6 +26,8 @@
 
 **Not proven on the phone.** No install, no live provider call, and no real `GET /models` watched this session. The skipping, model-level rest, catalog filtering and ranking are proven by unit tests (including a local HTTP-free fake engine and a seeded catalog) and by reading every call site — not by watching it run on the S25. The next `main` build is the proof.
 
+**Proven on the build road.** The push of `16ea732` ran "Build Vorv APK" `51816453947` to **completed / success**, and `ci-latest` now carries `Vorv-0.9.83-beta.apk` with `build-facts.txt`: `versionCode: 130`, `versionName: 0.9.83-beta`, `bytes: 281598403`, sha256 `c6b7e23c…102c`. (The earlier WORKLOG-only rebuild of `6986003` failed one unrelated, flaky test, `AppResumeReconcileTest`, on unchanged code that had just passed its own `main` build; the source build for this feature is green.)
+
 ## 2026-12-25 (7) — free means free: no paid model is ever used, and the arrows are gone (0.9.82-beta, code 129)
 
 
