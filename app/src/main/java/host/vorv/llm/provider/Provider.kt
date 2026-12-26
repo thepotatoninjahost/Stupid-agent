@@ -40,7 +40,7 @@ data class Provider(
     val needsKey: Boolean = true,
     /**
      * Minutes this provider rests after it says "too many requests". Each
-     * door has its own pace (NVIDIA allows 40 a minute, SambaNova 20 a day),
+     * door has its own pace (NVIDIA allows 40 a minute, Groq 1,000 a day),
      * so the rest is a property of the door, not one number for all of them.
      */
     val rateRestMinutes: Long = 1L,
@@ -74,9 +74,13 @@ data class Provider(
  * The routes the app ships with: free or bring-your-own, and only those.
  *
  * The owner does not pay for a model and does not want a wall of provider
- * buttons, so this list is deliberately short — OpenRouter (free ids), Hugging
- * Face (a router, honestly labelled as paid), and the owner's own address.
- * Anything else is added as Custom, not compiled in.
+ * buttons, so this list is deliberately short — NVIDIA, Groq, Google Gemini,
+ * OpenRouter (free ids), Lightning, Hugging Face (a router, honestly labelled
+ * as paid), and the owner's own address. Anything else is added as Custom, not
+ * compiled in.
+ *
+ * SambaNova and Cloudflare Workers AI were removed on 2026-12-26: the owner
+ * reported that getting an API key from either was too difficult.
  */
 object ProviderRegistry {
 
@@ -184,37 +188,6 @@ object ProviderRegistry {
             dailyRestMinutes = 6 * 60L,
         ),
         Provider(
-            id = "sambanova",
-            label = "SambaNova",
-            baseUrl = "https://api.sambanova.ai/v1",
-            freeTier = true,
-            capability = Provider.Capability.CODE,
-            defaultModel = "DeepSeek-V3.1",
-            suggestions = listOf("DeepSeek-V3.1", "Meta-Llama-3.3-70B-Instruct"),
-            // Their rate-limits page: 20 requests a minute, 20 a day, 200k
-            // tokens a day while no payment method is linked.
-            notes = "Free with no card: 20 requests a minute and 20 a day, so it runs out early.",
-            rateRestMinutes = 1L,
-            dailyRestMinutes = 6 * 60L,
-        ),
-        Provider(
-            id = "cloudflare",
-            label = "Cloudflare Workers AI",
-            baseUrl = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1",
-            freeTier = true,
-            capability = Provider.Capability.GENERAL,
-            defaultModel = "@cf/meta/llama-3.1-8b-instruct",
-            suggestions = listOf(
-                "@cf/meta/llama-3.1-8b-instruct",
-                "@cf/qwen/qwen2.5-coder-32b-instruct",
-            ),
-            // Their pricing page: a free daily allowance, no card to start.
-            notes = "Free daily allowance, no card. The address holds your account id: " +
-                "paste …/accounts/<your account id>/ai/v1 in the address box.",
-            rateRestMinutes = 1L,
-            dailyRestMinutes = 6 * 60L,
-        ),
-        Provider(
             id = "groq",
             label = "Groq",
             baseUrl = "https://api.groq.com/openai/v1",
@@ -268,7 +241,10 @@ object ProviderRegistry {
         Provider(
             id = "lightning",
             label = "Lightning AI",
-            baseUrl = "https://lightning.ai/api/v1",
+            // Moved: the old https://lightning.ai/api/v1 answers HTTP 410
+            // "moved" and says to point OpenAI-compatible clients here.
+            // Checked 2026-12-26: GET /models on this address answers 200.
+            baseUrl = "https://platform.lightning.ai/api/v1",
             freeTier = true,
             capability = Provider.Capability.CODE,
             defaultModel = "lightning-ai/deepseek-v4.1-flash",

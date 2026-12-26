@@ -162,7 +162,7 @@ fun SettingsScreen(
         // ------------------------------------------------ provider + key
         Text("Cloud coder", color = OnBackground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Text(
-            "Vorv keeps a pool of free doors — NVIDIA, SambaNova, Cloudflare, Groq, Google, " +
+            "Vorv keeps a pool of free doors — NVIDIA, Groq, Google, " +
                 "OpenRouter, Lightning — and always tries the strongest coding model " +
                 "your keys can reach first, then the next strongest. When one door says no, Vorv " +
                 "moves to the next model itself, so a busy or resting model never stops the work. " +
@@ -222,16 +222,6 @@ fun SettingsScreen(
                 }
             }
         }
-        host.vorv.llm.provider.ProviderRegistry.byId(state.providerId)
-            ?.takeIf { it.baseUrl.contains("{account_id}") }
-            ?.let {
-                Text(
-                    "This door needs your account id in its address: paste " +
-                        "…/accounts/<your account id>/ai/v1 in the address box below. " +
-                        "Until then Vorv skips it.",
-                    color = OnSurfaceVariant, fontSize = 10.sp,
-                )
-            }
         Text(
             if (state.keyReadError != null) {
                 "⚠ ${state.keyReadError}"

@@ -10,8 +10,8 @@ package host.vorv.llm.provider
  * The honest split:
  *
  *  - A door is "free" when it is a no-card free route — [Provider.freeTier].
- *    Every such key (NVIDIA, SambaNova, Cloudflare, Groq, Gemini Flash,
- *    Lightning, Kilo) runs on a free plan; with no payment method attached it
+ *    Every such key (NVIDIA, Groq, Gemini Flash, Lightning, Kilo) runs on a
+ *    free plan; with no payment method attached it
  *    answers with a rate-limit error (429/402), never a charge. So any model
  *    that door serves is used.
  *  - OpenRouter is the one exception: it is a prepaid marketplace, so the

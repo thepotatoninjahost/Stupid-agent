@@ -9,7 +9,7 @@ package host.vorv.llm.provider
  *
  * The owner's rule: a used-up daily door must not be hammered on every
  * request. So the rest is a property of the DOOR ([ProviderPool.restMinutes]):
- * NVIDIA allows 40 a minute, SambaNova 20 a day, and a daily quota that is gone
+ * NVIDIA allows 40 a minute, Groq 1,000 a day, and a daily quota that is gone
  * is gone until tomorrow. A door that refuses its key is out of the way until
  * the owner saves a new one.
  */

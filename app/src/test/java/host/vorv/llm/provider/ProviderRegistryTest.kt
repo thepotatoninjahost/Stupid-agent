@@ -56,11 +56,18 @@ class ProviderRegistryTest {
     fun `the shipped list is the free pool, in the owner's order, and nothing else grows back`() {
         assertEquals(
             listOf(
-                "nvidia", "sambanova", "cloudflare", "groq",
-                "gemini", "openrouter", "lightning", "huggingface", "custom",
+                "nvidia", "groq", "gemini", "openrouter", "lightning",
+                "huggingface", "custom",
             ),
             ProviderRegistry.presets.map { it.id },
         )
+        // SambaNova and Cloudflare were too difficult to get a key from
+        // (owner report, 2026-12-26), so neither is offered at all.
+        assertNull(ProviderRegistry.byId("sambanova"))
+        assertNull(ProviderRegistry.byId("cloudflare"))
+        // A saved id for a removed door lands on the default, not on a dead id.
+        assertEquals("nvidia", ProviderRegistry.orDefault("sambanova").id)
+        assertEquals("nvidia", ProviderRegistry.orDefault("cloudflare").id)
         // A provider that was removed keeps its key in storage but never the
         // selection: the app lands on the default route instead of a dead id.
         assertEquals("nvidia", ProviderRegistry.orDefault("deepseek").id)
@@ -71,6 +78,23 @@ class ProviderRegistryTest {
         // A typed address still works for a provider that is no longer shipped.
         val adHoc = ProviderRegistry.byIdOrCustom("deepseek", "https://api.deepseek.com/v1")
         assertEquals("https://api.deepseek.com/v1", adHoc.baseUrl)
+    }
+
+    @Test
+    fun `Lightning AI points at the new address its old one told us to use`() {
+        // The old https://lightning.ai/api/v1 answers HTTP 410 "moved" and
+        // names https://platform.lightning.ai/api/v1 for OpenAI-compatible
+        // clients. That address answered GET /models with 200 on 2026-12-26.
+        val lightning = ProviderRegistry.byId("lightning")!!
+        assertEquals("https://platform.lightning.ai/api/v1", lightning.baseUrl)
+        assertEquals(
+            "https://platform.lightning.ai/api/v1/models",
+            ProviderRegistry.modelsUrl(lightning.baseUrl, lightning.modelsPath),
+        )
+        assertEquals(
+            "https://platform.lightning.ai/api/v1/chat/completions",
+            ProviderRegistry.chatCompletionsUrl(lightning.baseUrl),
+        )
     }
 
     @Test

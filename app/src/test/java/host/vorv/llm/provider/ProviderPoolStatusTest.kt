@@ -26,8 +26,8 @@ class ProviderPoolStatusTest {
     fun `the try order is the owner's order`() {
         assertEquals(
             listOf(
-                "nvidia", "sambanova", "cloudflare", "groq",
-                "gemini", "openrouter", "lightning", "huggingface",
+                "nvidia", "groq", "gemini", "openrouter", "lightning",
+                "huggingface",
             ),
             ProviderPool.order,
         )
@@ -61,10 +61,13 @@ class ProviderPoolStatusTest {
     }
 
     @Test
-    fun `a door with no key, a blank address or an unfilled account id is skipped`() {
+    fun `a door with no key, a blank address or an unfilled placeholder is skipped`() {
         val nvidia = ProviderRegistry.byId("nvidia")!!
         val groq = ProviderRegistry.byId("groq")!!
-        val cloudflare = ProviderRegistry.byId("cloudflare")!!
+        val placeholder = Provider.custom(
+            "https://api.example.com/accounts/{account_id}/ai/v1",
+            "placeholder",
+        ).copy(id = "placeholder")
         val custom = Provider.custom("https://mine.test/v1", "mine")
 
         val routes = ProviderChainLlm.routes(
@@ -75,13 +78,13 @@ class ProviderPoolStatusTest {
                 when (p.id) {
                     "nvidia" -> "nv-key"
                     "groq" -> "groq-key"
-                    "cloudflare" -> "cf-key"
-                    // The address still holds {account_id}, so the key alone
+                    "placeholder" -> "ph-key"
+                    // The address still holds a placeholder, so the key alone
                     // is not enough — this door is skipped, not tried and failed.
                     else -> ""
                 }
             },
-            others = listOf(nvidia, cloudflare, groq, custom),
+            others = listOf(nvidia, placeholder, groq, custom),
         )
 
         assertEquals(listOf("nvidia", "groq"), routes.map { it.providerId })
@@ -105,6 +108,25 @@ class ProviderPoolStatusTest {
             "no keyed door means no cloud route",
             ProviderPool.routesFor("openrouter", "", "", emptyMap()).isEmpty(),
         )
+    }
+
+    @Test
+    fun `a key left behind for a removed door is never used`() {
+        // SambaNova and Cloudflare were removed because their keys were too
+        // hard to get. A phone that still has a saved key or selected id for
+        // either must not keep calling them or land on a dead door.
+        val routes = ProviderPool.routesFor(
+            providerId = "cloudflare",
+            cloudBaseUrl = "",
+            cloudCustomModel = "",
+            keys = mapOf(
+                "cloudflare" to "old-cf-key",
+                "sambanova" to "old-sn-key",
+                "nvidia" to "nv-key",
+            ),
+        )
+        assertEquals(listOf("nvidia"), routes.map { it.providerId })
+        assertEquals("nvidia/nemotron-3-ultra-550b-a55b", routes.single().modelId)
     }
 
     @Test
@@ -147,11 +169,11 @@ class ProviderPoolStatusTest {
             doors = listOf(
                 ProviderPool.Door("Groq", hasKey = true),
                 ProviderPool.Door(
-                    "SambaNova",
+                    "Google Gemini",
                     hasKey = true,
                     restingUntil = now + 23 * 60 * 60_000L, // 09:00 the next day
                 ),
-                ProviderPool.Door("Cloudflare", hasKey = true, keyRefused = true),
+                ProviderPool.Door("Lightning AI", hasKey = true, keyRefused = true),
             ),
             switchesToday = 2,
             now = now,
@@ -159,8 +181,8 @@ class ProviderPoolStatusTest {
         )
 
         assertEquals(
-            "Using Groq · qwen/qwen3.8-27b now. Resting: SambaNova until 09:00 tomorrow. " +
-                "Needs a new key: Cloudflare. Vorv moved to another door 2 times today.",
+            "Using Groq · qwen/qwen3.8-27b now. Resting: Google Gemini until 09:00 tomorrow. " +
+                "Needs a new key: Lightning AI. Vorv moved to another door 2 times today.",
             line,
         )
     }

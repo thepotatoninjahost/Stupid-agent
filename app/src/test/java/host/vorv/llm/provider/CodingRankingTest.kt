@@ -96,9 +96,9 @@ class CodingRankingTest {
 
     @Test
     fun `the real pool puts the best reachable coder first`() {
-        val keys = mapOf("nvidia" to "k-nv", "groq" to "k-groq", "cloudflare" to "k-cf")
+        val keys = mapOf("nvidia" to "k-nv", "groq" to "k-groq", "lightning" to "k-lt")
         val routes = ProviderPool.routesFor(
-            providerId = "cloudflare",
+            providerId = "lightning",
             cloudBaseUrl = "",
             cloudCustomModel = "",
             keys = keys,

@@ -31,9 +31,10 @@ import java.io.File
 import java.nio.file.Files
 
 /**
- * 0.9.54 real-screen fault: switching SambaNova -> Custom overwrote the custom
- * URL and model; switching back lost them. Presets and the custom endpoint
- * have separate remembered routes.
+ * 0.9.54 real-screen fault: switching a preset (originally SambaNova, now a
+ * shipped door such as Groq) -> Custom overwrote the custom URL and model;
+ * switching back lost them. Presets and the custom endpoint have separate
+ * remembered routes.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -81,8 +82,8 @@ class ProviderSwitchStateTest {
             vm.state.first { it.cloudBaseUrl == url && it.cloudCustomModel == model }
         }
 
-        vm.selectProvider("sambanova")
-        withTimeout(10_000) { vm.state.first { it.providerId == "sambanova" } }
+        vm.selectProvider("groq")
+        withTimeout(10_000) { vm.state.first { it.providerId == "groq" } }
 
         vm.selectProvider("custom")
         val restored = withTimeout(10_000) {

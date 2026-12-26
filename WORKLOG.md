@@ -1,3 +1,28 @@
+## 2026-12-26 (1) — drop SambaNova and Cloudflare; fix Lightning AI's moved address (0.9.85-beta, code 132)
+
+**What he reported.** His words: "Sambanova and cloudflare were too difficult to get an api key from." He also sent a screenshot of Setup → Save Key & Test showing Lightning AI fail with `HTTP 410: {"error":"moved","message":"The Lightning API has moved to https://platform.lightning.ai. Upgrade the Lightning SDK and CLI: pip install -U lightn…"}`.
+
+**Checked against the live services first (2026-12-26).**
+
+- `GET https://lightning.ai/api/v1/models` → **410**, body says: "The Lightning API has moved to https://platform.lightning.ai. … Point OpenAI-compatible clients at https://platform.lightning.ai/api/v1."
+- `GET https://platform.lightning.ai/api/v1/models` → **200**, 7 models listed, including `lightning-ai/deepseek-v4.1-flash` (the current default). `https://platform.lightning.ai/v1/models` → 403, so the `/api/v1` path is the right one.
+- The other shipped addresses were probed too: NVIDIA `/v1/models` 200, OpenRouter `/api/v1/models` 200, Kilo `/api/v1/models` 200; Groq `/openai/v1/models` 401 without a key (address alive, auth refused). Gemini's `/v1beta/openai/models` returned 404 without a key — not investigated here because he did not report a Gemini fault; recorded so it is not mistaken for a checked fact.
+
+**What changed.**
+
+- **SambaNova and Cloudflare removed from the shipped provider list** — their `Provider` presets deleted, and both ids removed from `ProviderPool.order`. Setup no longer offers them, Settings no longer names them, and a phone that still has a saved key or a saved provider id for either lands on the default NVIDIA door (`routesFor`/`orDefault` treat an unknown id as the default) and never calls them. The generic "address still holds a placeholder" skip is kept as a safety rule but no shipped door uses it now.
+- **Lightning AI base address fixed** to `https://platform.lightning.ai/api/v1` (the address their own 410 response names).
+- Setup's Cloudflare account-id hint block removed, since no shipped door has an `{account_id}` address any more.
+- Comments that named the removed doors (Provider, ProviderPool, FreeModels, ProviderRouter) updated so the code no longer describes a pool that does not exist.
+- **Tests updated and added:** expected preset list and pool order without the two doors; a pinned test that `sambanova`/`cloudflare` are not offered and fall back to NVIDIA; a pinned test that a leftover key for either never produces a route; a new test that Lightning's address is the new one and builds the right `/models` and `/chat/completions` URLs. The placeholder-skip test now uses a synthetic door; the status-line test uses current door names; `CodingRankingTest` and `ProviderSwitchStateTest` use Lightning/Groq instead of the removed doors.
+- Version `0.9.85-beta`, `versionCode 132`, `app/vorv-debug.pin` `version-code=132` in the same commit.
+
+**Checked.**
+
+- `LANG=C.utf8 ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=1` — **1,908 tests, 0 failures, 0 errors, 6 skipped** across 353 result files (2 more than 0.9.84's 1,906: the two new provider tests).
+
+**Believed, not yet checked.** That the release-variant suite and the APK build stay green on this commit — the CI job runs both; its result is the check. No install and no live key test on the S25 this session.
+
 ## 2026-12-25 (9) — self-repair uses the same best free coder as chat (0.9.84-beta, code 131)
 
 **What he asked for.** "Sounds good. Do it." — keep improving how Vorv picks the best free model and how it builds and fixes apps on its own.

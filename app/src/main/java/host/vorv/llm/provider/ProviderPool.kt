@@ -21,14 +21,13 @@ import java.util.TimeZone
 object ProviderPool {
 
     /**
-     * Best quality first, all free, none needing a card, exactly as the owner
-     * listed them. Anything after this list (his own address) goes last, and
-     * his own address goes first when he picked it.
+     * Best quality first, all free, none needing a card. SambaNova and
+     * Cloudflare are not here: the owner reported on 2026-12-26 that getting a
+     * key from either was too difficult. Anything after this list (his own
+     * address) goes last, and his own address goes first when he picked it.
      */
     val order: List<String> = listOf(
         "nvidia",
-        "sambanova",
-        "cloudflare",
         "groq",
         "gemini",
         "openrouter",
@@ -53,9 +52,9 @@ object ProviderPool {
     fun providers(): List<Provider> = order.mapNotNull { ProviderRegistry.byId(it) }
 
     /**
-     * Whether a door's address can be used as it stands. Cloudflare's address
-     * holds `{account_id}` until the owner pastes his own, so a door with a
-     * placeholder is not tried — it would only be a 404 at his expense.
+     * Whether a door's address can be used as it stands. An address still
+     * holding a placeholder until the owner pastes his own value is not tried —
+     * it would only be a 404 at his expense.
      */
     fun addressUsable(provider: Provider): Boolean =
         provider.baseUrl.isNotBlank() && !provider.baseUrl.contains("{account_id}")
@@ -72,7 +71,7 @@ object ProviderPool {
      * The chosen provider's saved address and model are used for the chosen
      * provider itself; every other door uses its own address, its own model
      * and its own key. A door with no key, no model, a blank address or an
-     * unfilled account id is left out — never sent a request that can only
+     * unfilled placeholder is left out — never sent a request that can only
      * fail.
      */
     fun routes(
@@ -149,7 +148,7 @@ object ProviderPool {
             if (model.isBlank()) return@mapNotNull null
             val key = keyFor(p).trim()
             if ((p.needsKey && key.isBlank()) || base.isBlank()) return@mapNotNull null
-            // A placeholder account id is not an address yet.
+            // An address placeholder is not an address yet.
             if (base.contains("{account_id}")) return@mapNotNull null
             // Order 8: if this model is degraded at this door, the same key
             // may still serve another of the door's own working models. The
