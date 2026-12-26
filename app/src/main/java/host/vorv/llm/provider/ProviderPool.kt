@@ -23,7 +23,9 @@ object ProviderPool {
     /**
      * Best quality first, all free, none needing a card. SambaNova and
      * Cloudflare are not here: the owner reported on 2026-12-26 that getting a
-     * key from either was too difficult. Anything after this list (his own
+     * key from either was too difficult. Their replacements are Cohere (a free
+     * trial key made with the account) and Pollinations (no key, in
+     * [ProviderRegistry.keylessDoors]). Anything after this list (his own
      * address) goes last, and his own address goes first when he picked it.
      */
     val order: List<String> = listOf(
@@ -31,6 +33,7 @@ object ProviderPool {
         "groq",
         "gemini",
         "openrouter",
+        "cohere",
         "lightning",
         "huggingface",
     )
@@ -221,18 +224,24 @@ object ProviderPool {
         // it up — he chose that model himself and we have no ranking for it.
         val prioritized = if (pid == "custom") keyed else CodingRanking.prioritize(keyed)
         if (!includeKeyless) return prioritized
-        if (keyed.any { it.providerId == ProviderRegistry.KILO_ID }) return prioritized
-        val kilo = ProviderRegistry.keyless
-        val alternates = kilo.suggestions.filter { it.isNotBlank() && it != kilo.defaultModel }
-        return prioritized + ProviderChainLlm.Route(
-            providerId = kilo.id,
-            label = "${kilo.label} · ${kilo.defaultModel}",
-            baseUrl = kilo.baseUrl,
-            apiKey = "",
-            modelId = kilo.defaultModel,
-            alternateModels = alternates,
-            keyOptional = true,
-        )
+        // Runtime callers append every real keyless door after the keyed ones.
+        // A keyless door already built as a keyed route is not added twice.
+        val keyless = ProviderRegistry.keylessDoors
+            .filter { p -> keyed.none { it.providerId == p.id } }
+            .map { p ->
+                val model = p.defaultModel.ifBlank { p.suggestions.firstOrNull().orEmpty() }
+                val alternates = p.suggestions.filter { it.isNotBlank() && it != model }
+                ProviderChainLlm.Route(
+                    providerId = p.id,
+                    label = "${p.label} · $model",
+                    baseUrl = p.baseUrl,
+                    apiKey = "",
+                    modelId = model,
+                    alternateModels = alternates,
+                    keyOptional = true,
+                )
+            }
+        return prioritized + keyless
     }
 
     // ------------------------------------------------------------ the status line

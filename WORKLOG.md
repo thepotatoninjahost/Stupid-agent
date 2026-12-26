@@ -1,3 +1,41 @@
+## 2026-12-26 (2) — replace SambaNova and Cloudflare with two real free doors: Cohere and Pollinations (0.9.86-beta, code 133)
+
+**What he asked.** His words: "did you replace them with different providers or did you do the lazy thing and just shrink my provider pool?" He was right: 0.9.85 only removed the two doors the previous session found hard to sign up for and did not replace them. The pool is now two doors larger again, with no hand-maintenance asked of him.
+
+**Checked against the live services and the vendors' own pages (2026-12-26).**
+
+- **Cohere (keyed, free trial key).**
+  - Their OpenAI-compatibility guide (`https://docs.cohere.com/docs/compatibility-api`) names `base_url="https://api.cohere.ai/compatibility/v1"` and shows `chat.completions.create(model="command-a-plus-05-2026", …)`, with sections for streaming, tool use (function calling) and embeddings. Supported endpoints listed there: `/chat/completions`, `/embeddings`, `/audio/transcriptions`.
+  - Their pricing FAQ (`https://cohere.com/pricing`): "When an account is created, we automatically create an Trial API key for you"; "API calls made from a Trial API key are free"; production keys are pay-as-you-go. Trial keys are rate-limited and "not permitted to be used for production or commercial purposes".
+  - Their rate-limits page (`https://docs.cohere.com/docs/rate-limits`): "Trial keys (and prod keys on newer Chat model variants) are limited to 1,000 API calls a month"; trial Chat rate is `20 req / min` per model, including Command A+ and North Mini Code.
+  - Their models page (`https://docs.cohere.com/docs/models`): `command-a-plus-05-2026` is their flagship MoE with agentic/reasoning and tool use; `north-mini-code-1.0` is "a 30B total / 3B active parameter MoE model trained for agentic coding", 256k context, 64k output; `command-a-03-2025` is 256k context, tool use/RAG. North Mini Code is also offered on OpenRouter as `cohere/north-mini-code:free`.
+  - Sign-up page (`https://dashboard.cohere.com/welcome/register`) offers "Continue with Google", "Continue with Github" and email.
+  - Their list-models reference (`https://docs.cohere.com/reference/list-models`) is `GET https://api.cohere.com/v1/models`, response shape `{"models":[{"name": …}]}`.
+  - Live with a deliberately wrong key: `/compatibility/v1/chat/completions`, `/compatibility/v1/models`, `/compatibility/v1/embeddings`, `/v1/models` and even a nonexistent path all answered 401 "Incorrect API key provided" — the hosts and auth gate are live; **the compatibility API has no documented `/models`, so the preset points the model list at `https://api.cohere.ai/v1/models` instead.** No real Cohere key was available here, so a successful chat or model list with a real trial key is **not** yet exercised.
+- **Pollinations (no key).**
+  - `POST https://text.pollinations.ai/openai` with **no key** → HTTP 200, a real OpenAI-shaped reply, `"user_tier":"anonymous"`.
+  - Same with `POST https://text.pollinations.ai/openai/chat/completions` → HTTP 200.
+  - With a tool schema in the request, the reply was a real `tool_calls` entry (`get_weather`, `{"city":"Paris"}`) and `finish_reason":"tool_calls"` — tool calling works anonymously.
+  - `GET https://text.pollinations.ai/openai/models` with no key → HTTP 200 `{"object":"list","data":[{"id":"openai-fast",…}]}`; `GET https://text.pollinations.ai/models` → 200 bare array `[{"name":"openai-fast",…,"tools":true,"tier":"anonymous"}]`.
+  - The `model` field in replies named different upstream models on different calls (`gpt-6-luna-classic`, `accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b`), so `openai-fast` is a rotating alias and stays unranked.
+  - Their current docs (`https://gen.pollinations.ai/docs`) point new integrations at `gen.pollinations.ai` with a key from `enter.pollinations.ai`. `GET https://gen.pollinations.ai/v1/models` is public (539 models) but prices are in "pollen" (`promptTextTokens` etc.), not the zero-dollar `prompt`/`completion` shape `ModelCatalog` reads — using it would wrongly mark every model as price-known-but-paid. The preset therefore uses the older anonymous `text.pollinations.ai` address, and its notes say that address can change or stop.
+- **Rejected as replacements (checked 2026-12-26; each vendor's own page):** Mistral (free mode has no API usage; API fails HTTP 402), Cerebras ("Is there a permanently free tier? No", $5 trial after adding a verified payment method), GitHub Models (fully retired as of July 30, 2026), DeepInfra/Together/Fireworks/Novita/Chutes/SiliconFlow/Nebius/Ollama (prepaid/per-token), Venice (API access pays with credits), AI/ML API (free tier paused), Arli AI (paid plans only), Alibaba Model Studio (free quota but auto-switches to pay-as-you-go without the Free-Quota-Only switch; not added to avoid any chance of a charge).
+
+**What changed.**
+
+- **Cohere added** as a keyed free-trial preset at `https://api.cohere.ai/compatibility/v1` (order: NVIDIA, Groq, Gemini, OpenRouter, **Cohere**, Lightning, Hugging Face); default `command-a-plus-05-2026`, suggestions `north-mini-code-1.0` and `command-a-03-2025`. `Provider.modelsPath` now accepts a full `https://` address, because Cohere's model list lives at `https://api.cohere.ai/v1/models`.
+- **Pollinations added** as a second keyless door (`needsKey = false`, `AuthStyle.NONE`) at `https://text.pollinations.ai/openai`, model `openai-fast`. `ProviderRegistry.keylessDoors` holds Kilo and Pollinations; `routesFor(..., includeKeyless = true)` appends every keyless door after the keyed routes (Kilo first, Pollinations second), and `AppJob.providerForRoute` resolves any keyless door. `FreeModels.doorIsFree` now treats any `needsKey = false` door as free.
+- **Coding order:** added `command-a-plus` (after DeepSeek V3.1), `north-mini-code` (after Qwen 2.5 Coder 32B) and `command-a-03` (after Gemma 4 31B) to `CodingRanking`; `openai-fast` stays unranked because it rotates.
+- Setup's Cloud-coder paragraph now names Cohere and both keyless doors (Kilo and Pollinations) and says anonymous access can change or stop.
+- **Tests added/updated (5 new):** preset list and pool order include Cohere; Cohere address/chat URL/models URL/notes test; Pollinations keyless preset and URLs test; a Cohere key picks Command A+ with North Mini Code as alternate and a stray key on Pollinations sends no Authorization header; Cohere families ranked and `openai-fast` unknown; Pollinations free; keyless test now expects `["kilo", "pollinations"]` after keyed routes; `AppJob` resolves the Pollinations route too.
+- Version `0.9.86-beta`, `versionCode 133`, `app/vorv-debug.pin` `version-code=133` in the same commit.
+
+**Checked.**
+
+- `LANG=C.utf8 ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=1` — **1,913 tests, 0 failures, 0 errors, 6 skipped** across 353 result files (5 more than 0.9.85's 1,908).
+
+**Believed, not yet checked.** That the release-variant suite and the APK build stay green on this commit — the CI job runs both; its result is the check. No install, no real Cohere trial key, and no Pollinations call through Setup on the S25 were done here.
+
 ## 2026-12-26 (1) — drop SambaNova and Cloudflare; fix Lightning AI's moved address (0.9.85-beta, code 132)
 
 **What he reported.** His words: "Sambanova and cloudflare were too difficult to get an api key from." He also sent a screenshot of Setup → Save Key & Test showing Lightning AI fail with `HTTP 410: {"error":"moved","message":"The Lightning API has moved to https://platform.lightning.ai. Upgrade the Lightning SDK and CLI: pip install -U lightn…"}`.

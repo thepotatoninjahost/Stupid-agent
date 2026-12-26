@@ -26,7 +26,7 @@ class ProviderPoolStatusTest {
     fun `the try order is the owner's order`() {
         assertEquals(
             listOf(
-                "nvidia", "groq", "gemini", "openrouter", "lightning",
+                "nvidia", "groq", "gemini", "openrouter", "cohere", "lightning",
                 "huggingface",
             ),
             ProviderPool.order,
@@ -108,6 +108,33 @@ class ProviderPoolStatusTest {
             "no keyed door means no cloud route",
             ProviderPool.routesFor("openrouter", "", "", emptyMap()).isEmpty(),
         )
+    }
+
+    @Test
+    fun `a Cohere key gets its best ranked model and Pollinations needs no key`() {
+        val routes = ProviderPool.routesFor(
+            providerId = "cohere",
+            cloudBaseUrl = "",
+            cloudCustomModel = "",
+            keys = mapOf("cohere" to "co-key"),
+            includeKeyless = true,
+        )
+        assertEquals(
+            listOf("cohere", "kilo", "pollinations"),
+            routes.map { it.providerId },
+        )
+        val cohere = routes.first()
+        assertEquals("https://api.cohere.ai/compatibility/v1", cohere.baseUrl)
+        assertEquals("command-a-plus-05-2026", cohere.modelId)
+        assertTrue("North Mini Code must be a same-door alternate", cohere.alternateModels.contains("north-mini-code-1.0"))
+        val pollinations = routes.last()
+        assertEquals("", pollinations.apiKey)
+        assertTrue(pollinations.keyOptional)
+        // Its auth style is NONE, so even a stray saved key never becomes a header.
+        val builder = okhttp3.Request.Builder()
+            .url(ProviderRegistry.chatCompletionsUrl(pollinations.baseUrl))
+        val sent = BrainHttp.applyAuth(builder, ProviderRegistry.byId("pollinations"), "stray-key").build()
+        assertNull(sent.header("Authorization"))
     }
 
     @Test

@@ -163,13 +163,14 @@ fun SettingsScreen(
         Text("Cloud coder", color = OnBackground, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Text(
             "Vorv keeps a pool of free doors — NVIDIA, Groq, Google, " +
-                "OpenRouter, Lightning — and always tries the strongest coding model " +
+                "OpenRouter, Cohere, Lightning — and always tries the strongest coding model " +
                 "your keys can reach first, then the next strongest. When one door says no, Vorv " +
                 "moves to the next model itself, so a busy or resting model never stops the work. " +
                 "Each keyed door keeps its own key, encrypted at rest (Android Keystore). Kilo AI " +
-                "Gateway (no key) is the last fallback: free models only, anonymous rate limit, " +
-                "prompts may be logged. Hugging Face is not free — it only works after buying " +
-                "credits — so Vorv does not offer it. GLM models are not offered.",
+                "Gateway and Pollinations need no key and are the last fallbacks: free models " +
+                "only, rate-limited, anonymous access can change or stop — do not send secrets. " +
+                "Hugging Face is not free — it only works after buying credits — so Vorv does " +
+                "not offer it. GLM models are not offered.",
             color = OnSurfaceVariant, fontSize = 11.sp,
         )
         Row(

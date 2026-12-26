@@ -69,18 +69,28 @@ class KiloKeylessDoorTest {
             includeKeyless = true,
         )
         assertEquals("nvidia", routes.first().providerId)
-        val last = routes.last()
-        assertEquals("kilo", last.providerId)
-        assertTrue("keyless route must be allowed through", last.keyOptional)
-        assertFalse("keyless route must not need a fake key", last.keyless)
-        assertEquals("", last.apiKey)
-        assertTrue(last.label.contains("Kilo AI Gateway"))
-        assertTrue(last.label.contains("upstage/solar-mini-4-5-free"))
+        // Every keyless door comes after every keyed door, best-ranked alias first.
+        assertEquals(
+            listOf("kilo", "pollinations"),
+            routes.takeLast(2).map { it.providerId },
+        )
+        val kiloRoute = routes.first { it.providerId == "kilo" }
+        assertTrue("keyless route must be allowed through", kiloRoute.keyOptional)
+        assertFalse("keyless route must not need a fake key", kiloRoute.keyless)
+        assertEquals("", kiloRoute.apiKey)
+        assertTrue(kiloRoute.label.contains("Kilo AI Gateway"))
+        assertTrue(kiloRoute.label.contains("upstage/solar-mini-4-5-free"))
+        val pollinations = routes.last()
+        assertEquals("pollinations", pollinations.providerId)
+        assertTrue("Pollinations must be allowed through with no key", pollinations.keyOptional)
+        assertEquals("", pollinations.apiKey)
+        assertTrue(pollinations.label.contains("Pollinations (no key)"))
+        assertEquals("openai-fast", pollinations.modelId)
 
-        // With no key at all the runtime still has the real keyless door; the
+        // With no key at all the runtime still has the real keyless doors; the
         // historical default call keeps its no-keyed-door behavior.
-        val onlyKilo = ProviderPool.routesFor("openrouter", "", "", emptyMap(), includeKeyless = true)
-        assertEquals(listOf("kilo"), onlyKilo.map { it.providerId })
+        val onlyKeyless = ProviderPool.routesFor("openrouter", "", "", emptyMap(), includeKeyless = true)
+        assertEquals(listOf("kilo", "pollinations"), onlyKeyless.map { it.providerId })
         assertTrue(ProviderPool.routesFor("openrouter", "", "", emptyMap()).isEmpty())
     }
 

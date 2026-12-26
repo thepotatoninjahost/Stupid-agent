@@ -18,7 +18,10 @@ data class Provider(
     val freeTier: Boolean = false,
     /** Not used to route; shown in Setup and by the router as a tie-breaker. */
     val capability: Capability = Capability.GENERAL,
-    /** Relative path appended to [baseUrl] for the model list. */
+    /**
+     * Relative path appended to [baseUrl] for the model list, or a full https
+     * address when a vendor's model list lives on a different API path.
+     */
     val modelsPath: String = "/models",
     /** Whether the provider is known to accept OpenAI-style tool schemas. */
     val supportsTools: Boolean = true,
@@ -75,12 +78,15 @@ data class Provider(
  *
  * The owner does not pay for a model and does not want a wall of provider
  * buttons, so this list is deliberately short — NVIDIA, Groq, Google Gemini,
- * OpenRouter (free ids), Lightning, Hugging Face (a router, honestly labelled
- * as paid), and the owner's own address. Anything else is added as Custom, not
- * compiled in.
+ * OpenRouter (free ids), Cohere (free trial key), Lightning, Hugging Face (a
+ * router, honestly labelled as paid), and the owner's own address. Anything
+ * else is added as Custom, not compiled in.
  *
  * SambaNova and Cloudflare Workers AI were removed on 2026-12-26: the owner
- * reported that getting an API key from either was too difficult.
+ * reported that getting an API key from either was too difficult. They were
+ * replaced the same day by Cohere (one click with Google or GitHub; the trial
+ * key is made with the account) and Pollinations (a no-key door), so the pool
+ * did not shrink.
  */
 object ProviderRegistry {
 
@@ -239,6 +245,32 @@ object ProviderRegistry {
             dailyRestMinutes = 6 * 60L,
         ),
         Provider(
+            id = "cohere",
+            label = "Cohere",
+            // Their OpenAI-compatible guide names this base for the OpenAI SDK
+            // (docs.cohere.com/docs/compatibility-api, checked 2026-12-26).
+            baseUrl = "https://api.cohere.ai/compatibility/v1",
+            freeTier = true,
+            capability = Provider.Capability.CODE,
+            // The compatibility API has no model list; their v1 API does:
+            // GET https://api.cohere.ai/v1/models returns {"models":[{"name":…}]}.
+            modelsPath = "https://api.cohere.ai/v1/models",
+            defaultModel = "command-a-plus-05-2026",
+            suggestions = listOf(
+                "command-a-plus-05-2026",
+                "north-mini-code-1.0",
+                "command-a-03-2025",
+            ),
+            // Their pricing FAQ: a trial key is created with the account and is
+            // free; the rate-limit page: 1,000 calls a month and 20 a minute
+            // per Chat model. Sign-up offers Google, GitHub or email.
+            notes = "Free trial key: 1,000 requests a month and 20 a minute per model. " +
+                "Make an account with Google, GitHub or email and the trial key is already " +
+                "in the dashboard; no card. Trial keys are for evaluation, not production.",
+            rateRestMinutes = 1L,
+            dailyRestMinutes = 6 * 60L,
+        ),
+        Provider(
             id = "lightning",
             label = "Lightning AI",
             // Moved: the old https://lightning.ai/api/v1 answers HTTP 410
@@ -321,11 +353,45 @@ object ProviderRegistry {
         dailyRestMinutes = 6 * 60L,
     )
 
+    /**
+     * Replacement for the two removed keyed doors (2026-12-26): no key, no
+     * account, no card.
+     *
+     * Live checks on 2026-12-26: POST https://text.pollinations.ai/openai (and
+     * /openai/chat/completions) answered HTTP 200 with no key and returned real
+     * tool_calls; GET https://text.pollinations.ai/openai/models answered 200
+     * with {"data":[{"id":"openai-fast"}]}. The reply's own "model" field named
+     * different upstream models on different calls, so "openai-fast" is a
+     * rotating alias. Their newer docs point at gen.pollinations.ai with a key
+     * from a free account; this older anonymous address can change or stop.
+     */
+    const val POLLINATIONS_ID = "pollinations"
+    val pollinations: Provider = Provider(
+        id = POLLINATIONS_ID,
+        label = "Pollinations (no key)",
+        baseUrl = "https://text.pollinations.ai/openai",
+        freeTier = true,
+        capability = Provider.Capability.GENERAL,
+        defaultModel = "openai-fast",
+        suggestions = listOf("openai-fast"),
+        notes = "No key needed. The older text.pollinations.ai address answered without one " +
+            "(checked 2026-12-26), including tool calls. The reply may name a different " +
+            "model — the alias rotates. Their current docs use a free account key, and this " +
+            "anonymous door can change or stop — do not send secrets.",
+        authStyle = Provider.AuthStyle.NONE,
+        needsKey = false,
+        rateRestMinutes = 1L,
+        dailyRestMinutes = 6 * 60L,
+    )
+
+    /** Every shipped door that needs no key, best-ranked alias first. */
+    val keylessDoors: List<Provider> = listOf(keyless, pollinations)
+
     fun byId(id: String): Provider? =
-        presets.firstOrNull { it.id == id } ?: keyless.takeIf { it.id == id }
+        presets.firstOrNull { it.id == id } ?: keylessDoors.firstOrNull { it.id == id }
 
     /** Every shipped door a runtime can offer, keyed presets first, keyless last. */
-    fun allDoors(): List<Provider> = presets + keyless
+    fun allDoors(): List<Provider> = presets + keylessDoors
 
     /** The preset the app starts on; an unknown or legacy id lands here too. */
     fun orDefault(id: String): Provider = byId(id) ?: byId(DEFAULT_ID)!!
@@ -369,8 +435,12 @@ object ProviderRegistry {
     }
 
     fun modelsUrl(baseUrl: String, modelsPath: String = "/models"): String {
+        val raw = modelsPath.trim()
+        // A vendor whose model list lives on another API path names the full
+        // address; it is used as it stands.
+        if (raw.startsWith("https://")) return raw
         val base = baseUrl.trim().trimEnd('/')
-        val path = modelsPath.trim().let { if (it.startsWith("/")) it else "/$it" }
+        val path = if (raw.startsWith("/")) raw else "/$raw"
         // OpenRouter and friends already include /v1; modelsPath is relative to it.
         return base + path
     }

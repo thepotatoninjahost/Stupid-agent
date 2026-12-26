@@ -32,9 +32,18 @@ class FreeModelsTest {
     }
 
     @Test
-    fun `the owner's custom address and the keyless door are left alone`() {
+    fun `the owner's custom address and the keyless doors are left alone`() {
         assertTrue(FreeModels.isFree("custom", "my-own-model"))
         assertTrue(FreeModels.isFree(ProviderRegistry.KILO_ID, "anything"))
+        assertTrue(FreeModels.isFree(ProviderRegistry.POLLINATIONS_ID, "openai-fast"))
+        assertTrue(FreeModels.doorIsFree(ProviderRegistry.POLLINATIONS_ID))
+    }
+
+    @Test
+    fun `the new keyed Cohere door is free on its trial key`() {
+        assertTrue(FreeModels.isFree("cohere", "command-a-plus-05-2026"))
+        assertTrue(FreeModels.isFree("cohere", "north-mini-code-1.0"))
+        assertTrue(FreeModels.doorIsFree("cohere"))
     }
 
     @Test

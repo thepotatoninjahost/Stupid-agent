@@ -36,9 +36,21 @@ class CodingRankingTest {
     }
 
     @Test
+    fun `the Cohere coder models are ranked, not left unknown`() {
+        val plus = CodingRanking.rankOf("command-a-plus-05-2026")
+        val north = CodingRanking.rankOf("north-mini-code-1.0")
+        val commandA = CodingRanking.rankOf("command-a-03-2025")
+        assertTrue("Command A+ ($plus) must beat North Mini Code ($north)", plus < north)
+        assertTrue("North Mini Code ($north) must be ranked", north < CodingRanking.UNKNOWN_RANK)
+        assertTrue("Command A ($commandA) must be ranked", commandA < CodingRanking.UNKNOWN_RANK)
+        assertEquals("Cohere North Mini Code", CodingRanking.labelFor("north-mini-code"))
+    }
+
+    @Test
     fun `an unpredictable free alias is unknown, never assumed strong`() {
         assertEquals(CodingRanking.UNKNOWN_RANK, CodingRanking.rankOf("openrouter/free"))
         assertEquals(CodingRanking.UNKNOWN_RANK, CodingRanking.rankOf("kilo-auto/free"))
+        assertEquals(CodingRanking.UNKNOWN_RANK, CodingRanking.rankOf("openai-fast"))
         assertEquals(CodingRanking.UNKNOWN_RANK, CodingRanking.rankOf(""))
     }
 

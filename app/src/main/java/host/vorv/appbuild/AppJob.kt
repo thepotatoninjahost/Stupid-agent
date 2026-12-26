@@ -1600,12 +1600,12 @@ class AppJob internal constructor(
 
         /**
          * Order 11: the provider door a route belongs to, so a keyless door
-         * (Kilo AI Gateway) passes its provider to CloudLlm and sends no key.
-         * Without this, a live job refused the keyless route with "requires an
-         * API key".
+         * (Kilo AI Gateway, Pollinations) passes its provider to CloudLlm and
+         * sends no key. Without this, a live job refused the keyless route
+         * with "requires an API key".
          */
         internal fun providerForRoute(route: AppBuildModel.Route): Provider? =
-            (ProviderPool.providers() + listOfNotNull(ProviderRegistry.byId(ProviderRegistry.KILO_ID))).firstOrNull { p ->
+            (ProviderPool.providers() + ProviderRegistry.keylessDoors).firstOrNull { p ->
                 p.baseUrl.isNotBlank() && (route.baseUrl == p.baseUrl || route.baseUrl.startsWith(p.baseUrl))
             } ?: ProviderRegistry.byId("nvidia")?.takeIf { route.baseUrl.contains("nvidia") }
 

@@ -30,10 +30,27 @@ class AppBuildModelKeylessTest {
             includeKeyless = true,
         )
         val kiloRoute = routes.firstOrNull { it.providerId == ProviderRegistry.KILO_ID }
-        assertNotNull("the provider pool must offer the keyless door last: ${routes.map { it.label }}", kiloRoute)
+        assertNotNull("the provider pool must offer the keyless door: ${routes.map { it.label }}", kiloRoute)
         assertEquals("", kiloRoute!!.apiKey)
         assertTrue("the keyless route must be marked key-optional", kiloRoute.keyOptional)
-        assertEquals("the keyless door is tried after keyed doors", routes.last().providerId, ProviderRegistry.KILO_ID)
+        assertEquals(
+            "the keyless doors are tried after keyed doors",
+            listOf("kilo", "pollinations"),
+            routes.takeLast(2).map { it.providerId },
+        )
+
+        // The second keyless door must resolve to its own provider too.
+        val pollinationsRoute = routes.last { it.providerId == ProviderRegistry.POLLINATIONS_ID }
+        val pollinationsBuild = AppBuildModel.Route(
+            label = pollinationsRoute.label,
+            baseUrl = pollinationsRoute.baseUrl,
+            model = pollinationsRoute.modelId,
+            key = pollinationsRoute.apiKey,
+        )
+        val pollinationsProvider = AppJob.providerForRoute(pollinationsBuild)
+        assertNotNull("AppJob must resolve the Pollinations route to its provider", pollinationsProvider)
+        assertFalse("Pollinations needs no key", pollinationsProvider!!.needsKey)
+        assertEquals("https://text.pollinations.ai/openai", pollinationsProvider.baseUrl)
 
         val buildRoute = AppBuildModel.Route(
             label = kiloRoute.label,
