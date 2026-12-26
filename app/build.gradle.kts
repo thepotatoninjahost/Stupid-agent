@@ -22,7 +22,14 @@ android {
     // (notification trampolines, FGS rules, broadcast delivery) and would
     // contaminate the owner's first on-device acceptance pass of the v0.7.6
     // remediation. It rides the NEXT wave, on its own, with its own tests.
-    compileSdk = 37
+    // 2026-12-22 (Dependabot androidx bump): Compose 1.13.1 (BOM 2026.12.00)
+    // declares compileSdk 37.1 in its AAR metadata (AGP 9.3.1+; this project
+    // uses 9.5.1, listed as supporting API 37.1).
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "host.vorv"
