@@ -34,7 +34,9 @@
 
 - `LANG=C.utf8 ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=1` — **1,913 tests, 0 failures, 0 errors, 6 skipped** across 353 result files (5 more than 0.9.85's 1,908).
 
-**Believed, not yet checked.** That the release-variant suite and the APK build stay green on this commit — the CI job runs both; its result is the check. No install, no real Cohere trial key, and no Pollinations call through Setup on the S25 were done here.
+**Proven on the build road.** Run `51949236054` (the push of `377e3b7`) finished **completed / success — both jobs green**: "Unit tests + sandbox self-test" (debug **and** release variants, 0 failures) and "Build debug + release APKs" (Android Lint clean, every gate passed). The APK that run published was `Vorv-0.9.86-beta.apk`, `versionCode: 133`, `versionName: 0.9.86-beta`, `bytes: 281602371`, sha256 `10e0bf00…3587`. The `ci-latest` tag points at `377e3b7`.
+
+**Checked on the phone? No.** Unit tests and the CI build are the evidence this session, not a run on the S25. No real Cohere trial key was saved and no live Cohere reply was seen; Pollinations was checked live outside the app (HTTP 200, tool call, anonymous), not through Setup.
 
 ## 2026-12-26 (1) — drop SambaNova and Cloudflare; fix Lightning AI's moved address (0.9.85-beta, code 132)
 
