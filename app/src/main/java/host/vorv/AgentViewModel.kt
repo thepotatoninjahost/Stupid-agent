@@ -1038,10 +1038,11 @@ class AgentViewModel(
             var probe = CloudLlm.probeAnswerAt(normalized, base, model)
             val provider = host.vorv.llm.provider.ProviderRegistry.byId(id)
                 ?: host.vorv.llm.provider.ProviderRegistry.byIdOrCustom(id, base)
-            router.recordProbe(id, probe.exceptionOrNull())
+            val firstError = probe.exceptionOrNull()
+            router.recordProbe(id, firstError)
             var usedModel = model
             var switched: host.vorv.llm.provider.ModelRescue.Healed? = null
-            if (probe.isFailure && host.vorv.llm.provider.ModelRescue.isModelFault(probe.exceptionOrNull())) {
+            if (probe.isFailure && host.vorv.llm.provider.ModelRescue.isModelFault(firstError)) {
                 switched = rescueModel(normalized, base, model, provider)
                 if (switched != null) {
                     usedModel = switched.model
@@ -1057,14 +1058,15 @@ class AgentViewModel(
                     keyTestResult = probe.fold(
                         onSuccess = { p ->
                             if (switched != null) {
-                                "✓ ${provider.label}: switched from $model to $usedModel — $model answered " +
-                                    "HTTP 200 with no text. $usedModel replied “${p.text.take(40)}”."
+                                "✓ ${provider.label}: switched from $model to $usedModel — $model " +
+                                    "${host.vorv.llm.provider.ModelRescue.faultReason(firstError)}. " +
+                                    "$usedModel replied “${p.text.take(40)}”."
                             } else {
                                 "✓ ${provider.label} answered “${p.text.take(40)}” with " +
                                     "${answeredName(model, p.answeredModel)} — this coder works."
                             }
                         },
-                        onFailure = { e -> "✗ ${provider.label} · $model: ${explainLlmFailure(e)}" },
+                        onFailure = { e -> "✗ ${provider.label} (${hostOf(base)}) · $model: ${explainLlmFailure(e)}" },
                     ),
                 )
             }
@@ -1123,13 +1125,16 @@ class AgentViewModel(
             val provider = host.vorv.llm.provider.ProviderRegistry.byId(id)
                 ?: host.vorv.llm.provider.ProviderRegistry.byIdOrCustom(id, s.cloudBaseUrl)
             var probe = CloudLlm.probeAnswerAt(key, base, model, provider)
-            router.recordProbe(id, probe.exceptionOrNull())
+            val firstError = probe.exceptionOrNull()
+            router.recordProbe(id, firstError)
             var usedModel = model
             var switched: host.vorv.llm.provider.ModelRescue.Healed? = null
-            // An empty answer from one model is not a verdict on the key: ask
-            // the provider what it serves and prove the next coder instead of
-            // leaving a red line for the owner to clear by hand.
-            if (probe.isFailure && host.vorv.llm.provider.ModelRescue.isModelFault(probe.exceptionOrNull())) {
+            // A refusal of one model is not a verdict on the key: ask the
+            // provider what it serves and prove the next coder instead of
+            // leaving a red line for the owner to clear by hand. NVIDIA still
+            // listed the 550B on 2026-12-26 and answered HTTP 404 when asked
+            // to run it, which is exactly this case.
+            if (probe.isFailure && host.vorv.llm.provider.ModelRescue.isModelFault(firstError)) {
                 switched = rescueModel(key, base, model, provider)
                 if (switched != null) {
                     usedModel = switched.model
@@ -1144,14 +1149,17 @@ class AgentViewModel(
                     keyTestResult = probe.fold(
                         onSuccess = { p ->
                             if (switched != null) {
-                                "✓ switched from $model to $usedModel — $model answered HTTP 200 with no text. " +
+                                "✓ switched from $model to $usedModel — $model " +
+                                    "${host.vorv.llm.provider.ModelRescue.faultReason(firstError)}. " +
                                     "$usedModel replied “${p.text.take(40)}” with your key, and is saved as the coder."
                             } else {
                                 "✓ ${answeredName(model, p.answeredModel)} replied “${p.text.take(40)}” — " +
                                     "works with your key."
                             }
                         },
-                        onFailure = { e -> "✗ $model: ${explainLlmFailure(e)}" },
+                        onFailure = { e ->
+                            "✗ ${providerLabel(id)} (${hostOf(base)}) · $model: ${explainLlmFailure(e)}"
+                        },
                     ),
                 )
             }
@@ -1175,6 +1183,16 @@ class AgentViewModel(
 
     private fun providerLabel(id: String): String =
         host.vorv.llm.provider.ProviderRegistry.byId(id)?.label ?: id
+
+    /**
+     * The host a test actually reached, so the line names the address as well
+     * as the door: on 2026-12-26 a 404 said "NVIDIA build" while the request
+     * could have gone to whatever address was saved last.
+     */
+    private fun hostOf(baseUrl: String): String =
+        host.vorv.tools.Attempt.of("reading the host of \"$baseUrl\"") { java.net.URI(baseUrl).host }
+            ?.takeIf { it.isNotBlank() }
+            ?: baseUrl
 
     /** True only for a real door that needs no key (Kilo's anonymous free door). */
     private fun providerUsableWithoutKey(id: String): Boolean =

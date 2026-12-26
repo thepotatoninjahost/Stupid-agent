@@ -88,6 +88,48 @@ class BrainTargetTest {
     }
 
     @Test
+    fun `an address saved for another door is never used for this one`() {
+        val nvidia = "https://integrate.api.nvidia.com/v1"
+        // The shared address box is rewritten on every provider switch, so a
+        // stale value from the last door can be left behind. NVIDIA's model at
+        // Groq's (or anyone else's) address can only answer 404.
+        assertEquals(nvidia, BrainTarget.baseFor("https://api.groq.com/openai/v1", "nvidia"))
+        assertEquals(nvidia, BrainTarget.baseFor("https://openrouter.ai/api/v1", "nvidia"))
+        assertEquals(
+            nvidia,
+            BrainTarget.resolveFor(
+                "https://api.groq.com/openai/v1",
+                ProviderRegistry.NVIDIA_BIG_MODEL,
+                "nvidia",
+            ).baseUrl,
+        )
+    }
+
+    @Test
+    fun `a shortened or moved form of the door's own address is repaired`() {
+        // A missing /v1 answered HTTP 404 on NVIDIA's host on 2026-12-26.
+        assertEquals(
+            "https://integrate.api.nvidia.com/v1",
+            BrainTarget.baseFor("https://integrate.api.nvidia.com", "nvidia"),
+        )
+        // Lightning's address moved; the old one answers HTTP 410 "moved".
+        assertEquals(
+            "https://platform.lightning.ai/api/v1",
+            BrainTarget.baseFor("https://lightning.ai/api/v1", "lightning"),
+        )
+    }
+
+    @Test
+    fun `an address on no shipped door's site is still the owner's`() {
+        assertEquals("https://mine.test/v1", BrainTarget.baseFor("https://mine.test/v1", "nvidia"))
+        // The custom door has no preset to prefer, so anything he pastes stands.
+        assertEquals(
+            "https://integrate.api.nvidia.com/v1",
+            BrainTarget.baseFor("https://integrate.api.nvidia.com/v1", "custom"),
+        )
+    }
+
+    @Test
     fun `the old small NVIDIA default is upgraded to the big free model`() {
         assertEquals(
             "nvidia/nemotron-3-ultra-550b-a55b",

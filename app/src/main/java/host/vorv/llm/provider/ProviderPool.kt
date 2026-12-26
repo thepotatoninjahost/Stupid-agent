@@ -109,7 +109,11 @@ object ProviderPool {
 
         return ordered.mapNotNull { p ->
             val saved = p.id == chosen.id
-            val base = (if (saved) chosenBaseUrl else "").ifBlank { p.baseUrl }.trim().trimEnd('/')
+            // A saved address that belongs to another door is not this door's
+            // address (see [BrainTarget.baseFor]); the preset wins, so one
+            // door's model is never sent to a different company's host.
+            val base = (if (saved) BrainTarget.baseFor(chosenBaseUrl, p.id) else "")
+                .ifBlank { p.baseUrl }.trim().trimEnd('/')
             var model = (if (saved) chosenModelId else "").ifBlank {
                 if (p.id == chosen.id) modelFor(chosen) else modelFor(p)
             }.trim()

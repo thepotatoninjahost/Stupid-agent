@@ -45,12 +45,43 @@ object BrainTarget {
      * The address a chosen provider uses when the owner typed none: that
      * provider's own preset, never another vendor's. An id with no preset
      * (a legacy or custom one) lands on the default route.
+     *
+     * 2026-12-26: a saved address that belongs to a DIFFERENT shipped door is
+     * not an address for this one. The setup that produced the NVIDIA 404 in
+     * the owner's screenshot showed NVIDIA's key and NVIDIA's 32-model list
+     * while the probe could have been sent to whatever address was saved last
+     * (the shared address box is rewritten on every provider switch). A door's
+     * model at another door's address can only answer "no such model", so the
+     * preset wins here. A shortened or moved form of this door's OWN address
+     * (a missing `/v1`, Lightning's old `lightning.ai`) is repaired the same
+     * way. An address on no shipped door's site is the owner's own and is kept.
      */
-    fun baseFor(baseUrl: String, providerId: String): String =
-        baseUrl.trim().ifBlank {
-            ProviderRegistry.orDefault(providerId).baseUrl.trim()
-                .ifBlank { DEFAULT_BASE }
+    fun baseFor(baseUrl: String, providerId: String): String {
+        val saved = baseUrl.trim()
+        val preset = ProviderRegistry.byId(providerId)?.baseUrl?.trim().orEmpty()
+        if (saved.isBlank()) return preset.ifBlank { DEFAULT_BASE }
+        // The owner's custom door has no preset to prefer; his address stands.
+        if (preset.isBlank()) return saved
+        if (sameSite(saved, preset)) return preset
+        if (ProviderRegistry.allDoors().any { it.id != providerId && sameSite(saved, it.baseUrl) }) {
+            return preset
         }
+        return saved
+    }
+
+    /** Host names equal, or one a sub-domain of the other (`lightning.ai` / `platform.lightning.ai`). */
+    private fun sameSite(a: String, b: String): Boolean {
+        val ha = hostOf(a) ?: return false
+        val hb = hostOf(b) ?: return false
+        return ha == hb || ha.endsWith(".$hb") || hb.endsWith(".$ha")
+    }
+
+    private fun hostOf(url: String): String? =
+        host.vorv.tools.Attempt
+            .of("reading the host of \"$url\"") { java.net.URI(url).host }
+            ?.trim()?.trimEnd('.')?.lowercase()
+            ?.removePrefix("www.")
+            ?.takeIf { it.isNotBlank() }
 
     /**
      * The model a chosen provider serves when the owner typed none. A saved

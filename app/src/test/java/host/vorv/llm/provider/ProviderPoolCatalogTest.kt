@@ -109,6 +109,36 @@ class ProviderPoolCatalogTest {
     }
 
     @Test
+    fun `a door's model is never sent to another door's saved address`() {
+        // 2026-12-26, the owner's screenshot: NVIDIA's key and NVIDIA's model,
+        // HTTP 404. A stale address from the previously selected door is one
+        // way to get exactly that, so the preset address wins here.
+        val routes = ProviderPool.routesFor(
+            providerId = "nvidia",
+            cloudBaseUrl = "https://api.groq.com/openai/v1",
+            cloudCustomModel = ProviderRegistry.NVIDIA_BIG_MODEL,
+            keys = mapOf("nvidia" to "nv-key"),
+        )
+
+        assertEquals(
+            "https://integrate.api.nvidia.com/v1",
+            routes.first { it.providerId == "nvidia" }.baseUrl,
+        )
+    }
+
+    @Test
+    fun `the owner's own address for the chosen door is kept`() {
+        val routes = ProviderPool.routesFor(
+            providerId = "nvidia",
+            cloudBaseUrl = "https://mine.test/v1",
+            cloudCustomModel = "my-model",
+            keys = mapOf("nvidia" to "nv-key"),
+        )
+
+        assertEquals("https://mine.test/v1", routes.first { it.providerId == "nvidia" }.baseUrl)
+    }
+
+    @Test
     fun `the chosen door still upgrades to the best model among the free ones`() {
         // A door whose curated default is weaker than another free model it
         // lists must send the stronger one first.

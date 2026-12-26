@@ -81,8 +81,8 @@ class ModelRescueTest {
     }
 
     @Test
-    fun `at most four models are tried`() {
-        val list = entries("a/1", "a/2", "a/3", "a/4", "a/5", "a/6")
+    fun `at most the cap is tried`() {
+        val list = entries("a/1", "a/2", "a/3", "a/4", "a/5", "a/6", "a/7", "a/8", "a/9", "a/10")
         assertEquals(ModelRescue.MAX_TRIES, ModelRescue.candidates(list, emptySet()).size)
     }
 
@@ -119,6 +119,78 @@ class ModelRescueTest {
             Result.failure(RuntimeException("empty"))
         }
         assertNull(healed)
+    }
+
+    /**
+     * 2026-12-26: NVIDIA listed the 550B and answered HTTP 404 when asked to
+     * run it. Setup treated that as a verdict on the key and left a red line
+     * telling the owner to pick a model by hand. A gateway refusing one id is
+     * about the model, exactly like an empty 200.
+     */
+    @Test
+    fun `a 404 or degraded-model 400 is a model fault, a key or quota refusal is not`() {
+        assertTrue(
+            ModelRescue.isModelFault(
+                host.vorv.llm.LlmHttpException(404, "{\"detail\":\"Function not found\"}"),
+            ),
+        )
+        assertTrue(
+            ModelRescue.isModelFault(
+                host.vorv.llm.LlmHttpException(400, "DEGRADED function cannot be invoked"),
+            ),
+        )
+        assertTrue(ModelRescue.isModelFault(host.vorv.llm.LlmHttpException(410, "retired")))
+        assertFalse(ModelRescue.isModelFault(host.vorv.llm.LlmHttpException(401, "Unauthorized access")))
+        assertFalse(ModelRescue.isModelFault(host.vorv.llm.LlmHttpException(403, "forbidden")))
+        assertFalse(ModelRescue.isModelFault(host.vorv.llm.LlmHttpException(402, "no credit")))
+        assertFalse(ModelRescue.isModelFault(host.vorv.llm.LlmHttpException(429, "slow down")))
+        assertFalse(ModelRescue.isModelFault(host.vorv.llm.LlmHttpException(503, "outage")))
+        assertFalse(
+            "a 400 that blames the request is wrong at every model",
+            ModelRescue.isModelFault(
+                host.vorv.llm.LlmHttpException(400, "invalid request: messages[0].role"),
+            ),
+        )
+    }
+
+    @Test
+    fun `the switched line names the real reason, never a made-up empty reply`() {
+        assertEquals(
+            "answered HTTP 404",
+            ModelRescue.faultReason(host.vorv.llm.LlmHttpException(404, "Function not found")),
+        )
+        assertEquals(
+            "answered HTTP 200 with no text",
+            ModelRescue.faultReason(host.vorv.llm.ModelReplyException("empty")),
+        )
+    }
+
+    @Test
+    fun `the best-ranked coder is probed before an alphabetical neighbour`() {
+        val list = entries(
+            "bigcode/starcoder2-15b",
+            "nvidia/nemotron-3.5-lightning-30b-a3b",
+            "acme/alpha",
+        )
+        assertEquals(
+            listOf(
+                "nvidia/nemotron-3.5-lightning-30b-a3b",
+                "bigcode/starcoder2-15b",
+                "acme/alpha",
+            ),
+            ModelRescue.candidates(list, emptySet()),
+        )
+    }
+
+    @Test
+    fun `embedding, guard and classifier ids are never probed as chat`() {
+        val list = entries(
+            "nvidia/nemotron-3.5-embed-8b",
+            "nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
+            "fastino/gliner2-pii",
+            "acme/chat-1",
+        )
+        assertEquals(listOf("acme/chat-1"), ModelRescue.candidates(list, emptySet()))
     }
 
     @Test

@@ -1,3 +1,31 @@
+## 2026-12-26 (4) — NVIDIA: a 404 is healed by the app, not handed back as a chore (0.9.88-beta, code 135)
+
+**What he said.** His words: "I never asked for a model gone. And nvidia worked with the previous version of vorv." He also sent a screenshot of Setup. It shows the header on `nvidia/nemotron-3-ultra-550b-a55b`, "Stored key for NVIDIA build: present", 32 models the key can use, and the red line: "✗ NVIDIA build · nvidia/nemotron-3-ultra-550b-a55b: that model name does not exist at this provider (HTTP 404). Tap Refresh list and pick one it serves."
+
+**Checked, live, from this machine (2026-12-26).**
+
+- `GET https://integrate.api.nvidia.com/v1/models` → HTTP 200, 33 ids, and it **does list** `nvidia/nemotron-3-ultra-550b-a55b` plus `nvidia/nemotron-3.5-bolt-e4b`, `nvidia/nemotron-3.5-lightning-30b-a3b`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`, `nvidia/nemotron-3.5-super-vl-120b-a12b`, `qwen/qwen4-35b-a3b`, three `google/gemma-3-*`, `minimaxai/minimax-m3.1-flash`, `moonshotai/kimi-k3.1-pro`, `bigcode/starcoder2-15b` and the embed/guard ids. The screenshot's "32" is that list with the hidden GLM id removed, so the list was really NVIDIA's.
+- `POST https://integrate.api.nvidia.com/v1/chat/completions` with no key → **HTTP 401 "Unauthorized access"**, so the path is right. `POST https://integrate.api.nvidia.com/chat/completions` (no `/v1`) → **HTTP 404**. The 550B's own page (`https://build.nvidia.com/nvidia/nemotron-3-ultra-550b-a55b`) says `isDeprecated: false`, `AVAILABLE: true`, and names `https://integrate.api.nvidia.com/v1/chat/completions` as the invoke address.
+- **No code on the NVIDIA route changed** between 0.9.84 (`66100cb`) and 0.9.87 (`d58d23c`): the address, key style and preset are identical. The 550B has been the default model since 0.9.51, unchanged.
+- **I could not run his key from here**, so I cannot say which of two things produced that 404: NVIDIA's gateway refusing that id for his account even though its list still publishes it, or the probe being sent to a stale address saved for the previously selected door (the address box is one shared value, rewritten on every provider switch, and Setup's model list always comes from the preset while the probe used the saved address). Both are now handled.
+
+**What was actually wrong in Vorv.** Setup's Save & Test only healed a model that answered HTTP 200 with no text. A 404 — the provider naming a model it will not run — was treated as a verdict on the key: the app stopped, printed the red line, and told him to pick a model by hand. That is the maintenance chore he refuses to do, and it is why NVIDIA looked "gone".
+
+**What changed.**
+
+- **A 404/410/400-model/degraded-function now heals itself.** `ModelRescue.isModelFault` accepts `LlmHttpException` when it is `unknownModel` or `providerFault` (never 401/402/403/429/5xx). Save & Test then asks the door what it serves and proves the next coder with his key, and saves the one that answered. The line says the real reason ("… answered HTTP 404") instead of claiming an empty reply.
+- **The rescue tries coders, not alphabet soup.** `ModelRescue.candidates` now ranks with the same `CodingRanking` chat uses, prefers chat-looking ids (`nemotron`, `-instruct`, `-it`, `gemma`, `kimi`, …), never probes embedding/guard/PII/rerank ids, and tries up to 8 (a 404 costs no tokens).
+- **One door's model can no longer go to another door's address.** `BrainTarget.baseFor` keeps the owner's own address when it belongs to no shipped door, but a saved address that belongs to a different door — or a shortened/moved form of this door's own (a missing `/v1`, Lightning's old `lightning.ai`) — is replaced by the door's preset. `ProviderPool.routes` uses the same rule, so the send path and Setup agree.
+- **The red line names the host**: "✗ NVIDIA build (integrate.api.nvidia.com) · model: …". If it ever appears again, the line itself says which address refused.
+- **The hidden model is untouched.** The screenshot's "1 model hidden – you asked for it gone" is GLM, hidden by the earlier recorded decision "all of the GLM models need to be removed". Nothing was removed in this release; Cohere was removed in 0.9.87 because its key is a trial, which was my addition in 0.9.86 and not his request.
+
+**Checked.**
+
+- `LANG=C.utf8 ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=1` — **1,919 tests, 0 failures, 0 errors, 6 skipped** across 353 result files (9 more than 0.9.87's 1,910).
+- Version `0.9.88-beta`, `versionCode 135`, `app/vorv-debug.pin` `version-code=135` in the same commit.
+
+**Believed, not yet checked.** That his NVIDIA key now reaches a model that answers and that the phone shows a green line; no key exists in this sandbox, and nothing was installed on the S25. If NVIDIA refuses every id for that key, the new line says so with the host named, and chat keeps moving to the other doors.
+
 ## 2026-12-26 (3) — remove Cohere: a free trial is not free (0.9.87-beta, code 134)
 
 **What he said.** His words: "A free trial is not free. Its a pay to play with a trap. It's the same exact thing drug dealers do. They give you the first one as a gift but its not. It's a trap to get you hooked." He is right about what I shipped in 0.9.86: Cohere's key is a **trial**, so it does not meet his rule "I only use free models. I do not pay for AI." The fact that it needs no card does not make a sample free.
