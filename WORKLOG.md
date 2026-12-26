@@ -1,3 +1,31 @@
+## 2026-12-26 (5) — a question is answered, never a lever to restart old work (0.9.89-beta, code 136)
+
+**What he said.** His words: "No matter what I say to him, he wants to do this, keep coming back with this idea. Last thing I asked him was, when did you learn and he threw this up on the screen? The fuck does this have to do with anything." His screenshot (`Screenshot_20261226_093320_Vorv.jpg`) shows an **"Allow this action?"** dialog asking to "Locate the wifi-scanner source files on the Linux system so I can read the full WifiScanner.java", with a read-only file search as the plan. He had asked a question. He was not asked to continue a file hunt, and he had never started one.
+
+**What was actually wrong in Vorv.** The app keeps a checkpoint of a task that was interrupted, and it pastes that checkpoint into the next message so the model can carry on. It decided whether to paste it with `TaskStatePrompt.isResumeRequest`. That test had three holes, and all three came together here:
+
+- **A question was eligible at all.** Nothing stopped "when did you learn" from being treated as a request to resume.
+- **"continue"/"try again" were matched by raw substring.** So "stop, don't try again" CONTAINED "try again" and resumed the very task he was cancelling — the "no matter what I say, he keeps doing it" loop.
+- **Half of a short old prompt was enough.** "when did you learn" shared enough words with an old checkpoint whose prompt was that same question, so the app re-injected "## Interrupted task … Continue from the checkpoint" and the model went back to the file search.
+
+The dialog he saw was not a stray idea. It was the app telling the model to finish a task he never asked for.
+
+**What changed.**
+
+- **A question never resumes on word-overlap.** "when did you learn", "why did the build fail", "tell me what you learned" — answered, not turned into work. Only an explicit "continue"/"keep going"/"pick up where you left off" resumes (and "can you continue?" counts as explicit).
+- **A refusal beats a continuation phrase.** "stop, don't try again", "don't continue", "no, do not keep going", "cancel and forget it", "stop" — none resume, because a refusal before the phrase wins, and a message that opens with a refusal ends the offer.
+- **Matching is whole-word, not substring.** "discontinue" is not "continue"; "try again" inside "don't try again" is not a retry.
+- **The fuzzy match is strict now.** A near-verbatim repeat only resumes when it shares at least three words AND at least three quarters of the old prompt. Half-overlap is no longer enough.
+- **A checkpoint whose own request was a question cannot be resumed by repetition.** Repeating it is another question; only an explicit "continue" carries a genuinely interrupted request (such as "can you build the APK?") on.
+- **Tests pin every one of those cases**, including the exact "when did you learn" screenshot case and the cancelling cases.
+
+**Checked.**
+
+- `LANG=C.utf8 ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=1` — **1,922 tests, 0 failures, 0 errors, 6 skipped** across 353 result files (3 more than 0.9.88's 1,919: the new resume-request cases).
+- Version `0.9.89-beta`, `versionCode 136`, `app/vorv-debug.pin` `version-code=136` in the same commit.
+
+**Believed, not yet checked.** That the phone now answers a question as a question and does not offer to continue an abandoned file search. Nothing was installed on the S25 in this sandbox; the proof is the CI build and his next question. If any other path offers to resume old work, it will be a different cause and will be chased the same way — from the screenshot, not a guess.
+
 ## 2026-12-26 (4) — NVIDIA: a 404 is healed by the app, not handed back as a chore (0.9.88-beta, code 135)
 
 **What he said.** His words: "I never asked for a model gone. And nvidia worked with the previous version of vorv." He also sent a screenshot of Setup. It shows the header on `nvidia/nemotron-3-ultra-550b-a55b`, "Stored key for NVIDIA build: present", 32 models the key can use, and the red line: "✗ NVIDIA build · nvidia/nemotron-3-ultra-550b-a55b: that model name does not exist at this provider (HTTP 404). Tap Refresh list and pick one it serves."
