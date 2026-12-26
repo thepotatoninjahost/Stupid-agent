@@ -40,13 +40,6 @@ class FreeModelsTest {
     }
 
     @Test
-    fun `the new keyed Cohere door is free on its trial key`() {
-        assertTrue(FreeModels.isFree("cohere", "command-a-plus-05-2026"))
-        assertTrue(FreeModels.isFree("cohere", "north-mini-code-1.0"))
-        assertTrue(FreeModels.doorIsFree("cohere"))
-    }
-
-    @Test
     fun `a blank id is never free`() {
         assertFalse(FreeModels.isFree("nvidia", ""))
         assertFalse(FreeModels.isFree("nvidia", "   "))

@@ -18,10 +18,7 @@ data class Provider(
     val freeTier: Boolean = false,
     /** Not used to route; shown in Setup and by the router as a tie-breaker. */
     val capability: Capability = Capability.GENERAL,
-    /**
-     * Relative path appended to [baseUrl] for the model list, or a full https
-     * address when a vendor's model list lives on a different API path.
-     */
+    /** Relative path appended to [baseUrl] for the model list. */
     val modelsPath: String = "/models",
     /** Whether the provider is known to accept OpenAI-style tool schemas. */
     val supportsTools: Boolean = true,
@@ -78,15 +75,15 @@ data class Provider(
  *
  * The owner does not pay for a model and does not want a wall of provider
  * buttons, so this list is deliberately short — NVIDIA, Groq, Google Gemini,
- * OpenRouter (free ids), Cohere (free trial key), Lightning, Hugging Face (a
- * router, honestly labelled as paid), and the owner's own address. Anything
- * else is added as Custom, not compiled in.
+ * OpenRouter (free ids), Lightning, Hugging Face (a router, honestly labelled
+ * as paid), and the owner's own address. Anything else is added as Custom, not
+ * compiled in.
  *
  * SambaNova and Cloudflare Workers AI were removed on 2026-12-26: the owner
- * reported that getting an API key from either was too difficult. They were
- * replaced the same day by Cohere (one click with Google or GitHub; the trial
- * key is made with the account) and Pollinations (a no-key door), so the pool
- * did not shrink.
+ * reported that getting an API key from either was too difficult. Pollinations
+ * (a no-key door) replaced one of them. Cohere was added the same day and then
+ * removed again the same day: its key is a free *trial*, and the owner's rule
+ * is that "a free trial is not free" — a sample with a hook, not a free model.
  */
 object ProviderRegistry {
 
@@ -245,32 +242,6 @@ object ProviderRegistry {
             dailyRestMinutes = 6 * 60L,
         ),
         Provider(
-            id = "cohere",
-            label = "Cohere",
-            // Their OpenAI-compatible guide names this base for the OpenAI SDK
-            // (docs.cohere.com/docs/compatibility-api, checked 2026-12-26).
-            baseUrl = "https://api.cohere.ai/compatibility/v1",
-            freeTier = true,
-            capability = Provider.Capability.CODE,
-            // The compatibility API has no model list; their v1 API does:
-            // GET https://api.cohere.ai/v1/models returns {"models":[{"name":…}]}.
-            modelsPath = "https://api.cohere.ai/v1/models",
-            defaultModel = "command-a-plus-05-2026",
-            suggestions = listOf(
-                "command-a-plus-05-2026",
-                "north-mini-code-1.0",
-                "command-a-03-2025",
-            ),
-            // Their pricing FAQ: a trial key is created with the account and is
-            // free; the rate-limit page: 1,000 calls a month and 20 a minute
-            // per Chat model. Sign-up offers Google, GitHub or email.
-            notes = "Free trial key: 1,000 requests a month and 20 a minute per model. " +
-                "Make an account with Google, GitHub or email and the trial key is already " +
-                "in the dashboard; no card. Trial keys are for evaluation, not production.",
-            rateRestMinutes = 1L,
-            dailyRestMinutes = 6 * 60L,
-        ),
-        Provider(
             id = "lightning",
             label = "Lightning AI",
             // Moved: the old https://lightning.ai/api/v1 answers HTTP 410
@@ -281,10 +252,10 @@ object ProviderRegistry {
             capability = Provider.Capability.CODE,
             defaultModel = "lightning-ai/deepseek-v4.1-flash",
             suggestions = listOf("lightning-ai/deepseek-v4.1-flash"),
-            // Their inference page: a free starting allowance, no card, and a
-            // free-tier pace of 15 requests a minute.
-            notes = "Free starting tokens, no card: 15 requests a minute. It is a token " +
-                "grant, not an endless free tier.",
+            // Their pricing page (checked 2026-12-26): the Free plan includes
+            // Model APIs at 15 requests and 120,000 tokens a minute, no card.
+            notes = "Free plan, no card: 15 requests a minute and 120,000 tokens a minute. " +
+                "Rate-limited, not a paid credit.",
             rateRestMinutes = 1L,
             dailyRestMinutes = 6 * 60L,
         ),
@@ -354,7 +325,7 @@ object ProviderRegistry {
     )
 
     /**
-     * Replacement for the two removed keyed doors (2026-12-26): no key, no
+     * A replacement for the removed keyed doors (2026-12-26): no key, no
      * account, no card.
      *
      * Live checks on 2026-12-26: POST https://text.pollinations.ai/openai (and
@@ -435,12 +406,8 @@ object ProviderRegistry {
     }
 
     fun modelsUrl(baseUrl: String, modelsPath: String = "/models"): String {
-        val raw = modelsPath.trim()
-        // A vendor whose model list lives on another API path names the full
-        // address; it is used as it stands.
-        if (raw.startsWith("https://")) return raw
         val base = baseUrl.trim().trimEnd('/')
-        val path = if (raw.startsWith("/")) raw else "/$raw"
+        val path = modelsPath.trim().let { if (it.startsWith("/")) it else "/$it" }
         // OpenRouter and friends already include /v1; modelsPath is relative to it.
         return base + path
     }

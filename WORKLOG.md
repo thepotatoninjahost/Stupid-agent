@@ -1,3 +1,28 @@
+## 2026-12-26 (3) — remove Cohere: a free trial is not free (0.9.87-beta, code 134)
+
+**What he said.** His words: "A free trial is not free. Its a pay to play with a trap. It's the same exact thing drug dealers do. They give you the first one as a gift but its not. It's a trap to get you hooked." He is right about what I shipped in 0.9.86: Cohere's key is a **trial**, so it does not meet his rule "I only use free models. I do not pay for AI." The fact that it needs no card does not make a sample free.
+
+**What changed.**
+
+- **Cohere removed again, the same day it was added.** Preset deleted, id removed from `ProviderPool.order`, all three Cohere model families removed from `CodingRanking`, and the absolute-`modelsPath` support that existed only for Cohere's model list removed with it. Setup's paragraph now says plainly: "Trials are not offered either: a free trial is not free."
+- **A leftover Cohere key can never be used.** A saved provider id for `cohere` lands on the default NVIDIA door, and a saved `key.cohere` is never read — pinned by tests.
+- **Kept: Pollinations**, the other 2026-12-26 replacement, because it needs no key, no account and no card; it answered live with real tool calls. Kilo is still the other keyless door.
+
+**The same standard applied to every remaining keyed door (checked 2026-12-26).**
+
+- **Lightning AI — kept, and its note corrected.** Their pricing page lists Model APIs on the **Free** plan at 15 requests/min and 120,000 tokens/min, "No credit card. No commitments", and their FAQ says "The free tier is truly free!" The app used to call this "free starting tokens… not an endless free tier", which sounded like the trap he rejects; the note now states the free-plan limits instead. Sources: `https://lightning.ai/pricing`.
+- **NVIDIA build — kept.** Their front page says "Free inference with leading models"; I found no card requirement, no credit count and no expiry date on the page I read. That is the strongest evidence I have, not a guarantee of permanence: `https://build.nvidia.com/`.
+- **Groq, Google Gemini, OpenRouter — kept.** Each is an ongoing free plan/tier with published rate limits, not a one-off sample: Groq's free plan (30/min, 1,000/day), Gemini's free Flash tier, and OpenRouter's zero-price ids (the only ids this app will route there).
+- **Hugging Face — never used.** It is the one shipped entry that is not free (no credits on a free account); `FreeModels` filters it out of Setup and out of every route.
+- **Rejected on the same standard, earlier or now:** Cohere (trial), Mistral (no free API usage, HTTP 402), Cerebras ("no permanently free tier", card-bound $5 trial), GitHub Models (retired), DeepInfra/Together/Fireworks/Novita/Chutes/SiliconFlow/Nebius/Ollama (prepaid/per-token), Venice (credits), AI/ML API (free tier paused), Arli AI (paid plans), Alibaba Model Studio (free quota auto-switches to pay-as-you-go).
+
+**Checked.**
+
+- `LANG=C.utf8 ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=1` — **1,910 tests, 0 failures, 0 errors, 6 skipped** across 353 result files (the three Cohere tests removed; Pollinations and the leftover-key tests remain).
+- Version `0.9.87-beta`, `versionCode 134`, `app/vorv-debug.pin` `version-code=134` in the same commit.
+
+**Believed, not yet checked.** That the release-variant suite and the APK build stay green on this commit — the CI job runs both; its result is the check. No install and no live key test on the S25 this session.
+
 ## 2026-12-26 (2) — replace SambaNova and Cloudflare with two real free doors: Cohere and Pollinations (0.9.86-beta, code 133)
 
 **What he asked.** His words: "did you replace them with different providers or did you do the lazy thing and just shrink my provider pool?" He was right: 0.9.85 only removed the two doors the previous session found hard to sign up for and did not replace them. The pool is now two doors larger again, with no hand-maintenance asked of him.

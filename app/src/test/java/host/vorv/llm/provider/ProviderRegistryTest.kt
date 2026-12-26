@@ -56,7 +56,7 @@ class ProviderRegistryTest {
     fun `the shipped list is the free pool, in the owner's order, and nothing else grows back`() {
         assertEquals(
             listOf(
-                "nvidia", "groq", "gemini", "openrouter", "cohere", "lightning",
+                "nvidia", "groq", "gemini", "openrouter", "lightning",
                 "huggingface", "custom",
             ),
             ProviderRegistry.presets.map { it.id },
@@ -65,9 +65,13 @@ class ProviderRegistryTest {
         // (owner report, 2026-12-26), so neither is offered at all.
         assertNull(ProviderRegistry.byId("sambanova"))
         assertNull(ProviderRegistry.byId("cloudflare"))
+        // Cohere was tried and removed the same day: its key is a free trial,
+        // and the owner's rule is that a free trial is not free.
+        assertNull(ProviderRegistry.byId("cohere"))
         // A saved id for a removed door lands on the default, not on a dead id.
         assertEquals("nvidia", ProviderRegistry.orDefault("sambanova").id)
         assertEquals("nvidia", ProviderRegistry.orDefault("cloudflare").id)
+        assertEquals("nvidia", ProviderRegistry.orDefault("cohere").id)
         // A provider that was removed keeps its key in storage but never the
         // selection: the app lands on the default route instead of a dead id.
         assertEquals("nvidia", ProviderRegistry.orDefault("deepseek").id)
@@ -98,33 +102,7 @@ class ProviderRegistryTest {
     }
 
     @Test
-    fun `Cohere points chat at its OpenAI-compatible address and the model list at its v1 API`() {
-        // Checked 2026-12-26: their OpenAI-compatibility guide names
-        // https://api.cohere.ai/compatibility/v1, and the list-models reference
-        // is GET https://api.cohere.ai/v1/models (response shape {"models":[…]}).
-        val cohere = ProviderRegistry.byId("cohere")!!
-        assertTrue("Cohere is a free-trial door", cohere.freeTier)
-        assertEquals("https://api.cohere.ai/compatibility/v1", cohere.baseUrl)
-        assertEquals(
-            "https://api.cohere.ai/compatibility/v1/chat/completions",
-            ProviderRegistry.chatCompletionsUrl(cohere.baseUrl),
-        )
-        assertEquals(
-            "https://api.cohere.ai/v1/models",
-            ProviderRegistry.modelsUrl(cohere.baseUrl, cohere.modelsPath),
-        )
-        assertEquals("command-a-plus-05-2026", cohere.defaultModel)
-        assertTrue(cohere.suggestions.contains("north-mini-code-1.0"))
-        assertTrue("the trial limit is stated: ${cohere.notes}", cohere.notes.contains("1,000 requests a month"))
-        // A full https modelsPath is used as it stands by modelsUrl.
-        assertEquals(
-            "https://api.cohere.ai/v1/models",
-            ProviderRegistry.modelsUrl("https://api.cohere.ai/compatibility/v1", "https://api.cohere.ai/v1/models"),
-        )
-    }
-
-    @Test
-    fun `Pollinations is a real keyless https door that replaces the removed ones`() {
+    fun `Pollinations is a real keyless https door that replaces a removed one`() {
         // Checked 2026-12-26: POST https://text.pollinations.ai/openai and
         // .../openai/chat/completions answered 200 with no key (real tool_calls
         // too), and GET .../openai/models listed openai-fast.
@@ -147,9 +125,10 @@ class ProviderRegistryTest {
         assertTrue("the stop caveat is stated: ${p.notes}", p.notes.contains("stop"))
         assertTrue(ProviderRegistry.keylessDoors.any { it.id == p.id })
         assertTrue(ProviderRegistry.allDoors().any { it.id == p.id })
-        // The removed doors stay removed: they were replaced, not grown back.
+        // The removed doors stay removed: they were not grown back.
         assertNull(ProviderRegistry.byId("sambanova"))
         assertNull(ProviderRegistry.byId("cloudflare"))
+        assertNull(ProviderRegistry.byId("cohere"))
     }
 
     @Test

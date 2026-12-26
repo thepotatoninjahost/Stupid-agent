@@ -23,9 +23,10 @@ object ProviderPool {
     /**
      * Best quality first, all free, none needing a card. SambaNova and
      * Cloudflare are not here: the owner reported on 2026-12-26 that getting a
-     * key from either was too difficult. Their replacements are Cohere (a free
-     * trial key made with the account) and Pollinations (no key, in
-     * [ProviderRegistry.keylessDoors]). Anything after this list (his own
+     * key from either was too difficult. Pollinations (no key, in
+     * [ProviderRegistry.keylessDoors]) replaced one of them. Cohere was tried
+     * the same day and removed again: its key is a free trial, and the owner's
+     * rule is that a free trial is not free. Anything after this list (his own
      * address) goes last, and his own address goes first when he picked it.
      */
     val order: List<String> = listOf(
@@ -33,7 +34,6 @@ object ProviderPool {
         "groq",
         "gemini",
         "openrouter",
-        "cohere",
         "lightning",
         "huggingface",
     )

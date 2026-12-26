@@ -26,7 +26,7 @@ class ProviderPoolStatusTest {
     fun `the try order is the owner's order`() {
         assertEquals(
             listOf(
-                "nvidia", "groq", "gemini", "openrouter", "cohere", "lightning",
+                "nvidia", "groq", "gemini", "openrouter", "lightning",
                 "huggingface",
             ),
             ProviderPool.order,
@@ -111,22 +111,22 @@ class ProviderPoolStatusTest {
     }
 
     @Test
-    fun `a Cohere key gets its best ranked model and Pollinations needs no key`() {
+    fun `a leftover Cohere trial key is never used and Pollinations needs no key`() {
         val routes = ProviderPool.routesFor(
             providerId = "cohere",
             cloudBaseUrl = "",
             cloudCustomModel = "",
-            keys = mapOf("cohere" to "co-key"),
+            keys = mapOf("cohere" to "co-key", "nvidia" to "nv-key"),
             includeKeyless = true,
         )
         assertEquals(
-            listOf("cohere", "kilo", "pollinations"),
+            listOf("nvidia", "kilo", "pollinations"),
             routes.map { it.providerId },
         )
-        val cohere = routes.first()
-        assertEquals("https://api.cohere.ai/compatibility/v1", cohere.baseUrl)
-        assertEquals("command-a-plus-05-2026", cohere.modelId)
-        assertTrue("North Mini Code must be a same-door alternate", cohere.alternateModels.contains("north-mini-code-1.0"))
+        assertTrue(
+            "a removed trial door must not be called: ${routes.map { it.baseUrl }}",
+            routes.none { it.baseUrl.contains("cohere.ai") },
+        )
         val pollinations = routes.last()
         assertEquals("", pollinations.apiKey)
         assertTrue(pollinations.keyOptional)
