@@ -26,7 +26,7 @@ The dialog he saw was not a stray idea. It was the app telling the model to fini
 
 **Believed, not yet checked.** That the phone now answers a question as a question and does not offer to continue an abandoned file search. Nothing was installed on the S25 in this sandbox; the proof is the CI build and his next question. If any other path offers to resume old work, it will be a different cause and will be chased the same way — from the screenshot, not a guess.
 
-**Proven on the build road.** CI runs `51985755554` (Build Vorv APK) and `51985754942` (Push on main) both succeeded on commit `525a1b4`; `ci-latest` published `Vorv-0.9.89-beta.apk`, 281,619,243 bytes, sha256 `7b7f319d…3f73222`, with `build-facts.txt` confirming `versionCode: 136`, `versionName: 0.9.89-beta`.
+**Proven on the build road.** CI runs `51985755554` (Build Vorv APK) and `51985754942` (Push on main) both succeeded on commit `525a1b4`, publishing `Vorv-0.9.89-beta.apk` at 281,619,243 bytes, sha256 `7b7f319d…3f73222`; `build-facts.txt` confirmed `versionCode: 136`, `versionName: 0.9.89-beta`. The docs-only commit `e8bc00b` rebuilt the same code (runs `51987538389` and `51987537521`) and replaced `ci-latest` with 281,619,227 bytes, sha256 `e9d05000…63b2b74` — same `versionCode`/`versionName`, different bytes only because an APK build is not byte-for-byte reproducible.
 
 ## 2026-12-26 (4) — NVIDIA: a 404 is healed by the app, not handed back as a chore (0.9.88-beta, code 135)
 
