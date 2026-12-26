@@ -26,6 +26,8 @@ The dialog he saw was not a stray idea. It was the app telling the model to fini
 
 **Believed, not yet checked.** That the phone now answers a question as a question and does not offer to continue an abandoned file search. Nothing was installed on the S25 in this sandbox; the proof is the CI build and his next question. If any other path offers to resume old work, it will be a different cause and will be chased the same way — from the screenshot, not a guess.
 
+**Proven on the build road.** CI runs `51985755554` (Build Vorv APK) and `51985754942` (Push on main) both succeeded on commit `525a1b4`; `ci-latest` published `Vorv-0.9.89-beta.apk`, 281,619,243 bytes, sha256 `7b7f319d…3f73222`, with `build-facts.txt` confirming `versionCode: 136`, `versionName: 0.9.89-beta`.
+
 ## 2026-12-26 (4) — NVIDIA: a 404 is healed by the app, not handed back as a chore (0.9.88-beta, code 135)
 
 **What he said.** His words: "I never asked for a model gone. And nvidia worked with the previous version of vorv." He also sent a screenshot of Setup. It shows the header on `nvidia/nemotron-3-ultra-550b-a55b`, "Stored key for NVIDIA build: present", 32 models the key can use, and the red line: "✗ NVIDIA build · nvidia/nemotron-3-ultra-550b-a55b: that model name does not exist at this provider (HTTP 404). Tap Refresh list and pick one it serves."
