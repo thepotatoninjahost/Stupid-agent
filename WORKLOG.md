@@ -26,6 +26,8 @@
 
 **Believed, not yet checked.** That his NVIDIA key now reaches a model that answers and that the phone shows a green line; no key exists in this sandbox, and nothing was installed on the S25. If NVIDIA refuses every id for that key, the new line says so with the host named, and chat keeps moving to the other doors.
 
+**Proven on the build road.** CI run `51959510359` (release-variant job `51959508622`) succeeded on commit `2516996`; `ci-latest` published `Vorv-0.9.88-beta.apk`, 281,611,343 bytes, sha256 `6425e31f…a50950`.
+
 ## 2026-12-26 (3) — remove Cohere: a free trial is not free (0.9.87-beta, code 134)
 
 **What he said.** His words: "A free trial is not free. Its a pay to play with a trap. It's the same exact thing drug dealers do. They give you the first one as a gift but its not. It's a trap to get you hooked." He is right about what I shipped in 0.9.86: Cohere's key is a **trial**, so it does not meet his rule "I only use free models. I do not pay for AI." The fact that it needs no card does not make a sample free.
