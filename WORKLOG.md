@@ -21,7 +21,9 @@
 
 - `LANG=C.utf8 ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=1` — **1,908 tests, 0 failures, 0 errors, 6 skipped** across 353 result files (2 more than 0.9.84's 1,906: the two new provider tests).
 
-**Believed, not yet checked.** That the release-variant suite and the APK build stay green on this commit — the CI job runs both; its result is the check. No install and no live key test on the S25 this session.
+**Proven on the build road.** Run `51939367822` (the push of `99465f2`) finished **completed / success — both jobs green**: "Unit tests + sandbox self-test" (debug **and** release variants, 0 failures) and "Build debug + release APKs" (every gate passed). The APK that run published was `Vorv-0.9.85-beta.apk`, `versionCode: 132`, `versionName: 0.9.85-beta`, `bytes: 281596651`, sha256 `c87c77a4…a60`. The `ci-latest` tag points at `99465f2`.
+
+**Checked on the phone? No.** Unit tests and the CI build are the evidence this session, not a run on the S25, and no live key was saved or tested through Setup here.
 
 ## 2026-12-25 (9) — self-repair uses the same best free coder as chat (0.9.84-beta, code 131)
 
