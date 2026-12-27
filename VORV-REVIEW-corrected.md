@@ -1,3 +1,5 @@
+> **Superseded — 27 December 2026.** This historical list was folded into `docs/CODE-REVIEW.md`, which has itself been re-triaged at HEAD `d8f07b1`. The current record is **`docs/FINDINGS-TRIAGE.md`** (per-row verdicts) and **`docs/REVIEW.md`** (the review). Nothing below has been erased.
+
 # Vorv review — corrected list (re-verified against the tree at HEAD a7bb2e0 and the uncommitted fixes)
 
 240 findings stand. The two entries struck in the previous pass (old 3 and 13) and the 12 struck in this pass are gone; numbering is continuous from 1.

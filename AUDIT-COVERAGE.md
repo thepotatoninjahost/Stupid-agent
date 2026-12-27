@@ -1,340 +1,626 @@
-# Vorv full-review coverage ledger
+# Coverage ledger — recomputed at HEAD d8f07b1 (2026-12-27)
 
-334 text files, 58554 lines. Status: pending = not read yet; read = every line read; scanned = pattern scan only (not counted as read). Current: 13 read, 321 pending. A pattern scan of all 334 files covered removed-AI ids, unbounded body reads and unbounded retries, but is not counted as line coverage.
+**This file replaces the old ledger's counters. The old numbers were wrong in both directions, and this page says which is which.**
 
-| # | file | lines | status |
-|---:|---|---:|---|
-| 1 | `.github/dependabot.yml` | 30 | pending |
-| 2 | `.github/workflows/build.yml` | 467 | pending |
-| 3 | `AGENTS.md` | 88 | pending |
-| 4 | `CHANGES.md` | 2073 | pending |
-| 5 | `CONTRIBUTING.md` | 64 | pending |
-| 6 | `DEVELOPMENT.md` | 144 | pending |
-| 7 | `NOTICES.md` | 71 | pending |
-| 8 | `README.md` | 65 | pending |
-| 9 | `SECURITY.md` | 66 | pending |
-| 10 | `WORKLOG.md` | 234 | pending |
-| 11 | `app/build.gradle.kts` | 522 | pending |
-| 12 | `app/proguard-rules.pro` | 58 | pending |
-| 13 | `app/src/main/AndroidManifest.xml` | 147 | pending |
-| 14 | `app/src/main/assets/forge/linux/toolchain.json` | 1188 | pending |
-| 15 | `app/src/main/java/host/vorv/AgentState.kt` | 167 | read |
-| 16 | `app/src/main/java/host/vorv/AgentViewModel.kt` | 2244 | pending |
-| 17 | `app/src/main/java/host/vorv/BootTracer.kt` | 298 | read |
-| 18 | `app/src/main/java/host/vorv/CrashReportWorker.kt` | 93 | read |
-| 19 | `app/src/main/java/host/vorv/ForegroundTracker.kt` | 68 | read |
-| 20 | `app/src/main/java/host/vorv/MainActivity.kt` | 844 | read |
-| 21 | `app/src/main/java/host/vorv/VorvApplication.kt` | 615 | read |
-| 22 | `app/src/main/java/host/vorv/agent/ConsentGate.kt` | 62 | pending |
-| 23 | `app/src/main/java/host/vorv/brain/CharBrain.kt` | 188 | pending |
-| 24 | `app/src/main/java/host/vorv/brain/Value.kt` | 100 | pending |
-| 25 | `app/src/main/java/host/vorv/computer/Computer.kt` | 103 | pending |
-| 26 | `app/src/main/java/host/vorv/computer/ComputerHome.kt` | 63 | pending |
-| 27 | `app/src/main/java/host/vorv/computer/ComputerProbe.kt` | 50 | pending |
-| 28 | `app/src/main/java/host/vorv/computer/JsEngine.kt` | 149 | pending |
-| 29 | `app/src/main/java/host/vorv/data/SecretsStore.kt` | 218 | pending |
-| 30 | `app/src/main/java/host/vorv/data/VorvDatabase.kt` | 212 | pending |
-| 31 | `app/src/main/java/host/vorv/data/VorvPrefs.kt` | 141 | pending |
-| 32 | `app/src/main/java/host/vorv/data/dao/Daos.kt` | 222 | pending |
-| 33 | `app/src/main/java/host/vorv/data/dao/KnowledgeGraphDao.kt` | 85 | pending |
-| 34 | `app/src/main/java/host/vorv/data/entity/Entities.kt` | 192 | pending |
-| 35 | `app/src/main/java/host/vorv/data/entity/KnowledgeEntities.kt` | 87 | pending |
-| 36 | `app/src/main/java/host/vorv/forge/ForgeCompiler.kt` | 176 | pending |
-| 37 | `app/src/main/java/host/vorv/forge/ForgePaths.kt` | 53 | pending |
-| 38 | `app/src/main/java/host/vorv/forge/ForgeProbe.kt` | 118 | pending |
-| 39 | `app/src/main/java/host/vorv/forge/ForgeRuntime.kt` | 157 | pending |
-| 40 | `app/src/main/java/host/vorv/forge/PhoneBuilder.kt` | 231 | pending |
-| 41 | `app/src/main/java/host/vorv/forge/ToolchainArgs.kt` | 95 | pending |
-| 42 | `app/src/main/java/host/vorv/forge/ToolchainManifest.kt` | 100 | pending |
-| 43 | `app/src/main/java/host/vorv/healer/CrashParser.kt` | 65 | pending |
-| 44 | `app/src/main/java/host/vorv/healer/CrashRepair.kt` | 102 | pending |
-| 45 | `app/src/main/java/host/vorv/healer/CrashText.kt` | 66 | pending |
-| 46 | `app/src/main/java/host/vorv/healer/DeathEvidence.kt` | 123 | pending |
-| 47 | `app/src/main/java/host/vorv/healer/FixPlan.kt` | 213 | pending |
-| 48 | `app/src/main/java/host/vorv/healer/HealerApi.kt` | 100 | pending |
-| 49 | `app/src/main/java/host/vorv/healer/HealingAgent.kt` | 781 | pending |
-| 50 | `app/src/main/java/host/vorv/healer/NativeCrashHistory.kt` | 136 | pending |
-| 51 | `app/src/main/java/host/vorv/healer/PatchVerifier.kt` | 221 | pending |
-| 52 | `app/src/main/java/host/vorv/kernel/CitationStripper.kt` | 77 | pending |
-| 53 | `app/src/main/java/host/vorv/kernel/CognitiveKernel.kt` | 847 | pending |
-| 54 | `app/src/main/java/host/vorv/kernel/ConversationPrompt.kt` | 82 | pending |
-| 55 | `app/src/main/java/host/vorv/kernel/KernelApi.kt` | 77 | pending |
-| 56 | `app/src/main/java/host/vorv/kernel/KernelEventSink.kt` | 36 | pending |
-| 57 | `app/src/main/java/host/vorv/kernel/KnowledgePrompt.kt` | 73 | pending |
-| 58 | `app/src/main/java/host/vorv/kernel/ToolCallValidator.kt` | 101 | pending |
-| 59 | `app/src/main/java/host/vorv/knowledge/KnowledgeGraph.kt` | 152 | pending |
-| 60 | `app/src/main/java/host/vorv/knowledge/MemoryLearner.kt` | 247 | pending |
-| 61 | `app/src/main/java/host/vorv/learn/AtomicFiles.kt` | 49 | pending |
-| 62 | `app/src/main/java/host/vorv/learn/BrainPaths.kt` | 35 | pending |
-| 63 | `app/src/main/java/host/vorv/learn/BrainReport.kt` | 118 | pending |
-| 64 | `app/src/main/java/host/vorv/learn/CorpusExport.kt` | 81 | pending |
-| 65 | `app/src/main/java/host/vorv/learn/EvalSuite.kt` | 175 | pending |
-| 66 | `app/src/main/java/host/vorv/learn/GenerationStore.kt` | 270 | pending |
-| 67 | `app/src/main/java/host/vorv/learn/GpuBundleZip.kt` | 185 | pending |
-| 68 | `app/src/main/java/host/vorv/learn/GpuImport.kt` | 226 | pending |
-| 69 | `app/src/main/java/host/vorv/learn/GpuIntake.kt` | 119 | pending |
-| 70 | `app/src/main/java/host/vorv/learn/Inference.kt` | 73 | pending |
-| 71 | `app/src/main/java/host/vorv/learn/LearningLedger.kt` | 281 | pending |
-| 72 | `app/src/main/java/host/vorv/learn/LearningStore.kt` | 111 | pending |
-| 73 | `app/src/main/java/host/vorv/learn/PromotionGate.kt` | 125 | pending |
-| 74 | `app/src/main/java/host/vorv/learn/SpeedRecord.kt` | 118 | pending |
-| 75 | `app/src/main/java/host/vorv/learn/Tensor.kt` | 515 | pending |
-| 76 | `app/src/main/java/host/vorv/learn/Tokenizer.kt` | 200 | pending |
-| 77 | `app/src/main/java/host/vorv/learn/Trainer.kt` | 449 | pending |
-| 78 | `app/src/main/java/host/vorv/learn/TrainingWorker.kt` | 252 | pending |
-| 79 | `app/src/main/java/host/vorv/learn/VorvCore.kt` | 286 | pending |
-| 80 | `app/src/main/java/host/vorv/learn/WeightsStore.kt` | 251 | pending |
-| 81 | `app/src/main/java/host/vorv/linux/GuestEgressProxy.kt` | 310 | pending |
-| 82 | `app/src/main/java/host/vorv/linux/LinuxPayload.kt` | 107 | pending |
-| 83 | `app/src/main/java/host/vorv/linux/LinuxSystem.kt` | 745 | pending |
-| 84 | `app/src/main/java/host/vorv/linux/LinuxToolchain.kt` | 450 | pending |
-| 85 | `app/src/main/java/host/vorv/llm/BrainChoice.kt` | 141 | pending |
-| 86 | `app/src/main/java/host/vorv/llm/BrainDoctor.kt` | 273 | pending |
-| 87 | `app/src/main/java/host/vorv/llm/BrainFacts.kt` | 79 | pending |
-| 88 | `app/src/main/java/host/vorv/llm/BrainFactsStore.kt` | 79 | pending |
-| 89 | `app/src/main/java/host/vorv/llm/BrainState.kt` | 63 | pending |
-| 90 | `app/src/main/java/host/vorv/llm/CompletionText.kt` | 99 | pending |
-| 91 | `app/src/main/java/host/vorv/llm/FallbackLlm.kt` | 133 | pending |
-| 92 | `app/src/main/java/host/vorv/llm/Llm.kt` | 604 | pending |
-| 93 | `app/src/main/java/host/vorv/llm/LlmFailure.kt` | 29 | pending |
-| 94 | `app/src/main/java/host/vorv/llm/LocalLlm.kt` | 507 | pending |
-| 95 | `app/src/main/java/host/vorv/llm/ModelManager.kt` | 311 | pending |
-| 96 | `app/src/main/java/host/vorv/llm/ModelRepository.kt` | 234 | pending |
-| 97 | `app/src/main/java/host/vorv/llm/ToolCallParser.kt` | 400 | pending |
-| 98 | `app/src/main/java/host/vorv/llm/provider/ApiKey.kt` | 40 | pending |
-| 99 | `app/src/main/java/host/vorv/llm/provider/BrainHttp.kt` | 57 | pending |
-| 100 | `app/src/main/java/host/vorv/llm/provider/BrainTarget.kt` | 75 | pending |
-| 101 | `app/src/main/java/host/vorv/llm/provider/ModelCatalog.kt` | 187 | pending |
-| 102 | `app/src/main/java/host/vorv/llm/provider/ModelRescue.kt` | 60 | pending |
-| 103 | `app/src/main/java/host/vorv/llm/provider/Provider.kt` | 178 | pending |
-| 104 | `app/src/main/java/host/vorv/llm/provider/ProviderChainLlm.kt` | 188 | pending |
-| 105 | `app/src/main/java/host/vorv/llm/provider/ProviderRouter.kt` | 121 | pending |
-| 106 | `app/src/main/java/host/vorv/llm/provider/ProviderUrl.kt` | 31 | pending |
-| 107 | `app/src/main/java/host/vorv/nativeapp/AppInstaller.kt` | 188 | pending |
-| 108 | `app/src/main/java/host/vorv/nativeapp/UiAutomationService.kt` | 172 | pending |
-| 109 | `app/src/main/java/host/vorv/project/ChunkStore.kt` | 196 | pending |
-| 110 | `app/src/main/java/host/vorv/project/ProjectContext.kt` | 75 | pending |
-| 111 | `app/src/main/java/host/vorv/project/ProjectIndexCache.kt` | 92 | pending |
-| 112 | `app/src/main/java/host/vorv/project/ProjectIndexer.kt` | 153 | pending |
-| 113 | `app/src/main/java/host/vorv/project/ProjectSources.kt` | 108 | pending |
-| 114 | `app/src/main/java/host/vorv/project/Retriever.kt` | 269 | pending |
-| 115 | `app/src/main/java/host/vorv/project/SymbolExtractor.kt` | 293 | pending |
-| 116 | `app/src/main/java/host/vorv/selfupdate/GitHubRepo.kt` | 367 | pending |
-| 117 | `app/src/main/java/host/vorv/selfupdate/SelfUpdate.kt` | 170 | pending |
-| 118 | `app/src/main/java/host/vorv/service/AgentService.kt` | 129 | pending |
-| 119 | `app/src/main/java/host/vorv/tools/Attempt.kt` | 39 | pending |
-| 120 | `app/src/main/java/host/vorv/tools/BrainTool.kt` | 129 | pending |
-| 121 | `app/src/main/java/host/vorv/tools/BrowserAutomateTool.kt` | 320 | read |
-| 122 | `app/src/main/java/host/vorv/tools/BuildAppTool.kt` | 86 | pending |
-| 123 | `app/src/main/java/host/vorv/tools/ComputerTool.kt` | 116 | pending |
-| 124 | `app/src/main/java/host/vorv/tools/CrashLogsTool.kt` | 216 | pending |
-| 125 | `app/src/main/java/host/vorv/tools/FileTools.kt` | 306 | read |
-| 126 | `app/src/main/java/host/vorv/tools/GuestShell.kt` | 29 | pending |
-| 127 | `app/src/main/java/host/vorv/tools/JsExecTool.kt` | 293 | pending |
-| 128 | `app/src/main/java/host/vorv/tools/LinuxRunTool.kt` | 113 | pending |
-| 129 | `app/src/main/java/host/vorv/tools/MemoryTools.kt` | 126 | pending |
-| 130 | `app/src/main/java/host/vorv/tools/MemoryWebTool.kt` | 159 | pending |
-| 131 | `app/src/main/java/host/vorv/tools/NativeTestTool.kt` | 236 | pending |
-| 132 | `app/src/main/java/host/vorv/tools/NetworkGuard.kt` | 145 | read |
-| 133 | `app/src/main/java/host/vorv/tools/PermissionBridge.kt` | 47 | pending |
-| 134 | `app/src/main/java/host/vorv/tools/PythonExecTool.kt` | 235 | pending |
-| 135 | `app/src/main/java/host/vorv/tools/ReminderWorker.kt` | 145 | pending |
-| 136 | `app/src/main/java/host/vorv/tools/SafPaths.kt` | 112 | pending |
-| 137 | `app/src/main/java/host/vorv/tools/ScheduleTool.kt` | 253 | pending |
-| 138 | `app/src/main/java/host/vorv/tools/SelfFixTool.kt` | 388 | read |
-| 139 | `app/src/main/java/host/vorv/tools/SelfUpdateTool.kt` | 547 | read |
-| 140 | `app/src/main/java/host/vorv/tools/SessionGrants.kt` | 181 | pending |
-| 141 | `app/src/main/java/host/vorv/tools/ShellQuote.kt` | 26 | pending |
-| 142 | `app/src/main/java/host/vorv/tools/ShellTool.kt` | 205 | pending |
-| 143 | `app/src/main/java/host/vorv/tools/SystemTools.kt` | 297 | pending |
-| 144 | `app/src/main/java/host/vorv/tools/Tool.kt` | 89 | pending |
-| 145 | `app/src/main/java/host/vorv/tools/ToolRoster.kt` | 54 | pending |
-| 146 | `app/src/main/java/host/vorv/tools/WebTestTool.kt` | 98 | pending |
-| 147 | `app/src/main/java/host/vorv/tools/WebTools.kt` | 344 | read |
-| 148 | `app/src/main/java/host/vorv/ui/VorvApp.kt` | 278 | pending |
-| 149 | `app/src/main/java/host/vorv/ui/screen/BrainScreen.kt` | 187 | pending |
-| 150 | `app/src/main/java/host/vorv/ui/screen/ChatScreen.kt` | 141 | pending |
-| 151 | `app/src/main/java/host/vorv/ui/screen/FilesScreen.kt` | 70 | pending |
-| 152 | `app/src/main/java/host/vorv/ui/screen/MemoryScreen.kt` | 108 | pending |
-| 153 | `app/src/main/java/host/vorv/ui/screen/SettingsScreen.kt` | 774 | pending |
-| 154 | `app/src/main/java/host/vorv/ui/screen/TasksScreen.kt` | 117 | pending |
-| 155 | `app/src/main/java/host/vorv/ui/screen/ToolsScreen.kt` | 106 | pending |
-| 156 | `app/src/main/java/host/vorv/ui/theme/Color.kt` | 19 | pending |
-| 157 | `app/src/main/java/host/vorv/ui/theme/Theme.kt` | 28 | pending |
-| 158 | `app/src/main/java/host/vorv/ui/theme/Type.kt` | 19 | pending |
-| 159 | `app/src/main/java/host/vorv/watchdog/CrashEvents.kt` | 57 | pending |
-| 160 | `app/src/main/java/host/vorv/watchdog/HotPatcher.kt` | 442 | pending |
-| 161 | `app/src/main/java/host/vorv/watchdog/PatchDexLoader.kt` | 44 | pending |
-| 162 | `app/src/main/java/host/vorv/watchdog/PatchKeys.kt` | 285 | pending |
-| 163 | `app/src/main/java/host/vorv/watchdog/PatchRegistry.kt` | 167 | pending |
-| 164 | `app/src/main/java/host/vorv/watchdog/UserCloseMarker.kt` | 58 | pending |
-| 165 | `app/src/main/java/host/vorv/watchdog/WatchdogService.kt` | 525 | pending |
-| 166 | `app/src/main/java/host/vorv/web/GuardedWebViewClient.kt` | 78 | read |
-| 167 | `app/src/main/java/host/vorv/web/LocalAppServer.kt` | 198 | pending |
-| 168 | `app/src/main/java/host/vorv/web/WebAppHarness.kt` | 258 | pending |
-| 169 | `app/src/main/java/host/vorv/web/WebVerdict.kt` | 122 | pending |
-| 170 | `app/src/main/python/test_vorv_sandbox.py` | 215 | pending |
-| 171 | `app/src/main/python/vorv_runner.py` | 574 | pending |
-| 172 | `app/src/main/res/drawable/ic_launcher_foreground.xml` | 28 | pending |
-| 173 | `app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml` | 5 | pending |
-| 174 | `app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml` | 5 | pending |
-| 175 | `app/src/main/res/values/strings.xml` | 7 | pending |
-| 176 | `app/src/main/res/values/themes.xml` | 10 | pending |
-| 177 | `app/src/main/res/xml/backup_rules.xml` | 35 | pending |
-| 178 | `app/src/main/res/xml/data_extraction_rules.xml` | 43 | pending |
-| 179 | `app/src/main/res/xml/file_paths.xml` | 5 | pending |
-| 180 | `app/src/main/res/xml/ui_automation_service.xml` | 14 | pending |
-| 181 | `app/src/test/java/host/vorv/BootTracerInstallTest.kt` | 64 | pending |
-| 182 | `app/src/test/java/host/vorv/BootTracerTrimTest.kt` | 75 | pending |
-| 183 | `app/src/test/java/host/vorv/ConsentPromptTest.kt` | 87 | pending |
-| 184 | `app/src/test/java/host/vorv/ForegroundTrackerTest.kt` | 70 | pending |
-| 185 | `app/src/test/java/host/vorv/agent/ConsentGateTest.kt` | 97 | pending |
-| 186 | `app/src/test/java/host/vorv/brain/CharBrainTest.kt` | 88 | pending |
-| 187 | `app/src/test/java/host/vorv/computer/ComputerTest.kt` | 122 | pending |
-| 188 | `app/src/test/java/host/vorv/computer/JsEngineTest.kt` | 75 | pending |
-| 189 | `app/src/test/java/host/vorv/data/ChatPersistenceTest.kt` | 102 | pending |
-| 190 | `app/src/test/java/host/vorv/data/LearningMigrationTest.kt` | 120 | pending |
-| 191 | `app/src/test/java/host/vorv/data/MigrationTest.kt` | 292 | pending |
-| 192 | `app/src/test/java/host/vorv/data/SecretsStoreKeyStateTest.kt` | 124 | pending |
-| 193 | `app/src/test/java/host/vorv/data/SecretsStoreMainThreadTest.kt` | 34 | pending |
-| 194 | `app/src/test/java/host/vorv/forge/DeliverableApkTest.kt` | 65 | pending |
-| 195 | `app/src/test/java/host/vorv/forge/ForgePathsTest.kt` | 48 | pending |
-| 196 | `app/src/test/java/host/vorv/forge/ToolchainArgsTest.kt` | 97 | pending |
-| 197 | `app/src/test/java/host/vorv/forge/ToolchainManifestTest.kt` | 74 | pending |
-| 198 | `app/src/test/java/host/vorv/healer/CrashParserTest.kt` | 52 | pending |
-| 199 | `app/src/test/java/host/vorv/healer/CrashRepairTest.kt` | 60 | pending |
-| 200 | `app/src/test/java/host/vorv/healer/CrashTextTest.kt` | 49 | pending |
-| 201 | `app/src/test/java/host/vorv/healer/DeathEvidenceTest.kt` | 150 | pending |
-| 202 | `app/src/test/java/host/vorv/healer/HealingAgentBudgetsTest.kt` | 82 | pending |
-| 203 | `app/src/test/java/host/vorv/healer/NativeCrashHistoryTest.kt` | 51 | pending |
-| 204 | `app/src/test/java/host/vorv/healer/PatchVerifierTest.kt` | 115 | pending |
-| 205 | `app/src/test/java/host/vorv/healer/PlanStoreTest.kt` | 68 | pending |
-| 206 | `app/src/test/java/host/vorv/healer/fixture/FixtureTarget.kt` | 7 | pending |
-| 207 | `app/src/test/java/host/vorv/kernel/CitationStripperTest.kt` | 79 | pending |
-| 208 | `app/src/test/java/host/vorv/kernel/CognitiveKernelTest.kt` | 1230 | pending |
-| 209 | `app/src/test/java/host/vorv/kernel/ConversationPromptTest.kt` | 108 | pending |
-| 210 | `app/src/test/java/host/vorv/kernel/EvidenceContainsRefTest.kt` | 103 | pending |
-| 211 | `app/src/test/java/host/vorv/kernel/KernelApiSurfaceTest.kt` | 77 | pending |
-| 212 | `app/src/test/java/host/vorv/kernel/KnowledgePromptTest.kt` | 103 | pending |
-| 213 | `app/src/test/java/host/vorv/kernel/ToolCallValidatorTest.kt` | 111 | pending |
-| 214 | `app/src/test/java/host/vorv/knowledge/KnowledgeGraphTest.kt` | 119 | pending |
-| 215 | `app/src/test/java/host/vorv/knowledge/MemoryExtractorTest.kt` | 87 | pending |
-| 216 | `app/src/test/java/host/vorv/knowledge/MemoryLearnerStoreTest.kt` | 110 | pending |
-| 217 | `app/src/test/java/host/vorv/learn/BrainReportTest.kt` | 97 | pending |
-| 218 | `app/src/test/java/host/vorv/learn/CorpusExportTest.kt` | 81 | pending |
-| 219 | `app/src/test/java/host/vorv/learn/EvalSuiteTest.kt` | 73 | pending |
-| 220 | `app/src/test/java/host/vorv/learn/GenerationStoreTest.kt` | 201 | pending |
-| 221 | `app/src/test/java/host/vorv/learn/GpuBundleZipTest.kt` | 126 | pending |
-| 222 | `app/src/test/java/host/vorv/learn/GpuImportTest.kt` | 149 | pending |
-| 223 | `app/src/test/java/host/vorv/learn/GpuIntakeTest.kt` | 168 | pending |
-| 224 | `app/src/test/java/host/vorv/learn/InferenceTest.kt` | 65 | pending |
-| 225 | `app/src/test/java/host/vorv/learn/LearningLedgerTest.kt` | 127 | pending |
-| 226 | `app/src/test/java/host/vorv/learn/LearningLedgerToolRowTest.kt` | 60 | pending |
-| 227 | `app/src/test/java/host/vorv/learn/PromotionGateTest.kt` | 137 | pending |
-| 228 | `app/src/test/java/host/vorv/learn/SpeedRecordFileTest.kt` | 66 | pending |
-| 229 | `app/src/test/java/host/vorv/learn/SpeedRecordTest.kt` | 104 | pending |
-| 230 | `app/src/test/java/host/vorv/learn/TensorTest.kt` | 193 | pending |
-| 231 | `app/src/test/java/host/vorv/learn/TokenizerTest.kt` | 106 | pending |
-| 232 | `app/src/test/java/host/vorv/learn/TrainerTest.kt` | 223 | pending |
-| 233 | `app/src/test/java/host/vorv/learn/VorvCoreTest.kt` | 125 | pending |
-| 234 | `app/src/test/java/host/vorv/learn/WeightsStoreTest.kt` | 101 | pending |
-| 235 | `app/src/test/java/host/vorv/linux/GuestEgressProxyTest.kt` | 246 | pending |
-| 236 | `app/src/test/java/host/vorv/linux/GuestStreamsTest.kt` | 38 | pending |
-| 237 | `app/src/test/java/host/vorv/linux/GuestTreeTest.kt` | 89 | pending |
-| 238 | `app/src/test/java/host/vorv/linux/LinuxPayloadTest.kt` | 50 | pending |
-| 239 | `app/src/test/java/host/vorv/linux/LinuxSystemArgvTest.kt` | 166 | pending |
-| 240 | `app/src/test/java/host/vorv/linux/LinuxToolchainTest.kt` | 433 | pending |
-| 241 | `app/src/test/java/host/vorv/linux/NativeLibExtractionTest.kt` | 30 | pending |
-| 242 | `app/src/test/java/host/vorv/linux/ProvisioningTest.kt` | 118 | pending |
-| 243 | `app/src/test/java/host/vorv/linux/RootfsTarTest.kt` | 196 | pending |
-| 244 | `app/src/test/java/host/vorv/linux/ToolchainPlanTest.kt` | 39 | pending |
-| 245 | `app/src/test/java/host/vorv/llm/BrainChoiceResolveTest.kt` | 177 | pending |
-| 246 | `app/src/test/java/host/vorv/llm/BrainChoiceTest.kt` | 45 | pending |
-| 247 | `app/src/test/java/host/vorv/llm/BrainDoctorTest.kt` | 176 | pending |
-| 248 | `app/src/test/java/host/vorv/llm/BrainFactsStoreTest.kt` | 99 | pending |
-| 249 | `app/src/test/java/host/vorv/llm/CloudLlmLeakedCallTest.kt` | 71 | pending |
-| 250 | `app/src/test/java/host/vorv/llm/CompletionTextTest.kt` | 67 | pending |
-| 251 | `app/src/test/java/host/vorv/llm/FallbackLlmTest.kt` | 251 | pending |
-| 252 | `app/src/test/java/host/vorv/llm/LiveBrainTest.kt` | 112 | pending |
-| 253 | `app/src/test/java/host/vorv/llm/LlmBodyLimitTest.kt` | 96 | pending |
-| 254 | `app/src/test/java/host/vorv/llm/LlmFailureTest.kt` | 42 | pending |
-| 255 | `app/src/test/java/host/vorv/llm/LocalLlmBudgetTest.kt` | 183 | pending |
-| 256 | `app/src/test/java/host/vorv/llm/LocalModelTest.kt` | 66 | pending |
-| 257 | `app/src/test/java/host/vorv/llm/ModelManagerRepairLabelTest.kt` | 31 | pending |
-| 258 | `app/src/test/java/host/vorv/llm/PullEventPercentTest.kt` | 77 | pending |
-| 259 | `app/src/test/java/host/vorv/llm/ToolCallParserTest.kt` | 415 | pending |
-| 260 | `app/src/test/java/host/vorv/llm/TransportPolicyTest.kt` | 159 | pending |
-| 261 | `app/src/test/java/host/vorv/llm/provider/ApiKeyTest.kt` | 50 | pending |
-| 262 | `app/src/test/java/host/vorv/llm/provider/BrainHttpTest.kt` | 67 | pending |
-| 263 | `app/src/test/java/host/vorv/llm/provider/BrainTargetTest.kt` | 73 | pending |
-| 264 | `app/src/test/java/host/vorv/llm/provider/ModelCatalogTest.kt` | 167 | pending |
-| 265 | `app/src/test/java/host/vorv/llm/provider/ModelRescueTest.kt` | 89 | pending |
-| 266 | `app/src/test/java/host/vorv/llm/provider/ProviderChainLlmTest.kt` | 167 | pending |
-| 267 | `app/src/test/java/host/vorv/llm/provider/ProviderRegistryTest.kt` | 187 | pending |
-| 268 | `app/src/test/java/host/vorv/project/ProjectContextTest.kt` | 96 | pending |
-| 269 | `app/src/test/java/host/vorv/project/ProjectIndexCacheTest.kt` | 53 | pending |
-| 270 | `app/src/test/java/host/vorv/project/ProjectIndexTest.kt` | 248 | pending |
-| 271 | `app/src/test/java/host/vorv/project/ProjectRecordTest.kt` | 99 | pending |
-| 272 | `app/src/test/java/host/vorv/project/RepoMapTest.kt` | 99 | pending |
-| 273 | `app/src/test/java/host/vorv/selfupdate/SelfUpdateTest.kt` | 159 | pending |
-| 274 | `app/src/test/java/host/vorv/service/NotificationChannelsTest.kt` | 113 | pending |
-| 275 | `app/src/test/java/host/vorv/testutil/JavacFixture.kt` | 58 | pending |
-| 276 | `app/src/test/java/host/vorv/tools/AttemptTest.kt` | 47 | pending |
-| 277 | `app/src/test/java/host/vorv/tools/DialGuardTest.kt` | 108 | pending |
-| 278 | `app/src/test/java/host/vorv/tools/FileToolsBoundsTest.kt` | 121 | pending |
-| 279 | `app/src/test/java/host/vorv/tools/JsExecToolTest.kt` | 202 | pending |
-| 280 | `app/src/test/java/host/vorv/tools/JsSandboxOutputCapTest.kt` | 35 | pending |
-| 281 | `app/src/test/java/host/vorv/tools/LinuxRunToolTest.kt` | 131 | pending |
-| 282 | `app/src/test/java/host/vorv/tools/MemoryWebToolTest.kt` | 142 | pending |
-| 283 | `app/src/test/java/host/vorv/tools/NetworkGuardTest.kt` | 81 | pending |
-| 284 | `app/src/test/java/host/vorv/tools/NotifyConsentTest.kt` | 76 | pending |
-| 285 | `app/src/test/java/host/vorv/tools/PythonExecConsentTest.kt` | 90 | pending |
-| 286 | `app/src/test/java/host/vorv/tools/ReminderWorkerPermissionTest.kt` | 107 | pending |
-| 287 | `app/src/test/java/host/vorv/tools/SafPathsTest.kt` | 148 | pending |
-| 288 | `app/src/test/java/host/vorv/tools/ScheduleValidatorTest.kt` | 31 | pending |
-| 289 | `app/src/test/java/host/vorv/tools/SelfFixToolTest.kt` | 146 | pending |
-| 290 | `app/src/test/java/host/vorv/tools/ShellQuoteTest.kt` | 115 | pending |
-| 291 | `app/src/test/java/host/vorv/tools/ShellToolTest.kt` | 200 | pending |
-| 292 | `app/src/test/java/host/vorv/tools/SilentFailureGuardTest.kt` | 38 | pending |
-| 293 | `app/src/test/java/host/vorv/tools/WebFetchToolTest.kt` | 158 | pending |
-| 294 | `app/src/test/java/host/vorv/watchdog/HotPatcherTest.kt` | 157 | pending |
-| 295 | `app/src/test/java/host/vorv/watchdog/PatchKeyBackupTest.kt` | 96 | pending |
-| 296 | `app/src/test/java/host/vorv/watchdog/PatchRegistryTest.kt` | 255 | pending |
-| 297 | `app/src/test/java/host/vorv/watchdog/UrlShadowLoader.kt` | 29 | pending |
-| 298 | `app/src/test/java/host/vorv/watchdog/UserCloseCrashTest.kt` | 103 | pending |
-| 299 | `app/src/test/java/host/vorv/watchdog/WatchdogHeartbeatPathTest.kt` | 156 | pending |
-| 300 | `app/src/test/java/host/vorv/web/GuardedWebViewClientTest.kt` | 131 | pending |
-| 301 | `app/src/test/java/host/vorv/web/LocalAppServerTest.kt` | 148 | pending |
-| 302 | `app/src/test/java/host/vorv/web/WebVerdictTest.kt` | 86 | pending |
-| 303 | `build.gradle.kts` | 8 | pending |
-| 304 | `docs/LEARNING.md` | 118 | pending |
-| 305 | `docs/NATIVE-APP-TESTING.md` | 75 | pending |
-| 306 | `docs/OWN-COMPUTER.md` | 145 | pending |
-| 307 | `docs/OWN-LINUX-SYSTEM.md` | 119 | pending |
-| 308 | `docs/PLAN-INDEPENDENT-APPS.md` | 210 | pending |
-| 309 | `docs/SELF-UPDATE.md` | 175 | pending |
-| 310 | `docs/TESTING-BUILT-APPS.md` | 66 | pending |
-| 311 | `docs/research/brain.md` | 144 | pending |
-| 312 | `docs/research/linux-choice.md` | 92 | pending |
-| 313 | `gradle.properties` | 6 | pending |
-| 314 | `gradle/libs.versions.toml` | 119 | pending |
-| 315 | `gradle/wrapper/gradle-wrapper.properties` | 17 | pending |
-| 316 | `settings.gradle.kts` | 26 | pending |
-| 317 | `tools/bench/check_speed.py` | 105 | pending |
-| 318 | `tools/bench/test_check_speed.py` | 99 | pending |
-| 319 | `tools/forge/docker-rootfs.py` | 144 | pending |
-| 320 | `tools/forge/ensure-sdk.sh` | 81 | pending |
-| 321 | `tools/forge/fetch-linux.sh` | 115 | pending |
-| 322 | `tools/forge/fetch-maven.py` | 50 | pending |
-| 323 | `tools/forge/fetch-runtime.sh` | 94 | pending |
-| 324 | `tools/forge/fix-proot-deps.py` | 124 | pending |
-| 325 | `tools/forge/rename-needed.py` | 42 | pending |
-| 326 | `tools/forge/runtime-manifest.json` | 1342 | pending |
-| 327 | `tools/forge/toolchain-packages.json` | 1185 | pending |
-| 328 | `tools/forge/verify-apk-payload.py` | 114 | pending |
-| 329 | `tools/train/make_bundle.py` | 167 | pending |
-| 330 | `tools/train/prepare_corpus.py` | 171 | pending |
-| 331 | `tools/train/test_make_bundle.py` | 131 | pending |
-| 332 | `tools/train/test_prepare_corpus.py` | 122 | pending |
-| 333 | `tools/train/test_train_vorv_l.py` | 112 | pending |
-| 334 | `tools/train/train_vorv_l.py` | 270 | pending |
+## The contradiction, resolved
+
+`docs/CODE-REVIEW.md` (Part III) said "334 of 334 files read, 58,554 lines". `AUDIT-COVERAGE.md` said "13 read, 321 pending". Both were numbers about *different trees and different scopes*, and neither was true of HEAD:
+
+- The 334/334 claim was made on tree `a7bb2e0` (30 November 2026), 25 releases before HEAD `d8f07b1` (0.9.89-beta). It is a claim about a tree that no longer exists.
+- The 13/334 counter was never updated after that pass; it was left at the count of an *earlier* partial pass and then presented as the current state.
+- The file sets also differ: the 334-file set excluded `app/src/main/assets/**` payloads, some `tools/forge/**` scripts and parts of the test tree, which is why the 334-file, 58,554-line figure cannot be reconciled with the tree as it stands today.
+
+## What this pass actually did (and what it did not)
+
+This pass (2026-12-27, HEAD `d8f07b1`) did **not** re-read every file line by line. It did:
+
+1. **Finding verification** — every one of the 512 recorded findings was re-judged by opening the cited code and reading the relevant region. 512 findings, 512 verdicts, each with a file:line or a named deleted file (`docs/FINDINGS-TRIAGE.md`).
+2. **Independent security and integrity audit** — every egress path, every SAF/path boundary, the installer and self-update trust chain, patch signing and verification, sandbox confinement, secrets storage, every whole-file durable write, and the provider-selection path were read directly (`docs/REVIEW.md`).
+3. **Pattern scans over the whole tree** for the classes of defect the earlier passes hunted (unbounded body reads, unbounded retries, swallowed failures, non-atomic writes, consent gaps).
+
+The ledger below is the honest inventory: `opened` means the file was opened and the cited region read during this pass; `pattern-scanned` means the file was matched by pattern searches and nothing else; **no file in this pass was re-read top to bottom in full**, and that is stated rather than implied.
+
+## Totals at HEAD d8f07b1
+
+| scope | files | lines |
+|---|---:|---:|
+| text files in the repository (excluding `.git/`, `build/`, `.gradle/`, `node_modules/`, the build-generated `app/src/main/assets/source/`) | 579 | 105727 |
+| opened and read (cited regions) during this pass | 207 | 56670 |
+| pattern-scanned only | 372 | 49057 |
+| read top to bottom in full during this pass | 0 | 0 |
+
+The last row is the honest answer to the question the old ledger was asked and did not answer: **this pass did not re-read the tree line by line.** The earlier claim of a full read is a statement about `a7bb2e0`, not about HEAD.
+
+## Coverage still owed
+
+Three things remain unread in full at HEAD and are named so that nobody mistakes a pattern scan for a read:
+
+- `app/src/main/assets/forge/linux/toolchain.json` (1,188 lines of plan data) — read only where a finding cited it.
+- `tools/forge/**` and `tools/train/**` — read where cited (A-226…A-264); the remainder pattern-scanned.
+- `docs/research/**` and the release-history parts of `CHANGES.md` / `WORKLOG.md` — read where cited.
+
+Closing those, and re-reading the 207 opened files end to end, is a real work package (see `docs/ROADMAP.md`, P5).
+
+## Per-file ledger
+
+| file | lines | status this pass |
+|---|---:|---|
+| ./AGENTS.md | 99 | pattern-scanned |
+| ./AUDIT-COVERAGE.md | 340 | pattern-scanned |
+| ./AUDIT-FINDINGS.md | 14 | pattern-scanned |
+| ./CHANGES.md | 2080 | pattern-scanned |
+| ./CONTRIBUTING.md | 65 | pattern-scanned |
+| ./DEVELOPMENT.md | 173 | pattern-scanned |
+| ./NOTICES.md | 73 | pattern-scanned |
+| ./README.md | 65 | pattern-scanned |
+| ./SECURITY.md | 70 | pattern-scanned |
+| ./VORV-REVIEW-corrected.md | 304 | pattern-scanned |
+| ./WORKLOG.md | 925 | pattern-scanned |
+| ./build.gradle.kts | 10 | pattern-scanned |
+| ./gradle.properties | 6 | pattern-scanned |
+| ./package-lock.json | 6 | pattern-scanned |
+| ./settings.gradle.kts | 28 | pattern-scanned |
+| .github/dependabot.yml | 30 | pattern-scanned |
+| .github/workflows/build.yml | 461 | pattern-scanned |
+| app/build.gradle.kts | 619 | pattern-scanned |
+| app/proguard-rules.pro | 69 | opened |
+| app/src/main/AndroidManifest.xml | 171 | opened |
+| app/src/main/assets/forge/linux/toolchain.json | 614 | opened |
+| app/src/main/java/host/vorv/AgentState.kt | 240 | opened |
+| app/src/main/java/host/vorv/AgentViewModel.kt | 3317 | opened |
+| app/src/main/java/host/vorv/BootTracer.kt | 368 | opened |
+| app/src/main/java/host/vorv/CrashReportWorker.kt | 117 | opened |
+| app/src/main/java/host/vorv/DataWipe.kt | 52 | pattern-scanned |
+| app/src/main/java/host/vorv/ForegroundTracker.kt | 68 | pattern-scanned |
+| app/src/main/java/host/vorv/MainActivity.kt | 1047 | opened |
+| app/src/main/java/host/vorv/VorvApplication.kt | 628 | opened |
+| app/src/main/java/host/vorv/agent/ConsentGate.kt | 128 | opened |
+| app/src/main/java/host/vorv/agent/ConsentPlan.kt | 104 | pattern-scanned |
+| app/src/main/java/host/vorv/computer/AndroidJsSandbox.kt | 163 | opened |
+| app/src/main/java/host/vorv/computer/Computer.kt | 142 | opened |
+| app/src/main/java/host/vorv/computer/ComputerHome.kt | 155 | opened |
+| app/src/main/java/host/vorv/computer/ComputerProbe.kt | 64 | opened |
+| app/src/main/java/host/vorv/computer/JsEngine.kt | 107 | opened |
+| app/src/main/java/host/vorv/computer/JsRuntime.kt | 123 | opened |
+| app/src/main/java/host/vorv/computer/JsSandboxService.kt | 94 | pattern-scanned |
+| app/src/main/java/host/vorv/computer/JvmProcessJsSandbox.kt | 164 | pattern-scanned |
+| app/src/main/java/host/vorv/data/SecretsStore.kt | 282 | opened |
+| app/src/main/java/host/vorv/data/VorvDatabase.kt | 359 | pattern-scanned |
+| app/src/main/java/host/vorv/data/VorvPrefs.kt | 160 | pattern-scanned |
+| app/src/main/java/host/vorv/data/dao/Daos.kt | 413 | opened |
+| app/src/main/java/host/vorv/data/dao/KnowledgeGraphDao.kt | 105 | pattern-scanned |
+| app/src/main/java/host/vorv/data/dao/ReasonDao.kt | 59 | pattern-scanned |
+| app/src/main/java/host/vorv/data/entity/Entities.kt | 210 | pattern-scanned |
+| app/src/main/java/host/vorv/data/entity/KnowledgeEntities.kt | 111 | pattern-scanned |
+| app/src/main/java/host/vorv/data/entity/ReasonEntities.kt | 75 | pattern-scanned |
+| app/src/main/java/host/vorv/forge/ForgeCompiler.kt | 260 | opened |
+| app/src/main/java/host/vorv/forge/ForgeJars.kt | 33 | opened |
+| app/src/main/java/host/vorv/forge/ForgePaths.kt | 53 | pattern-scanned |
+| app/src/main/java/host/vorv/forge/ForgeProbe.kt | 141 | opened |
+| app/src/main/java/host/vorv/forge/ForgeRuntime.kt | 428 | opened |
+| app/src/main/java/host/vorv/forge/ForgeToolchain.kt | 46 | pattern-scanned |
+| app/src/main/java/host/vorv/forge/PhoneBuilder.kt | 749 | opened |
+| app/src/main/java/host/vorv/forge/ToolchainArgs.kt | 102 | pattern-scanned |
+| app/src/main/java/host/vorv/forge/ToolchainManifest.kt | 154 | pattern-scanned |
+| app/src/main/java/host/vorv/forge/res/BinaryXml.kt | 514 | pattern-scanned |
+| app/src/main/java/host/vorv/forge/res/ResCompiler.kt | 390 | pattern-scanned |
+| app/src/main/java/host/vorv/forge/res/ResTableWriter.kt | 300 | pattern-scanned |
+| app/src/main/java/host/vorv/healer/CrashParser.kt | 68 | opened |
+| app/src/main/java/host/vorv/healer/CrashRepair.kt | 102 | pattern-scanned |
+| app/src/main/java/host/vorv/healer/CrashText.kt | 70 | pattern-scanned |
+| app/src/main/java/host/vorv/healer/DeathEvidence.kt | 136 | opened |
+| app/src/main/java/host/vorv/healer/FixPlan.kt | 251 | opened |
+| app/src/main/java/host/vorv/healer/HealerApi.kt | 106 | pattern-scanned |
+| app/src/main/java/host/vorv/healer/HealingAgent.kt | 916 | opened |
+| app/src/main/java/host/vorv/healer/KotlinFence.kt | 15 | opened |
+| app/src/main/java/host/vorv/healer/NativeCrashHistory.kt | 182 | opened |
+| app/src/main/java/host/vorv/healer/PatchVerifier.kt | 664 | opened |
+| app/src/main/java/host/vorv/healer/RepairModelResolver.kt | 93 | pattern-scanned |
+| app/src/main/java/host/vorv/healer/SiblingScope.kt | 74 | pattern-scanned |
+| app/src/main/java/host/vorv/kernel/CitationStripper.kt | 77 | pattern-scanned |
+| app/src/main/java/host/vorv/kernel/CognitiveKernel.kt | 1495 | opened |
+| app/src/main/java/host/vorv/kernel/ConversationPrompt.kt | 95 | opened |
+| app/src/main/java/host/vorv/kernel/KernelApi.kt | 98 | pattern-scanned |
+| app/src/main/java/host/vorv/kernel/KernelEventSink.kt | 36 | pattern-scanned |
+| app/src/main/java/host/vorv/kernel/KnowledgePrompt.kt | 104 | pattern-scanned |
+| app/src/main/java/host/vorv/kernel/TaskState.kt | 65 | pattern-scanned |
+| app/src/main/java/host/vorv/kernel/TaskStatePrompt.kt | 174 | pattern-scanned |
+| app/src/main/java/host/vorv/kernel/TaskStateStore.kt | 152 | pattern-scanned |
+| app/src/main/java/host/vorv/kernel/ToolCallValidator.kt | 125 | opened |
+| app/src/main/java/host/vorv/kernel/ToolExecutor.kt | 264 | opened |
+| app/src/main/java/host/vorv/knowledge/CloudEmbedder.kt | 143 | pattern-scanned |
+| app/src/main/java/host/vorv/knowledge/KnowledgeGraph.kt | 420 | opened |
+| app/src/main/java/host/vorv/knowledge/KnowledgeWebMeaning.kt | 357 | pattern-scanned |
+| app/src/main/java/host/vorv/knowledge/KnowledgeWebRepair.kt | 92 | pattern-scanned |
+| app/src/main/java/host/vorv/knowledge/MeaningRecall.kt | 44 | pattern-scanned |
+| app/src/main/java/host/vorv/knowledge/MemoryChainWalk.kt | 317 | pattern-scanned |
+| app/src/main/java/host/vorv/knowledge/MemoryCorrections.kt | 203 | pattern-scanned |
+| app/src/main/java/host/vorv/knowledge/MemoryForgetting.kt | 46 | pattern-scanned |
+| app/src/main/java/host/vorv/knowledge/MemoryLearner.kt | 435 | opened |
+| app/src/main/java/host/vorv/knowledge/MemoryLooseMatch.kt | 83 | pattern-scanned |
+| app/src/main/java/host/vorv/knowledge/MemoryMeaningIndex.kt | 169 | pattern-scanned |
+| app/src/main/java/host/vorv/knowledge/MemoryRanker.kt | 82 | pattern-scanned |
+| app/src/main/java/host/vorv/learn/AtomicFiles.kt | 63 | opened |
+| app/src/main/java/host/vorv/learn/CorpusExport.kt | 142 | opened |
+| app/src/main/java/host/vorv/learn/LearningLedger.kt | 389 | opened |
+| app/src/main/java/host/vorv/learn/LearningStore.kt | 136 | opened |
+| app/src/main/java/host/vorv/linux/GuestEgressProxy.kt | 376 | opened |
+| app/src/main/java/host/vorv/linux/LinuxBootStatus.kt | 39 | pattern-scanned |
+| app/src/main/java/host/vorv/linux/LinuxPayload.kt | 107 | pattern-scanned |
+| app/src/main/java/host/vorv/linux/LinuxSystem.kt | 1009 | opened |
+| app/src/main/java/host/vorv/linux/LinuxToolchain.kt | 544 | opened |
+| app/src/main/java/host/vorv/llm/BrainChoice.kt | 131 | opened |
+| app/src/main/java/host/vorv/llm/BrainDoctor.kt | 190 | opened |
+| app/src/main/java/host/vorv/llm/BrainFacts.kt | 75 | opened |
+| app/src/main/java/host/vorv/llm/BrainFactsStore.kt | 88 | opened |
+| app/src/main/java/host/vorv/llm/BrainState.kt | 95 | opened |
+| app/src/main/java/host/vorv/llm/CompletionText.kt | 105 | opened |
+| app/src/main/java/host/vorv/llm/EngineRepository.kt | 89 | pattern-scanned |
+| app/src/main/java/host/vorv/llm/Llm.kt | 1521 | opened |
+| app/src/main/java/host/vorv/llm/LlmFailure.kt | 32 | opened |
+| app/src/main/java/host/vorv/llm/LocalModelFiles.kt | 45 | pattern-scanned |
+| app/src/main/java/host/vorv/llm/ToolCallParser.kt | 437 | opened |
+| app/src/main/java/host/vorv/llm/provider/ApiKey.kt | 43 | pattern-scanned |
+| app/src/main/java/host/vorv/llm/provider/BrainHttp.kt | 57 | pattern-scanned |
+| app/src/main/java/host/vorv/llm/provider/BrainTarget.kt | 113 | pattern-scanned |
+| app/src/main/java/host/vorv/llm/provider/CodingRanking.kt | 113 | pattern-scanned |
+| app/src/main/java/host/vorv/llm/provider/FreeModels.kt | 63 | pattern-scanned |
+| app/src/main/java/host/vorv/llm/provider/ModelCatalog.kt | 192 | opened |
+| app/src/main/java/host/vorv/llm/provider/ModelRescue.kt | 110 | opened |
+| app/src/main/java/host/vorv/llm/provider/Provider.kt | 414 | opened |
+| app/src/main/java/host/vorv/llm/provider/ProviderChainLlm.kt | 428 | opened |
+| app/src/main/java/host/vorv/llm/provider/ProviderPool.kt | 316 | opened |
+| app/src/main/java/host/vorv/llm/provider/ProviderRouter.kt | 360 | pattern-scanned |
+| app/src/main/java/host/vorv/llm/provider/ProviderUrl.kt | 58 | opened |
+| app/src/main/java/host/vorv/nativeapp/AppInstaller.kt | 446 | opened |
+| app/src/main/java/host/vorv/nativeapp/UiAutomationService.kt | 307 | opened |
+| app/src/main/java/host/vorv/project/ChunkStore.kt | 208 | pattern-scanned |
+| app/src/main/java/host/vorv/project/ComputerFiles.kt | 265 | pattern-scanned |
+| app/src/main/java/host/vorv/project/ProjectContext.kt | 148 | opened |
+| app/src/main/java/host/vorv/project/ProjectIndexCache.kt | 118 | opened |
+| app/src/main/java/host/vorv/project/ProjectIndexer.kt | 176 | opened |
+| app/src/main/java/host/vorv/project/ProjectSources.kt | 126 | opened |
+| app/src/main/java/host/vorv/project/Retriever.kt | 316 | opened |
+| app/src/main/java/host/vorv/project/SymbolExtractor.kt | 320 | opened |
+| app/src/main/java/host/vorv/reason/Belief.kt | 80 | pattern-scanned |
+| app/src/main/java/host/vorv/reason/BeliefStore.kt | 30 | pattern-scanned |
+| app/src/main/java/host/vorv/reason/Controller.kt | 132 | pattern-scanned |
+| app/src/main/java/host/vorv/reason/Evidence.kt | 38 | pattern-scanned |
+| app/src/main/java/host/vorv/reason/Extract.kt | 248 | pattern-scanned |
+| app/src/main/java/host/vorv/reason/InferenceEngine.kt | 442 | pattern-scanned |
+| app/src/main/java/host/vorv/reason/ReasoningDeviceBench.kt | 485 | pattern-scanned |
+| app/src/main/java/host/vorv/reason/ReasoningKernel.kt | 275 | pattern-scanned |
+| app/src/main/java/host/vorv/reason/ReasoningPrompt.kt | 278 | pattern-scanned |
+| app/src/main/java/host/vorv/reason/RoomBeliefStore.kt | 87 | pattern-scanned |
+| app/src/main/java/host/vorv/reason/Rules.kt | 155 | pattern-scanned |
+| app/src/main/java/host/vorv/reason/SkillLibrary.kt | 347 | pattern-scanned |
+| app/src/main/java/host/vorv/reason/Truth.kt | 42 | pattern-scanned |
+| app/src/main/java/host/vorv/reason/TruthMaintenance.kt | 90 | pattern-scanned |
+| app/src/main/java/host/vorv/reason/WorkingMemory.kt | 103 | pattern-scanned |
+| app/src/main/java/host/vorv/selfupdate/GitHubRepo.kt | 443 | opened |
+| app/src/main/java/host/vorv/selfupdate/SelfUpdate.kt | 177 | opened |
+| app/src/main/java/host/vorv/service/AgentService.kt | 141 | opened |
+| app/src/main/java/host/vorv/service/AppVisibility.kt | 15 | pattern-scanned |
+| app/src/main/java/host/vorv/service/FinishBootReceiver.kt | 56 | pattern-scanned |
+| app/src/main/java/host/vorv/service/FinishNotice.kt | 219 | pattern-scanned |
+| app/src/main/java/host/vorv/tools/Attempt.kt | 54 | opened |
+| app/src/main/java/host/vorv/tools/BrowserAutomateTool.kt | 401 | opened |
+| app/src/main/java/host/vorv/tools/BuildAppTool.kt | 174 | opened |
+| app/src/main/java/host/vorv/tools/ComputerFileTools.kt | 202 | pattern-scanned |
+| app/src/main/java/host/vorv/tools/ComputerTool.kt | 142 | opened |
+| app/src/main/java/host/vorv/tools/CrashLogsTool.kt | 258 | opened |
+| app/src/main/java/host/vorv/tools/FileTools.kt | 604 | opened |
+| app/src/main/java/host/vorv/tools/GuestShell.kt | 29 | pattern-scanned |
+| app/src/main/java/host/vorv/tools/JsExecTool.kt | 469 | opened |
+| app/src/main/java/host/vorv/tools/LinuxRunTool.kt | 174 | opened |
+| app/src/main/java/host/vorv/tools/MemoryTools.kt | 650 | opened |
+| app/src/main/java/host/vorv/tools/MemoryWebTool.kt | 348 | opened |
+| app/src/main/java/host/vorv/tools/NativeTestTool.kt | 480 | opened |
+| app/src/main/java/host/vorv/tools/NetworkGuard.kt | 165 | opened |
+| app/src/main/java/host/vorv/tools/PythonExecTool.kt | 380 | opened |
+| app/src/main/java/host/vorv/tools/ReasonTools.kt | 218 | pattern-scanned |
+| app/src/main/java/host/vorv/tools/ReminderWorker.kt | 150 | opened |
+| app/src/main/java/host/vorv/tools/SafPaths.kt | 120 | opened |
+| app/src/main/java/host/vorv/tools/ScheduleTool.kt | 406 | opened |
+| app/src/main/java/host/vorv/tools/SelfFixTool.kt | 479 | opened |
+| app/src/main/java/host/vorv/tools/SelfUpdateTool.kt | 616 | opened |
+| app/src/main/java/host/vorv/tools/SessionGrants.kt | 194 | opened |
+| app/src/main/java/host/vorv/tools/ShellTool.kt | 230 | opened |
+| app/src/main/java/host/vorv/tools/SystemTools.kt | 382 | opened |
+| app/src/main/java/host/vorv/tools/Tool.kt | 188 | pattern-scanned |
+| app/src/main/java/host/vorv/tools/ToolRoster.kt | 108 | pattern-scanned |
+| app/src/main/java/host/vorv/tools/WebTestTool.kt | 103 | opened |
+| app/src/main/java/host/vorv/tools/WebTools.kt | 530 | opened |
+| app/src/main/java/host/vorv/ui/VorvApp.kt | 325 | opened |
+| app/src/main/java/host/vorv/ui/screen/ChatScreen.kt | 226 | opened |
+| app/src/main/java/host/vorv/ui/screen/FilesScreen.kt | 252 | opened |
+| app/src/main/java/host/vorv/ui/screen/MemoryScreen.kt | 152 | opened |
+| app/src/main/java/host/vorv/ui/screen/SettingsScreen.kt | 839 | opened |
+| app/src/main/java/host/vorv/ui/screen/TasksScreen.kt | 130 | pattern-scanned |
+| app/src/main/java/host/vorv/ui/screen/ToolsScreen.kt | 115 | opened |
+| app/src/main/java/host/vorv/ui/theme/Color.kt | 19 | pattern-scanned |
+| app/src/main/java/host/vorv/ui/theme/Theme.kt | 32 | pattern-scanned |
+| app/src/main/java/host/vorv/ui/theme/Type.kt | 31 | opened |
+| app/src/main/java/host/vorv/util/CappedOutput.kt | 39 | pattern-scanned |
+| app/src/main/java/host/vorv/watchdog/CrashEvents.kt | 100 | opened |
+| app/src/main/java/host/vorv/watchdog/HotPatcher.kt | 607 | opened |
+| app/src/main/java/host/vorv/watchdog/PatchApprovalBroker.kt | 38 | pattern-scanned |
+| app/src/main/java/host/vorv/watchdog/PatchConsent.kt | 196 | pattern-scanned |
+| app/src/main/java/host/vorv/watchdog/PatchDexLoader.kt | 44 | pattern-scanned |
+| app/src/main/java/host/vorv/watchdog/PatchKeys.kt | 420 | opened |
+| app/src/main/java/host/vorv/watchdog/PatchRegistry.kt | 264 | opened |
+| app/src/main/java/host/vorv/watchdog/RelaunchBreaker.kt | 84 | opened |
+| app/src/main/java/host/vorv/watchdog/UserCloseMarker.kt | 58 | pattern-scanned |
+| app/src/main/java/host/vorv/watchdog/WatchdogService.kt | 586 | opened |
+| app/src/main/java/host/vorv/web/GuardedWebViewClient.kt | 187 | opened |
+| app/src/main/java/host/vorv/web/LocalAppServer.kt | 248 | pattern-scanned |
+| app/src/main/java/host/vorv/web/WebAppHarness.kt | 287 | opened |
+| app/src/main/java/host/vorv/web/WebVerdict.kt | 134 | opened |
+| app/src/main/python/test_vorv_sandbox.py | 335 | opened |
+| app/src/main/python/vorv_runner.py | 796 | opened |
+| app/src/main/res/drawable/ic_launcher_foreground.xml | 28 | pattern-scanned |
+| app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml | 5 | pattern-scanned |
+| app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml | 5 | pattern-scanned |
+| app/src/main/res/values/strings.xml | 7 | opened |
+| app/src/main/res/values/themes.xml | 10 | pattern-scanned |
+| app/src/main/res/xml/backup_rules.xml | 66 | opened |
+| app/src/main/res/xml/data_extraction_rules.xml | 61 | pattern-scanned |
+| app/src/main/res/xml/file_paths.xml | 5 | pattern-scanned |
+| app/src/main/res/xml/ui_automation_service.xml | 17 | pattern-scanned |
+| app/src/test/java/host/vorv/AgentFaults0948Test.kt | 190 | pattern-scanned |
+| app/src/test/java/host/vorv/AgentHeaderLabelTest.kt | 62 | pattern-scanned |
+| app/src/test/java/host/vorv/AgentStopWatchdogTest.kt | 145 | pattern-scanned |
+| app/src/test/java/host/vorv/AgentViewModelBootGateTest.kt | 121 | pattern-scanned |
+| app/src/test/java/host/vorv/AgentViewModelFailoverJsonTest.kt | 117 | pattern-scanned |
+| app/src/test/java/host/vorv/AgentViewModelLedgerPairingTest.kt | 141 | pattern-scanned |
+| app/src/test/java/host/vorv/AppBuildTaskRowTest.kt | 153 | pattern-scanned |
+| app/src/test/java/host/vorv/AppResumeReconcileTest.kt | 214 | pattern-scanned |
+| app/src/test/java/host/vorv/BackupRulesTest.kt | 76 | pattern-scanned |
+| app/src/test/java/host/vorv/BootTracerCounterTest.kt | 40 | pattern-scanned |
+| app/src/test/java/host/vorv/BootTracerFirstFrameTest.kt | 47 | pattern-scanned |
+| app/src/test/java/host/vorv/BootTracerInstallTest.kt | 64 | pattern-scanned |
+| app/src/test/java/host/vorv/BootTracerStorageTest.kt | 48 | pattern-scanned |
+| app/src/test/java/host/vorv/BootTracerTrimTest.kt | 75 | pattern-scanned |
+| app/src/test/java/host/vorv/ConsentPromptTest.kt | 87 | pattern-scanned |
+| app/src/test/java/host/vorv/CoreEndToEnd0951Test.kt | 362 | pattern-scanned |
+| app/src/test/java/host/vorv/CoreFaults0951Test.kt | 148 | pattern-scanned |
+| app/src/test/java/host/vorv/CrashFallbackTextTest.kt | 56 | pattern-scanned |
+| app/src/test/java/host/vorv/CrashReportFileTest.kt | 31 | pattern-scanned |
+| app/src/test/java/host/vorv/CrashReportWorkerRetryTest.kt | 49 | pattern-scanned |
+| app/src/test/java/host/vorv/CrashTextNumberTest.kt | 34 | pattern-scanned |
+| app/src/test/java/host/vorv/DataWipeTest.kt | 115 | pattern-scanned |
+| app/src/test/java/host/vorv/ForegroundTrackerTest.kt | 70 | pattern-scanned |
+| app/src/test/java/host/vorv/MemoryTeachFeedbackTest.kt | 135 | pattern-scanned |
+| app/src/test/java/host/vorv/ProguardKeepTest.kt | 36 | pattern-scanned |
+| app/src/test/java/host/vorv/ProviderSwitchStateTest.kt | 111 | pattern-scanned |
+| app/src/test/java/host/vorv/RemovedModelSavedTest.kt | 26 | pattern-scanned |
+| app/src/test/java/host/vorv/TaskToolCallsStateTest.kt | 58 | pattern-scanned |
+| app/src/test/java/host/vorv/UpdateKeyTest.kt | 76 | pattern-scanned |
+| app/src/test/java/host/vorv/WatchdogDeathTokenTest.kt | 43 | pattern-scanned |
+| app/src/test/java/host/vorv/agent/ConsentGateTest.kt | 203 | opened |
+| app/src/test/java/host/vorv/computer/ComputerHomeUsageCacheTest.kt | 88 | pattern-scanned |
+| app/src/test/java/host/vorv/computer/ComputerProbeTest.kt | 59 | pattern-scanned |
+| app/src/test/java/host/vorv/computer/ComputerTest.kt | 169 | pattern-scanned |
+| app/src/test/java/host/vorv/computer/JsEngineInterruptTest.kt | 37 | pattern-scanned |
+| app/src/test/java/host/vorv/computer/JsEngineTest.kt | 120 | opened |
+| app/src/test/java/host/vorv/data/ChatPersistenceTest.kt | 117 | opened |
+| app/src/test/java/host/vorv/data/LearningMigrationTest.kt | 192 | opened |
+| app/src/test/java/host/vorv/data/MigrationTest.kt | 570 | opened |
+| app/src/test/java/host/vorv/data/ReasonMigrationTest.kt | 121 | pattern-scanned |
+| app/src/test/java/host/vorv/data/SecretsStoreCommitTest.kt | 137 | pattern-scanned |
+| app/src/test/java/host/vorv/data/SecretsStoreKeyStateTest.kt | 149 | opened |
+| app/src/test/java/host/vorv/data/SecretsStoreMainThreadTest.kt | 78 | opened |
+| app/src/test/java/host/vorv/data/SecretsStoreUpgradeTest.kt | 94 | pattern-scanned |
+| app/src/test/java/host/vorv/data/SkillLevelRepairTest.kt | 51 | pattern-scanned |
+| app/src/test/java/host/vorv/data/SkillLevelTest.kt | 62 | pattern-scanned |
+| app/src/test/java/host/vorv/data/TrainingRunStaleTest.kt | 61 | pattern-scanned |
+| app/src/test/java/host/vorv/forge/ApkPackagingTest.kt | 172 | pattern-scanned |
+| app/src/test/java/host/vorv/forge/DeliverApkTest.kt | 50 | pattern-scanned |
+| app/src/test/java/host/vorv/forge/DeliverableApkTest.kt | 93 | opened |
+| app/src/test/java/host/vorv/forge/EntryPointTest.kt | 46 | pattern-scanned |
+| app/src/test/java/host/vorv/forge/ForgeCompilerCancelTest.kt | 77 | pattern-scanned |
+| app/src/test/java/host/vorv/forge/ForgeCompilerDrainTest.kt | 113 | pattern-scanned |
+| app/src/test/java/host/vorv/forge/ForgeCompilerVerificationTest.kt | 86 | pattern-scanned |
+| app/src/test/java/host/vorv/forge/ForgeNoColorTest.kt | 25 | pattern-scanned |
+| app/src/test/java/host/vorv/forge/ForgePathsTest.kt | 48 | pattern-scanned |
+| app/src/test/java/host/vorv/forge/ForgeProbeCacheKeyTest.kt | 51 | pattern-scanned |
+| app/src/test/java/host/vorv/forge/ForgeProbeInventoryThreadTest.kt | 43 | pattern-scanned |
+| app/src/test/java/host/vorv/forge/ForgeRuntimeAssetTest.kt | 76 | pattern-scanned |
+| app/src/test/java/host/vorv/forge/ForgeRuntimeLauncherTest.kt | 160 | opened |
+| app/src/test/java/host/vorv/forge/ForgeRuntimePayloadTest.kt | 114 | pattern-scanned |
+| app/src/test/java/host/vorv/forge/RuntimeManifestLibtallocTest.kt | 42 | pattern-scanned |
+| app/src/test/java/host/vorv/forge/SigningKeyTest.kt | 97 | pattern-scanned |
+| app/src/test/java/host/vorv/forge/ToolchainArgsTest.kt | 112 | opened |
+| app/src/test/java/host/vorv/forge/ToolchainInventoryTest.kt | 136 | opened |
+| app/src/test/java/host/vorv/forge/ToolchainManifestTest.kt | 103 | opened |
+| app/src/test/java/host/vorv/forge/res/InputTypeEnumsTest.kt | 25 | pattern-scanned |
+| app/src/test/java/host/vorv/forge/res/ResCompilerTest.kt | 210 | pattern-scanned |
+| app/src/test/java/host/vorv/healer/CrashParserTest.kt | 52 | pattern-scanned |
+| app/src/test/java/host/vorv/healer/CrashRepairTest.kt | 60 | pattern-scanned |
+| app/src/test/java/host/vorv/healer/CrashTextTest.kt | 52 | opened |
+| app/src/test/java/host/vorv/healer/DeathEvidenceTest.kt | 189 | opened |
+| app/src/test/java/host/vorv/healer/HealingAgentBudgetsTest.kt | 135 | opened |
+| app/src/test/java/host/vorv/healer/HealingAgentFailureReasonTest.kt | 93 | pattern-scanned |
+| app/src/test/java/host/vorv/healer/HealingAgentSiblingPipelineTest.kt | 62 | pattern-scanned |
+| app/src/test/java/host/vorv/healer/HealingAgentSiblingScopeTest.kt | 80 | pattern-scanned |
+| app/src/test/java/host/vorv/healer/KotlinFenceTest.kt | 46 | pattern-scanned |
+| app/src/test/java/host/vorv/healer/NativeCrashHistoryQueryTest.kt | 36 | pattern-scanned |
+| app/src/test/java/host/vorv/healer/NativeCrashHistoryTest.kt | 78 | pattern-scanned |
+| app/src/test/java/host/vorv/healer/PatchVerifierTest.kt | 310 | opened |
+| app/src/test/java/host/vorv/healer/PlanStoreTest.kt | 127 | pattern-scanned |
+| app/src/test/java/host/vorv/healer/RepairModelResolverTest.kt | 73 | pattern-scanned |
+| app/src/test/java/host/vorv/healer/fixture/FieldTarget.kt | 9 | pattern-scanned |
+| app/src/test/java/host/vorv/healer/fixture/FixtureTarget.kt | 7 | pattern-scanned |
+| app/src/test/java/host/vorv/kernel/BadToolArgsTest.kt | 61 | pattern-scanned |
+| app/src/test/java/host/vorv/kernel/CitationStripperTest.kt | 96 | pattern-scanned |
+| app/src/test/java/host/vorv/kernel/CognitiveKernelTest.kt | 1487 | opened |
+| app/src/test/java/host/vorv/kernel/ContextResume0949Test.kt | 102 | pattern-scanned |
+| app/src/test/java/host/vorv/kernel/ConversationPromptTest.kt | 135 | opened |
+| app/src/test/java/host/vorv/kernel/EvidenceContainsRefTest.kt | 109 | opened |
+| app/src/test/java/host/vorv/kernel/FatalError0949Test.kt | 71 | pattern-scanned |
+| app/src/test/java/host/vorv/kernel/HonestDoneTest.kt | 129 | pattern-scanned |
+| app/src/test/java/host/vorv/kernel/KernelApiSurfaceTest.kt | 77 | pattern-scanned |
+| app/src/test/java/host/vorv/kernel/KernelKeepsWorkingTest.kt | 143 | pattern-scanned |
+| app/src/test/java/host/vorv/kernel/KernelNeverRefuseTest.kt | 26 | pattern-scanned |
+| app/src/test/java/host/vorv/kernel/KernelRetryTest.kt | 166 | pattern-scanned |
+| app/src/test/java/host/vorv/kernel/KnowledgePromptTest.kt | 155 | opened |
+| app/src/test/java/host/vorv/kernel/OutputTruncatedRecoveryTest.kt | 88 | pattern-scanned |
+| app/src/test/java/host/vorv/kernel/Streaming0949Test.kt | 82 | pattern-scanned |
+| app/src/test/java/host/vorv/kernel/TaskGuards0949Test.kt | 121 | pattern-scanned |
+| app/src/test/java/host/vorv/kernel/TaskLoopFaultTest.kt | 92 | pattern-scanned |
+| app/src/test/java/host/vorv/kernel/TaskNoCapsTest.kt | 231 | pattern-scanned |
+| app/src/test/java/host/vorv/kernel/TaskStatePromptTest.kt | 122 | pattern-scanned |
+| app/src/test/java/host/vorv/kernel/TaskStateStoreTest.kt | 126 | pattern-scanned |
+| app/src/test/java/host/vorv/kernel/TaskStateTest.kt | 49 | pattern-scanned |
+| app/src/test/java/host/vorv/kernel/ToolCallValidatorTest.kt | 155 | opened |
+| app/src/test/java/host/vorv/kernel/ToolExecutorTest.kt | 141 | pattern-scanned |
+| app/src/test/java/host/vorv/knowledge/KnowledgeGraphOrder7Test.kt | 120 | pattern-scanned |
+| app/src/test/java/host/vorv/knowledge/KnowledgeGraphTest.kt | 147 | opened |
+| app/src/test/java/host/vorv/knowledge/KnowledgeWebRepairTest.kt | 279 | pattern-scanned |
+| app/src/test/java/host/vorv/knowledge/KnowledgeWebRule3Test.kt | 292 | pattern-scanned |
+| app/src/test/java/host/vorv/knowledge/MemoryChainWalkTest.kt | 257 | pattern-scanned |
+| app/src/test/java/host/vorv/knowledge/MemoryCorrectionStoreTest.kt | 263 | pattern-scanned |
+| app/src/test/java/host/vorv/knowledge/MemoryCorrectionsTest.kt | 102 | pattern-scanned |
+| app/src/test/java/host/vorv/knowledge/MemoryExtractorTest.kt | 103 | opened |
+| app/src/test/java/host/vorv/knowledge/MemoryForgetStoreTest.kt | 153 | pattern-scanned |
+| app/src/test/java/host/vorv/knowledge/MemoryForgettingTest.kt | 48 | pattern-scanned |
+| app/src/test/java/host/vorv/knowledge/MemoryLearnerStoreTest.kt | 157 | opened |
+| app/src/test/java/host/vorv/knowledge/MemoryLooseMatchTest.kt | 86 | pattern-scanned |
+| app/src/test/java/host/vorv/knowledge/MemoryMeaningIndexTest.kt | 289 | pattern-scanned |
+| app/src/test/java/host/vorv/knowledge/MemoryMeaningRecallTest.kt | 170 | pattern-scanned |
+| app/src/test/java/host/vorv/knowledge/MemoryRankerTest.kt | 85 | pattern-scanned |
+| app/src/test/java/host/vorv/knowledge/MemoryRecallActiveTest.kt | 95 | pattern-scanned |
+| app/src/test/java/host/vorv/knowledge/MemoryRecallDbFailureTest.kt | 47 | pattern-scanned |
+| app/src/test/java/host/vorv/learn/AtomicFilesTest.kt | 65 | pattern-scanned |
+| app/src/test/java/host/vorv/learn/CorpusExportTest.kt | 174 | opened |
+| app/src/test/java/host/vorv/learn/LearningLedgerBlankKeyTest.kt | 27 | pattern-scanned |
+| app/src/test/java/host/vorv/learn/LearningLedgerForgetTest.kt | 38 | pattern-scanned |
+| app/src/test/java/host/vorv/learn/LearningLedgerPairingTest.kt | 108 | pattern-scanned |
+| app/src/test/java/host/vorv/learn/LearningLedgerTest.kt | 257 | opened |
+| app/src/test/java/host/vorv/learn/LearningLedgerToolRowTest.kt | 60 | pattern-scanned |
+| app/src/test/java/host/vorv/learn/LearningStoreQueryCountTest.kt | 81 | pattern-scanned |
+| app/src/test/java/host/vorv/learn/LearningStoreSplitTest.kt | 92 | pattern-scanned |
+| app/src/test/java/host/vorv/linux/GuestEgressProxyTest.kt | 375 | opened |
+| app/src/test/java/host/vorv/linux/GuestStreamsTest.kt | 55 | opened |
+| app/src/test/java/host/vorv/linux/GuestTreeTest.kt | 154 | opened |
+| app/src/test/java/host/vorv/linux/LinuxBootStatusTest.kt | 42 | pattern-scanned |
+| app/src/test/java/host/vorv/linux/LinuxMissingPieceTest.kt | 25 | pattern-scanned |
+| app/src/test/java/host/vorv/linux/LinuxPayloadInTreeTest.kt | 135 | pattern-scanned |
+| app/src/test/java/host/vorv/linux/LinuxPayloadTest.kt | 61 | opened |
+| app/src/test/java/host/vorv/linux/LinuxStatusTextTest.kt | 38 | pattern-scanned |
+| app/src/test/java/host/vorv/linux/LinuxSystemArgvTest.kt | 195 | pattern-scanned |
+| app/src/test/java/host/vorv/linux/LinuxToolchainInstalledTest.kt | 73 | pattern-scanned |
+| app/src/test/java/host/vorv/linux/LinuxToolchainTest.kt | 714 | opened |
+| app/src/test/java/host/vorv/linux/NativeLibExtractionTest.kt | 30 | pattern-scanned |
+| app/src/test/java/host/vorv/linux/ProvisioningTest.kt | 188 | opened |
+| app/src/test/java/host/vorv/linux/RootfsTarTest.kt | 233 | pattern-scanned |
+| app/src/test/java/host/vorv/linux/ToolchainPlanTest.kt | 52 | opened |
+| app/src/test/java/host/vorv/llm/BrainChoiceResolveTest.kt | 221 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/BrainDoctorTest.kt | 145 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/BrainFactsStoreTest.kt | 179 | opened |
+| app/src/test/java/host/vorv/llm/BrainStateSaveTest.kt | 82 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/CloudLlmKernelSeamTest.kt | 155 | opened |
+| app/src/test/java/host/vorv/llm/CloudLlmLeakedCallTest.kt | 99 | opened |
+| app/src/test/java/host/vorv/llm/CloudLlmTimeoutTest.kt | 156 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/CloudReplyFaultTest.kt | 119 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/CompletionTextTest.kt | 101 | opened |
+| app/src/test/java/host/vorv/llm/CustomProviderRequestTest.kt | 100 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/EngineRepositoryChainKeyTest.kt | 53 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/FreeRouterRetryTest.kt | 108 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/LiveBrainTest.kt | 112 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/LlmBodyLimitTest.kt | 220 | opened |
+| app/src/test/java/host/vorv/llm/LlmFailureTest.kt | 82 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/LlmReplyCapTest.kt | 78 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/NvidiaToolRequestTest.kt | 105 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/ToolCallParserTest.kt | 472 | opened |
+| app/src/test/java/host/vorv/llm/TransportPolicyTest.kt | 158 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/TruncatedReplyTypeTest.kt | 74 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/provider/ApiKeyTest.kt | 58 | opened |
+| app/src/test/java/host/vorv/llm/provider/BrainHttpTest.kt | 90 | opened |
+| app/src/test/java/host/vorv/llm/provider/BrainTargetTest.kt | 143 | opened |
+| app/src/test/java/host/vorv/llm/provider/CodingRankingTest.kt | 125 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/provider/FreeModelsTest.kt | 95 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/provider/KiloKeylessDoorTest.kt | 274 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/provider/ModelCatalogTest.kt | 211 | opened |
+| app/src/test/java/host/vorv/llm/provider/ModelRescueTest.kt | 205 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/provider/ProviderChainLlmTest.kt | 306 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/provider/ProviderChainModelRestTest.kt | 86 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/provider/ProviderChainOrder8Test.kt | 246 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/provider/ProviderPoolCatalogTest.kt | 160 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/provider/ProviderPoolFailoverTest.kt | 217 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/provider/ProviderPoolStatusTest.kt | 281 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/provider/ProviderProbeRecordTest.kt | 66 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/provider/ProviderRegistryTest.kt | 304 | pattern-scanned |
+| app/src/test/java/host/vorv/llm/provider/ProviderRouterModelRestTest.kt | 105 | pattern-scanned |
+| app/src/test/java/host/vorv/nativeapp/AppInstallerTest.kt | 146 | pattern-scanned |
+| app/src/test/java/host/vorv/nativeapp/AppInstallerUninstallTest.kt | 110 | pattern-scanned |
+| app/src/test/java/host/vorv/nativeapp/UiAutomationCaseTest.kt | 27 | pattern-scanned |
+| app/src/test/java/host/vorv/nativeapp/UiAutomationDescriptionTest.kt | 46 | pattern-scanned |
+| app/src/test/java/host/vorv/nativeapp/UiAutomationForegroundTest.kt | 97 | pattern-scanned |
+| app/src/test/java/host/vorv/nativeapp/UiAutomationMatchTest.kt | 36 | pattern-scanned |
+| app/src/test/java/host/vorv/nativeapp/UiAutomationSessionTest.kt | 67 | pattern-scanned |
+| app/src/test/java/host/vorv/project/ComputerFilesTest.kt | 135 | pattern-scanned |
+| app/src/test/java/host/vorv/project/ProjectContextComputerTest.kt | 72 | pattern-scanned |
+| app/src/test/java/host/vorv/project/ProjectContextTest.kt | 127 | opened |
+| app/src/test/java/host/vorv/project/ProjectIndexCacheTest.kt | 103 | opened |
+| app/src/test/java/host/vorv/project/ProjectIndexTest.kt | 312 | opened |
+| app/src/test/java/host/vorv/project/ProjectRecordTest.kt | 144 | opened |
+| app/src/test/java/host/vorv/project/RepoMapTest.kt | 134 | opened |
+| app/src/test/java/host/vorv/project/SymbolExtractorRangesTest.kt | 54 | pattern-scanned |
+| app/src/test/java/host/vorv/reason/ControllerTest.kt | 61 | pattern-scanned |
+| app/src/test/java/host/vorv/reason/EvidenceRevisionTest.kt | 88 | pattern-scanned |
+| app/src/test/java/host/vorv/reason/InferenceEngineTest.kt | 101 | pattern-scanned |
+| app/src/test/java/host/vorv/reason/ReasonStoreTest.kt | 106 | pattern-scanned |
+| app/src/test/java/host/vorv/reason/ReasoningBenchmarkTest.kt | 388 | pattern-scanned |
+| app/src/test/java/host/vorv/reason/ReasoningCoreBenchmarkTest.kt | 1014 | pattern-scanned |
+| app/src/test/java/host/vorv/reason/ReasoningCoreTest.kt | 74 | pattern-scanned |
+| app/src/test/java/host/vorv/reason/ReasoningEchoTest.kt | 51 | pattern-scanned |
+| app/src/test/java/host/vorv/reason/ReasoningKernelTest.kt | 196 | pattern-scanned |
+| app/src/test/java/host/vorv/reason/ReasoningPromptTest.kt | 35 | pattern-scanned |
+| app/src/test/java/host/vorv/reason/ReasoningRewriteTest.kt | 38 | pattern-scanned |
+| app/src/test/java/host/vorv/reason/RulesTest.kt | 48 | pattern-scanned |
+| app/src/test/java/host/vorv/reason/SkillLibraryTest.kt | 101 | pattern-scanned |
+| app/src/test/java/host/vorv/reason/TaskResumeBenchmarkTest.kt | 222 | pattern-scanned |
+| app/src/test/java/host/vorv/reason/TruthTest.kt | 58 | pattern-scanned |
+| app/src/test/java/host/vorv/reason/WorkingMemoryTest.kt | 55 | pattern-scanned |
+| app/src/test/java/host/vorv/selfupdate/GitHubRepoFixesTest.kt | 115 | pattern-scanned |
+| app/src/test/java/host/vorv/selfupdate/GitHubRepoTest.kt | 70 | pattern-scanned |
+| app/src/test/java/host/vorv/selfupdate/SelfUpdateTest.kt | 176 | pattern-scanned |
+| app/src/test/java/host/vorv/selfupdate/SelfUpdateVerifyApkTest.kt | 52 | opened |
+| app/src/test/java/host/vorv/service/AgentServiceRestartTest.kt | 71 | pattern-scanned |
+| app/src/test/java/host/vorv/service/FinishNoticeTest.kt | 226 | pattern-scanned |
+| app/src/test/java/host/vorv/service/NotificationChannelsTest.kt | 154 | opened |
+| app/src/test/java/host/vorv/testutil/JavacFixture.kt | 62 | opened |
+| app/src/test/java/host/vorv/tools/AppIntentConsentTest.kt | 80 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/AttemptTest.kt | 73 | opened |
+| app/src/test/java/host/vorv/tools/BrowserAutomateNullActionTest.kt | 35 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/BrowserSearchTest.kt | 82 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/BuildAppContractTest.kt | 157 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/BuildAppOutputTest.kt | 48 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/ComputerFileToolsTest.kt | 170 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/ComputerProjectReaderTest.kt | 106 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/ComputerToolNullInputTest.kt | 72 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/ConsentPlanPromptTest.kt | 151 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/CrashLogsToolTest.kt | 126 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/DialGuardTest.kt | 140 | opened |
+| app/src/test/java/host/vorv/tools/FileToolsBoundsTest.kt | 197 | opened |
+| app/src/test/java/host/vorv/tools/FileToolsJsonNullTest.kt | 61 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/FileToolsRevokedGrantTest.kt | 112 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/FileWriteAppendTest.kt | 51 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/FileWriteAtomicTest.kt | 160 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/JsExecToolTest.kt | 428 | opened |
+| app/src/test/java/host/vorv/tools/JsSandboxOutputCapTest.kt | 57 | opened |
+| app/src/test/java/host/vorv/tools/LinuxRunToolAvailabilityTest.kt | 65 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/LinuxRunToolTest.kt | 227 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/MemoryMeaningPrimaryTest.kt | 83 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/MemoryRecallQueryTest.kt | 382 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/MemoryRule6OfflineNearTest.kt | 160 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/MemoryRule6Test.kt | 306 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/MemoryWebToolTest.kt | 205 | opened |
+| app/src/test/java/host/vorv/tools/NativeTestEmptyStepsTest.kt | 45 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/NativeTestFieldLookupTest.kt | 20 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/NativeTestScrollClickTest.kt | 66 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/NativeTestServiceWaitTest.kt | 41 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/NativeTestToolConsentTest.kt | 105 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/NativeTestToolGatesTest.kt | 86 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/NativeTestToolPlanTest.kt | 69 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/NativeTestVerdictTest.kt | 60 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/NetworkGuardTest.kt | 126 | opened |
+| app/src/test/java/host/vorv/tools/NotifyConsentTest.kt | 141 | opened |
+| app/src/test/java/host/vorv/tools/NotifyPlanConsentTest.kt | 182 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/PythonExecConsentTest.kt | 165 | opened |
+| app/src/test/java/host/vorv/tools/PythonExecRunawayTest.kt | 86 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/PythonExecSharedStateTest.kt | 76 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/PythonExecStartRetryTest.kt | 72 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/PythonSilentFailureTest.kt | 33 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/PythonStopPromptTest.kt | 76 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/ReasonToolsTest.kt | 95 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/ReminderWorkerPermissionTest.kt | 119 | opened |
+| app/src/test/java/host/vorv/tools/SafPathsTest.kt | 223 | opened |
+| app/src/test/java/host/vorv/tools/ScheduleCollisionTest.kt | 92 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/ScheduleRegistryTest.kt | 186 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/ScheduleValidatorTest.kt | 54 | opened |
+| app/src/test/java/host/vorv/tools/SelfFixTimeoutTest.kt | 31 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/SelfFixToolCloudTest.kt | 215 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/SelfFixToolTest.kt | 233 | opened |
+| app/src/test/java/host/vorv/tools/SelfUpdateCacheTest.kt | 48 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/SelfUpdateTextTest.kt | 28 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/SessionGrantsAuditTest.kt | 38 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/ShellToolTest.kt | 311 | opened |
+| app/src/test/java/host/vorv/tools/SilentFailureGuardTest.kt | 96 | opened |
+| app/src/test/java/host/vorv/tools/ToolRosterPatchTest.kt | 136 | opened |
+| app/src/test/java/host/vorv/tools/WebFetchToolTest.kt | 239 | opened |
+| app/src/test/java/host/vorv/tools/WebSearchMalformedTest.kt | 63 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/WebSearchNumTest.kt | 57 | pattern-scanned |
+| app/src/test/java/host/vorv/tools/WebToolsBodyCapTest.kt | 54 | pattern-scanned |
+| app/src/test/java/host/vorv/ui/screen/MemoryXpProgressTest.kt | 31 | pattern-scanned |
+| app/src/test/java/host/vorv/ui/screen/TasksLoggedLineTest.kt | 24 | pattern-scanned |
+| app/src/test/java/host/vorv/ui/screen/ToolsScreenBadgeTest.kt | 50 | pattern-scanned |
+| app/src/test/java/host/vorv/ui/screen/WorkspaceGrantTest.kt | 75 | pattern-scanned |
+| app/src/test/java/host/vorv/ui/theme/TypographyPolicyTest.kt | 38 | pattern-scanned |
+| app/src/test/java/host/vorv/util/CappedOutputTest.kt | 52 | pattern-scanned |
+| app/src/test/java/host/vorv/watchdog/CrashEventsClaimTest.kt | 66 | pattern-scanned |
+| app/src/test/java/host/vorv/watchdog/HotPatcherReadOnceTest.kt | 140 | pattern-scanned |
+| app/src/test/java/host/vorv/watchdog/HotPatcherTest.kt | 402 | opened |
+| app/src/test/java/host/vorv/watchdog/PatchConsentTest.kt | 110 | pattern-scanned |
+| app/src/test/java/host/vorv/watchdog/PatchKeyBackupTest.kt | 123 | opened |
+| app/src/test/java/host/vorv/watchdog/PatchKeysTest.kt | 116 | pattern-scanned |
+| app/src/test/java/host/vorv/watchdog/PatchRegistryTest.kt | 479 | opened |
+| app/src/test/java/host/vorv/watchdog/RelaunchBreakerTest.kt | 49 | pattern-scanned |
+| app/src/test/java/host/vorv/watchdog/UrlShadowLoader.kt | 34 | pattern-scanned |
+| app/src/test/java/host/vorv/watchdog/UserCloseCrashTest.kt | 128 | opened |
+| app/src/test/java/host/vorv/watchdog/WatchdogHeartbeatPathTest.kt | 161 | opened |
+| app/src/test/java/host/vorv/watchdog/WatchdogRecoveryPathTest.kt | 196 | pattern-scanned |
+| app/src/test/java/host/vorv/web/BrowserProxyTest.kt | 176 | pattern-scanned |
+| app/src/test/java/host/vorv/web/GuardedWebViewClientTest.kt | 301 | opened |
+| app/src/test/java/host/vorv/web/LocalAppServerTest.kt | 241 | opened |
+| app/src/test/java/host/vorv/web/WebVerdictTest.kt | 135 | opened |
+| docs/AUDIT-CORE.md | 239 | pattern-scanned |
+| docs/BENCH-RETRIEVAL-2026-12-05.md | 381 | pattern-scanned |
+| docs/BENCHMARKS.tsv | 1 | pattern-scanned |
+| docs/CODE-REVIEW.md | 1627 | pattern-scanned |
+| docs/LEARNING.md | 118 | pattern-scanned |
+| docs/NATIVE-APP-TESTING.md | 84 | opened |
+| docs/OWN-COMPUTER.md | 163 | opened |
+| docs/OWN-LINUX-SYSTEM.md | 122 | opened |
+| docs/PLAN-INDEPENDENT-APPS.md | 224 | opened |
+| docs/PLAN-REASONING-CORE.md | 539 | pattern-scanned |
+| docs/REASONING-BENCH.md | 181 | pattern-scanned |
+| docs/REVIEW-VERIFICATION.md | 131 | pattern-scanned |
+| docs/RULES-AUDIT.md | 167 | pattern-scanned |
+| docs/RULES.md | 79 | pattern-scanned |
+| docs/SELF-UPDATE.md | 182 | opened |
+| docs/TESTING-BUILT-APPS.md | 77 | opened |
+| docs/WHAT-VORV-IS.md | 162 | pattern-scanned |
+| docs/research/brain.md | 144 | opened |
+| docs/research/linux-choice.md | 98 | opened |
+| gradle/libs.versions.toml | 104 | opened |
+| gradle/wrapper/gradle-wrapper.properties | 17 | pattern-scanned |
+| tools/bench/check_speed.py | 117 | opened |
+| tools/bench/test_check_speed.py | 112 | pattern-scanned |
+| tools/emulator/README.md | 20 | pattern-scanned |
+| tools/emulator/fake_openai.py | 525 | pattern-scanned |
+| tools/emulator/run_fake.sh | 11 | pattern-scanned |
+| tools/emulator/vorv_emu.py | 268 | pattern-scanned |
+| tools/forge/docker-rootfs.py | 174 | opened |
+| tools/forge/ensure-sdk.sh | 85 | pattern-scanned |
+| tools/forge/fetch-linux.sh | 129 | pattern-scanned |
+| tools/forge/fetch-maven.py | 61 | opened |
+| tools/forge/fetch-runtime.sh | 115 | pattern-scanned |
+| tools/forge/fix-proot-deps.py | 234 | opened |
+| tools/forge/rename-needed.py | 42 | pattern-scanned |
+| tools/forge/resolve-toolchain.py | 307 | pattern-scanned |
+| tools/forge/runtime-manifest.json | 795 | opened |
+| tools/forge/test_fetch_maven.py | 101 | pattern-scanned |
+| tools/forge/test_fix_proot_deps.py | 109 | pattern-scanned |
+| tools/forge/test_resolve_toolchain.py | 83 | pattern-scanned |
+| tools/forge/test_verify_apk_signing.py | 223 | pattern-scanned |
+| tools/forge/toolchain-packages.json | 619 | opened |
+| tools/forge/verify-apk-payload.py | 137 | opened |
+| tools/forge/verify-apk-signing.py | 254 | pattern-scanned |
+| tools/train/make_bundle.py | 198 | opened |
+| tools/train/prepare_corpus.py | 176 | opened |
+| tools/train/test_make_bundle.py | 157 | pattern-scanned |
+| tools/train/test_prepare_corpus.py | 142 | pattern-scanned |
+| tools/train/test_train_vorv_l.py | 133 | pattern-scanned |
+| tools/train/train_vorv_l.py | 319 | opened |

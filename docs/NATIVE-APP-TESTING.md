@@ -1,3 +1,5 @@
+> **Stale evidence — 27 December 2026.** The "Verified here" line below cites **0.9.65-beta**; the build ships **0.9.89-beta** (`app/build.gradle.kts:41`). The evidence here is 24 releases old (finding **A-226** in `docs/FINDINGS-TRIAGE.md`). The current review is `docs/REVIEW.md`.
+
 # Testing a native Android app on the phone
 
 ## The path that now exists

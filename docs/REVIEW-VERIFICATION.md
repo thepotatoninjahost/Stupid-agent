@@ -1,3 +1,5 @@
+> **Superseded — 27 December 2026.** The result table below reads "Confirmed fixed 506 / Still true 0". That wording is not accurate for HEAD `d8f07b1`: **96 of the 512 are OBSOLETE rather than fixed** (the code they describe was deleted on 25 December 2026 by `3887f1a`) and **19 are still live**. The re-triage is `docs/FINDINGS-TRIAGE.md`; the review is `docs/REVIEW.md`. Nothing below has been erased.
+
 # Review verification — what was actually checked, and what is still open
 
 **Checked:** 2026-12-09, against HEAD `57f39e0` plus the working tree (third

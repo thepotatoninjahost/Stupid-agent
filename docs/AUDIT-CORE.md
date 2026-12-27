@@ -1,3 +1,5 @@
+> **Superseded — 27 December 2026.** This audit describes the 0.9.52-beta tree (15 December 2026). The current review is **`docs/REVIEW.md`** at HEAD `d8f07b1`. Files it names (`ModelRepository.kt`, `FallbackLlm.kt`, `LocalLlm.kt`) were deleted on 25 December 2026. Nothing below has been erased.
+
 # Vorv core audit — 0.9.52-beta
 
 Date: 2026-12-15. Branch: `freebuff/93c451558b9d00f37dc655bf` (base `029ff56`).

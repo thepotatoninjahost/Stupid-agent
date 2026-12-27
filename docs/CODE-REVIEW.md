@@ -1,3 +1,5 @@
+> **Re-triaged at HEAD `d8f07b1` — 27 December 2026.** Every one of the 512 findings in this document was re-judged against the code at HEAD: **391 FIXED, 96 OBSOLETE** (their code was deleted on 25 December 2026 by `3887f1a`; a finding cannot be "fixed" if its file is gone), **19 LIVE**, **6 NOT_A_DEFECT**. The per-row verdicts with file:line proof are in **`docs/FINDINGS-TRIAGE.md`**; the review is **`docs/REVIEW.md`**. The "334 of 334 files read" claim in Part III was made on tree `a7bb2e0` and does not describe HEAD — the honest coverage ledger is **`AUDIT-COVERAGE.md`**. Nothing below has been erased.
+
 # Vorv code review — official record
 
 **Status: READING COMPLETE — this is a coverage claim, not a correctness claim.** 334 of 334 files have been read line by line (58,554 lines); 0 remain. Every finding below stands until it is fixed and the fix is checked. The coverage ledger at the end of this document is the only truthful measure of what has been read.

@@ -1,3 +1,5 @@
+> **Superseded — 27 December 2026.** These eight items are the same findings as **A-1 … A-8** in `docs/CODE-REVIEW.md` Part II. Their verdicts at HEAD `d8f07b1` are in **`docs/FINDINGS-TRIAGE.md`**: A-1 FIXED, A-2 FIXED, A-3 FIXED, A-4 FIXED, **A-5 OBSOLETE**, **A-6 OBSOLETE**, A-7 FIXED, A-8 FIXED. Nothing below has been erased.
+
 # Full-review findings (new, from the line-by-line pass)
 
 Numbered A-n so they are not confused with the 240-item list. Every item has the file and line where the defect is.

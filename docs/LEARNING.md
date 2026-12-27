@@ -1,3 +1,5 @@
+> **Stale — 27 December 2026.** This page documents the on-device brain, the tensor engine, `VorvCore` and the on-phone trainer. **All of that was deleted on 25 December 2026** by the owner's decision (commit `3887f1a`). What Vorv learns now, what it recalls and by what means, and exactly where the learning→training→promotion loop is broken, is **`docs/LEARNING-EVOLUTION.md`**. Nothing below has been erased.
+
 # Learning — what the on-device brain is, and what has actually been measured
 
 This file is the record the plan asks for: every claim here is a measurement made

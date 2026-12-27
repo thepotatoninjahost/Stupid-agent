@@ -1,3 +1,5 @@
+> **Superseded in part — 27 December 2026.** The current, honest account of what Vorv is, what it does and what it does **not** yet do, is **`docs/REVIEW.md`** at HEAD `d8f07b1`. Two things it names: the learning substrate (ledger, meaning-recall, knowledge web, reasoning, job lessons) is real and in use, but **nothing in the app measures whether Vorv got better**; and the rule "Vorv rents a machine in the cloud, trains there, brings the result back and tests it" has **no code at all** (`docs/RULES-AUDIT.md`, rule 14).
+
 # What Vorv is
 
 > **Update, 25 December 2026.** The owner removed the on-phone model (OmniCoder-9B /

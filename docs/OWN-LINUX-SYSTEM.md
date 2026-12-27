@@ -1,3 +1,5 @@
+> **Stale — 27 December 2026.** The test counts on this page do not match the tree: it says **12/19**, the files hold **13 and 20** (finding **A-228** in `docs/FINDINGS-TRIAGE.md`). The current review is **`docs/REVIEW.md`** at HEAD `d8f07b1`.
+
 # The Linux system inside Vorv
 
 Vorv carries a complete Linux userland. It is not a simulator and it is not a
