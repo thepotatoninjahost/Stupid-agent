@@ -33,6 +33,8 @@ The last row is the honest answer to the question the old ledger was asked and d
 
 **Update, 27 December 2026 (the self-update contract fix):** the tree gained two new test files (319 lines) and three files were edited (`.github/workflows/build.yml` +7, `selfupdate/GitHubRepo.kt` +53, `selfupdate/SelfUpdate.kt` +23). The ledger rows below carry the new line counts; the totals in the table above are still the counts for `d8f07b1` itself.
 
+**Update, 27 December 2026 (the third pass — the pre-fix evidence corrected):** `GitHubRepoReleaseTest` grew by 33 lines: a fourth test, *"the release is read from the server the class was given"*, was added because the other three passed against the pre-fix code **for the wrong reason** — the pre-fix `release()` hardcoded the real API base and ignored the `apiBase` seam, so it read the live GitHub API instead of the mock server. The new test asserts that the request reached the server the test set up. With it, the pre-fix proof is 3 of 4 failures against the unmodified pre-fix file and 1 of 4 against the hermetic pre-fix variant; the documents had claimed 3 of 3, which does not reproduce. `GitHubRepoTest` and `SelfUpdateVerifyApkTest` were also compiled and run for the first time (they need `androidx.test:core`, which the standalone harness now extracts from the Gradle cache), so **all six** self-update test classes now run outside Gradle: **49 tests, 0 failures**. No production code changed in this pass.
+
 ## Coverage still owed
 
 Three things remain unread in full at HEAD and are named so that nobody mistakes a pattern scan for a read:
@@ -48,16 +50,16 @@ Closing those, and re-reading the 207 opened files end to end, is a real work pa
 | file | lines | status this pass |
 |---|---:|---|
 | ./AGENTS.md | 99 | pattern-scanned |
-| ./AUDIT-COVERAGE.md | 635 | pattern-scanned |
-| ./AUDIT-FINDINGS.md | 14 | pattern-scanned |
+| ./AUDIT-COVERAGE.md | 637 | pattern-scanned |
+| ./AUDIT-FINDINGS.md | 16 | pattern-scanned |
 | ./CHANGES.md | 2080 | pattern-scanned |
 | ./CONTRIBUTING.md | 65 | pattern-scanned |
 | ./DEVELOPMENT.md | 173 | pattern-scanned |
 | ./NOTICES.md | 73 | pattern-scanned |
 | ./README.md | 65 | pattern-scanned |
 | ./SECURITY.md | 70 | opened (self-update assets, 2026-12-27) |
-| ./VORV-REVIEW-corrected.md | 304 | pattern-scanned |
-| ./WORKLOG.md | 956 | pattern-scanned |
+| ./VORV-REVIEW-corrected.md | 306 | pattern-scanned |
+| ./WORKLOG.md | 962 | pattern-scanned |
 | ./build.gradle.kts | 10 | pattern-scanned |
 | ./gradle.properties | 6 | pattern-scanned |
 | ./package-lock.json | 6 | pattern-scanned |
@@ -486,11 +488,11 @@ Closing those, and re-reading the 207 opened files end to end, is a real work pa
 | app/src/test/java/host/vorv/reason/TruthTest.kt | 58 | pattern-scanned |
 | app/src/test/java/host/vorv/reason/WorkingMemoryTest.kt | 55 | pattern-scanned |
 | app/src/test/java/host/vorv/selfupdate/GitHubRepoFixesTest.kt | 115 | pattern-scanned |
-| app/src/test/java/host/vorv/selfupdate/GitHubRepoTest.kt | 70 | pattern-scanned |
+| app/src/test/java/host/vorv/selfupdate/GitHubRepoTest.kt | 70 | pattern-scanned, and run (2026-12-27) |
 | app/src/test/java/host/vorv/selfupdate/SelfUpdateTest.kt | 176 | pattern-scanned |
 | app/src/test/java/host/vorv/selfupdate/UpdateContractTest.kt | 201 | new (2026-12-27), opened and run |
-| app/src/test/java/host/vorv/selfupdate/GitHubRepoReleaseTest.kt | 118 | new (2026-12-27), opened and run |
-| app/src/test/java/host/vorv/selfupdate/SelfUpdateVerifyApkTest.kt | 52 | opened |
+| app/src/test/java/host/vorv/selfupdate/GitHubRepoReleaseTest.kt | 151 | new (2026-12-27), opened and run |
+| app/src/test/java/host/vorv/selfupdate/SelfUpdateVerifyApkTest.kt | 52 | opened, and run (2026-12-27) |
 | app/src/test/java/host/vorv/service/AgentServiceRestartTest.kt | 71 | pattern-scanned |
 | app/src/test/java/host/vorv/service/FinishNoticeTest.kt | 226 | pattern-scanned |
 | app/src/test/java/host/vorv/service/NotificationChannelsTest.kt | 154 | opened |
@@ -584,7 +586,7 @@ Closing those, and re-reading the 207 opened files end to end, is a real work pa
 | docs/BENCHMARKS.tsv | 1 | pattern-scanned |
 | docs/CODE-REVIEW.md | 1629 | pattern-scanned |
 | docs/BRANCH-PR-TRIAGE.md | 69 | new (2026-12-27), opened |
-| docs/FINDINGS-TRIAGE.md | 647 | new (2026-12-27), opened |
+| docs/FINDINGS-TRIAGE.md | 679 | new (2026-12-27), opened |
 | docs/LEARNING-EVOLUTION.md | 74 | new (2026-12-27), opened |
 | docs/REVIEW.md | 114 | new (2026-12-27), opened |
 | docs/ROADMAP.md | 106 | new (2026-12-27), opened |
@@ -598,7 +600,7 @@ Closing those, and re-reading the 207 opened files end to end, is a real work pa
 | docs/REVIEW-VERIFICATION.md | 131 | pattern-scanned |
 | docs/RULES-AUDIT.md | 167 | pattern-scanned |
 | docs/RULES.md | 79 | pattern-scanned |
-| docs/SELF-UPDATE.md | 248 | opened |
+| docs/SELF-UPDATE.md | 285 | opened |
 | docs/TESTING-BUILT-APPS.md | 77 | opened |
 | docs/WHAT-VORV-IS.md | 162 | pattern-scanned |
 | docs/research/brain.md | 144 | opened |

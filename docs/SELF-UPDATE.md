@@ -171,6 +171,9 @@ name and the same signing key, and Android's installer still asks.
 - `./gradlew :app:testDebugUnitTest --tests host.vorv.selfupdate.SelfUpdateTest
   --tests host.vorv.watchdog.PatchRegistryTest --tests
   host.vorv.tools.SilentFailureGuardTest` — 18 + 12 + 1 tests, 0 failures.
+  (That Gradle run predates commit `094a1b7c`, which added the 19th test to
+  `SelfUpdateTest`; the class has 19 tests at HEAD, and the 27 December 2026
+  standalone run below shows all of them passing.)
   The 18 self-update ones cover the source⇄mirror path rules, the refusal of
   paths outside Vorv's own source, reading the build's commit out of the
   release, choosing the debug APK while never choosing the unsigned one, and
@@ -178,13 +181,44 @@ name and the same signing key, and Android's installer still asks.
   not a difference, a difference names which copy runs, a file only on GitHub
   is not called shipped, a file deleted on GitHub is reported, and nothing
   compared makes no claim.
-- 27 December 2026 — the four self-update test classes were compiled and run
+- 27 December 2026 — **all six** self-update test classes were compiled and run
   **outside Gradle** (the Kotlin compiler and JUnit directly, so no payload
   fetch and no build was triggered): `SelfUpdateTest`, `UpdateContractTest`,
-  `GitHubRepoFixesTest` and `GitHubRepoReleaseTest` — **40 tests, 0 failures**.
-  `UpdateContractTest` and `GitHubRepoReleaseTest` were proved to fail on the
-  pre-fix code first — 3 failures against the pre-fix workflow, 3 against the
-  pre-fix sources — before the fix was put back.
+  `GitHubRepoFixesTest`, `GitHubRepoReleaseTest`, `GitHubRepoTest` and
+  `SelfUpdateVerifyApkTest` — **49 tests, 0 failures**.
+- 27 December 2026 — the two new test classes were proved to fail on the
+  pre-fix code before the fix was put back, and the evidence was **reproduced
+  on 27 December 2026** against the pre-fix code taken from `origin/main`:
+  - **Scenario A — new app code, pre-fix workflow file.** `UpdateContractTest`
+    fails **3 of its 10 tests**: the workflow/app file-name mismatch, the app
+    cannot select the asset the workflow publishes, and the workflow names no
+    commit. (The workflow is read from a directory tree, so this scenario needs
+    only the old `build.yml`.)
+  - **Scenario B — pre-fix app sources, new workflow file.** `GitHubRepoReleaseTest`
+    fails **1 of its 4 tests**: *"a release whose notes name no commit takes the
+    commit from its tag"*. The other three pass against the pre-fix code, and
+    the reason matters: the pre-fix `release()` hardcoded the real API base
+    (`https://api.github.com`) and ignored the `apiBase` seam, so against the
+    unmodified pre-fix file the test does not reach the mock server at all and
+    reads **the live GitHub API** — an environment-dependent result, not
+    evidence. The one failure above was reproduced with a pre-fix `release()`
+    that uses `apiBase` (so the mock server is used) but has **no tag
+    fallback** — the behaviour under test. The three passing tests are *"a
+    release that names its commit is not asked for the tag"* (the pre-fix code
+    never asks, so the request count is right by accident), *"a tag GitHub
+    will not describe leaves the release readable"* (the pre-fix code never
+    reads a tag, so nothing can fail) and *"the release is read from the
+    server the class was given"* — the last is a test added on 27 December 2026
+    precisely because the first two passed for the wrong reason: it asserts
+    that the request reached the server the test set up, so the pre-fix code
+    that ignored `apiBase` cannot pass it. Against the **unmodified** pre-fix
+    file that class fails **3 of its 4 tests**; against the hermetic pre-fix
+    variant it fails **1 of 4**.
+
+    An earlier version of this document claimed **3 of 3** here. That claim was
+    not reproducible: it counted a run in which the pre-fix code talked to the
+    live GitHub API instead of the mock server. The number above is what
+    actually reproduces.
 
 ## Checks NOT run — say so honestly
 
@@ -194,9 +228,12 @@ name and the same signing key, and Android's installer still asks.
   their error sentences are written, but no key with Actions: Read has ever
   called them. The `check` output on a genuinely failed build is therefore
   unverified until the first failure it reads.
-- The signature check (`SelfUpdate.verifyApk`) has only been compiled, not
-  exercised: it needs a real installed app and a real second APK.
-- The four self-update test classes were **not** run through Gradle in this
+- The signature check (`SelfUpdate.verifyApk`) is exercised only for its three
+  refusals that need no second APK — missing, empty, and not-an-APK
+  (`SelfUpdateVerifyApkTest`). The package, downgrade and signer-set refusals
+  still need a fixture with a real manifest and signing block, and a real
+  second APK.
+- The six self-update test classes were **not** run through Gradle in this
   pass (the owner has not ordered a Gradle task, and every test task is
   coupled to the ~230 MB payload fetch). They were compiled and run directly
   with the Kotlin compiler and JUnit instead; CI must still run them the normal

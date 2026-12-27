@@ -115,4 +115,37 @@ class GitHubRepoReleaseTest {
             server.shutdown()
         }
     }
+
+    /**
+     * `release()` must ask the server it was given, not the hardcoded GitHub.
+     *
+     * WHY THIS TEST EXISTS: the pre-fix `release()` used the constant
+     * `https://api.github.com` and ignored the `apiBase` seam, so a test that
+     * pointed the class at a local server silently read the LIVE GitHub API
+     * instead. The other two tests in this class still passed against that
+     * pre-fix code — for the wrong reason — so nothing failed loudly. A test
+     * that only asserted on the returned values could not tell a real pass
+     * from a pass caused by talking to production. This one asserts that the
+     * request actually arrived at the server the test set up.
+     */
+    @Test
+    fun `the release is read from the server the class was given`() {
+        val server = server()
+        try {
+            server.enqueue(MockResponse().setBody(releaseJson(notes = "Vorv 0.9.89-beta.")))
+            server.enqueue(MockResponse().setResponseCode(404).setBody("""{"message":"Not Found"}"""))
+            repo(server).release()
+            assertTrue(
+                "the release must be read from this server, not from api.github.com",
+                server.requestCount >= 1,
+            )
+            val path = server.takeRequest().path.orEmpty()
+            assertTrue(
+                "the request must be the release-by-tag path, but it was '$path'",
+                path.contains("/releases/tags/ci-latest"),
+            )
+        } finally {
+            server.shutdown()
+        }
+    }
 }

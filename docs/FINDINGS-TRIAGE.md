@@ -623,14 +623,46 @@ test fixture, and the regression tests are named.
 | N-15 | **HIGH** | **The release did not name the commit it was built from.** The live release's notes (`Vorv 0.9.89-beta (code 136).`) and title (`Vorv - latest build`) contain a commit in neither format `Release.commitSha()` reads (`commit <sha>` in the notes, `build <sha>` in the title). `commitSha()` returned null, so `SelfUpdate.buildMatches` was false for every explicitly requested commit and the updater refused to install a build it could not name — although GitHub held the answer in the release's tag. | `app/src/main/java/host/vorv/selfupdate/GitHubRepo.kt` (`Release.commitSha`, `release`), live release `ci-latest` (notes and title), `GET /repos/thepotatoninjahost/Stupid-agent/git/ref/tags/ci-latest` (verified live: object type `commit`, sha `d8f07b11ee89e0712c9626eb19230c1c4dd03a6e`) | FIXED — the workflow writes the commit into the release notes, and `commitSha()` falls back to the tag's commit, peeled once when the tag points at a tag object. A failed tag read leaves the release readable. Bound by `app/src/test/java/host/vorv/selfupdate/UpdateContractTest.kt` and `app/src/test/java/host/vorv/selfupdate/GitHubRepoReleaseTest.kt`. |
 
 The two new test classes were proved to **fail** on the pre-fix code before the
-fix was put back, and the evidence is reproduced here: against the pre-fix
-workflow file, `UpdateContractTest` fails 3 of its 10 tests (the workflow/app
-filename mismatch, the app cannot select the asset the workflow publishes, and
-the workflow names no commit); against the pre-fix `GitHubRepo.kt` and
-`SelfUpdate.kt`, `GitHubRepoReleaseTest` fails all 3 of its tests (no tag
-fallback, the tag is read even when the notes already name the commit, and a
-tag GitHub will not describe does not leave the release readable). With the fix
-restored, the four self-update test classes pass: **40 tests, 0 failures**.
+fix was put back, and the evidence was **reproduced on 27 December 2026**
+against the pre-fix code taken from `origin/main`:
+
+- **Scenario A — new app code, pre-fix workflow file:** `UpdateContractTest`
+  fails **3 of its 10 tests** (the workflow/app file-name mismatch, the app
+  cannot select the asset the workflow publishes, and the workflow names no
+  commit).
+- **Scenario B — pre-fix app sources:** `GitHubRepoReleaseTest` fails **1 of
+  its 4 tests** — *"a release whose notes name no commit takes the commit from
+  its tag"*.
+
+The other three tests of `GitHubRepoReleaseTest` pass against the pre-fix
+code, and the reason is worth recording rather than hiding: the pre-fix
+`release()` hardcoded the real API base and ignored the `apiBase` seam, so
+against the unmodified pre-fix file the test reaches **the live GitHub API**
+instead of the mock server — an environment-dependent result, not evidence.
+The one failure above was reproduced with a pre-fix `release()` that uses
+`apiBase` (so the mock server is used) but has no tag fallback, which is the
+behaviour under test. The three passing tests are *"a release that names its
+commit is not asked for the tag"* (the pre-fix code never asks, so the request
+count is right by accident), *"a tag GitHub will not describe leaves the
+release readable"* (the pre-fix code never reads a tag, so nothing can fail)
+and *"the release is read from the server the class was given"* — the last is a
+test added on 27 December 2026 precisely because the first two passed for the
+wrong reason: it asserts that the request actually reached the server the
+test set up, so the pre-fix code that ignored `apiBase` cannot pass it.
+Against the **unmodified** pre-fix file (which talks to the live GitHub API)
+that class fails **3 of its 4 tests**; against the hermetic pre-fix variant
+it fails **1 of 4**.
+
+An earlier version of this document claimed `GitHubRepoReleaseTest` failed
+**all 3** of the then-3 tests against the pre-fix sources. That claim does not
+reproduce: it counted a run in which the pre-fix code talked to the live
+GitHub API instead of the mock server. The numbers above are what actually
+reproduce.
+
+With the fix restored, **all six** self-update test classes pass —
+`SelfUpdateTest`, `UpdateContractTest`, `GitHubRepoFixesTest`,
+`GitHubRepoReleaseTest`, `GitHubRepoTest` and `SelfUpdateVerifyApkTest`:
+**49 tests, 0 failures**.
 
 ## Checked in this pass and cleared (recorded so they are not re-raised)
 

@@ -6,7 +6,7 @@ This is the review at HEAD, written from the code. It replaces the impression le
 
 **What was not done:** no build, no Gradle task, no APK produced, no release published, no device touched. **The Galaxy S25 is still the only thing that can prove the phone behaviours.** Nothing below claims a phone result.
 
-**What was run:** on 27 December 2026, after two live self-update defects were found and fixed (N-14, N-15 below), the four self-update test classes were compiled and run **outside Gradle** — the Kotlin compiler and JUnit directly, so no payload fetch and no build was triggered: **40 tests, 0 failures**. The two new test classes were proved to fail on the pre-fix code first (3 failures against the pre-fix workflow, 3 against the pre-fix sources). No other test in the repository was run.
+**What was run:** on 27 December 2026, after two live self-update defects were found and fixed (N-14, N-15 below), **all six** self-update test classes were compiled and run **outside Gradle** — the Kotlin compiler and JUnit directly, so no payload fetch and no build was triggered: **49 tests, 0 failures**. The two new test classes were proved to fail on the pre-fix code first, and that evidence was reproduced on 27 December 2026 against the code at `origin/main`: 3 failures of 10 in `UpdateContractTest` against the pre-fix workflow, and 1 failure of 4 in `GitHubRepoReleaseTest` against the pre-fix sources. The other three of that class pass against the pre-fix code, because the pre-fix `release()` never reads a tag at all — and, unmodified, it also ignores the `apiBase` seam, so an unguarded run of it reaches the live GitHub API rather than the mock server; `docs/FINDINGS-TRIAGE.md` records this in full. No other test in the repository was run.
 
 ---
 
@@ -104,7 +104,7 @@ The old claim in `docs/REVIEW-VERIFICATION.md` — "506 fixed / 0 still true" �
 ## 8. Limits of this review — stated, not implied
 
 - **No device.** Nothing here is a phone result. Every "it works" in this document is a code-level reading. The S25 checklist in `docs/ROADMAP.md` §P4 is the only thing that can close them.
-- **No build, no Gradle task, no APK.** The 19 live findings are read from source. Focused tests were run for the self-update contract only (40 tests, outside Gradle, no payload fetched); nothing else in the repository was executed, and the new tests still have to be run through Gradle by CI before the next release.
+- **No build, no Gradle task, no APK.** The 19 live findings are read from source. Focused tests were run for the self-update contract only (49 tests, outside Gradle, no payload fetched); nothing else in the repository was executed, and the new tests still have to be run through Gradle by CI before the next release.
 - **The signing migration is not planned into detail.** N-1 is recorded with its consequences — replacing the signer without a valid proof-of-rotation lineage forces an uninstall and destroys the app's data, including the Linux guest rootfs — but the chosen migration path (rotation lineage vs. backed-up reinstall) is the owner's decision and has not been made or rehearsed here.
 - **Not a line-by-line re-read.** 207 files were opened and the cited regions read; the rest of the tree was pattern-scanned. `AUDIT-COVERAGE.md` has the honest per-file ledger. The previous "334 of 334 read" claim was about tree `a7bb2e0`, 25 releases ago.
 - **Not a security audit in the professional sense.** No dynamic testing, no dependency CVE scan, no obfuscation review of the release build.
