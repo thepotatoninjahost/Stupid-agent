@@ -600,7 +600,7 @@ Closing those, and re-reading the 207 opened files end to end, is a real work pa
 | docs/REVIEW-VERIFICATION.md | 131 | pattern-scanned |
 | docs/RULES-AUDIT.md | 167 | pattern-scanned |
 | docs/RULES.md | 79 | pattern-scanned |
-| docs/SELF-UPDATE.md | 285 | opened |
+| docs/SELF-UPDATE.md | 298 | opened |
 | docs/TESTING-BUILT-APPS.md | 77 | opened |
 | docs/WHAT-VORV-IS.md | 162 | pattern-scanned |
 | docs/research/brain.md | 144 | opened |

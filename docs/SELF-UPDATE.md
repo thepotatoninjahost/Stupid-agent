@@ -220,6 +220,19 @@ name and the same signing key, and Android's installer still asks.
     live GitHub API instead of the mock server. The number above is what
     actually reproduces.
 
+- 27 December 2026 — a **live** call to GitHub from this machine returned a
+  real `HTTP 403` with the body `{"message":"API rate limit exceeded for
+  <ip>. (But here's the good news: Authenticated requests get a higher rate
+  limit. …)"}` — the unauthenticated limit is 60 requests an hour per IP, and
+  this machine had used all 60. That body was checked against
+  `GitHubRepo.explain()`: it contains "rate limit", so the rate-limit branch
+  is the one that fires, and the owner is told *"GitHub is rate-limiting this
+  device (403) — wait a minute and try again. The saved key is not the
+  problem."* rather than being sent to fix a token that is fine. The saved
+  key raises the limit, so the app with a key is not the device that hits
+  this. Recorded because a branch of `explain()` has now been seen to match a
+  real answer from GitHub, not only a written-out one.
+
 ## Checks NOT run — say so honestly
 
 - No real push, no real release read from the phone, no APK download, no
