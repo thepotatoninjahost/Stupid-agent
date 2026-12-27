@@ -48,16 +48,16 @@ Closing those, and re-reading the 207 opened files end to end, is a real work pa
 | file | lines | status this pass |
 |---|---:|---|
 | ./AGENTS.md | 99 | pattern-scanned |
-| ./AUDIT-COVERAGE.md | 340 | pattern-scanned |
+| ./AUDIT-COVERAGE.md | 635 | pattern-scanned |
 | ./AUDIT-FINDINGS.md | 14 | pattern-scanned |
 | ./CHANGES.md | 2080 | pattern-scanned |
 | ./CONTRIBUTING.md | 65 | pattern-scanned |
 | ./DEVELOPMENT.md | 173 | pattern-scanned |
 | ./NOTICES.md | 73 | pattern-scanned |
 | ./README.md | 65 | pattern-scanned |
-| ./SECURITY.md | 70 | pattern-scanned |
+| ./SECURITY.md | 70 | opened (self-update assets, 2026-12-27) |
 | ./VORV-REVIEW-corrected.md | 304 | pattern-scanned |
-| ./WORKLOG.md | 925 | pattern-scanned |
+| ./WORKLOG.md | 956 | pattern-scanned |
 | ./build.gradle.kts | 10 | pattern-scanned |
 | ./gradle.properties | 6 | pattern-scanned |
 | ./package-lock.json | 6 | pattern-scanned |
@@ -582,7 +582,12 @@ Closing those, and re-reading the 207 opened files end to end, is a real work pa
 | docs/AUDIT-CORE.md | 239 | pattern-scanned |
 | docs/BENCH-RETRIEVAL-2026-12-05.md | 381 | pattern-scanned |
 | docs/BENCHMARKS.tsv | 1 | pattern-scanned |
-| docs/CODE-REVIEW.md | 1627 | pattern-scanned |
+| docs/CODE-REVIEW.md | 1629 | pattern-scanned |
+| docs/BRANCH-PR-TRIAGE.md | 69 | new (2026-12-27), opened |
+| docs/FINDINGS-TRIAGE.md | 647 | new (2026-12-27), opened |
+| docs/LEARNING-EVOLUTION.md | 74 | new (2026-12-27), opened |
+| docs/REVIEW.md | 114 | new (2026-12-27), opened |
+| docs/ROADMAP.md | 106 | new (2026-12-27), opened |
 | docs/LEARNING.md | 118 | pattern-scanned |
 | docs/NATIVE-APP-TESTING.md | 84 | opened |
 | docs/OWN-COMPUTER.md | 163 | opened |
@@ -593,7 +598,7 @@ Closing those, and re-reading the 207 opened files end to end, is a real work pa
 | docs/REVIEW-VERIFICATION.md | 131 | pattern-scanned |
 | docs/RULES-AUDIT.md | 167 | pattern-scanned |
 | docs/RULES.md | 79 | pattern-scanned |
-| docs/SELF-UPDATE.md | 182 | opened |
+| docs/SELF-UPDATE.md | 248 | opened |
 | docs/TESTING-BUILT-APPS.md | 77 | opened |
 | docs/WHAT-VORV-IS.md | 162 | pattern-scanned |
 | docs/research/brain.md | 144 | opened |
