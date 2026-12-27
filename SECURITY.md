@@ -52,9 +52,9 @@ These are deliberate and are documented so reports can skip them:
   running in the guest can do anything the app's own process can, which is why
   the app's process is the measurement point.
 - **`ci-latest` is an untrusted prerelease.** It carries a debuggable
-  `app-debug.apk` and, unless a release keystore is configured, an unsigned
-  `app-release-unsigned.apk`; neither is production-signed. See
-  `DEVELOPMENT.md` on signing.
+  `app-debug.apk` signed with the committed debug key — the same public key
+  described above — and a `build-facts.txt`; nothing in it is production-signed.
+  See `DEVELOPMENT.md` on signing.
 
 ## What happens after a report
 
