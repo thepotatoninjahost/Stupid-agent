@@ -65,6 +65,16 @@ class GitHubRepo(
         val title: String,
         val notes: String,
         val assets: List<Asset>,
+        /**
+         * The commit the release's TAG points at, read from GitHub when the
+         * release was fetched.
+         *
+         * The workflow moves `ci-latest` to the commit it built, so this is
+         * the build's commit even when the release notes name no commit. It
+         * is the second answer, never the first: the notes describe the
+         * release itself, the tag is a pointer that can be moved.
+         */
+        val tagCommit: String? = null,
     ) {
         /**
          * The commit this build came from, exactly as the workflow writes it:
@@ -72,13 +82,18 @@ class GitHubRepo(
          * "Vorv CI build 1a2b3c4 (debug + unsigned release)" in the title.
          * Null for a build that does not say — which is treated as "cannot
          * prove it is the build you asked for", never as a match.
+         *
+         * The tag's commit is the last answer, and it is what makes the
+         * updater work on a release whose notes name no commit: without it
+         * `buildMatches` is false for every commit and the phone refuses to
+         * install a build it cannot name.
          */
         fun commitSha(): String? {
             Regex("commit\\s+([0-9a-f]{7,40})", RegexOption.IGNORE_CASE)
                 .find(notes)?.groupValues?.get(1)?.let { return it }
             Regex("build\\s+([0-9a-f]{7,40})", RegexOption.IGNORE_CASE)
                 .find(title)?.groupValues?.get(1)?.let { return it }
-            return null
+            return tagCommit
         }
     }
 
@@ -208,7 +223,7 @@ class GitHubRepo(
 
     /** The rolling build the workflow republishes on every push to `main`. */
     fun release(tag: String = CI_TAG): Release? {
-        val (code, body) = call("GET", "$API/repos/$OWNER/$REPO/releases/tags/$tag", null)
+        val (code, body) = call("GET", "$apiBase/repos/$OWNER/$REPO/releases/tags/$tag", null)
         if (code == 404) return null
         if (code !in 200..299) throw GitHubError(explain(code, body))
         val o = JSONObject(body)
@@ -224,12 +239,50 @@ class GitHubRepo(
                 state = a.optString("state"),
             )
         }
-        return Release(
+        val release = Release(
             tag = o.optString("tag_name", tag),
             title = o.optString("name"),
             notes = o.optString("body"),
             assets = assets,
         )
+        // The tag is read only when the release itself names no commit, so a
+        // release that already says which commit it is costs no extra call.
+        if (release.commitSha() == null) {
+            return release.copy(tagCommit = tagCommit(tag))
+        }
+        return release
+    }
+
+    /**
+     * The commit the release's tag points at, or null when GitHub will not say.
+     *
+     * The workflow moves `ci-latest` to the commit it built
+     * (`gh api -X PATCH repos/…/git/refs/tags/ci-latest`), so this is the
+     * build's commit — the fact the release notes do not always carry. A
+     * failure here is never fatal: the release is still readable without it,
+     * and the caller then says the build comes from an unnamed commit.
+     *
+     * A tag can point at a tag object instead of a commit; one peel of that
+     * wrapper is done, because a tag object is not the commit.
+     */
+    private fun tagCommit(tag: String): String? {
+        val (code, body) = try {
+            call("GET", "$apiBase/repos/$OWNER/$REPO/git/ref/tags/$tag", null)
+        } catch (e: GitHubError) {
+            return null
+        }
+        if (code !in 200..299) return null
+        val obj = JSONObject(body).optJSONObject("object") ?: return null
+        val sha = obj.optString("sha")
+        if (sha.isBlank()) return null
+        if (obj.optString("type") == "commit") return sha
+        val (peelCode, peelBody) = try {
+            call("GET", "$apiBase/repos/$OWNER/$REPO/git/tags/$sha", null)
+        } catch (e: GitHubError) {
+            return null
+        }
+        if (peelCode !in 200..299) return null
+        return JSONObject(peelBody).optJSONObject("object")?.optString("sha")?.ifBlank { null }
     }
 
     // ------------------------------------------------------------ writes

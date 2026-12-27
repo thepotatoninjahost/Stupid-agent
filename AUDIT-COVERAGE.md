@@ -31,6 +31,8 @@ The ledger below is the honest inventory: `opened` means the file was opened and
 
 The last row is the honest answer to the question the old ledger was asked and did not answer: **this pass did not re-read the tree line by line.** The earlier claim of a full read is a statement about `a7bb2e0`, not about HEAD.
 
+**Update, 27 December 2026 (the self-update contract fix):** the tree gained two new test files (319 lines) and three files were edited (`.github/workflows/build.yml` +7, `selfupdate/GitHubRepo.kt` +53, `selfupdate/SelfUpdate.kt` +23). The ledger rows below carry the new line counts; the totals in the table above are still the counts for `d8f07b1` itself.
+
 ## Coverage still owed
 
 Three things remain unread in full at HEAD and are named so that nobody mistakes a pattern scan for a read:
@@ -61,7 +63,7 @@ Closing those, and re-reading the 207 opened files end to end, is a real work pa
 | ./package-lock.json | 6 | pattern-scanned |
 | ./settings.gradle.kts | 28 | pattern-scanned |
 | .github/dependabot.yml | 30 | pattern-scanned |
-| .github/workflows/build.yml | 461 | pattern-scanned |
+| .github/workflows/build.yml | 468 | opened (self-update publish steps, 2026-12-27) |
 | app/build.gradle.kts | 619 | pattern-scanned |
 | app/proguard-rules.pro | 69 | opened |
 | app/src/main/AndroidManifest.xml | 171 | opened |
@@ -197,8 +199,8 @@ Closing those, and re-reading the 207 opened files end to end, is a real work pa
 | app/src/main/java/host/vorv/reason/Truth.kt | 42 | pattern-scanned |
 | app/src/main/java/host/vorv/reason/TruthMaintenance.kt | 90 | pattern-scanned |
 | app/src/main/java/host/vorv/reason/WorkingMemory.kt | 103 | pattern-scanned |
-| app/src/main/java/host/vorv/selfupdate/GitHubRepo.kt | 443 | opened |
-| app/src/main/java/host/vorv/selfupdate/SelfUpdate.kt | 177 | opened |
+| app/src/main/java/host/vorv/selfupdate/GitHubRepo.kt | 496 | opened |
+| app/src/main/java/host/vorv/selfupdate/SelfUpdate.kt | 200 | opened |
 | app/src/main/java/host/vorv/service/AgentService.kt | 141 | opened |
 | app/src/main/java/host/vorv/service/AppVisibility.kt | 15 | pattern-scanned |
 | app/src/main/java/host/vorv/service/FinishBootReceiver.kt | 56 | pattern-scanned |
@@ -486,6 +488,8 @@ Closing those, and re-reading the 207 opened files end to end, is a real work pa
 | app/src/test/java/host/vorv/selfupdate/GitHubRepoFixesTest.kt | 115 | pattern-scanned |
 | app/src/test/java/host/vorv/selfupdate/GitHubRepoTest.kt | 70 | pattern-scanned |
 | app/src/test/java/host/vorv/selfupdate/SelfUpdateTest.kt | 176 | pattern-scanned |
+| app/src/test/java/host/vorv/selfupdate/UpdateContractTest.kt | 201 | new (2026-12-27), opened and run |
+| app/src/test/java/host/vorv/selfupdate/GitHubRepoReleaseTest.kt | 118 | new (2026-12-27), opened and run |
 | app/src/test/java/host/vorv/selfupdate/SelfUpdateVerifyApkTest.kt | 52 | opened |
 | app/src/test/java/host/vorv/service/AgentServiceRestartTest.kt | 71 | pattern-scanned |
 | app/src/test/java/host/vorv/service/FinishNoticeTest.kt | 226 | pattern-scanned |

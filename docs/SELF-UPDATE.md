@@ -104,6 +104,48 @@ wrong, and it is worth saying exactly what the copy is for:
 - `PatchRegistry` now dispatches `SelfUpdateTool` too, so the tool is inside the
   repairable surface like every other tool.
 
+## The contract between the workflow and the app (two names, one truth)
+
+The in-app updater and the build workflow are two halves of one loop, and they
+must agree on two names. Both were broken in the live release of 27 December
+2026, and both are now bound together by a test.
+
+| what | who owns it | the rule |
+|---|---|---|
+| the APK's file name on the release | `.github/workflows/build.yml` | The workflow copies the built APK to `artifact/app-debug.apk` and publishes it under exactly that name. `SelfUpdate.APK_ASSET` is `"app-debug.apk"`, and the selector's first rule is an exact match on it. |
+| the commit the release is | `.github/workflows/build.yml` | The release notes carry `Automated CI output of commit <sha>`. `Release.commitSha()` reads it from the notes; if the notes say nothing, it falls back to the commit the release's tag points at. |
+
+What was wrong, and what the fix was:
+
+1. **The published file name.** Commit `ac0d118` changed the publish step to
+   `ASSET="Vorv-$VERSION_NAME.apk"`, and the live `ci-latest` release therefore
+   carried `Vorv-0.9.89-beta.apk`. The app looked for `app-debug.apk` and
+   accepted only a name containing "debug", so the phone reported "the release
+   carries no debug APK" while a finished, signed, installable APK sat on the
+   same release. The workflow now publishes `app-debug.apk` again. The selector
+   also keeps a third rule — a sole versioned `Vorv-<version>.apk` — so the
+   release that is published *right now* is still installable, and that rule
+   fires only when there is exactly one `.apk` on the release, so it can never
+   choose between two builds.
+2. **The commit the release named.** The notes said `Vorv 0.9.89-beta (code
+   136)` and the title said `Vorv - latest build`; neither contains a commit in
+   either format `Release.commitSha()` understands (`commit <sha>` in the
+   notes, `build <sha>` in the title). `commitSha()` returned null,
+   `SelfUpdate.buildMatches()` was false for every commit, and the updater
+   refused to install a build it could not name. The workflow now writes the
+   commit into the notes, and `commitSha()` falls back to the tag's commit
+   (`GET /repos/{owner}/{repo}/git/ref/tags/{tag}`, peeled once through
+   `GET /repos/{owner}/{repo}/git/tags/{sha}` when the tag points at a tag
+   object). The tag is read only when the notes name no commit, and a failed
+   tag read leaves the release readable rather than fatal.
+
+`app/src/test/java/host/vorv/selfupdate/UpdateContractTest.kt` reads
+`.github/workflows/build.yml` from the repository itself — not a copy — and
+fails when either side drifts from the other.
+`app/src/test/java/host/vorv/selfupdate/GitHubRepoReleaseTest.kt` exercises the
+commit fallback against a local HTTP server, so the real request paths are
+used, not a hand-made object.
+
 ## What the loop does, in order
 
 ```
@@ -136,6 +178,13 @@ name and the same signing key, and Android's installer still asks.
   not a difference, a difference names which copy runs, a file only on GitHub
   is not called shipped, a file deleted on GitHub is reported, and nothing
   compared makes no claim.
+- 27 December 2026 — the four self-update test classes were compiled and run
+  **outside Gradle** (the Kotlin compiler and JUnit directly, so no payload
+  fetch and no build was triggered): `SelfUpdateTest`, `UpdateContractTest`,
+  `GitHubRepoFixesTest` and `GitHubRepoReleaseTest` — **40 tests, 0 failures**.
+  `UpdateContractTest` and `GitHubRepoReleaseTest` were proved to fail on the
+  pre-fix code first — 3 failures against the pre-fix workflow, 3 against the
+  pre-fix sources — before the fix was put back.
 
 ## Checks NOT run — say so honestly
 
@@ -147,6 +196,11 @@ name and the same signing key, and Android's installer still asks.
   unverified until the first failure it reads.
 - The signature check (`SelfUpdate.verifyApk`) has only been compiled, not
   exercised: it needs a real installed app and a real second APK.
+- The four self-update test classes were **not** run through Gradle in this
+  pass (the owner has not ordered a Gradle task, and every test task is
+  coupled to the ~230 MB payload fetch). They were compiled and run directly
+  with the Kotlin compiler and JUnit instead; CI must still run them the normal
+  way before the next release.
 - The 125 MB download over the owner's connection is untested; the read timeout
   is 5 minutes, so a slow connection fails loudly rather than hanging.
 
@@ -180,3 +234,15 @@ name and the same signing key, and Android's installer still asks.
   <https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens>.
 - `releases/latest` excludes prereleases, which is why the rolling build is read
   by tag: <https://docs.github.com/en/rest/releases/releases#get-a-release-by-tag-name>.
+- Get a reference — the endpoint used for the commit fallback. `GET
+  /repos/{owner}/{repo}/git/ref/{ref}`; "The :ref in the URL must be formatted as
+  heads/<branch name> for branches and tags/<tag name> for tags. If the :ref
+  doesn't match an existing ref, a 404 is returned." The response carries
+  `object.type` and `object.sha`, so a tag pointing straight at a commit needs
+  no second call:
+  <https://docs.github.com/en/rest/git/refs#get-a-reference> (read 2026-12-27).
+- Get a tag — the peel for an annotated tag. `GET
+  /repos/{owner}/{repo}/git/tags/{tag_sha}`; "The API only supports annotated
+  tag objects, not lightweight tags", and the response's `object` is the tagged
+  commit:
+  <https://docs.github.com/en/rest/git/tags#get-a-tag-object> (read 2026-12-27).

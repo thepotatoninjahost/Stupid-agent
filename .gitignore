@@ -50,6 +50,12 @@ local.properties
 *.mov
 *.webm
 
+# IDE/session material — never part of the project
+/.ideavo/
+
+# A stray npm lockfile with no package.json beside it: not this project's
+/package-lock.json
+
 # python
 __pycache__/
 *.pyc

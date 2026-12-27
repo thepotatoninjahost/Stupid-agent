@@ -1,3 +1,34 @@
+## 2026-12-27 (2) — the in-app updater could not install what CI had published: the file name and the commit
+
+**What was checked, live, from this machine.** The live `ci-latest` release of `thepotatoninjahost/Stupid-agent` carries two assets: `Vorv-0.9.89-beta.apk` (281,619,231 bytes) and `build-facts.txt`. Its notes read `Vorv 0.9.89-beta (code 136).`; its title reads `Vorv - latest build`. `GET /repos/thepotatoninjahost/Stupid-agent/git/ref/tags/ci-latest` returns an object of type `commit` at `d8f07b11ee89e0712c9626eb19230c1c4dd03a6e`.
+
+**What was actually wrong.** Two HIGH defects, both on the phone's real update path, both invisible to every test in the repository because no test bound the workflow to the app:
+
+- **N-14 — the published APK's name.** Commit `ac0d118` changed the publish step to `ASSET="Vorv-$VERSION_NAME.apk"`. The app's selector (`SelfUpdate.APK_ASSET = "app-debug.apk"`, with a fallback accepting only a name containing "debug") therefore found **nothing** on the live release. The phone would say "the release carries no debug APK" while a finished, signed, installable APK sat on the same release.
+- **N-15 — the release named no commit.** `Release.commitSha()` reads `commit <sha>` from the notes or `build <sha>` from the title. The live release has neither, so `commitSha()` was null, `SelfUpdate.buildMatches()` was false for every commit, and the updater refused to install a build it could not name — although GitHub held the answer in the release's tag.
+
+**What changed.**
+
+- The workflow publishes the name the app looks for: the built APK is copied to `artifact/app-debug.apk` and uploaded as `ASSET="app-debug.apk"`.
+- The workflow writes the commit into the release notes: `Automated CI output of commit $GITHUB_SHA`.
+- `SelfUpdate.apkAsset` keeps an exact match on `app-debug.apk` first, then the old "debug" name, then **a sole versioned `Vorv-<version>.apk`** — so the release published *right now* is still installable — and refuses to guess when a release carries more than one `.apk`.
+- `GitHubRepo.Release` gained `tagCommit`; `commitSha()` falls back to it, and `release()` reads `GET /git/ref/tags/{tag}` only when the notes name no commit, peeling one annotated-tag wrapper through `GET /git/tags/{sha}`. A tag GitHub will not describe leaves the release readable instead of fatal. `release()` now uses `apiBase`, so the same code path can be pointed at a local server.
+
+**Checked.**
+
+- The new tests were proved to **fail on the pre-fix code first**: against the pre-fix workflow file, `UpdateContractTest` fails 3 of 10 (workflow/app filename mismatch, the app cannot select the asset the workflow publishes, the workflow names no commit); against the pre-fix `GitHubRepo.kt`/`SelfUpdate.kt`, `GitHubRepoReleaseTest` fails all 3 (no tag fallback, the tag is read even when the notes name the commit, a tag GitHub will not describe does not leave the release readable). The fix was then restored.
+- `SelfUpdateTest`, `UpdateContractTest`, `GitHubRepoFixesTest` and `GitHubRepoReleaseTest`, compiled and run directly with the Kotlin compiler and JUnit (**not** through Gradle — no build was ordered, and every Gradle test task is coupled to the ~230 MB payload fetch): **40 tests, 0 failures**. `GitHubRepoReleaseTest` is a real Robolectric test against a `MockWebServer`, so the real request paths (`/releases/tags/{tag}` and `/git/ref/tags/{tag}`) are exercised.
+- `UpdateContractTest` reads `.github/workflows/build.yml` **from the repository**, not from a copy, so it cannot pass against a stale fixture.
+- The workflow still parses as YAML.
+
+**Not done, and said so.** No Gradle task, no APK build, no release, no push, no device. The new tests have not yet run through Gradle in CI, and the phone has not been touched: the Galaxy S25 is still the only thing that can prove the updater finds the APK and installs it.
+
+**Also corrected in the documents, not in the code.** N-1 (the committed signing key) was recorded too absolutely: replacing the signer without a valid proof-of-rotation lineage makes Android refuse the new APK as an update, which forces an uninstall and destroys the app's data, including the provisioned Linux guest rootfs. The finding stands; the remedy is now written as "rotation lineage **or** backed-up reinstall", and the app's own signer check (`SigningInfo.apkContentsSigners` only) is named as something that must be reviewed against the platform's rotation behaviour. `docs/ROADMAP.md` P0-1, `docs/REVIEW.md` §4 and §8, `docs/FINDINGS-TRIAGE.md`, `docs/SELF-UPDATE.md` and `AUDIT-COVERAGE.md` are updated to match.
+
+**Found on the second pass, and repaired: two local commits had swept in material that must never be committed.** The IDE's automatic commits `6deff52c` and `b0b800ac` had added **6,366 `.ideavo/` session files** (5,138 + 1,228) and a stray **`package-lock.json`** — an npm lockfile with no `package.json` beside it. `origin/main` tracked neither. The two commits were rewritten: the branch was reset onto the last clean commit (`c5dc2df5`), the real work was re-committed, and `.gitignore` now carries `/.ideavo/` and `/package-lock.json` so the same sweep cannot happen again. The work itself was not changed by this repair, and the 40 focused tests were re-run afterwards: **40 tests, 0 failures**.
+
+**Sources for the commit fallback, read 2026-12-27.** `GET /repos/{owner}/{repo}/git/ref/{ref}` — "The :ref in the URL must be formatted as heads/<branch name> for branches and tags/<tag name> for tags. If the :ref doesn't match an existing ref, a 404 is returned", and the response carries `object.type` and `object.sha` (<https://docs.github.com/en/rest/git/refs#get-a-reference>). `GET /repos/{owner}/{repo}/git/tags/{tag_sha}` — "The API only supports annotated tag objects, not lightweight tags", and its `object` is the tagged commit (<https://docs.github.com/en/rest/git/tags#get-a-tag-object>).
+
 ## 2026-12-26 (5) — a question is answered, never a lever to restart old work (0.9.89-beta, code 136)
 
 **What he said.** His words: "No matter what I say to him, he wants to do this, keep coming back with this idea. Last thing I asked him was, when did you learn and he threw this up on the screen? The fuck does this have to do with anything." His screenshot (`Screenshot_20261226_093320_Vorv.jpg`) shows an **"Allow this action?"** dialog asking to "Locate the wifi-scanner source files on the Linux system so I can read the full WifiScanner.java", with a read-only file search as the plan. He had asked a question. He was not asked to continue a file hunt, and he had never started one.

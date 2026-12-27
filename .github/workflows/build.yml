@@ -374,7 +374,12 @@ jobs:
           BYTES=$(stat -c%s "$APK")
           SHA=$(sha256sum "$APK" | cut -d' ' -f1)
           mkdir -p artifact
-          cp "$APK" "artifact/Vorv-$VERSION_NAME.apk"
+          # The name is a contract with the app: SelfUpdate.APK_ASSET is
+          # "app-debug.apk", and the in-app updater looks for exactly that
+          # name on the release. Publishing a differently named file leaves
+          # the phone saying "the release carries no debug APK" while the
+          # build sits there ready to install.
+          cp "$APK" "artifact/app-debug.apk"
           {
             echo "versionCode: $VERSION_CODE"
             echo "versionName: $VERSION_NAME"
@@ -423,10 +428,12 @@ jobs:
           set -euo pipefail
           VERSION_NAME="${{ steps.vorv-version.outputs.name }}"
           VERSION_CODE="${{ steps.vorv-version.outputs.code }}"
-          ASSET="Vorv-$VERSION_NAME.apk"
+          ASSET="app-debug.apk"
           test -f "artifact/$ASSET" || { echo "no APK to publish"; exit 1; }
 
           NOTES="Vorv $VERSION_NAME (code $VERSION_CODE).
+
+          Automated CI output of commit $GITHUB_SHA — the commit this APK was built from.
 
           Tap $ASSET to install. It is signed with the same key as the app
           already on the phone, so Android accepts it as an update and the app

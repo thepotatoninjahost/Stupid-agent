@@ -105,12 +105,35 @@ object SelfUpdate {
      * one, and never an asset GitHub still reports as `open` (an upload in
      * progress). A-70: the old selector looked at the name alone, so a release
      * read mid-upload handed an incomplete file to the downloader.
+     *
+     * THE NAME IS A CONTRACT WITH THE WORKFLOW, not a preference. The
+     * workflow publishes [APK_ASSET], so the first rule is an exact match on
+     * it; the second rule (any name carrying "debug") is the older name that
+     * the same workflow used to publish; the third rule is the versioned name
+     * ("Vorv-0.9.89-beta.apk") that the workflow published between those two
+     * and that the live `ci-latest` release still carries. Without the third
+     * rule the in-app updater finds nothing to install on the release that is
+     * published right now — the build works and the phone says there is no
+     * debug APK. The third rule only fires when there is exactly ONE `.apk`
+     * on the release, so it can never pick between two builds.
      */
     fun apkAsset(release: GitHubRepo.Release): GitHubRepo.Asset? {
         val complete = release.assets.filter { it.state == "uploaded" }
+        val apks = complete.filter { it.name.endsWith(".apk") }
         return complete.firstOrNull { it.name == APK_ASSET }
             ?: complete.firstOrNull { it.name.endsWith(".apk") && it.name.contains("debug") }
+            ?: soleVersionedApk(apks)
     }
+
+    /** The one versioned APK of a release, when there is exactly one and it is named like the workflow named it. */
+    private fun soleVersionedApk(apks: List<GitHubRepo.Asset>): GitHubRepo.Asset? {
+        if (apks.size != 1) return null
+        val only = apks.first()
+        return if (VERSIONED_ASSET.matches(only.name)) only else null
+    }
+
+    /** The versioned name the workflow published: "Vorv-0.9.89-beta.apk". */
+    private val VERSIONED_ASSET = Regex("^Vorv-[A-Za-z0-9][A-Za-z0-9._-]*\\.apk$")
 
     /**
      * Whether [release] was built from [commit]. A prefix in either direction is

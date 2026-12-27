@@ -4,7 +4,9 @@
 
 This is the review at HEAD, written from the code. It replaces the impression left by the repository's older review documents, several of which state their conclusions in a form the code does not support.
 
-**What was not done:** no build, no Gradle task, no test run, no APK produced, no device touched. **The Galaxy S25 is still the only thing that can prove the phone behaviours.** Nothing below claims a phone result.
+**What was not done:** no build, no Gradle task, no APK produced, no release published, no device touched. **The Galaxy S25 is still the only thing that can prove the phone behaviours.** Nothing below claims a phone result.
+
+**What was run:** on 27 December 2026, after two live self-update defects were found and fixed (N-14, N-15 below), the four self-update test classes were compiled and run **outside Gradle** — the Kotlin compiler and JUnit directly, so no payload fetch and no build was triggered: **40 tests, 0 failures**. The two new test classes were proved to fail on the pre-fix code first (3 failures against the pre-fix workflow, 3 against the pre-fix sources). No other test in the repository was run.
 
 ---
 
@@ -53,7 +55,7 @@ Judged against the owner's own definition, not against a generic checklist.
 
 | # | finding | hurt |
 |---|---|---|
-| 1 | **N-1 — the update trust anchor is public.** `app/build.gradle.kts:93-98` signs every shipped APK with `app/vorv-debug.keystore`, committed, password `android` in the build file; `app/vorv-debug.pin` publishes the fingerprint. `selfupdate/SelfUpdate.kt:133-160` correctly compares signers — against a key anybody holds. | Anyone can mint an APK that Android installs over Vorv, inheriting the accessibility service and the Keystore-encrypted secrets. This is the one finding that can cost the owner the app. |
+| 1 | **N-1 — the update trust anchor is public.** `app/build.gradle.kts:93-98` signs every shipped APK with `app/vorv-debug.keystore`, committed, password `android` in the build file; `app/vorv-debug.pin` publishes the fingerprint. `selfupdate/SelfUpdate.kt:133-160` correctly compares signers — against a key anybody holds. The fix is not a file move: Android refuses a new signer without a valid proof-of-rotation lineage, so the migration must either carry the lineage or back the data up and reinstall. | Anyone can mint an APK that Android installs over Vorv, inheriting the accessibility service and the Keystore-encrypted secrets. This is the one finding that can cost the owner the app — and the one whose naive fix would cost him the app's data. |
 | 2 | **N-2 — one transient 400 benches a model for six hours.** `llm/provider/ProviderRouter.kt:92,141-147,315-324` with `llm/provider/Provider.kt:48` (`dailyRestMinutes = 360`). | A free door goes dark for the rest of the day on a message that merely contained the word "quota". Vorv answers "every free door is resting" when only one model at one door was refused. |
 | 3 | **N-3 — WebView requests with a body bypass the DNS-pinned client.** `web/GuardedWebViewClient.kt:76-81`. | Reopens DNS rebinding against the app's own browser for POST/XHR. |
 | 4 | **N-4 / A-122 — the heal plan file can lie.** `healer/FixPlan.kt:185-198`. | Under the top rule ("Vorv does not lie"), the self-repair path can report a step as pending after it was applied. |
@@ -62,6 +64,19 @@ Judged against the owner's own definition, not against a generic checklist.
 | 7 | **N-8 — every unit test depends on the ~230 MB payload fetch** (`app/build.gradle.kts:356-359`). | Slow, fragile CI; a fresh clone cannot run one test without the payload. |
 
 **Claims that were checked and cleared** (so they are not re-raised): SSRF on `web_fetch`, IPv6-mapped bypass, SAF traversal, install-over-self, the Python audit hook scope, `packApk` zipalign and `resources.arsc`, the launcher-class check, the removed-model repeat, the main-thread model cleanup, `SecretsStore` durability, the atomic rootfs stamp. All closed at HEAD, with the file:line in `docs/FINDINGS-TRIAGE.md`.
+
+### 4a. Found after this review, against the live release — and fixed
+
+Checking the app's own rules against the **live** `ci-latest` release (not against a fixture) found two HIGH defects that no test bound to the workflow:
+
+| # | finding | why it hurt | state |
+|---|---|---|---|
+| 1 | **N-14 — the published APK could not be selected.** The workflow published `Vorv-<version>.apk`; the app looked for `app-debug.apk` and otherwise only for a name containing "debug". The phone said "the release carries no debug APK" while a finished, signed APK sat on the same release. | The in-app updater could not install anything CI had built. | **Fixed**: the workflow publishes `app-debug.apk` again; the selector also accepts the single versioned APK the live release still carries, and refuses to guess between two. |
+| 2 | **N-15 — the release did not name its commit.** The notes and title carried no commit in either format `Release.commitSha()` reads, so `buildMatches` was false for every commit and the updater refused to install a build it could not name — although GitHub held the answer in the release's tag. | The updater refused every build, even the correct one. | **Fixed**: the workflow writes the commit into the notes; `commitSha()` falls back to the tag's commit, peeled once for annotated tags, and a failed tag read is not fatal. |
+
+Both are bound to the app by tests that read the real workflow file and the real
+HTTP paths; the details are in `docs/FINDINGS-TRIAGE.md` and
+`docs/SELF-UPDATE.md`.
 
 ## 5. The 512-finding ledger, re-judged
 
@@ -89,7 +104,8 @@ The old claim in `docs/REVIEW-VERIFICATION.md` — "506 fixed / 0 still true" �
 ## 8. Limits of this review — stated, not implied
 
 - **No device.** Nothing here is a phone result. Every "it works" in this document is a code-level reading. The S25 checklist in `docs/ROADMAP.md` §P4 is the only thing that can close them.
-- **No build, no test run, no Gradle task.** The 19 live findings are read from source. A test that would fail has not been written or run.
+- **No build, no Gradle task, no APK.** The 19 live findings are read from source. Focused tests were run for the self-update contract only (40 tests, outside Gradle, no payload fetched); nothing else in the repository was executed, and the new tests still have to be run through Gradle by CI before the next release.
+- **The signing migration is not planned into detail.** N-1 is recorded with its consequences — replacing the signer without a valid proof-of-rotation lineage forces an uninstall and destroys the app's data, including the Linux guest rootfs — but the chosen migration path (rotation lineage vs. backed-up reinstall) is the owner's decision and has not been made or rehearsed here.
 - **Not a line-by-line re-read.** 207 files were opened and the cited regions read; the rest of the tree was pattern-scanned. `AUDIT-COVERAGE.md` has the honest per-file ledger. The previous "334 of 334 read" claim was about tree `a7bb2e0`, 25 releases ago.
 - **Not a security audit in the professional sense.** No dynamic testing, no dependency CVE scan, no obfuscation review of the release build.
 - **Sources, read on 27 December 2026.**
