@@ -45,12 +45,17 @@ It was restored afterwards.
 **Sources.** SQLite's query planner — "SQLite uses a cost-based query planner"
 (https://www.sqlite.org/queryplanner.html), which is why the plan lines above
 were read from SQLite rather than inferred from the SQL text; SQLite's
-`CREATE TRIGGER` — "a trigger program is executed whenever the table is
-modified" (https://www.sqlite.org/lang_createtrigger.html); Room's migration
-guide — "you must provide migrations for all versions between the version of
-the database that is currently deployed and the version you want to create"
+`CREATE TRIGGER` — "Triggers are database operations that are automatically
+performed when a specified database event occurs" and "The trigger fires once
+for each row that is deleted, inserted, or updated"
+(https://www.sqlite.org/lang_createtrigger.html); Room's migration guide —
+"Room supports both automated and manual options for incremental migration"
+and "A `Migration` class explicitly defines a migration path between a
+`startVersion` and an `endVersion`"
 (https://developer.android.com/training/data-storage/room/migrating-db-versions).
-All three pages were read today and all three returned the quoted wording.
+All three pages were re-read today and each returned the quoted wording
+verbatim; an earlier draft of this entry misquoted the trigger page, and the
+quote above is the corrected one.
 
 **Not claimed.** This is coverage and bounded work, not truth maintenance and
 not deduction: it says that a stored fact can reach the truth layer, not that
