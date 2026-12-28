@@ -1,3 +1,49 @@
+## 2026-12-28 — the fixes reach `origin/main`, CI builds green, and a rotated proot pin is repaired
+
+**What was done.** The owner supplied a fine-grained GitHub PAT and said: "Now use this pat to commit push and build with GitHub." The branch was pushed, CI ran, and the release was published. Two things were found on the way and are recorded here in full, because one of them was a real defect that only the CI run could show.
+
+**Pushed.** `origin/main` moved `d8f07b11 → 5143e8b7 → 339b31a6`. The PAT was used through a one-off `GIT_ASKPASS` script that read it from an environment variable and was deleted immediately afterwards; it was never written to disk, never printed, and never committed. The remote branch is at `339b31a693887d5251c34c3445e8e6bee07ddfc8`, identical to the local HEAD, and `git diff --name-only origin/main..HEAD` is empty.
+
+**A stray commit was found before pushing, and repaired.** The IDE's automatic commits had added one more file the project must not carry: a 236,805-byte screenshot at `.ideavo-attachments/Screenshot_20261227_175659_Chrome_2.jpg` (commit `1ad22ded`). The file was untracked again, `.gitignore` gained `/.ideavo-attachments/` next to `/.ideavo/`, and the change was committed as `5143e8b7`. Nothing else was touched.
+
+**CI run 1 (`52206703282`) — the build job published; the test job was red.** The build job succeeded and published, but `Unit tests + sandbox self-test` failed at `:app:provisionPayload` with `Task :app:provisionPayload FAILED` after four attempts:
+
+```
+curl: (22) The requested URL returned error: 404
+  https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.105_aarch64.deb did not match the pin; trying https://packages-cf.termux.dev/...
+```
+
+**What was wrong.** Termux rotated `proot_5.1.107.105_aarch64.deb` off its pool. Both mirrors now answer **404** for it, so `fetch-linux.sh` could not obtain the payload and `provisionPayload` refused to continue. The pin in `tools/forge/runtime-manifest.json` pointed at a file that no longer exists. This is the same failure the worklog already recorded for proot `.104` (2026-12-12): the pin is source, not payload, and it must be committed — but it also has to point at a file that is still published. The build job survived only because the Actions payload cache happened to hold the old binaries; the cache would have expired.
+
+**What was changed.** The pin moved to the version Termux publishes now, `5.1.107.106`:
+
+- `url`: `.../pool/main/p/proot/proot_5.1.107.106_aarch64.deb`
+- `sha256`: `0ac16044ed235e085e9f18ad834ae96220ef46d60a81449b60a65aa18de7c5fa`
+
+The hash is not the vendor's word for it: it is the `SHA256` field for that exact file in Termux's own index, `https://packages.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages.gz` (`Filename: pool/main/p/proot/proot_5.1.107.106_aarch64.deb`, `Size: 124112`), and it was confirmed by hashing the downloaded file.
+
+**Checked on the new package, by hand, before it was pinned:**
+
+- The download succeeds from the primary mirror and its sha256 matches the pin (the same `fetch()` logic `fetch-linux.sh` uses, run against the real URL).
+- `dpkg-deb -x` yields `bin/proot`, `libexec/proot/loader` and `libexec/proot/loader32` — the three files the manifest's `take` map names.
+- `rename-needed.py` still rewrites `libtalloc.so.2` → `libtalloc.so` in the copied binary, and `readelf -d` then shows `NEEDED [libtalloc.so]` and `NEEDED [libandroid-shmem.so]`.
+- `PROOT_LOADER` is still present in the binary, so the override the app relies on is honoured.
+- `libtalloc_2.6.0_aarch64.deb` is still published and still hashes to the pinned `9e1a28cc…753d`; it needed no change. The other Termux pins in the manifest (openjdk-17, libandroid-shmem, libandroid-spawn, libc++) all still answer **200** and were left alone.
+
+**CI run 2 (`52208848005`) — both jobs green.** `Unit tests + sandbox self-test`: **success**. `Build debug + release APKs`: **success**.
+
+**What the release now says, read live from GitHub.** `GET /repos/thepotatoninjahost/Stupid-agent/releases/tags/ci-latest`:
+
+- Title: `Vorv - latest build`
+- Notes: `Vorv 0.9.89-beta (code 136).` … `Automated CI output of commit 339b31a693887d5251c34c3445e8e6bee07ddfc8 — the commit this APK was built from.` … `Tap app-debug.apk to install.`
+- Assets: `app-debug.apk` (281,634,407 bytes, `uploaded`) and `build-facts.txt` (151 bytes, `uploaded`). No other `.apk` is on the release.
+- `build-facts.txt` reads: `versionCode: 136`, `versionName: 0.9.89-beta`, `package: host.vorv`, `bytes: 281634407`, `sha256: 262dda066c7d0e9a611183c047a2a7bc571c64e73814e6ec5acdb57227b842cf`.
+- `GET /repos/thepotatoninjahost/Stupid-agent/git/ref/tags/ci-latest` returns `object.type: commit`, `object.sha: 339b31a693887d5251c34c3445e8e6bee07ddfc8`.
+
+Both defects N-14 (the file name) and N-15 (the commit) are therefore closed on the live release, as the app itself reads it.
+
+**Not done.** The phone was not touched: no Galaxy S25 check, no install over the existing app, no proof that the app's updater finds the asset on the device. The signing-key rotation (N-1 / P0-1) was not started. No local Gradle task, APK build or release was run by hand — every build in this entry was CI's.
+
 ## 2026-12-27 (2) — the in-app updater could not install what CI had published: the file name and the commit
 
 **What was checked, live, from this machine.** The live `ci-latest` release of `thepotatoninjahost/Stupid-agent` carries two assets: `Vorv-0.9.89-beta.apk` (281,619,231 bytes) and `build-facts.txt`. Its notes read `Vorv 0.9.89-beta (code 136).`; its title reads `Vorv - latest build`. `GET /repos/thepotatoninjahost/Stupid-agent/git/ref/tags/ci-latest` returns an object of type `commit` at `d8f07b11ee89e0712c9626eb19230c1c4dd03a6e`.
