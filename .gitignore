@@ -52,6 +52,7 @@ local.properties
 
 # IDE/session material — never part of the project
 /.ideavo/
+/.ideavo-attachments/
 
 # A stray npm lockfile with no package.json beside it: not this project's
 /package-lock.json
