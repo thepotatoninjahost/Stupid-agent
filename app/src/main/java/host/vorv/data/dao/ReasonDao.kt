@@ -18,6 +18,16 @@ interface ReasonDao {
     @Query("SELECT * FROM evidence WHERE beliefKey = :key ORDER BY at ASC, id ASC")
     fun evidenceFor(key: String): List<EvidenceEntity>
 
+    @Query("SELECT * FROM evidence WHERE id = :id LIMIT 1")
+    fun evidenceById(id: String): EvidenceEntity?
+
+    /**
+     * Evidence rows whose id starts with [prefix], found by a range read on
+     * the primary key rather than a walk over the table.
+     */
+    @Query("SELECT * FROM evidence WHERE id >= :prefix AND id < :prefixEnd ORDER BY id ASC")
+    fun evidenceWithPrefix(prefix: String, prefixEnd: String): List<EvidenceEntity>
+
     @Query("SELECT * FROM beliefs ORDER BY updatedAt ASC, termKey ASC")
     fun allBeliefs(): List<BeliefEntity>
 

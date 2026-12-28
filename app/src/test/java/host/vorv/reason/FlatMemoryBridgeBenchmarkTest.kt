@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -245,5 +246,148 @@ class FlatMemoryBridgeBenchmarkTest {
             "the bridge must not beat the legacy path on stored facts",
             bridgeCorrect >= legacyCorrect,
         )
+    }
+
+    /**
+     * The lifecycle of a flat fact after it is stored: retired when the row is
+     * forgotten, replaced when the row is edited in place, and counted once
+     * when the same fact is later observed as a tool result.
+     *
+     * A stored fact that stays provable after the user forgot it is worse than
+     * no memory at all: the app would answer with something the user retired.
+     */
+    @Test
+    fun `a flat fact is retired when its row is forgotten`() = runBlocking {
+        db.clearAllTables()
+        val ownsId = put("Alice owns the bag.")
+        val containsId = put("The bag contains the key.")
+        val core = ReasoningCore(RoomBeliefStore(db))
+        val synchronizer = FlatMemorySynchronizer(
+            reader = KnowledgeFlatMemoryReader(db.knowledgeDao()),
+            store = core.store,
+            maintenance = core.maintenance,
+            workingMemory = core.workingMemory,
+        )
+        val wrapped = CountingKernelApi()
+        val kernel = ReasoningKernel(
+            wrapped = wrapped,
+            core = core,
+            tools = emptyList(),
+            toolExecutor = ToolExecutor(emptyList(), Sink(), context.cacheDir),
+            synchronizer = synchronizer,
+        )
+
+        val before = kernel.run("life-1", "Who owns the key?", NoModel(), null, null, null, null)
+        assertTrue(before.answer, before.ok)
+        assertEquals(setOf(ownsId, containsId), before.citations.map { it.ref }.toSet())
+
+        // The user forgets the premise of the deduction.
+        db.knowledgeDao().forget(containsId, 1_900_000_000_000L)
+        val after = kernel.run("life-2", "Who owns the key?", NoModel(), null, null, null, null)
+
+        // The deduction is gone: the kernel can no longer answer it from a
+        // proof, so it goes to the model instead of answering from a retired
+        // fact.
+        val retired = after.citations.none { it.ref == containsId }
+        println(
+            "BRIDGE-LIFECYCLE case=L1 retired=$retired modelCalls=${wrapped.calls} " +
+                "answer=${after.answer.replace('\n', ' ').take(60)}",
+        )
+        assertTrue("a forgotten premise must not still back an answer", retired)
+        assertTrue("the proof must no longer answer", wrapped.calls > 0)
+    }
+
+    @Test
+    fun `a flat fact edited in place retires the old statement`() = runBlocking {
+        db.clearAllTables()
+        put("Alice owns the bag.")
+        val id = put("The bag contains the old key.")
+        val core = ReasoningCore(RoomBeliefStore(db))
+        val synchronizer = FlatMemorySynchronizer(
+            reader = KnowledgeFlatMemoryReader(db.knowledgeDao()),
+            store = core.store,
+            maintenance = core.maintenance,
+            workingMemory = core.workingMemory,
+        )
+        val wrapped = CountingKernelApi()
+        val kernel = ReasoningKernel(
+            wrapped = wrapped,
+            core = core,
+            tools = emptyList(),
+            toolExecutor = ToolExecutor(emptyList(), Sink(), context.cacheDir),
+            synchronizer = synchronizer,
+        )
+
+        val before = kernel.run("life-3", "Who owns the old key?", NoModel(), null, null, null, null)
+        assertTrue(before.answer, before.answer.contains("alice owns the old key", ignoreCase = true))
+
+        // The same row id, new content: the old premise must stop answering.
+        db.knowledgeDao().upsert(
+            KnowledgeEntry(
+                id = id,
+                ts = 1_900_000_000_000L,
+                topic = "bench",
+                content = "The bag contains the key.",
+                source = "memory_write",
+                citationType = "memory",
+                citationRef = id,
+                confidence = 0.9f,
+            ),
+        )
+        val retired = kernel.run("life-4", "Who owns the old key?", NoModel(), null, null, null, null)
+        val fresh = kernel.run("life-5", "Who owns the key?", NoModel(), null, null, null, null)
+
+        val replaced = !retired.answer.contains("alice owns the old key", ignoreCase = true) &&
+            fresh.answer.contains("alice owns the key", ignoreCase = true)
+        println(
+            "BRIDGE-LIFECYCLE case=L2 replaced=$replaced modelCalls=${wrapped.calls} " +
+                "old=${retired.answer.replace('\n', ' ').take(40)} " +
+                "new=${fresh.answer.replace('\n', ' ').take(40)}",
+        )
+        assertTrue("the edited row must not still answer for the old statement", replaced)
+    }
+
+    @Test
+    fun `a flat fact observed as a tool result is still counted once`() = runBlocking {
+        db.clearAllTables()
+        val id = put("The server port is 8080.")
+        val core = ReasoningCore(RoomBeliefStore(db))
+        val synchronizer = FlatMemorySynchronizer(
+            reader = KnowledgeFlatMemoryReader(db.knowledgeDao()),
+            store = core.store,
+            maintenance = core.maintenance,
+            workingMemory = core.workingMemory,
+        )
+        val wrapped = CountingKernelApi()
+        val kernel = ReasoningKernel(
+            wrapped = wrapped,
+            core = core,
+            tools = emptyList(),
+            toolExecutor = ToolExecutor(emptyList(), Sink(), context.cacheDir),
+            synchronizer = synchronizer,
+        )
+
+        // The bridge imports the row first.
+        val answer = kernel.run("life-5", "What is the server port?", NoModel(), null, null, null, null)
+        assertTrue(answer.answer, answer.ok)
+
+        // The same fact is then observed as a tool result for the same row.
+        core.observeToolResult(
+            toolName = "memory_write",
+            inputJson = """{"topic":"server","content":"The server port is 8080."}""",
+            output = "Stored memory: 'server' (id=$id)",
+            ok = true,
+            taskId = "life-5",
+            now = 1_900_000_000_000L,
+        )
+
+        val belief = core.store.get(Term.of("server port", "is", "8080").key)
+        val counted = belief?.activeEvidence()?.size ?: 0
+        val weight = belief?.truth?.positive ?: 0.0
+        println(
+            "BRIDGE-LIFECYCLE case=L3 evidenceRows=$counted weight=$weight",
+        )
+        assertEquals("one piece of evidence, not two", 1, counted)
+        assertEquals(0.9 * Truth.SCALE, weight, 1e-5)
     }
 }

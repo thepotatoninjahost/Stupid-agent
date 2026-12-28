@@ -350,6 +350,21 @@ the flat memory row it came from, and the citations on a reasoning answer
 that row id. Evidence with no flat row (a user message, a correction) keeps its
 own id, because there is nothing else to point at.
 
+**Resolution is a lookup, not a walk.** `BeliefStore.evidenceById(id)` answers
+one evidence row by its id; `BeliefStore.evidenceWithPrefix(prefix)` answers
+every evidence row whose id starts with a prefix. `RoomBeliefStore` backs them
+with a primary-key read (`WHERE id = :id`) and a range read
+(`WHERE id >= :prefix AND id < :prefixEnd`), both indexed by the evidence
+table's primary key. `ReasoningCore.citationRefOf` uses the single-row lookup,
+and the bridge uses the prefix lookup to find the evidence rows it owns. Before
+this, both walked every belief in the store — on the turn path, for every
+message. The in-memory store answers the same two questions by walking its own
+map, which is what a map is for.
+
+The index use was checked, not assumed: SQLite's own plan for both statements
+is `SEARCH TABLE evidence USING INDEX sqlite_autoindex_evidence_1` — the
+primary-key index — for `id=?` and for `id>? AND id<?`.
+
 **The bridge measured against the legacy path**
 (`app/src/test/java/host/vorv/reason/FlatMemoryBridgeBenchmarkTest.kt`): six
 cases seeded *only* as flat `knowledge` rows, answered through the real
@@ -362,6 +377,24 @@ BRIDGE-BENCH total=6 legacy=1/6 bridge=6/6 modelCalls=0
 The legacy arm is the pre-change retrieval path (`searchFts`/`searchLike`), and
 its "correct" is only a claim that the stored text was retrievable. It cannot
 answer the deduction cases at all: retrieval returns text, not a conclusion.
+
+**The lifecycle of a stored fact, measured.** Three cases in the same class
+cover what happens to a flat fact *after* it is stored — the part that decides
+whether the truth layer is honest over time rather than only at first sight.
+
+```
+BRIDGE-LIFECYCLE case=L1 retired=true modelCalls=1 answer=delegated
+BRIDGE-LIFECYCLE case=L2 replaced=true modelCalls=1 old=delegated new=Alice owns the key.
+BRIDGE-LIFECYCLE case=L3 evidenceRows=1 weight=3.5999999046325684
+```
+
+L1: the user forgets the row that was the premise of a deduction; the derived
+answer stops being provable and the kernel goes to the model instead of
+answering from a retired fact. L2: the same row id is edited in place; the
+statement it no longer makes stops answering and the statement it now makes
+does. L3: the same fact is first imported by the bridge and then observed as a
+tool result; it stays one piece of evidence, so the confidence does not
+double.
 
 ---
 
@@ -410,7 +443,8 @@ version that can be tested.
 | `reason/FlatMemoryReader.kt` | seam over the active `knowledge` rows | `FlatMemorySynchronizationTest` |
 | `reason/FlatMemorySynchronizer.kt` | flat memory → evidence-backed beliefs, with retraction | `FlatMemorySynchronizationTest` |
 | `app/src/test/java/host/vorv/reason/FlatMemoryPromptPathTest.kt` | the prompt-build path syncs before the reasoning section is built | `FlatMemoryPromptPathTest` |
-| `app/src/test/java/host/vorv/reason/FlatMemoryBridgeBenchmarkTest.kt` | flat facts answered with zero model calls vs legacy retrieval | `FlatMemoryBridgeBenchmarkTest` |
+| `app/src/test/java/host/vorv/reason/FlatMemoryBridgeBenchmarkTest.kt` | flat facts answered with zero model calls vs legacy retrieval, and the lifecycle of a stored fact (retired, edited, counted once) | `FlatMemoryBridgeBenchmarkTest` |
+| `app/src/test/java/host/vorv/reason/ReasonCitationLookupTest.kt` | a citation resolves by an indexed evidence lookup, not a store walk; the bridge finds its own rows by prefix | `ReasonCitationLookupTest` |
 | `tools/ReasonTools.kt` | `belief_assert`, `belief_query`, `belief_retract` | `ReasonToolsTest` |
 | `data/entity/ReasonEntities.kt` | beliefs, evidence, procedures, uses | `ReasonMigrationTest` |
 | `data/dao/ReasonDao.kt` | indexed queries, no destructive operations | `ReasonMigrationTest` |

@@ -1,3 +1,67 @@
+## 2026-12-28 (4) — the truth layer stopped walking itself: citations and the bridge now read by index, and a stored fact's whole life is measured
+
+**The gap this closes.** Two places on the production path read the *entire* belief store to answer a small question.
+
+`ReasoningCore.citationRefOf(evidenceId)` looped over `store.all()` and, inside every belief, over its evidence, until it found the row it wanted. The bridge did the same in `FlatMemorySynchronizer.sync()`: it walked every belief and every evidence row in the store to find the rows it owned. Both run on the turn path — a citation on every reasoning answer, a sync before every message, every prompt build, every belief query — and the store grows with everything the user has ever told Vorv. A stored fact the user had never asked about still cost a full walk of the store to answer "is this one row still true".
+
+**What changed.**
+
+- `BeliefStore` gained two questions: `evidenceById(id)` for one evidence row, and `evidenceWithPrefix(prefix)` for every evidence row whose id starts with a prefix.
+- `RoomBeliefStore` answers them with the evidence table's primary key: `WHERE id = :id` for one row, and `WHERE id >= :prefix AND id < :prefixEnd` for a range. Both are index reads; no table walk. The prefix end is computed by incrementing the last character of the prefix, so the range covers exactly that prefix.
+- `ReasoningCore.citationRefOf` uses the single-row lookup. `FlatMemorySynchronizer` uses the prefix lookup — it owns its evidence rows by the deterministic `flat-memory:` prefix, so it can ask for exactly those and nothing else.
+- `InMemoryBeliefStore` answers both questions by walking its own map, which is what a map is for.
+
+**The lifecycle of a stored fact, measured.** The bridge benchmark answered *stored* facts well. It said nothing about what happens to a fact afterwards, and that is the part that decides whether the truth layer is honest over time rather than only at first sight. Three cases were added:
+
+```
+BRIDGE-LIFECYCLE case=L1 retired=true modelCalls=1 answer=delegated
+BRIDGE-LIFECYCLE case=L2 replaced=true modelCalls=1 old=delegated new=Alice owns the key.
+BRIDGE-LIFECYCLE case=L3 evidenceRows=1 weight=3.5999999046325684
+```
+
+L1: the user forgets the row that was the premise of a deduction — the derived answer stops being provable and the kernel goes to the model rather than answering from a retired fact. L2: the same row id is edited in place — the statement it no longer makes stops answering, and the statement it now makes does. L3: the same fact is imported by the bridge and then observed as a tool result — it stays one piece of evidence, so the confidence does not double.
+
+The first version of L2 was **wrong and the test caught it**: it asked "Where is the key?" of a `contains` premise, which the extractor does not turn into a located-in answer, so the case failed for a reason that had nothing to do with retirement. It now uses the owns-through-contains derivation the benchmark already proves works, and asserts the old statement stops answering *and* the new one starts.
+
+**Tests, and the mutations that prove them.**
+
+- `app/src/test/java/host/vorv/reason/ReasonCitationLookupTest.kt` (4 tests) wraps the store in a counting decorator, so a scan cannot hide: resolving one citation must not call `all()`, and the bridge's sync must not call `all()` either.
+
+| Mutation | Result |
+|---|---|
+| `citationRefOf` walks `store.all()` again | 1 test failed (`ReasonCitationLookupTest`) |
+| the bridge walks `store.all()` again | 1 test failed (`ReasonCitationLookupTest`) |
+| retirement (both retraction sites) disabled | 7 tests failed — the 2 new lifecycle cases and 5 existing retirement tests |
+
+**What was run, and what came back.**
+
+```
+./gradlew :app:testDebugUnitTest --tests 'host.vorv.reason.*' --tests 'host.vorv.tools.*'
+```
+green. The whole suite:
+
+```
+./gradlew :app:testDebugUnitTest
+```
+
+**1962 tests, 2 skipped, 0 failures, 0 errors.** Benchmarks:
+
+```
+BENCH total legacy=18/36 improved=36/36
+TASKBENCH total legacy=0/12 improved=12/12
+CORE-BENCH total=36 core=36/36 legacy=15/36
+BRIDGE-BENCH total=6 legacy=1/6 bridge=6/6 modelCalls=0
+BRIDGE-LIFECYCLE case=L1 retired=true modelCalls=1 answer=delegated
+BRIDGE-LIFECYCLE case=L2 replaced=true modelCalls=1 old=delegated new=Alice owns the key.
+BRIDGE-LIFECYCLE case=L3 evidenceRows=1 weight=3.5999999046325684
+```
+
+**Research, before and after.** Room's own DAO documentation was read to confirm the shape used here — <https://developer.android.com/training/data-storage/room/accessing-data> — "Room validates SQL queries at compile time", and query functions bind parameters with `:name`. The evidence table's `id` is its `@PrimaryKey` (`data/entity/ReasonEntities.kt`), so both `WHERE id = :id` and the range `id >= :prefix AND id < :prefixEnd` are served by the primary-key index; no new index and no schema migration was needed. The index use was then *checked* rather than assumed: SQLite's own plan for both statements is `SEARCH TABLE evidence USING INDEX sqlite_autoindex_evidence_1` — the primary-key index — for `id=?` and for `id>? AND id<?`. The range bound is computed by incrementing the prefix's last character, which holds for the ASCII prefix `flat-memory:` the bridge uses.
+
+**Limits, stated plainly.** The sync still reads the newest 2,000 active rows on every turn and asks each *imported* row about itself by id, so the per-turn cost still grows with what the bridge imported; that has not been measured on a device with a large memory table. The bridge still imports only the relations `Extract.userMessage` understands. Nothing here is a phone result: the owner's Galaxy S25 is the final check and only the owner can run it.
+
+**Not done, and not claimed.** No commit, no push, no release, and nothing on the owner's phone or GitHub was touched.
+
 ## 2026-12-28 (3) — the bridge reaches every path that can ask a question, and a proof now cites the note a reader can open
 
 **The gap this closes.** The bridge built earlier the same day was wired into `send()`, into `ReasoningKernel.run()` and into `BeliefQueryTool`, but not into `AgentViewModel.buildPromptWithContext` — the function that builds the prompt the model actually reads. That function can be reached without `send()` having synced: a resume, a local-engine prompt, a prompt built for the knowledge web. So the reasoning section of the prompt could be empty while the flat table held the fact. The device benchmark also built its `ReasoningKernel` without a synchronizer, so the device path never measured the bridge at all.

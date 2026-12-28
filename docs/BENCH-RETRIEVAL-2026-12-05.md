@@ -303,6 +303,23 @@ work.
   benchmark is `BRIDGE-BENCH total=6 legacy=1/6 bridge=6/6 modelCalls=0`
   (`FlatMemoryBridgeBenchmarkTest`). The legacy arm there is retrieval only,
   so its 1/6 is a claim about retrievable text, not about truth.
+- After the indexed-lookup work (citation resolution and the bridge's own-row
+  lookup now read by primary key instead of walking the store) and the added
+  lifecycle cases: the whole unit suite is
+  `1962 tests, 2 skipped, 0 failures, 0 errors`, and the lifecycle benchmark is
+
+  ```
+  BRIDGE-LIFECYCLE case=L1 retired=true modelCalls=1 answer=delegated
+  BRIDGE-LIFECYCLE case=L2 replaced=true modelCalls=1 old=delegated new=Alice owns the key.
+  BRIDGE-LIFECYCLE case=L3 evidenceRows=1 weight=3.5999999046325684
+  ```
+
+  L1 is a forgotten premise (the derived answer stops being provable), L2 is an
+  in-place edit (the old statement stops answering, the new one starts), L3 is
+  the same fact imported and then observed as a tool result (counted once).
+  These are the truth layer's numbers, not retrieval numbers: the legacy arm
+  has no answer to compare them against, because a forgotten row must *not*
+  come back.
 
 ## Sources checked
 

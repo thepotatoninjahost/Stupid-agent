@@ -36,6 +36,26 @@ class RoomBeliefStore(private val db: VorvDatabase) : BeliefStore {
         }
     }
 
+    override fun evidenceById(id: String): Evidence? =
+        dao.evidenceById(id)?.toEvidence()
+
+    override fun evidenceWithPrefix(prefix: String): List<Evidence> {
+        if (prefix.isEmpty()) return emptyList()
+        val end = prefixEnd(prefix) ?: return emptyList()
+        return dao.evidenceWithPrefix(prefix, end).map { it.toEvidence() }
+    }
+
+    /**
+     * The smallest string that sorts after every string starting with
+     * [prefix], so a range read on the primary key covers exactly that
+     * prefix.
+     */
+    private fun prefixEnd(prefix: String): String? {
+        val last = prefix.last()
+        if (last.code == 0xffff) return null
+        return prefix.dropLast(1) + (last.code + 1).toChar()
+    }
+
     private fun Belief.toEntity() = BeliefEntity(
         termKey = term.key,
         subject = term.subject,

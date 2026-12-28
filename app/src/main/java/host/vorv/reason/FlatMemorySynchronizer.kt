@@ -47,15 +47,14 @@ class FlatMemorySynchronizer(
         var retracted = 0
 
         // Every evidence row this bridge owns, grouped by the flat row it
-        // came from. One pass over the store, so the reconciliation below is
-        // not a scan per row.
+        // came from. The bridge owns its rows by a deterministic id prefix,
+        // so this is a range read on the evidence ids, not a walk over every
+        // belief in the store.
         val owned = LinkedHashMap<String, MutableList<Pair<String, Evidence>>>()
-        for (belief in store.all()) {
-            for (evidence in belief.evidence) {
-                if (evidence.retractedAt != null) continue
-                val rowId = rowIdOf(evidence.id) ?: continue
-                owned.getOrPut(rowId) { mutableListOf() } += belief.key to evidence
-            }
+        for (evidence in store.evidenceWithPrefix(EVIDENCE_PREFIX)) {
+            if (evidence.retractedAt != null) continue
+            val rowId = rowIdOf(evidence.id) ?: continue
+            owned.getOrPut(rowId) { mutableListOf() } += evidence.beliefKey to evidence
         }
 
         // 1. Reconcile: an imported row that is no longer active loses its

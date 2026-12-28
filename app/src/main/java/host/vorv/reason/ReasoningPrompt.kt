@@ -124,13 +124,8 @@ class ReasoningCore(
      * else to point at.
      */
     fun citationRefOf(evidenceId: String): String? {
-        for (belief in store.all()) {
-            for (evidence in belief.evidence) {
-                if (evidence.id != evidenceId) continue
-                return evidence.citationRef ?: evidence.id
-            }
-        }
-        return null
+        val evidence = store.evidenceById(evidenceId) ?: return null
+        return evidence.citationRef ?: evidence.id
     }
 
     /** The openable references for a proof's evidence, in order, no repeats. */
