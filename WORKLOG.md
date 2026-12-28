@@ -1,3 +1,61 @@
+## 2026-12-28 (5) — a question no longer reads the whole truth layer: relations and subjects are fetched by index
+
+**The gap this closes.** `InferenceEngine.solve()` began with `Search(store.all(), now)`: every belief *and* every evidence row in the store, loaded before the engine looked at anything. The controller calls `solve()` for every question, so a turn paid a whole-store walk to answer one fact. The write path paid the same price twice: an explicit forget filtered `store.all()` by subject, and a correction filtered `store.all()` to find the belief it conflicts with — both on the turn path.
+
+The fix is not a cache. It is asking the store a narrower question.
+
+**What changed.**
+
+- `BeliefStore` gained `beliefsWithRelation(relation)` and `beliefsWithSubject(subject)`.
+- `RoomBeliefStore` answers each with one indexed read and one evidence read for the belief keys that came back (`evidenceForKeys`).
+- `InferenceEngine.Search` now holds the store instead of a preloaded list, and reads a relation when a rule asks for one. A question needs only the question's own relation plus `located-in`, `owns` and `contains` (the relations the built-in `owns-through-contains` rule derives from). Each relation is read once and kept for the length of that query.
+- The correction path and the explicit-forget path read one subject instead of the store.
+- `beliefs` already had indexes on `subject` and `relation`, so **no schema migration was needed** — the indexes were there and unused.
+
+**The index use was checked, not assumed.** SQLite's own `EXPLAIN QUERY PLAN`, run against the real Room database:
+
+```
+SEARCH TABLE beliefs USING INDEX index_beliefs_relation (relation=?)
+SEARCH TABLE beliefs USING INDEX index_beliefs_subject (subject=?)
+SEARCH TABLE evidence USING INDEX index_evidence_beliefKey (beliefKey=?)
+```
+
+The scratch test used to read those plans was deleted afterwards; it is not in the tree.
+
+**The one whole-store read left is explicit.** A query whose *relation* is a variable can be answered by any relation, so it still calls `store.all()`. That is stated in the code rather than hidden.
+
+**Tests, and the mutations that prove them.** `ReasonCitationLookupTest`'s counting store now counts relation and subject reads as well as whole-store reads.
+
+| Mutation | Result |
+|---|---|
+| the engine reads `store.all()` again instead of one relation | 1 test failed (`answering a question does not walk the whole store`) |
+| the correction path reads `store.all()` again | 1 test failed (`a correction finds the beliefs it conflicts with by subject`) |
+
+Both were restored afterwards.
+
+**What was run, and what came back.**
+
+```
+./gradlew :app:testDebugUnitTest
+```
+
+```
+1964 tests, 2 skipped, 0 failures, 0 errors
+```
+
+(The earlier `1962` figure was the same suite before these two tests were added.)
+
+**Sources.** SQLite's query planner — "the query planner is a cost-based
+optimization system" and "SQLite uses a cost-based query planner"
+(https://www.sqlite.org/queryplanner.html), which is why the plan lines above
+were read from SQLite rather than inferred from the SQL text; Room's `@Entity`
+`indices` attribute — "List of indices on the table"
+(https://developer.android.com/reference/androidx/room/Entity). Both pages were
+read today and both returned the quoted wording.
+
+**Not claimed.** No device measurement, no phone result, and no change to what
+the truth layer believes — only to how many rows it reads to decide.
+
 ## 2026-12-28 (4) — the truth layer stopped walking itself: citations and the bridge now read by index, and a stored fact's whole life is measured
 
 **The gap this closes.** Two places on the production path read the *entire* belief store to answer a small question.

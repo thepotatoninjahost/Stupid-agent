@@ -320,6 +320,15 @@ work.
   These are the truth layer's numbers, not retrieval numbers: the legacy arm
   has no answer to compare them against, because a forgotten row must *not*
   come back.
+- After the indexed read-path work (the inference engine now reads the
+  relations a question needs, and a correction or forget reads one subject,
+  instead of walking the whole store): the whole unit suite is
+  `1964 tests, 2 skipped, 0 failures, 0 errors`. The two new tests are in
+  `ReasonCitationLookupTest` and count store reads, so they measure the read
+  path, not the answer: one asserts that answering a question does not
+  increase the number of whole-store reads, the other that a correction finds
+  its conflict by subject. Both were mutation-tested — restoring the old
+  `store.all()` walk in either place makes exactly one of them fail.
 
 ## Sources checked
 

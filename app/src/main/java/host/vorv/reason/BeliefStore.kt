@@ -26,6 +26,25 @@ interface BeliefStore {
      * every belief in the store.
      */
     fun evidenceWithPrefix(prefix: String): List<Evidence>
+
+    /**
+     * Every belief whose relation is [relation], with its evidence.
+     *
+     * A question only ever needs the relations its own rules can use: the
+     * question's relation, and the two relations of the built-in rule that
+     * derives it. Asking by relation keeps a query from reading the whole
+     * truth layer — every belief and every evidence row in it — to answer one
+     * question.
+     */
+    fun beliefsWithRelation(relation: String): List<Belief>
+
+    /**
+     * Every belief whose subject is [subject], with its evidence.
+     *
+     * A correction and an explicit forget both look for the beliefs that
+     * mention one subject, and both are found by the index on `subject`.
+     */
+    fun beliefsWithSubject(subject: String): List<Belief>
 }
 
 /** Deterministic in-memory store used by the core and unit tests. */
@@ -68,4 +87,12 @@ class InMemoryBeliefStore : BeliefStore {
         }
         return rows
     }
+
+    @Synchronized
+    override fun beliefsWithRelation(relation: String): List<Belief> =
+        map.values.filter { it.term.relation == relation }
+
+    @Synchronized
+    override fun beliefsWithSubject(subject: String): List<Belief> =
+        map.values.filter { it.term.subject == subject }
 }

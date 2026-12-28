@@ -81,16 +81,25 @@ class InferenceEngine(
     )
 
     fun solve(query: Atom, now: Long = System.currentTimeMillis()): InferenceResult {
-        val search = Search(store.all(), now)
+        val search = Search(store, now)
         val solutions = search.prove(query)
         return search.finish(query, solutions)
     }
 
+    /**
+     * One query's working set.
+     *
+     * A question needs the beliefs of the relations its own rules can use: the
+     * question's relation, plus the two relations of the built-in rule that
+     * derives it. The store is asked for those relations one at a time, so a
+     * question does not read every belief and every evidence row in the truth
+     * layer to answer itself.
+     */
     private inner class Search(
-        private val beliefs: List<Belief>,
+        private val store: BeliefStore,
         @Suppress("unused") private val now: Long,
     ) {
-        private val byRelation: Map<String, List<Belief>> = beliefs.groupBy { it.term.relation }
+        private val byRelation = HashMap<String, List<Belief>>()
         private val maxEdgesAtRoot = maxDepth + 1
         private var budgetHit = false
         private var depthHit = false
@@ -98,13 +107,24 @@ class InferenceEngine(
         private var sawContradiction = false
         private var contradictionKey: String? = null
 
+        /** The beliefs of one relation, read once and kept for this query. */
+        private fun beliefsFor(relation: String): List<Belief> =
+            byRelation.getOrPut(relation) { store.beliefsWithRelation(relation) }
+
+        /**
+         * A query with a variable relation can be answered by any relation, so
+         * it has to see them all. That is the one case that still reads the
+         * whole store, and it is asked for explicitly.
+         */
+        private fun allBeliefs(): List<Belief> = store.all()
+
         fun prove(goal: Atom): List<Match> {
             val startedNs = System.nanoTime()
             val out = mutableListOf<Match>()
             val candidates = if (Atom.isVariable(goal.relation)) {
-                beliefs
+                allBeliefs()
             } else {
-                byRelation[goal.relation].orEmpty()
+                beliefsFor(goal.relation)
             }
 
             // 1. Direct beliefs.
@@ -158,7 +178,7 @@ class InferenceEngine(
             if (Atom.isVariable(goal.subject)) return emptyList()
             val start = goal.subject
             val edges = mutableMapOf<String, MutableList<EdgeStep>>()
-            for (belief in byRelation[relation].orEmpty()) {
+            for (belief in beliefsFor(relation)) {
                 val truth = belief.truth
                 if (truth.isContradictory && abs(truth.frequency - 0.5) < EPS) continue
                 if (truth.frequency <= 0.5 || truth.confidence < Truth.ANSWER_THRESHOLD) continue
@@ -218,7 +238,7 @@ class InferenceEngine(
             val rule = rules.firstOrNull { it.id == "owns-through-contains" } ?: return emptyList()
             val containsRule = rules.firstOrNull { it.id == "contains-transitive" }
             val containsEdges = mutableMapOf<String, MutableList<EdgeStep>>()
-            for (belief in byRelation["contains"].orEmpty()) {
+            for (belief in beliefsFor("contains")) {
                 val truth = belief.truth
                 if (truth.isContradictory && abs(truth.frequency - 0.5) < EPS) continue
                 if (truth.frequency <= 0.5 || truth.confidence < Truth.ANSWER_THRESHOLD) continue
@@ -234,7 +254,7 @@ class InferenceEngine(
 
             val out = mutableListOf<Match>()
             var ownsCount = 0
-            for (belief in byRelation["owns"].orEmpty()) {
+            for (belief in beliefsFor("owns")) {
                 if (overBudget(startedNs)) {
                     budgetHit = true
                     break

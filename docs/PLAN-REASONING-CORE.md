@@ -365,6 +365,36 @@ The index use was checked, not assumed: SQLite's own plan for both statements
 is `SEARCH TABLE evidence USING INDEX sqlite_autoindex_evidence_1` — the
 primary-key index — for `id=?` and for `id>? AND id<?`.
 
+**A question reads the relations it needs, not the whole truth layer.**
+`InferenceEngine.solve()` used to start with `store.all()` — every belief *and*
+every evidence row in the store — and the controller calls `solve()` for every
+question, so a turn paid for the whole store to answer one fact. The engine now
+asks the store relation by relation (`BeliefStore.beliefsWithRelation`), and
+keeps each relation's beliefs for the length of that query. A question needs
+only: the question's own relation, `located-in` (the transitive relation), and
+`owns` and `contains` (the two relations the built-in `owns-through-contains`
+rule derives from). A correction and an explicit forget need only the beliefs
+that mention one subject, so they ask for `BeliefStore.beliefsWithSubject`
+instead of walking the store.
+
+`RoomBeliefStore` backs both with an indexed read and one evidence read for the
+belief keys that came back:
+
+```
+SEARCH TABLE beliefs USING INDEX index_beliefs_relation (relation=?)
+SEARCH TABLE beliefs USING INDEX index_beliefs_subject (subject=?)
+SEARCH TABLE evidence USING INDEX index_evidence_beliefKey (beliefKey=?)
+```
+
+(These are SQLite's own `EXPLAIN QUERY PLAN` lines for the three statements,
+checked against the real Room database, not an assumption. Both `beliefs`
+indexes already existed on the `beliefs` table, so no schema migration was
+needed.)
+
+**The one remaining whole-store read is explicit.** A query whose *relation* is
+a variable can be answered by any relation, so it still calls `store.all()`.
+That is stated in the code rather than hidden.
+
 **The bridge measured against the legacy path**
 (`app/src/test/java/host/vorv/reason/FlatMemoryBridgeBenchmarkTest.kt`): six
 cases seeded *only* as flat `knowledge` rows, answered through the real

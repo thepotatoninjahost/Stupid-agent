@@ -56,9 +56,8 @@ class ReasoningCore(
             val statements = Extract.userMessage(targetText).statements
             val changed = mutableListOf<Belief>()
             for (statement in statements) {
-                val matches = store.all().filter { existing ->
+                val matches = store.beliefsWithSubject(statement.term.subject).filter { existing ->
                     existing.activeEvidence().isNotEmpty() &&
-                        existing.term.subject == statement.term.subject &&
                         compatibleRelations(existing.term.relation, statement.term.relation) &&
                         (existing.term.objectValue == statement.term.objectValue ||
                             existing.term.subject == statement.term.subject &&
@@ -77,9 +76,8 @@ class ReasoningCore(
         val changed = mutableListOf<Belief>()
         for (statement in extraction.statements) {
             if (extraction.isCorrection && !statement.negated) {
-                val conflicting = store.all().filter { existing ->
-                    existing.term.subject == statement.term.subject &&
-                        compatibleRelations(existing.term.relation, statement.term.relation) &&
+                val conflicting = store.beliefsWithSubject(statement.term.subject).filter { existing ->
+                    compatibleRelations(existing.term.relation, statement.term.relation) &&
                         existing.term.objectValue != statement.term.objectValue &&
                         existing.truth.positive > 0.0
                 }

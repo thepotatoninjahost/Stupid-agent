@@ -33,6 +33,8 @@ class ReasonCitationLookupTest {
         var allCalls = 0
         var evidenceLookups = 0
         var prefixLookups = 0
+        var relationLookups = 0
+        var subjectLookups = 0
 
         override fun get(key: String): Belief? = inner.get(key)
         override fun put(belief: Belief) = inner.put(belief)
@@ -51,6 +53,16 @@ class ReasonCitationLookupTest {
         override fun evidenceWithPrefix(prefix: String): List<Evidence> {
             prefixLookups++
             return inner.evidenceWithPrefix(prefix)
+        }
+
+        override fun beliefsWithRelation(relation: String): List<Belief> {
+            relationLookups++
+            return inner.beliefsWithRelation(relation)
+        }
+
+        override fun beliefsWithSubject(subject: String): List<Belief> {
+            subjectLookups++
+            return inner.beliefsWithSubject(subject)
         }
     }
 
@@ -172,5 +184,47 @@ class ReasonCitationLookupTest {
             Term.of("alice", "owns", "bag").key,
             owned.single().beliefKey,
         )
+    }
+
+    @Test
+    fun `answering a question does not walk the whole store`() = kotlinx.coroutines.runBlocking {
+        val counting = CountingStore(RoomBeliefStore(db))
+        val core = ReasoningCore(store = counting)
+        // Facts of several relations, so a store-wide walk would be visible.
+        core.ingestUserMessage("The spare key is in the red drawer.", now = 1_000L)
+        core.ingestUserMessage("Alice owns the bag.", now = 1_000L)
+        core.ingestUserMessage("The bag contains the key.", now = 1_000L)
+        core.ingestUserMessage("The server port is 8080.", now = 1_000L)
+
+        val before = counting.allCalls
+        val result = core.query("Where is the spare key?", now = 2_000L)
+
+        assertTrue(result.toString(), result is InferenceResult.Proven)
+        assertEquals("the whole store was walked to answer one question", before, counting.allCalls)
+        assertTrue("the question read only the relations it needs", counting.relationLookups > 0)
+    }
+
+    @Test
+    fun `a correction finds the beliefs it conflicts with by subject`() = kotlinx.coroutines.runBlocking {
+        val counting = CountingStore(RoomBeliefStore(db))
+        val core = ReasoningCore(store = counting)
+        core.ingestUserMessage("The spare key is in the red drawer.", now = 1_000L)
+        core.ingestUserMessage("The server port is 8080.", now = 1_000L)
+
+        val before = counting.allCalls
+        core.ingestUserMessage(
+            "No, the spare key moved to the blue box.",
+            taskId = "task-1",
+            now = 2_000L,
+        )
+
+        assertEquals("the whole store was walked to find the conflict", before, counting.allCalls)
+        assertTrue("the conflict was found by subject", counting.subjectLookups > 0)
+        val red = core.store.get(Term.of("spare key", "located-in", "red drawer").key)
+        assertTrue(red != null)
+        assertTrue("the old location is now contradicted", red!!.truth.isContradictory)
+        val blue = core.store.get(Term.of("spare key", "located-in", "blue box").key)
+        assertTrue(blue != null)
+        assertEquals(1, blue!!.activeEvidence().size)
     }
 }

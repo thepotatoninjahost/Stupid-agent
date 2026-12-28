@@ -31,6 +31,23 @@ interface ReasonDao {
     @Query("SELECT * FROM beliefs ORDER BY updatedAt ASC, termKey ASC")
     fun allBeliefs(): List<BeliefEntity>
 
+    /**
+     * The beliefs with one relation, found by the index on `relation`.
+     *
+     * A question needs the relations its own rules can use, not every belief
+     * in the store. The evidence for those beliefs comes with them.
+     */
+    @Query("SELECT * FROM beliefs WHERE relation = :relation ORDER BY updatedAt ASC, termKey ASC")
+    fun beliefsWithRelation(relation: String): List<BeliefEntity>
+
+    /** The beliefs that mention one subject, found by the index on `subject`. */
+    @Query("SELECT * FROM beliefs WHERE subject = :subject ORDER BY updatedAt ASC, termKey ASC")
+    fun beliefsWithSubject(subject: String): List<BeliefEntity>
+
+    /** The evidence rows of a set of beliefs, in one read. */
+    @Query("SELECT * FROM evidence WHERE beliefKey IN (:keys) ORDER BY at ASC, id ASC")
+    fun evidenceForKeys(keys: List<String>): List<EvidenceEntity>
+
     @Query("SELECT * FROM evidence ORDER BY beliefKey ASC, at ASC, id ASC")
     fun allEvidence(): List<EvidenceEntity>
 

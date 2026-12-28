@@ -36,6 +36,24 @@ class RoomBeliefStore(private val db: VorvDatabase) : BeliefStore {
         }
     }
 
+    override fun beliefsWithRelation(relation: String): List<Belief> {
+        val rows = dao.beliefsWithRelation(relation)
+        if (rows.isEmpty()) return emptyList()
+        val evidence = dao.evidenceForKeys(rows.map { it.termKey })
+            .map { it.toEvidence() }
+            .groupBy { it.beliefKey }
+        return rows.map { row -> row.toBelief(evidence[row.termKey].orEmpty()) }
+    }
+
+    override fun beliefsWithSubject(subject: String): List<Belief> {
+        val rows = dao.beliefsWithSubject(subject)
+        if (rows.isEmpty()) return emptyList()
+        val evidence = dao.evidenceForKeys(rows.map { it.termKey })
+            .map { it.toEvidence() }
+            .groupBy { it.beliefKey }
+        return rows.map { row -> row.toBelief(evidence[row.termKey].orEmpty()) }
+    }
+
     override fun evidenceById(id: String): Evidence? =
         dao.evidenceById(id)?.toEvidence()
 
