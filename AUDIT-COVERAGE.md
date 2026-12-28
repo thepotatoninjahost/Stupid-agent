@@ -59,7 +59,7 @@ Closing those, and re-reading the 207 opened files end to end, is a real work pa
 | ./README.md | 65 | pattern-scanned |
 | ./SECURITY.md | 70 | opened (self-update assets, 2026-12-27) |
 | ./VORV-REVIEW-corrected.md | 306 | pattern-scanned |
-| ./WORKLOG.md | 1008 | pattern-scanned |
+| ./WORKLOG.md | 1035 | pattern-scanned |
 | ./build.gradle.kts | 10 | pattern-scanned |
 | ./gradle.properties | 6 | pattern-scanned |
 | ./package-lock.json | 6 | pattern-scanned |

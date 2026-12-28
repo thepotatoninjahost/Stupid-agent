@@ -2,7 +2,7 @@
 
 **What was done.** The owner supplied a fine-grained GitHub PAT and said: "Now use this pat to commit push and build with GitHub." The branch was pushed, CI ran, and the release was published. Two things were found on the way and are recorded here in full, because one of them was a real defect that only the CI run could show.
 
-**Pushed.** `origin/main` moved `d8f07b11 → 5143e8b7 → 339b31a6`. The PAT was used through a one-off `GIT_ASKPASS` script that read it from an environment variable and was deleted immediately afterwards; it was never written to disk, never printed, and never committed. The remote branch is at `339b31a693887d5251c34c3445e8e6bee07ddfc8`, identical to the local HEAD, and `git diff --name-only origin/main..HEAD` is empty.
+**Pushed.** `origin/main` moved `d8f07b11 → 5143e8b7 → 339b31a6 → 3e5000e4`. The PAT was used through a one-off `GIT_ASKPASS` script that read it from an environment variable and was deleted immediately afterwards; it was never written to disk, never printed, and never committed. The remote branch is at `3e5000e4e05f93b4e3f853a6099e12ac38d9ef7c`, identical to the local HEAD, and `git diff --name-only origin/main..HEAD` is empty.
 
 **A stray commit was found before pushing, and repaired.** The IDE's automatic commits had added one more file the project must not carry: a 236,805-byte screenshot at `.ideavo-attachments/Screenshot_20261227_175659_Chrome_2.jpg` (commit `1ad22ded`). The file was untracked again, `.gitignore` gained `/.ideavo-attachments/` next to `/.ideavo/`, and the change was committed as `5143e8b7`. Nothing else was touched.
 
@@ -32,17 +32,44 @@ The hash is not the vendor's word for it: it is the `SHA256` field for that exac
 
 **CI run 2 (`52208848005`) — both jobs green.** `Unit tests + sandbox self-test`: **success**. `Build debug + release APKs`: **success**.
 
-**What the release now says, read live from GitHub.** `GET /repos/thepotatoninjahost/Stupid-agent/releases/tags/ci-latest`:
+**CI run 3 (`52211875527`) — both jobs green again, and this is the release that is published now.** The same two jobs, on the worklog commit. `origin/main` is at `3e5000e4e05f93b4e3f853a6099e12ac38d9ef7c`, identical to the local HEAD.
+
+**The published APK itself was downloaded and checked, not assumed.** The asset `app-debug.apk` was fetched from the release (281,634,383 bytes) and:
+
+- Its sha256 is `60b4dc771b62d8aa10c213e70c255ef03c3fc4a031da102985269eb23f3aeb27`, which is exactly the sha256 `build-facts.txt` on the same release reports — the file and its facts describe the same build.
+- `tools/forge/verify-apk-signing.py` (the repository's own gate) accepts it: `package host.vorv, versionCode 136, signed with the pinned update key e2:8f:67:3f:d5:…`. The pin in `app/vorv-debug.pin` is the same key the installed app was signed with, so Android will accept this as an **in-place update** and the app's data survives.
+- `tools/forge/verify-apk-payload.py` accepts it: `payload present … 30 required entries (>= 229 MB unpacked)`.
+- The packaged `libforge-proot.so` is **315,792 bytes and reports version `5.1.107.106`** — the new pin's package, in the APK, not the old one. Its `NEEDED` entries are `libtalloc.so` (renamed) and `libandroid-shmem.so`, and its `RUNPATH` is `$ORIGIN`, so the payload is the one the phone can load.
+- The packaged `assets/forge/linux/rootfs.tar` hashes to `ab1e423c5251f817f0b0a576fddf9001cec9da02ff41510f63e7bfaef78bdeab` — the pinned Debian rootfs — and `assets/forge/toolchain.json` is present, so the app still knows what to download.
+
+**The app's own code was run against the live release.** A throwaway Robolectric test (in `/tmp`, never committed) called the real `GitHubRepo.release("ci-latest")` and the real `SelfUpdate.apkAsset` / `buildMatches` against the live GitHub API, with the PAT:
+
+```
+tag        = ci-latest
+title      = Vorv - latest build
+notes      = Automated CI output of commit 3e5000e4e05f93b4e3f853a6099e12ac38d9ef7c — the commit this APK was built from.
+assets     = app-debug.apk (281634383, uploaded), build-facts.txt (151, uploaded)
+selected   = app-debug.apk (281634383)
+commitSha  = 3e5000e4e05f93b4e3f853a6099e12ac38d9ef7c
+headSha    = 3e5000e4e05f93b4e3f853a6099e12ac38d9ef7c
+buildMatches(head) = true
+```
+
+So the phone's own selector picks the right file and the phone's own commit reader names the right commit, against the release as it exists right now. That is the whole of N-14 and N-15, exercised end to end.
+
+**All six self-update test classes were re-run from the current sources** (compiled directly with the Kotlin compiler, not through Gradle): `SelfUpdateTest` 19, `UpdateContractTest` 10, `GitHubRepoFixesTest` 8, `GitHubRepoReleaseTest` 4, `GitHubRepoTest` 5, `SelfUpdateVerifyApkTest` 3 — **49 tests, 0 failures**, same as before the push.
+
+**Not done.** The phone was not touched: no Galaxy S25 check, no install over the existing app, no proof that the updater *downloads* and installs on the device. The signing-key rotation (N-1 / P0-1) was not started. No local Gradle task, APK build or release was run by hand — every build in this entry was CI's.
+
+**The release as it stands now** (`GET /repos/thepotatoninjahost/Stupid-agent/releases/tags/ci-latest`, read live):
 
 - Title: `Vorv - latest build`
-- Notes: `Vorv 0.9.89-beta (code 136).` … `Automated CI output of commit 339b31a693887d5251c34c3445e8e6bee07ddfc8 — the commit this APK was built from.` … `Tap app-debug.apk to install.`
-- Assets: `app-debug.apk` (281,634,407 bytes, `uploaded`) and `build-facts.txt` (151 bytes, `uploaded`). No other `.apk` is on the release.
-- `build-facts.txt` reads: `versionCode: 136`, `versionName: 0.9.89-beta`, `package: host.vorv`, `bytes: 281634407`, `sha256: 262dda066c7d0e9a611183c047a2a7bc571c64e73814e6ec5acdb57227b842cf`.
-- `GET /repos/thepotatoninjahost/Stupid-agent/git/ref/tags/ci-latest` returns `object.type: commit`, `object.sha: 339b31a693887d5251c34c3445e8e6bee07ddfc8`.
+- Notes: `Vorv 0.9.89-beta (code 136).` … `Automated CI output of commit 3e5000e4e05f93b4e3f853a6099e12ac38d9ef7c — the commit this APK was built from.` … `Tap app-debug.apk to install.`
+- Assets: `app-debug.apk` (281,634,383 bytes, `uploaded`) and `build-facts.txt` (151 bytes, `uploaded`). No other `.apk` is on the release.
+- `build-facts.txt` reads: `versionCode: 136`, `versionName: 0.9.89-beta`, `package: host.vorv`, `bytes: 281634383`, `sha256: 60b4dc771b62d8aa10c213e70c255ef03c3fc4a031da102985269eb23f3aeb27`.
+- `GET /repos/thepotatoninjahost/Stupid-agent/git/ref/tags/ci-latest` returns `object.type: commit`, `object.sha: 3e5000e4e05f93b4e3f853a6099e12ac38d9ef7c`.
 
 Both defects N-14 (the file name) and N-15 (the commit) are therefore closed on the live release, as the app itself reads it.
-
-**Not done.** The phone was not touched: no Galaxy S25 check, no install over the existing app, no proof that the app's updater finds the asset on the device. The signing-key rotation (N-1 / P0-1) was not started. No local Gradle task, APK build or release was run by hand — every build in this entry was CI's.
 
 ## 2026-12-27 (2) — the in-app updater could not install what CI had published: the file name and the commit
 
