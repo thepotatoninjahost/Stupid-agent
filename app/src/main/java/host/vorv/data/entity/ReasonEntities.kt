@@ -22,10 +22,16 @@ data class BeliefEntity(
     val lastAccessedAt: Long,
 )
 
-/** Append-only evidence rows. Retraction stamps [retractedAt], never deletes history. */
+/**
+ * Append-only evidence rows. Retraction stamps [retractedAt], never deletes history.
+ *
+ * The index on `citationRef` is what lets the flat-memory bridge find its own
+ * evidence for one flat row: a retirement or an edit has to retract exactly
+ * that row's statements, not every statement the bridge ever imported.
+ */
 @Entity(
     tableName = "evidence",
-    indices = [Index("beliefKey"), Index("at")],
+    indices = [Index("beliefKey"), Index("at"), Index("citationRef")],
 )
 data class EvidenceEntity(
     @PrimaryKey val id: String,
@@ -57,6 +63,33 @@ data class ProcedureEntity(
     val successCount: Int,
     val failCount: Int,
     val createdAt: Long,
+    val updatedAt: Long,
+)
+
+/**
+ * One flat-memory row's place in the truth layer's import queue (schema v11).
+ *
+ * The queue is what makes the bridge's coverage durable. A read window over
+ * the `knowledge` table cannot: a row older than the window is never seen
+ * again and its fact is unreachable from the truth layer. Here every stored
+ * row has a ledger row, so the bridge can drain the backlog in bounded
+ * batches, over as many turns as it takes, and still finish it — across
+ * restarts, because the ledger lives in the database.
+ *
+ * [state]:
+ * - 0 pending: the row still has to be imported;
+ * - 1 imported: its statements are in the truth layer;
+ * - 2 retired: the row is no longer active and its evidence must go;
+ * - 3 handled: nothing is owed any more.
+ */
+@Entity(
+    tableName = "flat_memory_imports",
+    indices = [Index(value = ["state", "ts"])],
+)
+data class FlatMemoryImportEntity(
+    @PrimaryKey val rowId: String,
+    val ts: Long,
+    val state: Int,
     val updatedAt: Long,
 )
 

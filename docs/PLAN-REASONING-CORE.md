@@ -335,12 +335,47 @@ Its guarantees, each covered by
 - a statement already backed by USER/CORRECTION evidence, or by the same flat
   row, is not counted a second time — one piece of evidence, not two.
 
-The read is bounded: the newest 2,000 active rows are read for the import, and
-each *imported* row is then asked about by id (an indexed primary-key lookup)
-when the bridge decides whether it is still active. Retirement therefore does
-not depend on the read window — a row that fell behind 2,000 newer rows is
-still retired when it is forgotten or superseded — and the cost grows with the
-number of rows the bridge imported, not with the size of the table.
+**The read is bounded, and the coverage is not a window.** The bridge used to
+read the newest 2,000 active rows of `knowledge` and call that the flat
+memory. That window was a correctness hole, not a performance one: a row
+behind 2,000 newer ones was never offered again, so the fact the user had
+stored was unreachable from the truth layer — permanently, however many turns
+went by. It is now an **import queue** (schema v11, `flat_memory_imports`):
+
+- every stored flat row has a ledger row, so there is a list of the work that
+  is still owed instead of a list of the rows that happen to be newest;
+- the queue is written by SQLite triggers on `knowledge` (`host/vorv/data/
+  FlatImportTriggers.kt`): a new row, an edited row, a forgotten row and a
+  deleted row all mark their own ledger row, so the truth layer cannot keep a
+  fact the flat memory retired and cannot miss one it stored;
+- the bridge reads the queue in bounded batches: up to 500 fresh rows (newest
+  first, so a fact stored just now is not made to wait) and up to 1,500
+  backlog rows (oldest first, so an old fact is never starved by the rows
+  above it) per refresh. Retirement is a third bounded batch;
+- the backlog drains over as many refreshes as it needs, and it keeps draining
+  across restarts, because the queue lives in the database;
+- rows written before the queue existed are queued by a backfill — in the
+  v10 → v11 migration, and in the bridge itself for a database created fresh
+  (Room writes the tables, not the triggers).
+
+The cost of a refresh is therefore bounded by the batch sizes, not by the size
+of the table, and the coverage is total. The query plans were checked against
+the real Room database, not assumed:
+
+```
+PLAN fresh    SEARCH TABLE flat_memory_imports AS f USING INDEX index_flat_memory_imports_state_ts (state=? AND ts>?) | SEARCH TABLE knowledge AS k USING INDEX sqlite_autoindex_knowledge_1 (id=?)
+PLAN backlog  SEARCH TABLE flat_memory_imports AS f USING INDEX index_flat_memory_imports_state_ts (state=?) | SEARCH TABLE knowledge AS k USING INDEX sqlite_autoindex_knowledge_1 (id=?)
+PLAN retired  SEARCH TABLE flat_memory_imports USING INDEX index_flat_memory_imports_state_ts (state=?)
+PLAN evidence SEARCH TABLE evidence USING INDEX index_evidence_citationRef (citationRef=?)
+```
+
+**What is still not covered.** An edit that changes a row's text without
+changing its timestamp, its source, its confidence or its citation type does
+not re-enter the queue: the trigger that marks an edit needs something to
+compare, and a row that is byte-for-byte the same except for its text is not
+one the production write path produces (a correction writes a new row, and an
+in-place edit carries a new timestamp). Such a row is caught the next time it
+is written with a changed field.
 
 **Citations point at the row, not at the evidence.** An evidence id
 (`flat-memory:…`) is an internal row that resolves to nothing a reader can
@@ -352,18 +387,25 @@ own id, because there is nothing else to point at.
 
 **Resolution is a lookup, not a walk.** `BeliefStore.evidenceById(id)` answers
 one evidence row by its id; `BeliefStore.evidenceWithPrefix(prefix)` answers
-every evidence row whose id starts with a prefix. `RoomBeliefStore` backs them
-with a primary-key read (`WHERE id = :id`) and a range read
-(`WHERE id >= :prefix AND id < :prefixEnd`), both indexed by the evidence
-table's primary key. `ReasoningCore.citationRefOf` uses the single-row lookup,
-and the bridge uses the prefix lookup to find the evidence rows it owns. Before
+every evidence row whose id starts with a prefix, and
+`BeliefStore.evidenceWithPrefixAndCitation(prefix, ref)` answers the rows of
+one prefix that cite one flat row. `RoomBeliefStore` backs them with a
+primary-key read (`WHERE id = :id`), a range read
+(`WHERE id >= :prefix AND id < :prefixEnd`) and an indexed citation read
+(`WHERE citationRef = :ref AND id >= :prefix AND id < :prefixEnd`), all
+indexed by the evidence table's own indices. `ReasoningCore.citationRefOf` uses
+the single-row lookup, and the bridge uses the citation-scoped lookup to find
+the evidence it owns for one flat row — so retiring or editing a row does not
+touch evidence the bridge does not own, and does not walk the store. Before
 this, both walked every belief in the store — on the turn path, for every
-message. The in-memory store answers the same two questions by walking its own
+message. The in-memory store answers the same questions by walking its own
 map, which is what a map is for.
 
-The index use was checked, not assumed: SQLite's own plan for both statements
+The index use was checked, not assumed: SQLite's own plan for the statements
 is `SEARCH TABLE evidence USING INDEX sqlite_autoindex_evidence_1` — the
-primary-key index — for `id=?` and for `id>? AND id<?`.
+primary-key index — for `id=?` and for `id>? AND id<?`, and
+`SEARCH TABLE evidence USING INDEX index_evidence_citationRef (citationRef=?)`
+for the citation read.
 
 **A question reads the relations it needs, not the whole truth layer.**
 `InferenceEngine.solve()` used to start with `store.all()` — every belief *and*

@@ -27,8 +27,9 @@ import host.vorv.data.entity.*
         EvidenceEntity::class,
         ProcedureEntity::class,
         ProcedureUseEntity::class,
+        FlatMemoryImportEntity::class,
     ],
-    version = 10,
+    version = 11,
     // Schema JSON export is deliberately OFF: it's tooling sugar, and the
     // KSP arg-based export path is flaky across variants in clean CI
     // environments (Room 2.6.1 "Empty schema file" in kspReleaseKotlin).
@@ -50,6 +51,7 @@ abstract class VorvDatabase : RoomDatabase() {
     abstract fun trainingRunDao(): TrainingRunDao
     abstract fun memoryVectorDao(): MemoryVectorDao
     abstract fun reasonDao(): ReasonDao
+    abstract fun flatMemoryImportDao(): FlatMemoryImportDao
 
     companion object {
         /**
@@ -351,9 +353,52 @@ abstract class VorvDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v10 → v11: the flat-memory import queue.
+         *
+         * The truth layer used to read the newest N rows of `knowledge` on
+         * every turn, so a row older than that window could never reach the
+         * truth layer at all — a fact the user stored could simply be
+         * unreachable. The queue is the fix: one ledger row per stored flat
+         * row, so the bridge can drain the backlog in bounded batches and
+         * finish it, across restarts.
+         *
+         * The triggers that write to the queue are created here for upgraded
+         * databases; a fresh database gets them from the bridge itself,
+         * because Room writes the tables and not the triggers. Every stored
+         * row is queued by the backfill below, so no row is left behind.
+         */
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """CREATE TABLE IF NOT EXISTS `flat_memory_imports` (
+                        `rowId` TEXT NOT NULL,
+                        `ts` INTEGER NOT NULL,
+                        `state` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`rowId`)
+                    )""".trimIndent()
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_flat_memory_imports_state_ts` " +
+                        "ON `flat_memory_imports` (`state`, `ts`)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_evidence_citationRef` ON `evidence` (`citationRef`)"
+                )
+                for (trigger in FlatImportTriggers.ALL) {
+                    database.execSQL(trigger)
+                }
+                database.execSQL(
+                    """INSERT OR IGNORE INTO `flat_memory_imports` (`rowId`, `ts`, `state`, `updatedAt`)
+                       SELECT `id`, `ts`, 0, `ts` FROM `knowledge`"""
+                )
+            }
+        }
+
         val ALL_MIGRATIONS = arrayOf(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
-            MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
+            MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
         )
     }
 }

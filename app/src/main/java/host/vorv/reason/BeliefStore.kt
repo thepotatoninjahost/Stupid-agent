@@ -28,6 +28,18 @@ interface BeliefStore {
     fun evidenceWithPrefix(prefix: String): List<Evidence>
 
     /**
+     * Every evidence row with [prefix] whose citation is [citationRef].
+     *
+     * The flat-memory bridge owns its evidence rows by a deterministic id
+     * prefix and cites the flat row each one came from. When a flat row is
+     * retired or edited, the bridge has to find exactly its own evidence for
+     * that row: the prefix keeps it from touching evidence it does not own,
+     * and the citation keeps the lookup proportional to one row instead of
+     * every row the bridge ever imported.
+     */
+    fun evidenceWithPrefixAndCitation(prefix: String, citationRef: String): List<Evidence>
+
+    /**
      * Every belief whose relation is [relation], with its evidence.
      *
      * A question only ever needs the relations its own rules can use: the
@@ -83,6 +95,17 @@ class InMemoryBeliefStore : BeliefStore {
         for (belief in map.values) {
             for (evidence in belief.evidence) {
                 if (evidence.id.startsWith(prefix)) rows += evidence
+            }
+        }
+        return rows
+    }
+
+    @Synchronized
+    override fun evidenceWithPrefixAndCitation(prefix: String, citationRef: String): List<Evidence> {
+        val rows = mutableListOf<Evidence>()
+        for (belief in map.values) {
+            for (evidence in belief.evidence) {
+                if (evidence.id.startsWith(prefix) && evidence.citationRef == citationRef) rows += evidence
             }
         }
         return rows

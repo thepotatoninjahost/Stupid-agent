@@ -329,6 +329,24 @@ work.
   increase the number of whole-store reads, the other that a correction finds
   its conflict by subject. Both were mutation-tested — restoring the old
   `store.all()` walk in either place makes exactly one of them fail.
+- After the import-queue work (the bridge no longer reads the newest 2,000
+  active rows; every stored flat row has a ledger row, and the bridge drains
+  the backlog in bounded batches): the whole unit suite is
+  `1971 tests, 2 skipped, 0 failures, 0 errors`. The seven new tests are in
+  `FlatMemorySynchronizationTest` (4), `FlatImportMigrationTest` (2) and
+  `FlatMemoryBridgeBenchmarkTest` (1). The coverage case is the honest one
+  to read:
+
+  ```
+  BRIDGE-COVERAGE case=C1 answered=true modelCalls=0 citations=1 answer=Spare key is in the red drawer.
+  ```
+
+  C1 stores one fact and then 2,100 newer rows, and asks where the spare key
+  is through the real kernel path with the model forbidden to run. Under the
+  old newest-2,000-rows read the fact was never offered to the truth layer,
+  so the case could not have passed; the mutation (pointing the bridge's
+  backlog read at the newest-rows read again) makes that case, the restart
+  case and the supersession case fail, and only those three.
 
 ## Sources checked
 

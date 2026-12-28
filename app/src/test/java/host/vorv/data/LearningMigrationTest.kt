@@ -179,14 +179,15 @@ class LearningMigrationTest {
     fun `the database ships the ledger migration`() {
         assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_4_5))
         // A-110: membership of one object says nothing about the path. The
-        // database is at version 10, so all nine steps must be present.
-        // One entry per version step: 1→2 … 9→10. The reasoning core (9→10)
+        // database is at version 11, so all ten steps must be present.
+        // One entry per version step: 1→2 … 10→11. The import queue (10→11)
         // is the newest, and forgetting it here would wipe a step silently.
-        assertEquals(9, VorvDatabase.ALL_MIGRATIONS.size)
+        assertEquals(10, VorvDatabase.ALL_MIGRATIONS.size)
         assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_5_6))
         assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_6_7))
         assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_7_8))
         assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_8_9))
         assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_9_10))
+        assertTrue(VorvDatabase.ALL_MIGRATIONS.contains(VorvDatabase.MIGRATION_10_11))
     }
 }

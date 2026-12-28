@@ -63,6 +63,12 @@ class RoomBeliefStore(private val db: VorvDatabase) : BeliefStore {
         return dao.evidenceWithPrefix(prefix, end).map { it.toEvidence() }
     }
 
+    override fun evidenceWithPrefixAndCitation(prefix: String, citationRef: String): List<Evidence> {
+        if (prefix.isEmpty()) return emptyList()
+        val end = prefixEnd(prefix) ?: return emptyList()
+        return dao.evidenceWithPrefixAndCitation(prefix, end, citationRef).map { it.toEvidence() }
+    }
+
     /**
      * The smallest string that sorts after every string starting with
      * [prefix], so a range read on the primary key covers exactly that

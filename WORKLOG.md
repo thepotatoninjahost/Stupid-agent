@@ -1,3 +1,66 @@
+## 2026-12-28 (6) — an old stored fact was unreachable: the bridge now has a durable import queue
+
+**The gap this closes.** The flat-memory bridge read the *newest 2,000 active rows* of `knowledge` on every turn and called that the flat memory. That was a correctness hole wearing a performance hat: a row behind 2,000 newer ones was never offered to the truth layer again, so a fact the user had stored could never become provable, no matter how many turns went by. A memory that is stored and unreachable is worse than a memory that was never stored, because the user believes it is there.
+
+**What changed.**
+
+- A new table, `flat_memory_imports` (schema v11): one ledger row per stored flat row, with a state (0 pending, 1 imported, 2 retired, 3 handled) and the row's timestamp. The queue is what makes the coverage durable — it lives in the database, so it survives a restart and keeps draining.
+- The queue is written by SQLite triggers on `knowledge` (`app/src/main/java/host/vorv/data/FlatImportTriggers.kt`): a new row, an edited row, an explicitly forgotten row, a deleted row, and a superseding row each mark their own ledger row. The truth layer therefore cannot keep a fact the flat memory retired, and cannot miss one it stored.
+- `FlatMemoryReader` no longer offers "the newest N rows". It offers *work*: the rows whose import is still owed (fresh first, so a fact stored just now is not made to wait; backlog oldest-first, so an old fact is never starved by the rows above it), the rows whose evidence has to be retracted, and the marks that close each piece.
+- The refresh is bounded: 500 fresh rows + 1,500 backlog rows + 500 retirements per refresh. The backlog drains over as many refreshes as it needs and keeps draining across restarts.
+- Rows written before the queue existed are queued by a backfill: in the v10 → v11 migration, and in the bridge itself for a database created fresh (Room writes the tables, not the triggers).
+- The bridge's own evidence for one flat row is now found by `citationRef` (a new index on `evidence.citationRef`) and the id prefix, so retiring or editing a row touches that row's statements and nothing else.
+
+**The index use was checked, not assumed.** SQLite's own `EXPLAIN QUERY PLAN`, run against the real Room database:
+
+```
+PLAN fresh    SEARCH TABLE flat_memory_imports AS f USING INDEX index_flat_memory_imports_state_ts (state=? AND ts>?) | SEARCH TABLE knowledge AS k USING INDEX sqlite_autoindex_knowledge_1 (id=?)
+PLAN backlog  SEARCH TABLE flat_memory_imports AS f USING INDEX index_flat_memory_imports_state_ts (state=?) | SEARCH TABLE knowledge AS k USING INDEX sqlite_autoindex_knowledge_1 (id=?)
+PLAN retired  SEARCH TABLE flat_memory_imports USING INDEX index_flat_memory_imports_state_ts (state=?)
+PLAN evidence SEARCH TABLE evidence USING INDEX index_evidence_citationRef (citationRef=?)
+```
+
+**Tests, and the mutation that proves them.** Seven new tests: four in `FlatMemorySynchronizationTest` (an old row behind 2,500 newer ones reaches the truth layer; the backlog drains over bounded refreshes; the queue survives a restart; rows stored before the queue existed are still imported), two in the new `FlatImportMigrationTest` (the migration creates the queue, the triggers and the index, and queues the stored rows), and one in `FlatMemoryBridgeBenchmarkTest` (a fact behind 2,100 newer rows still answers through the real kernel path, with no model call).
+
+The mutation: the bridge's backlog read was pointed at the fresh read instead — which is exactly the old "only the newest rows" rule.
+
+| Mutation | Result |
+|---|---|
+| the backlog read is the newest-rows read again | 3 tests failed (`an old active row beyond the newest window still reaches the truth layer`, `the import queue survives a restart and the backlog keeps draining`, `a superseding row retires the old premise and imports the new one`) |
+
+It was restored afterwards.
+
+**What was run, and what came back.**
+
+```
+./gradlew :app:testDebugUnitTest
+```
+
+```
+1971 tests, 2 skipped, 0 failures, 0 errors
+```
+
+(The earlier `1964` figure was the same suite before these seven tests were added.) The new benchmark case: `BRIDGE-COVERAGE case=C1 answered=true modelCalls=0 citations=1 answer=Spare key is in the red drawer.`
+
+**Sources.** SQLite's query planner — "SQLite uses a cost-based query planner"
+(https://www.sqlite.org/queryplanner.html), which is why the plan lines above
+were read from SQLite rather than inferred from the SQL text; SQLite's
+`CREATE TRIGGER` — "a trigger program is executed whenever the table is
+modified" (https://www.sqlite.org/lang_createtrigger.html); Room's migration
+guide — "you must provide migrations for all versions between the version of
+the database that is currently deployed and the version you want to create"
+(https://developer.android.com/training/data-storage/room/migrating-db-versions).
+All three pages were read today and all three returned the quoted wording.
+
+**Not claimed.** This is coverage and bounded work, not truth maintenance and
+not deduction: it says that a stored fact can reach the truth layer, not that
+the truth layer reasons correctly over it. There is no device measurement and
+no phone result — the owner's Galaxy S25 is still the final check. One limit
+is stated in the code and in `docs/PLAN-REASONING-CORE.md`: an edit that
+changes a row's text but none of its timestamp, source, confidence or citation
+type does not re-enter the queue; the production write path does not produce
+such an edit.
+
 ## 2026-12-28 (5) — a question no longer reads the whole truth layer: relations and subjects are fetched by index
 
 **The gap this closes.** `InferenceEngine.solve()` began with `Search(store.all(), now)`: every belief *and* every evidence row in the store, loaded before the engine looked at anything. The controller calls `solve()` for every question, so a turn paid a whole-store walk to answer one fact. The write path paid the same price twice: an explicit forget filtered `store.all()` by subject, and a correction filtered `store.all()` to find the belief it conflicts with — both on the turn path.

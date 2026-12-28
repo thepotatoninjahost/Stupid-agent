@@ -55,6 +55,11 @@ class ReasonCitationLookupTest {
             return inner.evidenceWithPrefix(prefix)
         }
 
+        override fun evidenceWithPrefixAndCitation(prefix: String, citationRef: String): List<Evidence> {
+            prefixLookups++
+            return inner.evidenceWithPrefixAndCitation(prefix, citationRef)
+        }
+
         override fun beliefsWithRelation(relation: String): List<Belief> {
             relationLookups++
             return inner.beliefsWithRelation(relation)
@@ -123,7 +128,7 @@ class ReasonCitationLookupTest {
     fun `the bridge finds its own evidence rows without walking the store`() = kotlinx.coroutines.runBlocking {
         val counting = CountingStore(RoomBeliefStore(db))
         val core = ReasoningCore(store = counting)
-        val reader = KnowledgeFlatMemoryReader(db.knowledgeDao())
+        val reader = KnowledgeFlatMemoryReader(db)
         val sync = FlatMemorySynchronizer(
             reader = reader,
             store = counting,
@@ -155,7 +160,7 @@ class ReasonCitationLookupTest {
     fun `bridge evidence is found by prefix after a reload from Room`() = kotlinx.coroutines.runBlocking {
         val core = ReasoningCore(store = RoomBeliefStore(db))
         val sync = FlatMemorySynchronizer(
-            reader = KnowledgeFlatMemoryReader(db.knowledgeDao()),
+            reader = KnowledgeFlatMemoryReader(db),
             store = core.store,
             maintenance = core.maintenance,
             workingMemory = core.workingMemory,

@@ -28,6 +28,20 @@ interface ReasonDao {
     @Query("SELECT * FROM evidence WHERE id >= :prefix AND id < :prefixEnd ORDER BY id ASC")
     fun evidenceWithPrefix(prefix: String, prefixEnd: String): List<EvidenceEntity>
 
+    /**
+     * The evidence rows of one citation, found by the index on
+     * `citationRef` and narrowed to the owner's id prefix.
+     */
+    @Query(
+        "SELECT * FROM evidence WHERE citationRef = :citationRef " +
+            "AND id >= :prefix AND id < :prefixEnd ORDER BY id ASC",
+    )
+    fun evidenceWithPrefixAndCitation(
+        prefix: String,
+        prefixEnd: String,
+        citationRef: String,
+    ): List<EvidenceEntity>
+
     @Query("SELECT * FROM beliefs ORDER BY updatedAt ASC, termKey ASC")
     fun allBeliefs(): List<BeliefEntity>
 

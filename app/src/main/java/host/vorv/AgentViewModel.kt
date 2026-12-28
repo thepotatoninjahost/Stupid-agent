@@ -185,7 +185,7 @@ class AgentViewModel(
      * cannot import the same row twice through two caches.
      */
     internal val flatMemorySynchronizer = host.vorv.reason.FlatMemorySynchronizer(
-        reader = host.vorv.reason.KnowledgeFlatMemoryReader(db.knowledgeDao()),
+        reader = host.vorv.reason.KnowledgeFlatMemoryReader(db),
         store = reasoningCore.store,
         maintenance = reasoningCore.maintenance,
         workingMemory = reasoningCore.workingMemory,

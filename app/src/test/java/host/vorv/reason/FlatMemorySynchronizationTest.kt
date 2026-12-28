@@ -40,7 +40,7 @@ class FlatMemorySynchronizationTest {
         db = open()
         core = ReasoningCore(store = RoomBeliefStore(db))
         sync = FlatMemorySynchronizer(
-            reader = KnowledgeFlatMemoryReader(db.knowledgeDao()),
+            reader = KnowledgeFlatMemoryReader(db),
             store = core.store,
             maintenance = core.maintenance,
             workingMemory = core.workingMemory,
@@ -219,7 +219,7 @@ class FlatMemorySynchronizationTest {
         // A new process: a new synchronizer with an empty in-memory cache,
         // over the same persisted belief store.
         val fresh = FlatMemorySynchronizer(
-            reader = KnowledgeFlatMemoryReader(db.knowledgeDao()),
+            reader = KnowledgeFlatMemoryReader(db),
             store = core.store,
             maintenance = core.maintenance,
             workingMemory = core.workingMemory,
@@ -366,6 +366,87 @@ class FlatMemorySynchronizationTest {
         val report = sync.sync()
         assertEquals(0, report.imported)
         assertNull(core.store.get(Term.of("alice", "owns", "bag").key))
+    }
+
+    @Test
+    fun `an old active row beyond the newest window still reaches the truth layer`() = runBlocking {
+        // The oldest row, behind 2,500 newer ones. A newest-N window could
+        // never show it again, so its fact would be unreachable for good.
+        put("Alice owns the bag.", ts = 1_000L)
+        for (index in 0 until 2_500) {
+            put("Filler note $index.", ts = 2_000L + index)
+        }
+
+        val report = sync.sync()
+
+        val belief = core.store.get(Term.of("alice", "owns", "bag").key)
+        assertNotNull("the old row must reach the truth layer", belief)
+        assertEquals(1, belief!!.activeEvidence().size)
+        assertTrue(core.query("Who owns the bag?", now = 9_000L) is InferenceResult.Proven)
+        assertTrue("one refresh must stay bounded", report.scanned <= FlatMemorySynchronizer.MAX_ROWS)
+    }
+
+    @Test
+    fun `the backlog drains over several bounded refreshes`() = runBlocking {
+        for (index in 0 until 3_000) {
+            put("Filler note $index.", ts = 1_000L + index)
+        }
+
+        var refreshes = 0
+        while (refreshes < 6 && db.flatMemoryImportDao().pendingBacklog(1).isNotEmpty()) {
+            val report = sync.sync()
+            assertTrue("a refresh must stay bounded", report.scanned <= FlatMemorySynchronizer.MAX_ROWS)
+            refreshes += 1
+        }
+
+        assertTrue("the backlog must finish", db.flatMemoryImportDao().pendingBacklog(1).isEmpty())
+        assertTrue("and it must finish inside the bound", refreshes <= 3)
+    }
+
+    @Test
+    fun `the import queue survives a restart and the backlog keeps draining`() = runBlocking {
+        put("Alice owns the bag.", ts = 1_000L)
+        for (index in 0 until 2_000) {
+            put("Filler note $index.", ts = 2_000L + index)
+        }
+        sync.sync()
+
+        // A new process: a new synchronizer over the same database.
+        val fresh = FlatMemorySynchronizer(
+            reader = KnowledgeFlatMemoryReader(db),
+            store = core.store,
+            maintenance = core.maintenance,
+            workingMemory = core.workingMemory,
+        )
+        fresh.sync()
+
+        assertTrue(
+            "the backlog must not start over after a restart",
+            db.flatMemoryImportDao().pendingBacklog(1).isEmpty(),
+        )
+        val belief = core.store.get(Term.of("alice", "owns", "bag").key)
+        assertNotNull(belief)
+        assertEquals("one piece of evidence, not two", 1, belief!!.activeEvidence().size)
+    }
+
+    @Test
+    fun `rows stored before the queue existed are still imported`() = runBlocking {
+        put("Alice owns the bag.")
+        // A database written before the queue existed: no triggers, no queue
+        // rows. The bridge has to find those rows anyway.
+        val handle = db.openHelper.writableDatabase
+        for (trigger in host.vorv.data.FlatImportTriggers.ALL) {
+            val name = trigger.substringAfter("TRIGGER IF NOT EXISTS `").substringBefore("`")
+            handle.execSQL("DROP TRIGGER IF EXISTS `$name`")
+        }
+        handle.execSQL("DELETE FROM flat_memory_imports")
+
+        val report = sync.sync()
+
+        assertEquals(1, report.imported)
+        val belief = core.store.get(Term.of("alice", "owns", "bag").key)
+        assertNotNull(belief)
+        assertEquals(1, belief!!.activeEvidence().size)
     }
 
     @Test

@@ -21,6 +21,13 @@ package host.vorv.reason
  *
  * It imports only short, fact-like sentences from known fact-writing sources.
  * Lesson prose ("App job for ...") is prose, not a relation, and is left alone.
+ *
+ * Coverage is the queue's job, not a read window's. The bridge used to read
+ * the newest N active rows and call that the flat memory; a row older than N
+ * was unreachable from the truth layer, for good. Now the reader offers the
+ * rows whose import is still owed — the fresh ones first, the backlog from
+ * the oldest end — so every stored row reaches the truth layer, in bounded
+ * batches, over as many turns as the backlog needs, and across restarts.
  */
 class FlatMemorySynchronizer(
     private val reader: FlatMemoryReader,
@@ -37,103 +44,128 @@ class FlatMemorySynchronizer(
         val retracted: Int = 0,
     )
 
-    /** Rows already imported in this process, with the ts they had then. */
-    private val importedRows = HashMap<String, Long>()
-
     suspend fun sync(): Report {
-        val rows = reader.activeFacts(MAX_ROWS)
+        reader.prepareImportQueue()
+
         var imported = 0
         var skipped = 0
         var retracted = 0
+        var scanned = 0
 
-        // Every evidence row this bridge owns, grouped by the flat row it
-        // came from. The bridge owns its rows by a deterministic id prefix,
-        // so this is a range read on the evidence ids, not a walk over every
-        // belief in the store.
-        val owned = LinkedHashMap<String, MutableList<Pair<String, Evidence>>>()
-        for (evidence in store.evidenceWithPrefix(EVIDENCE_PREFIX)) {
-            if (evidence.retractedAt != null) continue
-            val rowId = rowIdOf(evidence.id) ?: continue
-            owned.getOrPut(rowId) { mutableListOf() } += evidence.beliefKey to evidence
+        // 1. Retire: an imported row that is no longer active loses its
+        //    evidence. The queue knows which rows were imported, so this is
+        //    one indexed read plus one lookup per retired row — not a walk
+        //    over every piece of evidence the bridge ever wrote.
+        for (rowId in reader.retiredRowIds(RETIRE_BUDGET)) {
+            retracted += retractRow(rowId)
+            reader.markHandled(rowId)
         }
 
-        // 1. Reconcile: an imported row that is no longer active loses its
-        //    evidence. The row stays in the store as history. Each imported
-        //    row is asked about itself, so a row that fell outside the read
-        //    window is still retired when it is forgotten or superseded.
-        for ((rowId, entries) in owned) {
-            if (reader.isActive(rowId)) continue
-            for ((beliefKey, evidence) in entries) {
-                maintenance.retract(beliefKey, evidence.id, now())
-                retracted += 1
-            }
-            importedRows.remove(rowId)
-        }
-
-        // 2. Import active rows, newest first.
-        for (row in rows.sortedByDescending { it.ts }) {
-            if (row.source !in IMPORTABLE_SOURCES) {
+        // 2. Import what is owed: the fresh rows first, then the oldest
+        //    pending rows. Both batches are bounded, so a turn never pays for
+        //    the whole table.
+        val fresh = reader.pendingFacts(FRESH_BUDGET, reader.newestImportedTs())
+        val backlog = reader.backlogFacts(BACKLOG_BUDGET)
+        val seen = HashSet<String>()
+        for (row in fresh + backlog) {
+            if (!seen.add(row.id)) continue
+            scanned += 1
+            if (!reader.isActive(row.id)) {
+                // The row was retired before the bridge got to it. Anything it
+                // contributed still has to go.
+                retracted += retractRow(row.id)
+                reader.markHandled(row.id)
                 skipped += 1
                 continue
             }
-            if (importedRows[row.id] == row.ts) {
-                // Already imported in this process and unchanged: nothing to do.
-                skipped += 1
-                continue
-            }
-            val statements = statementsOf(row)
-            // A row whose CONTENT changed in place keeps its id, so it stays
-            // "active" and the reconcile step above keeps its old evidence.
-            // The statement the row no longer makes must lose its evidence.
-            val expectedIds = statements.map { evidenceIdOf(row.id, it.term.key) }.toSet()
-            for ((beliefKey, evidence) in owned[row.id].orEmpty()) {
-                if (evidence.id in expectedIds) continue
-                maintenance.retract(beliefKey, evidence.id, now())
-                retracted += 1
-            }
-            if (statements.isEmpty()) {
-                skipped += 1
-                continue
-            }
-            var importedThisRow = 0
-            for (statement in statements) {
-                val term = statement.term
-                val evidenceId = evidenceIdOf(row.id, term.key)
-                val belief = store.get(term.key)
-                // Belt and braces with the row-id check below: the evidence id
-                // is deterministic, so the same row and term always map to it.
-                // Only ACTIVE evidence counts: a row that was edited and later
-                // edited back must become provable again, and its retracted
-                // evidence row still carries the same id.
-                if (belief != null && belief.activeEvidence().any { it.id == evidenceId }) {
-                    skipped += 1
-                    continue
-                }
-                if (isEcho(belief, statement, row)) {
-                    skipped += 1
-                    continue
-                }
-                val source = sourceFor(row)
-                val updated = maintenance.append(
-                    term = term,
-                    source = source,
-                    negated = statement.negated,
-                    weight = weightFor(row, source),
-                    taskId = null,
-                    citationType = row.citationType.ifBlank { "memory" },
-                    citationRef = row.id,
-                    at = row.ts,
-                    id = evidenceId,
-                )
-                workingMemory.remember(term, salience = updated.salience, at = row.ts)
-                imported += 1
-                importedThisRow += 1
-            }
-            if (importedThisRow > 0) importedRows[row.id] = row.ts
+            val outcome = importRow(row)
+            imported += outcome.imported
+            skipped += outcome.skipped
+            retracted += outcome.retracted
+            reader.markImported(row.id)
         }
 
-        return Report(scanned = rows.size, imported = imported, skipped = skipped, retracted = retracted)
+        return Report(scanned = scanned, imported = imported, skipped = skipped, retracted = retracted)
     }
+
+    private data class Outcome(val imported: Int = 0, val skipped: Int = 0, val retracted: Int = 0)
+
+    /**
+     * Import one flat row's statements.
+     *
+     * A row whose CONTENT changed in place keeps its id, so it stays "active"
+     * and the statement the row no longer makes must lose its evidence. The
+     * bridge's own evidence for that row is found by its id prefix and the
+     * row it cites, so no other evidence is touched.
+     */
+    private suspend fun importRow(row: FlatFact): Outcome {
+        if (row.source !in IMPORTABLE_SOURCES) {
+            // Not a fact the user asked to remember. It is marked done, so
+            // the queue does not keep offering it.
+            return Outcome(skipped = 1)
+        }
+        val statements = statementsOf(row)
+        val expectedIds = statements.map { evidenceIdOf(row.id, it.term.key) }.toSet()
+
+        var retracted = 0
+        for (evidence in bridgeEvidence(row.id)) {
+            if (evidence.retractedAt != null) continue
+            if (evidence.id in expectedIds) continue
+            maintenance.retract(evidence.beliefKey, evidence.id, now())
+            retracted += 1
+        }
+
+        var imported = 0
+        var skipped = 0
+        for (statement in statements) {
+            val term = statement.term
+            val evidenceId = evidenceIdOf(row.id, term.key)
+            val belief = store.get(term.key)
+            // Belt and braces with the row-id check below: the evidence id
+            // is deterministic, so the same row and term always map to it.
+            // Only ACTIVE evidence counts: a row that was edited and later
+            // edited back must become provable again, and its retracted
+            // evidence row still carries the same id.
+            if (belief != null && belief.activeEvidence().any { it.id == evidenceId }) {
+                skipped += 1
+                continue
+            }
+            if (isEcho(belief, statement, row)) {
+                skipped += 1
+                continue
+            }
+            val source = sourceFor(row)
+            val updated = maintenance.append(
+                term = term,
+                source = source,
+                negated = statement.negated,
+                weight = weightFor(row, source),
+                taskId = null,
+                citationType = row.citationType.ifBlank { "memory" },
+                citationRef = row.id,
+                at = row.ts,
+                id = evidenceId,
+            )
+            workingMemory.remember(term, salience = updated.salience, at = row.ts)
+            imported += 1
+        }
+        return Outcome(imported = imported, skipped = skipped, retracted = retracted)
+    }
+
+    /** Retract every piece of evidence this bridge took from one flat row. */
+    private suspend fun retractRow(rowId: String): Int {
+        var retracted = 0
+        for (evidence in bridgeEvidence(rowId)) {
+            if (evidence.retractedAt != null) continue
+            maintenance.retract(evidence.beliefKey, evidence.id, now())
+            retracted += 1
+        }
+        return retracted
+    }
+
+    /** The bridge's own evidence for one flat row, and nothing else. */
+    private suspend fun bridgeEvidence(rowId: String): List<Evidence> =
+        store.evidenceWithPrefixAndCitation(EVIDENCE_PREFIX, rowId)
 
     /**
      * The same statement already entered the belief store another way: from the
@@ -207,8 +239,23 @@ class FlatMemorySynchronizer(
         private const val MAX_CONTENT_CHARS = 240
         private const val MAX_PART_CHARS = 40
 
-        /** Upper bound on the rows one refresh imports, newest first. */
+        /**
+         * Upper bound on the rows one refresh may look at.
+         *
+         * The bridge runs on the turn path, so the work per turn is bounded.
+         * The bound is on work, not on coverage: what is left over stays in
+         * the queue and is picked up by the next refresh.
+         */
         const val MAX_ROWS = 2000
+
+        /** Fresh rows first: a fact stored just now is not made to wait. */
+        const val FRESH_BUDGET = 500
+
+        /** The backlog, oldest first: an old fact is never starved. */
+        const val BACKLOG_BUDGET = MAX_ROWS - FRESH_BUDGET
+
+        /** Rows whose evidence has to be retracted in this refresh. */
+        const val RETIRE_BUDGET = 500
 
         /** Deterministic evidence id: the same row and term always map to it. */
         fun evidenceIdOf(rowId: String, termKey: String): String =

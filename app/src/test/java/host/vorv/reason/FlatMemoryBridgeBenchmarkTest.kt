@@ -212,7 +212,7 @@ class FlatMemoryBridgeBenchmarkTest {
             val rowIds = case.facts.mapIndexed { index, fact -> put(fact, 1_800_000_000_000L + index) }
             val core = ReasoningCore(RoomBeliefStore(db))
             val synchronizer = FlatMemorySynchronizer(
-                reader = KnowledgeFlatMemoryReader(db.knowledgeDao()),
+                reader = KnowledgeFlatMemoryReader(db),
                 store = core.store,
                 maintenance = core.maintenance,
                 workingMemory = core.workingMemory,
@@ -263,7 +263,7 @@ class FlatMemoryBridgeBenchmarkTest {
         val containsId = put("The bag contains the key.")
         val core = ReasoningCore(RoomBeliefStore(db))
         val synchronizer = FlatMemorySynchronizer(
-            reader = KnowledgeFlatMemoryReader(db.knowledgeDao()),
+            reader = KnowledgeFlatMemoryReader(db),
             store = core.store,
             maintenance = core.maintenance,
             workingMemory = core.workingMemory,
@@ -304,7 +304,7 @@ class FlatMemoryBridgeBenchmarkTest {
         val id = put("The bag contains the old key.")
         val core = ReasoningCore(RoomBeliefStore(db))
         val synchronizer = FlatMemorySynchronizer(
-            reader = KnowledgeFlatMemoryReader(db.knowledgeDao()),
+            reader = KnowledgeFlatMemoryReader(db),
             store = core.store,
             maintenance = core.maintenance,
             workingMemory = core.workingMemory,
@@ -353,7 +353,7 @@ class FlatMemoryBridgeBenchmarkTest {
         val id = put("The server port is 8080.")
         val core = ReasoningCore(RoomBeliefStore(db))
         val synchronizer = FlatMemorySynchronizer(
-            reader = KnowledgeFlatMemoryReader(db.knowledgeDao()),
+            reader = KnowledgeFlatMemoryReader(db),
             store = core.store,
             maintenance = core.maintenance,
             workingMemory = core.workingMemory,
@@ -389,5 +389,49 @@ class FlatMemoryBridgeBenchmarkTest {
         )
         assertEquals("one piece of evidence, not two", 1, counted)
         assertEquals(0.9 * Truth.SCALE, weight, 1e-5)
+    }
+
+    /**
+     * A fact stored long ago, behind more than two thousand newer rows, must
+     * still answer.
+     *
+     * The bridge used to read the newest two thousand active rows, so a row
+     * behind them was never offered to the truth layer again: the fact was
+     * stored, and unreachable, for good. The import queue is the fix, and
+     * this is the case that proves it on the real path.
+     */
+    @Test
+    fun `an old flat fact behind two thousand newer rows still answers`() = runBlocking {
+        db.clearAllTables()
+        val oldId = put("The spare key is in the red drawer.", ts = 1_000_000_000_000L)
+        for (index in 0 until 2_100) {
+            put("Filler note $index.", ts = 1_500_000_000_000L + index)
+        }
+        val core = ReasoningCore(RoomBeliefStore(db))
+        val synchronizer = FlatMemorySynchronizer(
+            reader = KnowledgeFlatMemoryReader(db),
+            store = core.store,
+            maintenance = core.maintenance,
+            workingMemory = core.workingMemory,
+        )
+        val wrapped = CountingKernelApi()
+        val kernel = ReasoningKernel(
+            wrapped = wrapped,
+            core = core,
+            tools = emptyList(),
+            toolExecutor = ToolExecutor(emptyList(), Sink(), context.cacheDir),
+            synchronizer = synchronizer,
+        )
+
+        val result = kernel.run("old-1", "Where is the spare key?", NoModel(), null, null, null, null)
+        val cited = result.citations.map { it.ref }.toSet()
+        println(
+            "BRIDGE-COVERAGE case=C1 answered=${result.ok} modelCalls=${wrapped.calls} " +
+                "citations=${cited.size} answer=${result.answer.replace('\n', ' ').take(60)}",
+        )
+        assertTrue("the old fact must still answer", result.ok)
+        assertTrue(result.answer, result.answer.contains("spare key", ignoreCase = true))
+        assertEquals("the proof must cite the old row", setOf(oldId), cited)
+        assertEquals("the model must not be needed", 0, wrapped.calls)
     }
 }

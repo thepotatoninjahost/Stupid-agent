@@ -389,7 +389,7 @@ class ReasoningDeviceBench(
         // bench must measure it too: a fact stored in the flat `knowledge`
         // table has to be provable before the controller decides.
         val synchronizer = FlatMemorySynchronizer(
-            reader = KnowledgeFlatMemoryReader(db.knowledgeDao()),
+            reader = KnowledgeFlatMemoryReader(db),
             store = core.store,
             maintenance = core.maintenance,
             workingMemory = core.workingMemory,
@@ -427,7 +427,7 @@ class ReasoningDeviceBench(
         val executor = ToolExecutor(tools, sink, dir, skill)
         val wrapped = CognitiveKernel(sink, tools, dir, executor)
         val synchronizer = FlatMemorySynchronizer(
-            reader = KnowledgeFlatMemoryReader(db.knowledgeDao()),
+            reader = KnowledgeFlatMemoryReader(db),
             store = core.store,
             maintenance = core.maintenance,
             workingMemory = core.workingMemory,
