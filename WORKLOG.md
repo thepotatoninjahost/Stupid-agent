@@ -1,3 +1,50 @@
+## 2026-12-28 (3) — the bridge reaches every path that can ask a question, and a proof now cites the note a reader can open
+
+**The gap this closes.** The bridge built earlier the same day was wired into `send()`, into `ReasoningKernel.run()` and into `BeliefQueryTool`, but not into `AgentViewModel.buildPromptWithContext` — the function that builds the prompt the model actually reads. That function can be reached without `send()` having synced: a resume, a local-engine prompt, a prompt built for the knowledge web. So the reasoning section of the prompt could be empty while the flat table held the fact. The device benchmark also built its `ReasoningKernel` without a synchronizer, so the device path never measured the bridge at all.
+
+**What changed.**
+
+- `AgentViewModel.buildPromptWithContext` now syncs before `reasoningCore.promptSection(...)`, wrapped in `Attempt.of(...)`: a failure to sync is logged and the prompt ships without the section, and a task is never blocked by it.
+- `ReasoningDeviceBench` builds a `FlatMemorySynchronizer` over `KnowledgeFlatMemoryReader(db.knowledgeDao())` in both `runCoreTask` and `runSkillArm`, and passes it to `ReasoningKernel`. Its `CoreCtx.tool(...)` now writes a real `knowledge` row with its own id and prints the id the way `MemoryWriteTool` does (`Stored memory: 'bench' (id=…)`), instead of the synthetic `dev$now`. The device bench therefore measures the real bridge and its citations.
+- `ReasoningCore.citationRefsOf(evidenceIds)` resolves each evidence id to the flat memory row it came from, and the citations on a reasoning answer (`ReasoningKernel`, the `AgentViewModel` early answer, `BeliefQueryTool`) now carry that row id.
+
+**The citation defect found on the way.** A reasoning answer cited the *evidence id* — `flat-memory:6d656d6f7279:…` — which resolves to nothing a reader can open. A citation chip on a stored fact was therefore dead. The bridge had already stored the flat row id in the evidence's `citationRef`; nothing read it back. `citationRefOf` does now, and evidence with no flat row (a user message, a correction) keeps its own id, because there is nothing else to point at.
+
+**Tests, and the mutations that prove them.**
+
+- `app/src/test/java/host/vorv/reason/FlatMemoryPromptPathTest.kt` (2 tests) drives the real `AgentViewModel.buildPromptWithContext`. The assertion is on the *reasoning section* of the prompt, not on the whole prompt: the knowledge web also carries a stored fact into the prompt, so an assertion on the whole prompt cannot tell the truth layer from the associative one. The first version of this test asserted on the whole prompt and **passed with the sync removed** — it proved nothing. With the section-scoped assertion, removing the sync fails the test.
+- `app/src/test/java/host/vorv/reason/FlatMemoryBridgeBenchmarkTest.kt` (1 test, 6 cases) seeds *only* flat `knowledge` rows and answers through the real `ReasoningKernel` with the model forbidden to run: `BRIDGE-BENCH total=6 legacy=1/6 bridge=6/6 modelCalls=0`. The legacy arm is the pre-change retrieval path; its 1/6 is a claim about retrievable text, and it cannot answer the deduction cases at all, because retrieval returns text and not a conclusion.
+- `FlatMemorySynchronizationTest` gained "the answer cites the flat row a reader can open" (16 tests in that class now).
+
+| Mutation | Result |
+|---|---|
+| the sync removed from `buildPromptWithContext` | 1 test failed (`FlatMemoryPromptPathTest`) |
+| `citationRefOf` returns the evidence id instead of the flat row id | 2 tests failed (the citation test, the bridge benchmark) |
+
+**What was run, and what came back.**
+
+```
+./gradlew :app:testDebugUnitTest --tests 'host.vorv.reason.*' --tests 'host.vorv.tools.*'
+```
+green. The whole suite:
+
+```
+./gradlew :app:testDebugUnitTest
+```
+
+**1955 tests, 2 skipped, 0 failures, 0 errors.** Benchmarks unchanged where they existed, plus the new one:
+
+```
+BENCH total legacy=18/36 improved=36/36
+TASKBENCH total legacy=0/12 improved=12/12
+CORE-BENCH total=36 core=36/36 legacy=15/36
+BRIDGE-BENCH total=6 legacy=1/6 bridge=6/6 modelCalls=0
+```
+
+**Limits, stated plainly.** The bridge benchmark measures six cases and says nothing about how the bridge behaves on a device with tens of thousands of stored rows; the read window is 2,000 rows and the retirement lookups grow with the number of rows the bridge imported, and neither cost has been measured on the phone. The device benchmark was changed to exercise the bridge, but it runs on hardware this session cannot reach, so its numbers are not reported here. `citationRefsOf` scans the belief store's beliefs for each evidence id, which is fine for a proof of a few rows and would need an index for a proof of hundreds. Nothing here is a phone result: the owner's Galaxy S25 is the final check and only the owner can run it.
+
+**Not done, and not claimed.** No commit, no push, no release, and nothing on the owner's phone or GitHub was touched.
+
 ## 2026-12-28 (2) — flat memory and the truth layer are finally connected: a stored fact is provable, and a forgotten one stops being provable
 
 **The gap this closes.** The reasoning core kept beliefs in its own Room tables and the associative memory in `knowledge`, and nothing joined them. A fact the user had asked Vorv to remember was retrievable by meaning (`memory_recall`) and *not* provable: `belief_query` would say Unknown, and the controller could not answer from it. Retrieval reachability was not truth maintenance, and a stored fact did not enter the truth layer at all. `docs/PLAN-REASONING-CORE.md` §7 had said the core "imports their rows on first run"; that had never been built.

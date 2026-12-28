@@ -65,14 +65,35 @@ class ReasoningDeviceBench(
         suspend fun ingest(text: String, now: Long = System.currentTimeMillis()) {
             core.ingestUserMessage(text, taskId = "device-bench", now = now)
         }
+
+        /**
+         * A real `memory_write`: the flat row is written to the `knowledge`
+         * table under its own id, and the tool's own output carries that id —
+         * exactly what the production tool prints. The bench therefore
+         * measures the flat-memory bridge and its citations, not a synthetic
+         * evidence row.
+         */
         suspend fun tool(content: String, now: Long = System.currentTimeMillis(), taskId: String = "device-tool-$now") {
+            val id = UUID.randomUUID().toString()
+            db.knowledgeDao().upsert(
+                KnowledgeEntry(
+                    id = id,
+                    ts = now,
+                    topic = "bench",
+                    content = content,
+                    source = "memory_write",
+                    citationType = "memory",
+                    citationRef = id,
+                    confidence = 0.9f,
+                ),
+            )
             val input = JsonObject().apply {
                 addProperty("topic", "bench")
                 addProperty("content", content)
             }.toString()
             core.observeToolResult(
-                "memory_write", input, "Stored memory: 'bench' (id=dev$now)", true,
-                taskId = taskId, citationRef = "dev$now", now = now,
+                "memory_write", input, "Stored memory: 'bench' (id=$id)", true,
+                taskId = taskId, citationRef = id, now = now,
             )
         }
     }
@@ -364,7 +385,16 @@ class ReasoningDeviceBench(
         val dir = File(context.cacheDir, "device-bench-core").apply { mkdirs() }
         val executor = ToolExecutor(tools, sink, dir, skill)
         val wrapped = CognitiveKernel(sink, tools, dir, executor)
-        val kernel = ReasoningKernel(wrapped, core, tools, executor, skill, sink)
+        // The flat-memory bridge is part of the production path, so the device
+        // bench must measure it too: a fact stored in the flat `knowledge`
+        // table has to be provable before the controller decides.
+        val synchronizer = FlatMemorySynchronizer(
+            reader = KnowledgeFlatMemoryReader(db.knowledgeDao()),
+            store = core.store,
+            maintenance = core.maintenance,
+            workingMemory = core.workingMemory,
+        )
+        val kernel = ReasoningKernel(wrapped, core, tools, executor, skill, sink, synchronizer)
         val before = model.snapshot()
         val started = System.nanoTime()
         val result = kernel.run("core-${task.id}-${System.currentTimeMillis()}", task.prompt, model, null, null, null, null)
@@ -396,7 +426,13 @@ class ReasoningDeviceBench(
         val core = ReasoningCore(RoomBeliefStore(db))
         val executor = ToolExecutor(tools, sink, dir, skill)
         val wrapped = CognitiveKernel(sink, tools, dir, executor)
-        val kernel = ReasoningKernel(wrapped, core, tools, executor, skill, sink)
+        val synchronizer = FlatMemorySynchronizer(
+            reader = KnowledgeFlatMemoryReader(db.knowledgeDao()),
+            store = core.store,
+            maintenance = core.maintenance,
+            workingMemory = core.workingMemory,
+        )
+        val kernel = ReasoningKernel(wrapped, core, tools, executor, skill, sink, synchronizer)
         val first = kernel.run(taskId1, prompt, model, null, null, null, null)
         val second = kernel.run(taskId2, prompt, model, null, null, null, null)
         val stored = db.knowledgeDao().activeRecent(20).any { it.content.contains(note, ignoreCase = true) }

@@ -79,7 +79,11 @@ class ReasoningKernel(
 
         when (action) {
             is Controller.Action.Answer -> {
-                val citations = action.derivation.evidenceIds.distinct().take(8).map {
+                // The citation must point at what a reader can open: the flat
+                // memory row the evidence came from, not the internal evidence
+                // id.
+                val refs = core.citationRefsOf(action.derivation.evidenceIds).take(8)
+                val citations = refs.map {
                     Citation("memory", it, "reasoning proof")
                 }
                 logEpisode(

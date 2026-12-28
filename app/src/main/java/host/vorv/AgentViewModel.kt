@@ -2096,7 +2096,7 @@ class AgentViewModel(
                         val answerMsg = ChatMessage(
                             role = "assistant",
                             content = early.text,
-                            citations = early.derivation.evidenceIds.distinct().take(4).map {
+                            citations = reasoningCore.citationRefsOf(early.derivation.evidenceIds).take(4).map {
                                 host.vorv.tools.Citation("memory", it, "reasoning evidence")
                             },
                             replyTo = trimmed,
@@ -2457,6 +2457,13 @@ class AgentViewModel(
             "$withWeb\n\n${host.vorv.kernel.TaskStatePrompt.section(checkpoint, System.currentTimeMillis())}"
         } else {
             withWeb
+        }
+        // Flat memory -> truth layer, again: this path can be reached without
+        // send() having synced (a resume, a prompt built for a local engine).
+        // A fact stored earlier must be provable before the section is built.
+        // Failure to sync must not stop the task.
+        host.vorv.tools.Attempt.of("sync flat memory before the reasoning prompt section") {
+            flatMemorySynchronizer.sync()
         }
         val reasoning = host.vorv.tools.Attempt.orDefault("build reasoning prompt section", "") {
             reasoningCore.promptSection(newMessage, localEngine)

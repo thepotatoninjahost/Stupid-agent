@@ -123,6 +123,7 @@ class BeliefQueryTool(
         return when (result) {
             is InferenceResult.Proven -> {
                 val ids = result.derivation.evidenceIds.distinct()
+                val refs = core.citationRefsOf(ids)
                 val proof = when (val d = result.derivation) {
                     is host.vorv.reason.Derivation.Rule -> "rule ${d.ruleId} (${d.premises.size} premises)"
                     is host.vorv.reason.Derivation.Fact -> "stored belief"
@@ -134,18 +135,19 @@ class BeliefQueryTool(
                         "confidence ${Controller.format(result.confidence)}; proof: $proof; " +
                         "evidence: ${ids.joinToString(", ")}",
                     durationMs = System.currentTimeMillis() - started,
-                    citation = ids.firstOrNull()?.let { Citation("memory", it, "belief evidence #${it.take(8)}") },
+                    citation = refs.firstOrNull()?.let { Citation("memory", it, "belief evidence #${it.take(8)}") },
                 )
             }
 
             is InferenceResult.Negated -> {
                 val ids = result.derivation.evidenceIds.distinct()
+                val refs = core.citationRefsOf(ids)
                 ToolResult(
                     ok = true,
                     output = "Answer: ${Controller.renderTerm(result.term, true)} " +
                         "confidence ${Controller.format(result.confidence)}; evidence: ${ids.joinToString(", ")}",
                     durationMs = System.currentTimeMillis() - started,
-                    citation = ids.firstOrNull()?.let { Citation("memory", it, "belief evidence #${it.take(8)}") },
+                    citation = refs.firstOrNull()?.let { Citation("memory", it, "belief evidence #${it.take(8)}") },
                 )
             }
 

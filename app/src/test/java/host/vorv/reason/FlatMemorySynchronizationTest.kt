@@ -407,6 +407,46 @@ class FlatMemorySynchronizationTest {
         assertTrue(result.citations.isNotEmpty())
     }
 
+    @Test
+    fun `the answer cites the flat row a reader can open`() = runBlocking {
+        val ownsId = put("Alice owns the bag.")
+        val containsId = put("The bag contains the key.")
+
+        val wrapped = object : host.vorv.kernel.KernelApi {
+            var calls = 0
+            private val flow = kotlinx.coroutines.flow.MutableSharedFlow<host.vorv.kernel.TraceStep>()
+            override val trace: kotlinx.coroutines.flow.SharedFlow<host.vorv.kernel.TraceStep> = flow
+            override suspend fun emitTelemetry(tokensPerSecond: Float, generateMs: Long, engine: String) {}
+            override suspend fun run(
+                taskId: String,
+                prompt: String,
+                llm: host.vorv.llm.Llm,
+                workspaceUri: String?,
+                confirm: (suspend (String) -> Boolean)?,
+                decide: (suspend (String) -> host.vorv.agent.ConsentDecision)?,
+                decidePlan: (suspend (host.vorv.agent.ConsentRequest) -> host.vorv.agent.ConsentDecision)?,
+            ): host.vorv.kernel.KernelApi.TaskResult {
+                calls++
+                return host.vorv.kernel.KernelApi.TaskResult(true, "delegated", 1, emptyList(), 0)
+            }
+        }
+        val kernel = ReasoningKernel(
+            wrapped = wrapped,
+            core = core,
+            tools = emptyList(),
+            toolExecutor = host.vorv.kernel.ToolExecutor(emptyList(), FakeSink(), context.cacheDir),
+            synchronizer = sync,
+        )
+
+        val result = kernel.run("task-1", "Who owns the key?", NoLlm(), null, null, null, null)
+
+        assertTrue(result.answer, result.ok)
+        val refs = result.citations.map { it.ref }
+        // A citation chip resolves a flat memory row. An internal evidence id
+        // resolves nothing a reader can open.
+        assertEquals(setOf(ownsId, containsId), refs.toSet())
+    }
+
     private class FakeSink : host.vorv.kernel.KernelEventSink {
         override suspend fun logEpisode(kind: String, summary: String, detailsJson: String) {}
         override suspend fun insertToolCall(call: host.vorv.data.entity.ToolCall) {}

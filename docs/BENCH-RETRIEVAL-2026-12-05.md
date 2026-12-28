@@ -297,6 +297,12 @@ work.
   `host.vorv.tools.ReasonToolsTest` (18 classes, `FlatMemorySynchronizationTest`
   is 15 of them). The earlier `99 tests` figure covered a wider set that this
   change did not touch. This document reports only the benchmark numbers above.
+- After the same day's later work (the bridge wired into the prompt-build path
+  and into the device bench, and the citation fix): the whole unit suite is
+  `1955 tests, 2 skipped, 0 failures, 0 errors`, and the bridge's own
+  benchmark is `BRIDGE-BENCH total=6 legacy=1/6 bridge=6/6 modelCalls=0`
+  (`FlatMemoryBridgeBenchmarkTest`). The legacy arm there is retrieval only,
+  so its 1/6 is a claim about retrievable text, not about truth.
 
 ## Sources checked
 

@@ -115,6 +115,28 @@ class ReasoningCore(
         return updated
     }
 
+    /**
+     * The reference a reader can open for an evidence id.
+     *
+     * An evidence id is an internal row id; the flat memory row it came from
+     * is what a citation chip can resolve. Evidence that has no flat row (a
+     * user message, a correction) keeps its own id, because there is nothing
+     * else to point at.
+     */
+    fun citationRefOf(evidenceId: String): String? {
+        for (belief in store.all()) {
+            for (evidence in belief.evidence) {
+                if (evidence.id != evidenceId) continue
+                return evidence.citationRef ?: evidence.id
+            }
+        }
+        return null
+    }
+
+    /** The openable references for a proof's evidence, in order, no repeats. */
+    fun citationRefsOf(evidenceIds: List<String>): List<String> =
+        evidenceIds.distinct().mapNotNull { citationRefOf(it) }
+
     fun query(question: String, now: Long = System.currentTimeMillis()): InferenceResult {
         val atom = Extract.question(question)
             ?: return InferenceResult.Unknown("not a factual question")

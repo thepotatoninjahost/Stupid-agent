@@ -313,9 +313,11 @@ and can still read them. No existing memory is deleted or downgraded.
 (`app/src/main/java/host/vorv/reason/FlatMemorySynchronizer.kt`) reads the
 *active* rows of `knowledge` through `FlatMemoryReader` and imports them into
 the belief store as evidence. It runs in the real production path — before the
-early controller decision in `AgentViewModel.send()`, at the start of
-`ReasoningKernel.run()`, and before `BeliefQueryTool` answers — so a fact the
-user stored earlier is provable on the next turn.
+early controller decision in `AgentViewModel.send()`, before the reasoning
+prompt section is built in `AgentViewModel.buildPromptWithContext()`, at the
+start of `ReasoningKernel.run()`, and before `BeliefQueryTool` answers — so a
+fact the user stored earlier is provable on the next turn, and the prompt the
+model sees carries it too.
 
 Its guarantees, each covered by
 `app/src/test/java/host/vorv/reason/FlatMemorySynchronizationTest.kt`:
@@ -339,6 +341,27 @@ when the bridge decides whether it is still active. Retirement therefore does
 not depend on the read window — a row that fell behind 2,000 newer rows is
 still retired when it is forgotten or superseded — and the cost grows with the
 number of rows the bridge imported, not with the size of the table.
+
+**Citations point at the row, not at the evidence.** An evidence id
+(`flat-memory:…`) is an internal row that resolves to nothing a reader can
+open. `ReasoningCore.citationRefsOf(evidenceIds)` resolves each evidence id to
+the flat memory row it came from, and the citations on a reasoning answer
+(`ReasoningKernel`, `AgentViewModel`'s early answer, `BeliefQueryTool`) carry
+that row id. Evidence with no flat row (a user message, a correction) keeps its
+own id, because there is nothing else to point at.
+
+**The bridge measured against the legacy path**
+(`app/src/test/java/host/vorv/reason/FlatMemoryBridgeBenchmarkTest.kt`): six
+cases seeded *only* as flat `knowledge` rows, answered through the real
+`ReasoningKernel` with the model forbidden to run.
+
+```
+BRIDGE-BENCH total=6 legacy=1/6 bridge=6/6 modelCalls=0
+```
+
+The legacy arm is the pre-change retrieval path (`searchFts`/`searchLike`), and
+its "correct" is only a claim that the stored text was retrievable. It cannot
+answer the deduction cases at all: retrieval returns text, not a conclusion.
 
 ---
 
@@ -386,6 +409,8 @@ version that can be tested.
 | `reason/ReasoningPrompt.kt` | budgeted prompt section with evidence ids | `ReasoningPromptTest` |
 | `reason/FlatMemoryReader.kt` | seam over the active `knowledge` rows | `FlatMemorySynchronizationTest` |
 | `reason/FlatMemorySynchronizer.kt` | flat memory → evidence-backed beliefs, with retraction | `FlatMemorySynchronizationTest` |
+| `app/src/test/java/host/vorv/reason/FlatMemoryPromptPathTest.kt` | the prompt-build path syncs before the reasoning section is built | `FlatMemoryPromptPathTest` |
+| `app/src/test/java/host/vorv/reason/FlatMemoryBridgeBenchmarkTest.kt` | flat facts answered with zero model calls vs legacy retrieval | `FlatMemoryBridgeBenchmarkTest` |
 | `tools/ReasonTools.kt` | `belief_assert`, `belief_query`, `belief_retract` | `ReasonToolsTest` |
 | `data/entity/ReasonEntities.kt` | beliefs, evidence, procedures, uses | `ReasonMigrationTest` |
 | `data/dao/ReasonDao.kt` | indexed queries, no destructive operations | `ReasonMigrationTest` |
