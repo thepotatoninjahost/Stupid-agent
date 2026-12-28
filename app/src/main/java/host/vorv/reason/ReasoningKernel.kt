@@ -30,6 +30,7 @@ class ReasoningKernel(
     private val toolExecutor: ToolExecutor,
     private val skillLibrary: SkillLibrary? = null,
     private val eventSink: KernelEventSink? = null,
+    private val synchronizer: FlatMemorySynchronizer? = null,
 ) : KernelApi {
 
     override val trace: SharedFlow<TraceStep> get() = wrapped.trace
@@ -48,6 +49,25 @@ class ReasoningKernel(
         decidePlan: (suspend (host.vorv.agent.ConsentRequest) -> host.vorv.agent.ConsentDecision)?,
     ): KernelApi.TaskResult {
         val goal = SkillLibrary.taskLabel(prompt)
+        // The flat-memory -> truth bridge runs first: a fact the user stored
+        // earlier must be provable before the controller decides to answer.
+        // A failure here must not break the task, so it is logged and the
+        // task continues with whatever the truth layer already holds.
+        synchronizer?.let { sync ->
+            try {
+                val report = sync.sync()
+                if (report.imported > 0 || report.retracted > 0) {
+                    logEpisode(
+                        "flat_memory_sync",
+                        "imported ${report.imported}, retracted ${report.retracted} of ${report.scanned} rows",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logEpisode("reasoning_error", "flat memory sync failed: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
         val action = try {
             core.decide(goal, core.workingMemory, Controller.Budget())
         } catch (e: CancellationException) {

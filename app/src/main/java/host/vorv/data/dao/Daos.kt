@@ -129,6 +129,19 @@ interface KnowledgeDao {
     suspend fun activeAll(): List<KnowledgeEntry>
 
     /**
+     * The newest active rows, with a window. The flat-memory bridge runs on
+     * the turn path, so it must not pull the whole table on every message.
+     */
+    @Query("""
+        SELECT k.* FROM knowledge k
+        WHERE k.forgottenAt IS NULL
+          AND NOT EXISTS (SELECT 1 FROM knowledge s WHERE s.supersedesId = k.id)
+        ORDER BY k.ts DESC
+        LIMIT :limit
+    """)
+    suspend fun activeAll(limit: Int): List<KnowledgeEntry>
+
+    /**
      * Explicit forget. The row stays for audit; every active query excludes it.
      * Returns the number of rows changed (0 when already forgotten or absent).
      */

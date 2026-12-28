@@ -262,9 +262,14 @@ work.
 - This benchmark measures retrieval and checkpoint mechanisms, not a model's
   answers in a live agent session. No on-device or LLM run is claimed.
 - D, N and S assert the evidence a correct answer would need. D4 and D7 now
-  reach that evidence through a real, bounded walk, but no general deduction,
-  truth maintenance or procedure reuse exists. The cases do not claim more
-  than the terminal sentence and, for D7, do not assert the walk's conclusion.
+  reach that evidence through a real, bounded walk. Deduction, truth
+  maintenance and procedure reuse now exist as separate mechanisms
+  (`reason/InferenceEngine.kt`, `reason/TruthMaintenance.kt`,
+  `reason/SkillLibrary.kt`), but **this benchmark does not measure them**: the
+  cases still claim no more than the terminal sentence and, for D7, do not
+  assert the walk's conclusion. The bridge from flat memory into the truth
+  layer (`reason/FlatMemorySynchronizer.kt`, 2026-12-28) is measured by its own
+  focused suite (`FlatMemorySynchronizationTest`), not by these 36 cases.
 - The chain walk reads three sentence shapes, one clause per sentence, and
   only the flat active store. Age is not a limit: each hop queries the index
   for the entity it reached, so an old premise is still a premise. It has no
@@ -287,10 +292,11 @@ work.
   runs on device and is not claimed to have been exercised.
 - The task benchmark's legacy 0/12 is absence of a mechanism, not an execution
   of old code.
-- Focused run after the last change: `99 tests, 0 failures` across
-  `host.vorv.reason.*`, `host.vorv.knowledge.*`,
-  `host.vorv.tools.MemoryRecall*` and `host.vorv.data.MigrationTest`. This
-  document reports only the benchmark numbers above.
+- Focused run after the last change (the flat-memory bridge, 2026-12-28):
+  `72 tests, 0 failures` across `host.vorv.reason.*` and
+  `host.vorv.tools.ReasonToolsTest` (18 classes, `FlatMemorySynchronizationTest`
+  is 15 of them). The earlier `99 tests` figure covered a wider set that this
+  change did not touch. This document reports only the benchmark numbers above.
 
 ## Sources checked
 

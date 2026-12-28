@@ -1,3 +1,63 @@
+## 2026-12-28 (2) — flat memory and the truth layer are finally connected: a stored fact is provable, and a forgotten one stops being provable
+
+**The gap this closes.** The reasoning core kept beliefs in its own Room tables and the associative memory in `knowledge`, and nothing joined them. A fact the user had asked Vorv to remember was retrievable by meaning (`memory_recall`) and *not* provable: `belief_query` would say Unknown, and the controller could not answer from it. Retrieval reachability was not truth maintenance, and a stored fact did not enter the truth layer at all. `docs/PLAN-REASONING-CORE.md` §7 had said the core "imports their rows on first run"; that had never been built.
+
+**What was built.** Two files and three wirings:
+
+- `app/src/main/java/host/vorv/reason/FlatMemoryReader.kt` — the seam. `FlatFact`, the `FlatMemoryReader` interface, and `KnowledgeFlatMemoryReader`, which maps `KnowledgeDao.activeAll()` (not forgotten, not superseded) to flat facts. The truth layer never touches the `knowledge` table directly, so the same import logic runs against Room in production and against a list in a test.
+- `app/src/main/java/host/vorv/reason/FlatMemorySynchronizer.kt` — the bridge. It imports active `knowledge` rows into the belief store as evidence.
+- `AgentViewModel` owns ONE synchronizer for the process and syncs before the early controller decision in `send()`; `ReasoningKernel.run` syncs before the controller decides; `BeliefQueryTool` syncs before it answers. A sync failure is logged and the task continues — it never breaks a turn.
+
+**What the bridge actually guarantees**, each covered by a test that fails when the guarantee is removed (the mutations and their results are below):
+
+- Only active rows are imported, and only from `memory_write` and `user-correction`. Lesson prose (`JobLessons`, "App job for …: planned …. Outcome: ….") and unknown sources are left alone: the importer rejects a row whose value carries a clause marker, so a sentence the model wrote is not mistaken for a relation.
+- Every imported evidence row cites the flat row's own id, so an answer traces back to the row it came from. The evidence id is deterministic — `flat-memory:<hex(rowId)>:<hex(termKey)>` — so a refresh imports nothing twice and never inflates a confidence.
+- A row that is forgotten or superseded has its imported evidence retracted, so an answer derived from it stops being provable. The evidence row stays in the store as history; retraction stamps it, it does not delete it (`TruthMaintenance`).
+- A row edited in place (same id, new content) retires the statement it no longer makes and imports the new one. This was a real gap found while writing the tests: an in-place edit keeps the row active, so the "row is no longer active" rule alone did not catch it.
+- A statement already backed by USER/CORRECTION evidence, or by the same flat row, is not counted a second time. One piece of evidence, not two. This matters because the production path sees the same sentence twice: once as the user's own statement and once as the `memory_write` row it produced, and `ReasoningCore.observeToolResult` already records the tool side of that.
+
+**The citation defect found on the way.** `AgentViewModel.observeToolResult` passed `citationRef = call.id` — the persisted tool-call id, which points at nothing a reader can open — while `MemoryWriteTool` prints the flat row's own id in its output (`Stored memory: 'topic' (id=…)`). `ReasoningCore.observeToolResult` now prefers the id parsed from the output and falls back to the caller's ref. The call site no longer passes the tool-call id at all.
+
+**Tests.** `app/src/test/java/host/vorv/reason/FlatMemorySynchronizationTest.kt`, 15 tests, against the real Room database and the real classes: import and derivation (`alice|owns|key` from ownership + containment), deterministic evidence and citations, idempotent refresh, a fresh process not re-importing, forgetting invalidating a derived answer, supersession retiring the old premise, an in-place edit retiring the old statement, a row edited back becoming provable again, a row forgotten outside the read window still losing its evidence, the user's own statement not counted twice, a `memory_write` already observed by the tool not counted twice, a row imported first not counted again when the tool is observed later, lesson prose not imported, an unknown source left alone, an imported fact reaching the real prompt section, and a stored fact answering through the **real `ReasoningKernel`** with the model forbidden to run.
+
+**The ordering defect found on the way.** The bridge runs *before* the controller decides; the task's tool calls are observed *after* the task ends. So the same `memory_write` row reaches the belief store twice from two directions, and only one of the two orders was covered at first. `ReasoningCore.observeToolResult` now skips a statement whose term already has active evidence citing the same flat row id, and the bridge skips a row whose statement already has evidence citing it. One piece of evidence, not two — in either order.
+
+**The cost of the bridge, measured by reading the code rather than by guessing.** The first version read `KnowledgeDao.activeAll()` — every active row, no window — on every turn. That is a whole-table read on the message path, and it grows with the user's memory. The reader now reads the newest 2,000 active rows for the import, and asks about each *imported* row individually (`getActive(id)`, an indexed primary-key lookup) when it decides whether that row is still active. Retirement therefore does not depend on the read window: a row that fell behind 2,000 newer rows is still retired when it is forgotten or superseded, and a test proves it by pushing a row out of the window and forgetting it. The number of lookups is the number of rows the bridge imported, not the size of the table.
+
+**What was run, and what came back.**
+
+```
+./gradlew :app:testDebugUnitTest --tests 'host.vorv.reason.*' --tests 'host.vorv.tools.ReasonToolsTest'
+```
+
+72 tests, 0 failures across 18 classes (`FlatMemorySynchronizationTest` 15, `ReasoningKernelTest` 4, `ReasoningCoreTest` 5, `ReasoningEchoTest` 2, `ReasoningRewriteTest` 1, `ReasonToolsTest` 3, and the rest of the reason package). The retrieval benchmark is unchanged: `BENCH total legacy=18/36 improved=36/36`, `TASKBENCH total legacy=0/12 improved=12/12`.
+
+The whole unit suite was run afterwards as well, because `AgentViewModel` and `ToolRoster` are on the path of every other test:
+
+```
+./gradlew :app:testDebugUnitTest
+```
+
+1951 tests, 2 skipped, 0 failures, 0 errors across 356 classes.
+
+**The mutations, and why they matter.** Each guarantee was broken on purpose and the suite was run again, because a passing test proves nothing until it has been seen to fail:
+
+| Mutation | Result |
+|---|---|
+| flat import disabled | 4 tests failed (import/deduction, forgetting, supersession, kernel answer) |
+| retirement of inactive rows disabled | 3 tests failed (forgetting, supersession, the row outside the window) |
+| user-echo guard disabled | 1 test failed (the user's own statement) |
+| row-id echo guard disabled | 1 test failed (the tool-observed `memory_write`) |
+| in-place-edit retraction disabled | 1 test failed (the edited row) |
+| tool-side row check disabled | 1 test failed (the observed-after-import order) |
+| dedup against all evidence instead of active evidence | 1 test failed (the row edited back) |
+
+Two mutations are worth naming because they did **not** fail, and that was informative. `if (false) return false` in front of the row-id echo check changed nothing, because the line below it still did the work — the guard was proved by disabling *both* checks. Removing the deterministic-evidence-id check also passed, because Room's `OnConflictStrategy.REPLACE` on the evidence table keeps the row count at one even when the same evidence is appended twice. The test was strengthened to assert the truth value (`0.9 * SCALE`), which is what a double count would actually change; with that, the guard is covered.
+
+**Limits, stated plainly.** The importer reads the extractor (`Extract.userMessage`) and so inherits its grammar: only the relations `located-in`, `owns`, `contains`, `needs`, `links-to`, `part-of`, `is-a` and `is` become beliefs, and only short, single-clause sentences. A flat row the extractor cannot parse is not imported and no belief is made of it — that is a limit of the grammar, not a silent failure, but it is a limit. Only `memory_write` and `user-correction` are imported; rows written by other writers (`app-job`, `web_fetch`, `chat-learned`) are deliberately left alone. The bridge reads the newest 2,000 active rows on every turn and asks about each imported row individually; that cost grows with the number of rows it has imported, and it has not been measured on the phone. The flat row's own id reaches the truth layer through the tool's own output (`Stored memory: 'topic' (id=…)`); if a writer's output did not carry that id, the citation would fall back to the tool-call id and the row could be counted twice — the only writer today is `MemoryWriteTool`, whose output format is fixed, but that dependency is real. Nothing here is a phone result: the owner's Galaxy S25 is the final check and only the owner can run it.
+
+**Not done, and not claimed.** No commit, no push, no release, and nothing on the owner's phone or GitHub was touched.
+
 ## 2026-12-28 — the fixes reach `origin/main`, CI builds green, and a rotated proot pin is repaired
 
 **What was done.** The owner supplied a fine-grained GitHub PAT and said: "Now use this pat to commit push and build with GitHub." The branch was pushed, CI ran, and the release was published. Two things were found on the way and are recorded here in full, because one of them was a real defect that only the CI run could show.

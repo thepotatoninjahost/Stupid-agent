@@ -309,6 +309,37 @@ The existing `knowledge` and `knowledge_nodes` tables are not replaced. They
 remain the fast associative layer; the new core imports their rows on first run
 and can still read them. No existing memory is deleted or downgraded.
 
+**The bridge (as implemented, 0.9.x):** `FlatMemorySynchronizer`
+(`app/src/main/java/host/vorv/reason/FlatMemorySynchronizer.kt`) reads the
+*active* rows of `knowledge` through `FlatMemoryReader` and imports them into
+the belief store as evidence. It runs in the real production path — before the
+early controller decision in `AgentViewModel.send()`, at the start of
+`ReasoningKernel.run()`, and before `BeliefQueryTool` answers — so a fact the
+user stored earlier is provable on the next turn.
+
+Its guarantees, each covered by
+`app/src/test/java/host/vorv/reason/FlatMemorySynchronizationTest.kt`:
+
+- only active rows are imported, and only from fact-writing sources
+  (`memory_write`, `user-correction`); lesson prose and unknown sources are
+  left alone;
+- every imported evidence row cites the flat row's own id, and its evidence id
+  is deterministic (`flat-memory:<hex(rowId)>:<hex(termKey)>`), so a refresh
+  imports nothing twice and never inflates a confidence;
+- a row that is forgotten or superseded has its imported evidence retracted, so
+  an answer derived from it stops being provable (the evidence row stays in the
+  store as history); a row edited in place retires the statement it no longer
+  makes, and a row edited back becomes provable again;
+- a statement already backed by USER/CORRECTION evidence, or by the same flat
+  row, is not counted a second time — one piece of evidence, not two.
+
+The read is bounded: the newest 2,000 active rows are read for the import, and
+each *imported* row is then asked about by id (an indexed primary-key lookup)
+when the bridge decides whether it is still active. Retirement therefore does
+not depend on the read window — a row that fell behind 2,000 newer rows is
+still retired when it is forgotten or superseded — and the cost grows with the
+number of rows the bridge imported, not with the size of the table.
+
 ---
 
 ## 8. Skill library
@@ -353,6 +384,8 @@ version that can be tested.
 | `kernel/ToolExecutor.kt` | the kernel’s dispatch block, extracted and shared | `ToolExecutorTest` |
 | `reason/Extract.kt` | text/tool output → candidate beliefs, no silent writes | `ExtractTest` |
 | `reason/ReasoningPrompt.kt` | budgeted prompt section with evidence ids | `ReasoningPromptTest` |
+| `reason/FlatMemoryReader.kt` | seam over the active `knowledge` rows | `FlatMemorySynchronizationTest` |
+| `reason/FlatMemorySynchronizer.kt` | flat memory → evidence-backed beliefs, with retraction | `FlatMemorySynchronizationTest` |
 | `tools/ReasonTools.kt` | `belief_assert`, `belief_query`, `belief_retract` | `ReasonToolsTest` |
 | `data/entity/ReasonEntities.kt` | beliefs, evidence, procedures, uses | `ReasonMigrationTest` |
 | `data/dao/ReasonDao.kt` | indexed queries, no destructive operations | `ReasonMigrationTest` |

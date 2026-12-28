@@ -177,6 +177,20 @@ class AgentViewModel(
         host.vorv.reason.RoomProcedureStore(db),
     )
 
+    /**
+     * The bridge between flat memory and the truth layer
+     * (docs/PLAN-REASONING-CORE.md §7): active `knowledge` rows become
+     * evidence-backed beliefs, and a row that is forgotten or superseded loses
+     * its evidence again. ONE instance for the whole process, so the bridge
+     * cannot import the same row twice through two caches.
+     */
+    internal val flatMemorySynchronizer = host.vorv.reason.FlatMemorySynchronizer(
+        reader = host.vorv.reason.KnowledgeFlatMemoryReader(db.knowledgeDao()),
+        store = reasoningCore.store,
+        maintenance = reasoningCore.maintenance,
+        workingMemory = reasoningCore.workingMemory,
+    )
+
     private val tools: List<host.vorv.tools.Tool> = buildToolRoster()
 
     private val outputDir = File(appContext.cacheDir, "tool_outputs")
@@ -239,6 +253,7 @@ class AgentViewModel(
             toolExecutor = sharedToolExecutor,
             skillLibrary = skillLibrary,
             eventSink = kernelEventSink,
+            synchronizer = flatMemorySynchronizer,
         )
     }
 
@@ -2063,6 +2078,12 @@ class AgentViewModel(
                 host.vorv.tools.Attempt.of("learn user statement with reasoning core") {
                     reasoningCore.ingestUserMessage(trimmed, taskId = task.id)
                 }
+                // Flat memory -> truth layer: a fact stored earlier must be
+                // provable before the controller decides. Failure to sync must
+                // not stop the task.
+                host.vorv.tools.Attempt.of("sync flat memory into the reasoning core") {
+                    flatMemorySynchronizer.sync()
+                }
                 val early = host.vorv.tools.Attempt.of("ask reasoning controller") {
                     reasoningCore.decide(
                         trimmed,
@@ -2281,7 +2302,6 @@ class AgentViewModel(
                             output = call.outputJson,
                             ok = call.exitCode == 0,
                             taskId = task.id,
-                            citationRef = call.id,
                             now = call.ts,
                         )
                     }

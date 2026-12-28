@@ -148,7 +148,10 @@ class ReasoningCore(
         val content = extractContent(inputJson) ?: return emptyList()
         val extraction = Extract.userMessage(content)
         if (extraction.statements.isEmpty()) return emptyList()
-        val ref = citationRef ?: Regex("id=([A-Za-z0-9_-]+)").find(output)?.groupValues?.get(1)
+        // The memory id in the tool's own output is the flat row the fact was
+        // written to; the caller's citationRef may be the tool-call id, which
+        // points at nothing a reader can open. Prefer the row id.
+        val ref = Regex("id=([A-Za-z0-9_-]+)").find(output)?.groupValues?.get(1) ?: citationRef
         val changed = mutableListOf<Belief>()
         for (statement in extraction.statements) {
             // A memory_write made in the same task that merely echoes the
@@ -161,6 +164,13 @@ class ReasoningCore(
                     it.negated == statement.negated
             }
             if (echoedFromSameTask) continue
+            // The flat-memory bridge may have imported this very row already
+            // (it runs before the controller decides, this observation runs
+            // after the task). The same row cited twice is one piece of
+            // evidence, not two.
+            if (ref != null && existing != null && existing.activeEvidence().any {
+                it.citationRef == ref && it.negated == statement.negated
+            }) continue
             changed += assert(
                 term = statement.term,
                 source = EvidenceSource.TOOL,

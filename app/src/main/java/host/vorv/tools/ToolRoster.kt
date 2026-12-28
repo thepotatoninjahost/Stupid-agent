@@ -72,7 +72,7 @@ internal fun AgentViewModel.buildToolRoster(): List<Tool> {
         MemoryRecallTool(db, meaning, meaningOn)
     },
     BeliefAssertTool(reasoningCore),
-    BeliefQueryTool(reasoningCore),
+    BeliefQueryTool(reasoningCore, flatMemorySynchronizer),
     BeliefRetractTool(reasoningCore),
     MemoryWebTool(db.knowledgeGraphDao(), webMeaning),
     patched("host.vorv.tools.JsExecTool") { JsExecTool() },

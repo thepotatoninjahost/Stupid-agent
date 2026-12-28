@@ -79,6 +79,7 @@ class BeliefAssertTool(
 
 class BeliefQueryTool(
     private val core: ReasoningCore,
+    private val synchronizer: host.vorv.reason.FlatMemorySynchronizer? = null,
     private val now: () -> Long = System::currentTimeMillis,
 ) : Tool {
     override val name = "belief_query"
@@ -105,6 +106,18 @@ class BeliefQueryTool(
                 ok = false, output = "", error = "question is required", stderr = "question is required",
                 durationMs = System.currentTimeMillis() - started,
             )
+        }
+        // A fact stored in flat memory but never imported must still be
+        // provable here: refresh the bridge before answering.
+        synchronizer?.let { sync ->
+            try {
+                sync.sync()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The bridge is best effort: answer from what the truth layer
+                // already holds rather than failing the query.
+            }
         }
         val result = core.query(question, now())
         return when (result) {
