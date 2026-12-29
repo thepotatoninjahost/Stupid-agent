@@ -29,17 +29,21 @@ class PatchRegistryTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
 
     @Test
-    fun `the dispatch surface is exactly the 20 dispatchable classes`() {
+    fun `the dispatch surface is exactly the 21 dispatchable classes`() {
         // Night session 2026-11-08: 18 → 19 — crash_logs joined the patchable
         // surface (the agent's eyes on its own crash evidence).
         // 2026-11-28: 19 → 20 — self_update joined it (the tool that changes
         // Vorv's own source and installs the rebuilt app; it must be
         // repairable by the same pipeline it uses).
-        assertEquals(20, PatchRegistry.DISPATCH_BASES.size)
+        // 2026-12-29: 20 → 21 — file_delete joined it, beside the other three
+        // file tools: it changes the owner's files, so a broken build of it
+        // must be repairable by the same pipeline they use.
+        assertEquals(21, PatchRegistry.DISPATCH_BASES.size)
         assertTrue(PatchRegistry.isPatchableClass("host.vorv.tools.ShellTool"))
         assertTrue(PatchRegistry.isPatchableClass("host.vorv.tools.SelfFixTool"))
         assertTrue(PatchRegistry.isPatchableClass("host.vorv.tools.SelfUpdateTool"))
         assertTrue(PatchRegistry.isPatchableClass("host.vorv.tools.CrashLogsTool"))
+        assertTrue(PatchRegistry.isPatchableClass("host.vorv.tools.FileDeleteTool"))
         assertTrue(PatchRegistry.isPatchableClass("host.vorv.kernel.CognitiveKernel"))
         assertTrue(PatchRegistry.isPatchableClass("host.vorv.healer.HealingAgent"))
     }

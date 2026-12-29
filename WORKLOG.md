@@ -1,3 +1,122 @@
+## 2026-12-29 — Vorv can delete, and a tool that ran out of budget is taken off the table instead of being offered again
+
+**The field failure, as it happened.** The owner asked Vorv to "delete the wifi
+scanner". Vorv had no tool that could delete anything: the roster had
+`file_list`, `file_read` and `file_write`, and no `file_delete`. So the model
+did the only thing it could — it read files, over and over, to understand what
+the "wifi scanner" was. Forty-three rounds later the task died with:
+
+> "I stopped because I kept calling tools whose budget for this task was already
+> used up (3 calls in a row). Nothing was executed for those calls."
+
+Two defects, not one:
+
+1. **The tool did not exist.** There was nothing to call.
+2. **The exhausted tool stayed advertised.** `ToolExecutor` refuses a call to a
+   tool that has used its per-task budget (`rateCounts` vs `maxCallsPerTask`),
+   but the kernel kept that tool in the roster it offers the model every round.
+   The model was therefore being *invited* to call a tool that could not run,
+   over and over, until the stuck-guard gave up. The old guard counted three
+   consecutive rate-limited calls and killed the task — which is what the owner
+   saw.
+
+**What changed.**
+
+- **`file_delete` exists now** (`app/src/main/java/host/vorv/tools/FileDeleteTool.kt`).
+  It works on both sides Vorv can see: the folder granted in the Files tab
+  (SAF) and Vorv's own Linux computer. It refuses a folder unless the model
+  passes `recursive=true`; it never deletes a base folder (the workspace root,
+  the guest home, the computer root); it removes children before their parent,
+  because a provider refuses a non-empty folder; and it reports the real count
+  of files and folders that went, so a name the model reports is a name that
+  is really gone.
+- **Consent is the same gate as everywhere else** (docs/RULES.md): the model
+  writes the five plain-English lines (what, why, what it touches, what can go
+  wrong, how it will prove it), the owner accepts or denies. No plan means no
+  dialog and no delete. A denial deletes nothing and says so.
+- **The computer side** went through `ComputerFiles.deleteOutcome`, with
+  `resolveForDelete` / `existsForDelete` added beside it. The symlink trap was
+  found and closed here: canonicalising the whole path would let a symlink
+  named as the target delete its *destination's* tree. The parent is
+  canonicalised, the final component is not, and a final component that is a
+  symlink is removed as the link itself.
+- **An exhausted tool is withdrawn** (`app/src/main/java/host/vorv/kernel/CognitiveKernel.kt`).
+  `toolSpecs` is now mutable: on the first rate-limited result for a tool the
+  kernel removes that tool from the roster it offers the model, tells the model
+  in plain words that the tool has used up its budget and will not run again,
+  and asks it to do the rest of the job with the tools that are left.
+- **The stuck-guard still holds, and now means what it says.** A model that
+  keeps calling a tool it was *told* is gone is still stopped and the owner is
+  still asked. Several such calls inside ONE model reply are not blamed on the
+  model: they all arrive before the model could have seen the note. The
+  three-call stop also still fires for a model that burns a tool's whole budget
+  and keeps asking for it in the same reply.
+
+**Tests, and the mutation that proves them.**
+
+| File | What it covers |
+|---|---|
+| `tools/FileDeleteToolTest.kt` (7) | the computer side: an approved delete really removes the file and counts it; no plan deletes nothing and asks no one; a denial deletes nothing; a folder needs `recursive=true`; a recursive folder delete removes the tree; a path that is not there is "not found" and asks nobody; the guest home is never deleted |
+| `tools/FileDeletePhoneTest.kt` (7) | the phone side, over real `DocumentFile` trees (`DocumentFile.fromFile`): approved delete removes and counts; a folder without `recursive` is refused and kept whole; a recursive folder delete removes the tree; a denial deletes nothing; no plan deletes nothing; a missing path is reported as not found; a nested path is walked and its folder survives |
+| `project/ComputerFilesDeleteTest.kt` (8) | the computer filesystem: file removed; folder refused without `recursive`; folder removed with it; the base folder is never deleted; the guest home is never deleted; a path escape is refused; a missing path is not found; a symlink out of the computer is removed as a link and its target survives |
+| `kernel/ExhaustedToolWithdrawalTest.kt` (5) | the exhausted tool is not in the next roster the model is offered; the first exhausted call does not stop the task and the model can finish with another tool; the model is told in plain words; calling a withdrawn tool three times in a row still stops and asks the owner; several exhausted calls in one reply are not counted as the model ignoring the note |
+
+The mutation: the old `CognitiveKernel.kt` was restored with the new tests in
+place. **5 tests completed, 3 failed** — the exhausted tool was still offered,
+the model was not told it had been removed, and the known-withdrawn safeguard
+did not have the new behaviour. The new kernel was put back afterwards.
+
+**Two existing tests were changed, and why.** Both changed because the fix
+changed what the kernel promises, and neither expectation was weakened:
+
+- `CoreFaults0951Test` ("a tool whose budget is used up stops the task after
+  three calls") was red after the fix: with the old counting, the first
+  rate-limited call was not counted, so three *further* calls were needed and
+  the fourth script line was never reached. The fix now counts that first call
+  too, so the same three-call stop fires on the same third call. The test is
+  green again and the stop still means "three calls in a row".
+- `PatchRegistryTest` pinned the patchable dispatch surface at exactly 20
+  classes. `file_delete` joined that surface beside the other three file
+  tools, so the pin is now 21, with the date and the reason in the test.
+
+**What was run, and what came back.**
+
+```
+LANG=C.UTF-8 LC_ALL=C.UTF-8 ./gradlew --no-daemon --max-workers=1 \
+  -Dorg.gradle.jvmargs="-Xmx1400m -XX:MaxMetaspaceSize=512m" \
+  :app:testDebugUnitTest
+```
+
+```
+1998 tests, 0 failures, 0 errors
+```
+
+(The suite was 1971 tests before this work; the 27 new ones are the four files
+above. `LANG=C.UTF-8` is required: the shell had no UTF-8 locale, and a test
+class name containing an em dash then fails to compile with
+`InvalidPathException: Malformed input or input contains unmappable
+characters`.)
+
+**Sources.** Android's Storage Access Framework guide — "If the document's
+`Document.COLUMN_FLAGS` contains `SUPPORTS_DELETE`, you can delete the
+document", and the `ACTION_OPEN_DOCUMENT_TREE` grant of "access to all the
+files and sub-directories within that directory"
+(https://developer.android.com/training/data-storage/shared/documents-files);
+`DocumentFile.delete()` — "Deletes this file. Note that this method does *not*
+throw `IOException` on failure. Callers must check the return value."
+(https://developer.android.com/reference/androidx/documentfile/provider/DocumentFile).
+Both pages were read today; the quotes are verbatim. The `DocumentFile` page
+is also the source of the "children before parents" rule: a provider refuses a
+non-empty folder, so the tree is emptied from the leaves up.
+
+**Not claimed.** No phone was touched and nothing on the owner's device was
+read or changed. The phone-side test covers the tree mechanics through
+`DocumentFile.fromFile`, which is the raw-file implementation; the parts only
+a real storage provider exercises — tree URIs, `SUPPORTS_DELETE` flags, a
+revoked grant, a provider that renames on delete — are **not** covered and
+must be checked on the owner's Galaxy S25 by the owner. The real delete flow
+on the granted folder has not been run on a device.
+
 ## 2026-12-28 (6) — an old stored fact was unreachable: the bridge now has a durable import queue
 
 **The gap this closes.** The flat-memory bridge read the *newest 2,000 active rows* of `knowledge` on every turn and called that the flat memory. That was a correctness hole wearing a performance hat: a row behind 2,000 newer ones was never offered to the truth layer again, so a fact the user had stored could never become provable, no matter how many turns went by. A memory that is stored and unreachable is worse than a memory that was never stored, because the user believes it is there.

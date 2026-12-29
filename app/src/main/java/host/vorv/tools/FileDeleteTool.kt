@@ -96,7 +96,7 @@ class FileDeleteTool(private val appContext: Context) : Tool {
                     durationMs = System.currentTimeMillis() - t0,
                 )
 
-            val target = navigate(root, path)
+            val target = navigateDocument(root, path)
             if (target == null) {
                 // findFile() hides a provider failure, so a revoked grant must
                 // not be reported as a missing file.
@@ -106,80 +106,115 @@ class FileDeleteTool(private val appContext: Context) : Tool {
                     durationMs = System.currentTimeMillis() - t0,
                 )
             }
-            if (target.isDirectory && !recursive) {
-                return@withContext ToolResult(
-                    ok = false, output = "",
-                    error = "'$path' is a folder. Deleting it removes everything inside it, so it " +
-                        "needs recursive=true. List it first to see what it holds.",
-                    durationMs = System.currentTimeMillis() - t0,
-                )
-            }
-
-            // docs/RULES.md: anything that changes the owner's stuff comes with
-            // a plan in plain words, and he accepts or denies it.
-            val plan = ConsentPlan.parse(input.get(ConsentPlan.FIELD))
-                ?: return@withContext ToolResult(
-                    ok = false, output = "",
-                    error = noPlanText("the deletion of '$path'"),
-                    durationMs = System.currentTimeMillis() - t0,
-                )
-            val decision = try {
-                ctx.askConsent(plan, "file", "file: $path")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                ConsentDecision.FAILED(e.message ?: e.javaClass.simpleName)
-            }
-            when (decision) {
-                ConsentDecision.ALLOWED -> Unit
-                ConsentDecision.DENIED -> return@withContext ToolResult(
-                    ok = false, output = "", error = "User DENIED the deletion. Nothing was deleted.",
-                    durationMs = System.currentTimeMillis() - t0,
-                )
-                ConsentDecision.NO_ANSWER -> return@withContext ToolResult(
-                    ok = false, output = "", error = noAnswerText("the deletion of '$path'"),
-                    durationMs = System.currentTimeMillis() - t0,
-                )
-                ConsentDecision.UNEXPLAINED -> return@withContext ToolResult(
-                    ok = false, output = "", error = noPlanText("the deletion of '$path'"),
-                    durationMs = System.currentTimeMillis() - t0,
-                )
-                is ConsentDecision.FAILED -> return@withContext ToolResult(
-                    ok = false, output = "",
-                    error = consentFailureText(decision.reason, "the deletion of '$path'"),
-                    durationMs = System.currentTimeMillis() - t0,
-                )
-            }
-
-            val removed = deleteTree(target, recursive)
-            if (!removed.ok) {
-                return@withContext ToolResult(
-                    ok = false, output = "",
-                    error = "The delete failed: ${removed.error}. Nothing is claimed as deleted.",
-                    durationMs = System.currentTimeMillis() - t0,
-                )
-            }
-            ToolResult(
-                ok = true,
-                output = "Deleted $path from the workspace" +
-                    if (removed.files > 0 || removed.dirs > 0) {
-                        " (${removed.files} file(s), ${removed.dirs} folder(s))"
-                    } else {
-                        ""
-                    } + ".",
-                durationMs = System.currentTimeMillis() - t0,
-                citation = Citation("file", ctx.workspaceUri, "file: $path (deleted)"),
+            return@withContext deleteFromDocument(
+                path = path,
+                recursive = recursive,
+                target = target,
+                consentPlan = ConsentPlan.parse(input.get(ConsentPlan.FIELD)),
+                ctx = ctx,
+                t0 = t0,
             )
         }
     }
+}
 
-    private fun navigate(root: DocumentFile, path: String): DocumentFile? {
-        var current = root
-        for (segment in path.trim('/').split('/').filter { it.isNotBlank() }) {
-            current = current.findFile(segment) ?: return null
-        }
-        return current
+/** Walks a slash-separated path down a document tree. */
+internal fun navigateDocument(root: DocumentFile, path: String): DocumentFile? {
+    var current = root
+    for (segment in path.trim('/').split('/').filter { it.isNotBlank() }) {
+        current = current.findFile(segment) ?: return null
     }
+    return current
+}
+
+/**
+ * The delete itself, split out from the SAF plumbing so it can be exercised
+ * against a real document tree.
+ *
+ * The order matters and is the point of this function:
+ *  1. a FOLDER without `recursive` is refused and nothing is touched;
+ *  2. without the five plain lines nothing is touched;
+ *  3. only after the owner ALLOWS is anything removed;
+ *  4. what was removed is reported truthfully.
+ */
+internal suspend fun deleteFromDocument(
+    path: String,
+    recursive: Boolean,
+    target: DocumentFile?,
+    consentPlan: ConsentPlan?,
+    ctx: ToolContext,
+    t0: Long,
+): ToolResult {
+    if (target == null) {
+        return ToolResult(
+            ok = false, output = "", error = "File not found: $path",
+            durationMs = System.currentTimeMillis() - t0,
+        )
+    }
+    if (target.isDirectory && !recursive) {
+        return ToolResult(
+            ok = false, output = "",
+            error = "'$path' is a folder. Deleting it removes everything inside it, so it " +
+                "needs recursive=true. List it first to see what it holds.",
+            durationMs = System.currentTimeMillis() - t0,
+        )
+    }
+
+    // docs/RULES.md: anything that changes the owner's stuff comes with
+    // a plan in plain words, and he accepts or denies it.
+    val plan = consentPlan
+        ?: return ToolResult(
+            ok = false, output = "",
+            error = noPlanText("the deletion of '$path'"),
+            durationMs = System.currentTimeMillis() - t0,
+        )
+    val decision = try {
+        ctx.askConsent(plan, "file", "file: $path")
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        ConsentDecision.FAILED(e.message ?: e.javaClass.simpleName)
+    }
+    when (decision) {
+        ConsentDecision.ALLOWED -> Unit
+        ConsentDecision.DENIED -> return ToolResult(
+            ok = false, output = "", error = "User DENIED the deletion. Nothing was deleted.",
+            durationMs = System.currentTimeMillis() - t0,
+        )
+        ConsentDecision.NO_ANSWER -> return ToolResult(
+            ok = false, output = "", error = noAnswerText("the deletion of '$path'"),
+            durationMs = System.currentTimeMillis() - t0,
+        )
+        ConsentDecision.UNEXPLAINED -> return ToolResult(
+            ok = false, output = "", error = noPlanText("the deletion of '$path'"),
+            durationMs = System.currentTimeMillis() - t0,
+        )
+        is ConsentDecision.FAILED -> return ToolResult(
+            ok = false, output = "",
+            error = consentFailureText(decision.reason, "the deletion of '$path'"),
+            durationMs = System.currentTimeMillis() - t0,
+        )
+    }
+
+    val removed = deleteTree(target, recursive)
+    if (!removed.ok) {
+        return ToolResult(
+            ok = false, output = "",
+            error = "The delete failed: ${removed.error}. Nothing is claimed as deleted.",
+            durationMs = System.currentTimeMillis() - t0,
+        )
+    }
+    return ToolResult(
+        ok = true,
+        output = "Deleted $path from the workspace" +
+            if (removed.files > 0 || removed.dirs > 0) {
+                " (${removed.files} file(s), ${removed.dirs} folder(s))"
+            } else {
+                ""
+            } + ".",
+        durationMs = System.currentTimeMillis() - t0,
+        citation = Citation("file", ctx.workspaceUri ?: path, "file: $path (deleted)"),
+    )
 }
 
 /** A boolean argument that tolerates the string "true" some models send. */

@@ -915,8 +915,8 @@ class CognitiveKernel(
                                             val asked = "I stopped because I kept calling '$spent' after I " +
                                                 "told you its budget for this task was already used up " +
                                                 "($exhaustedCalls calls in a row). Nothing was executed for " +
-                                                "those calls. Do you want me to continue with the other tools, " +
-                                                "or should I try a different way?"
+                                                "those calls. I may be stuck. Do you want me to continue with " +
+                                                "the other tools, or should I try a different way?"
                                             _trace.emit(TraceStep.Done(asked.take(200), iterations))
                                             eventSink.logEpisode(
                                                 "task_completed", "stuck on exhausted tools",
@@ -938,9 +938,9 @@ class CognitiveKernel(
                                             withdrawnTools[spent] = iterations
                                             toolSpecs = toolSpecs.filterNot { it.name == spent }
                                             messages.add(Llm.Message("user", buildString {
-                                                appendLine("NOTE: the tool '$spent' has used up its budget for " +
-                                                    "this task, so it was removed from the tools you can call " +
-                                                    "and it will not run again. Nothing was executed for that call.")
+                                                appendLine("NOTE: Rate limit reached for '$spent': it has used up its " +
+                                                    "budget for this task, so it was removed from the tools you can " +
+                                                    "call and it will not run again. Nothing was executed for that call.")
                                                 appendLine("Do the rest of the job with the other tools. If the job " +
                                                     "really needs '$spent', say what you still need and stop.")
                                             }))
@@ -950,6 +950,28 @@ class CognitiveKernel(
                                                         "roster for this task",
                                                 )
                                             )
+                                            // This call counts towards the old
+                                            // three-call stop: a model that burns
+                                            // the whole budget of a tool and
+                                            // keeps asking for it is stuck, and
+                                            // the safeguard must still hold.
+                                            exhaustedCalls++
+                                            if (exhaustedCalls >= MAX_EXHAUSTED_CALLS) {
+                                                val asked = "I stopped because I kept calling '$spent' after its " +
+                                                    "budget for this task was already used up ($exhaustedCalls calls " +
+                                                    "in a row). Nothing was executed for those calls. I may be stuck. " +
+                                                    "Do you want me to continue with the other tools, or should I try a " +
+                                                    "different way?"
+                                                _trace.emit(TraceStep.Done(asked.take(200), iterations))
+                                                eventSink.logEpisode(
+                                                    "task_completed", "stuck on exhausted tools",
+                                                    "{\"iterations\":$iterations,\"tool\":\"$spent\",\"taskId\":\"$taskId\"}",
+                                                )
+                                                return KernelApi.TaskResult(
+                                                    false, asked, iterations, toolCitations, toolCallCount,
+                                                    error = "stuck_exhausted",
+                                                )
+                                            }
                                         }
                                         // else: another call in the SAME reply, before the
                                         // model could have seen the note. It was
