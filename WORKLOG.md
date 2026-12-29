@@ -109,6 +109,12 @@ Both pages were read today; the quotes are verbatim. The `DocumentFile` page
 is also the source of the "children before parents" rule: a provider refuses a
 non-empty folder, so the tree is emptied from the leaves up.
 
+**Pushed.** `eb443c05` is on `origin/main`. GitHub Actions: "Push on main"
+and "Build Vorv APK" both green for that commit (the APK job's two jobs,
+"Build debug + release APKs" and "Unit tests + sandbox self-test", both
+succeeded), and the `ci-latest` asset was replaced with the build of this
+commit.
+
 **Not claimed.** No phone was touched and nothing on the owner's device was
 read or changed. The phone-side test covers the tree mechanics through
 `DocumentFile.fromFile`, which is the raw-file implementation; the parts only
