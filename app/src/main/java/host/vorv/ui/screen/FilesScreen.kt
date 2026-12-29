@@ -239,7 +239,7 @@ fun FilesScreen(state: AgentState, onSetWorkspace: (String) -> Unit) {
                 Column(modifier = Modifier.padding(12.dp)) {
                     Text("No workspace yet", color = Warning, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
-                    Text("File tools (file_read, file_write, file_list) will fail until you grant one.", color = OnSurfaceVariant, fontSize = 11.sp)
+                    Text("File tools (file_read, file_write, file_list, file_delete) will fail until you grant one.", color = OnSurfaceVariant, fontSize = 11.sp)
                 }
             }
             Button(

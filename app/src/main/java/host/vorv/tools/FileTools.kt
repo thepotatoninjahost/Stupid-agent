@@ -64,7 +64,7 @@ internal fun requireWorkspaceReachable(context: Context, folder: DocumentFile) {
  * the call is about. One field, one label in every answer, so the owner always
  * knows which side he is looking at.
  */
-private fun placeProperty(): JsonObject = JsonObject().apply {
+internal fun placeProperty(): JsonObject = JsonObject().apply {
     addProperty("type", "string")
     addProperty(
         "description",

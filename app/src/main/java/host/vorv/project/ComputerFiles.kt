@@ -76,7 +76,17 @@ class ComputerFiles(
      * `canonicalFile` resolves `..` and symlinks, so the prefix check is made
      * on the file that would really be opened.
      */
-    fun resolve(path: String): File? {
+    fun resolve(path: String): File? = resolveWithBase(path)?.first
+
+    /**
+     * The file for [path] together with the base folder it lives in.
+     *
+     * The base is the folder the path was checked against: the guest home for
+     * `/root...`, the built-app folder for `/projects...`, the root file
+     * system for everything else. Deleting needs it: a recursive delete must
+     * never walk out of the base it was allowed into.
+     */
+    private fun resolveWithBase(path: String): Pair<File, File>? {
         val asked = path.trim()
         if (asked.contains('\u0000')) return null
         val relative = asked.trimStart('/')
@@ -94,7 +104,7 @@ class ComputerFiles(
             } catch (e: Exception) {
                 return null
             }
-            return if (inside(base, candidate)) candidate else null
+            return if (inside(base, candidate)) candidate to base else null
         }
         val base = try {
             rootfs.canonicalFile
@@ -116,14 +126,14 @@ class ComputerFiles(
             } catch (e: Exception) {
                 return null
             }
-            return if (inside(home, candidate)) candidate else null
+            return if (inside(home, candidate)) candidate to home else null
         }
         val candidate = try {
             (if (relative.isEmpty()) base else File(base, relative)).canonicalFile
         } catch (e: Exception) {
             return null
         }
-        return if (inside(base, candidate)) candidate else null
+        return if (inside(base, candidate)) candidate to base else null
     }
 
     fun list(path: String = HOME): List<ComputerEntry> {
@@ -227,6 +237,187 @@ class ComputerFiles(
 
     fun read(path: String, maxBytes: Int = MAX_READ_BYTES): String? =
         (readOutcome(path, maxBytes) as? ReadOutcome.Text)?.text
+
+    /**
+     * The outcome of a delete, so a refusal is not reported as a deletion
+     * and a failure is not reported as a refusal.
+     */
+    sealed interface DeleteOutcome {
+        /** Deleted. [files] and [dirs] count what was really removed. */
+        data class Deleted(val files: Int, val dirs: Int, val bytes: Long) : DeleteOutcome
+        data object NotFound : DeleteOutcome
+        /** The path is real but must not be deleted (a base folder, the root). */
+        data class Refused(val reason: String) : DeleteOutcome
+        data class Failed(val reason: String) : DeleteOutcome
+    }
+
+    /**
+     * Delete [path] inside Vorv's own computer.
+     *
+     * The rules that make this safe, and each one has a reason:
+     *  - the path is resolved with [resolveWithBase], so `..` and symlinks
+     *    cannot leave the computer;
+     *  - a BASE FOLDER ITSELF is never deleted — the guest home, the built-app
+     *    folder and the root file system stay; only what is inside them goes;
+     *  - a FOLDER is only deleted with [recursive] = true, so a mistyped path
+     *    cannot empty a tree the model did not mean to empty;
+     *  - the walk never leaves the base: a symlink inside the tree that points
+     *    outside it is not followed.
+     */
+    /**
+     * The file a delete would remove, together with the base folder it lives
+     * in, or null when the path leaves the computer.
+     *
+     * The LAST segment is NOT resolved: a symlink is deleted as the link it
+     * is, never as the place it points at. Every parent folder IS resolved,
+     * so `..` and a symlinked parent still cannot escape the base.
+     */
+    fun resolveForDelete(path: String): Pair<File, File>? {
+        val asked = path.trim()
+        if (asked.contains('\u0000')) return null
+        val relative = asked.trimStart('/')
+        val projects = projectsDir
+        val base: File
+        val rest: String
+        when {
+            relative == "projects" || relative.startsWith("projects/") -> {
+                if (projects == null) return null
+                base = projects.canonicalFile
+                rest = relative.removePrefix("projects").trimStart('/')
+            }
+            relative == "root" || relative.startsWith("root/") -> {
+                base = homeDir.canonicalFile
+                rest = relative.removePrefix("root").trimStart('/')
+            }
+            else -> {
+                base = rootfs.canonicalFile
+                rest = relative
+            }
+        }
+        if (!base.isDirectory) return null
+        val segments = rest.split('/').filter { it.isNotBlank() }
+        if (segments.isEmpty()) return base to base
+        val parentRelative = segments.dropLast(1).joinToString("/")
+        val dir = try {
+            (if (parentRelative.isEmpty()) base else File(base, parentRelative)).canonicalFile
+        } catch (e: Exception) {
+            return null
+        }
+        if (!inside(base, dir)) return null
+        return File(dir, segments.last()) to base
+    }
+
+    /** True when [path] names something that really exists (a link counts). */
+    fun existsForDelete(path: String): Boolean {
+        val resolved = resolveForDelete(path) ?: return false
+        return java.nio.file.Files.exists(
+            resolved.first.toPath(),
+            java.nio.file.LinkOption.NOFOLLOW_LINKS,
+        )
+    }
+
+    fun deleteOutcome(path: String, recursive: Boolean): DeleteOutcome {
+        if (!ready) return DeleteOutcome.NotFound
+        val resolved = resolveForDelete(path) ?: return DeleteOutcome.NotFound
+        val (target, base) = resolved
+        if (!java.nio.file.Files.exists(target.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            return DeleteOutcome.NotFound
+        }
+        if (target.path == base.path) {
+            return DeleteOutcome.Refused(
+                "that is the base folder of Vorv's computer ($base), and it is never deleted — " +
+                    "delete what is inside it instead",
+            )
+        }
+        // A SYMLINK is removed as the link it is. What it points at is never
+        // touched, so a link out of the computer cannot empty a real folder.
+        val isLink = java.nio.file.Files.isSymbolicLink(target.toPath())
+        if (isLink) {
+            return try {
+                if (!target.delete()) {
+                    DeleteOutcome.Failed("the link could not be removed")
+                } else {
+                    DeleteOutcome.Deleted(files = 1, dirs = 0, bytes = 0)
+                }
+            } catch (e: Exception) {
+                DeleteOutcome.Failed(e.message ?: e.javaClass.simpleName)
+            }
+        }
+        if (target.isDirectory && !recursive) {
+            return DeleteOutcome.Refused(
+                "that is a folder — deleting it needs recursive=true, which removes everything " +
+                    "inside it",
+            )
+        }
+        var files = 0
+        var dirs = 0
+        var bytes = 0L
+        return try {
+            if (target.isDirectory) {
+                val walk = deleteTree(target, base)
+                files += walk.files
+                dirs += walk.dirs
+                bytes += walk.bytes
+                if (!target.delete()) {
+                    return DeleteOutcome.Failed("the folder could not be removed")
+                }
+                dirs++
+            } else {
+                bytes += target.length()
+                if (!target.delete()) {
+                    return DeleteOutcome.Failed("the file could not be removed")
+                }
+                files = 1
+            }
+            DeleteOutcome.Deleted(files, dirs, bytes)
+        } catch (e: Exception) {
+            DeleteOutcome.Failed(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    /** How much was really removed by a recursive delete. */
+    private data class DeletedCounts(val files: Int, val dirs: Int, val bytes: Long)
+
+    /**
+     * Remove a folder and everything inside it.
+     *
+     * Children are visited BEFORE their parent, so a folder is only removed
+     * once it is empty. A child whose canonical path is outside [base] is a
+     * symlink pointing away: the link itself is removed, but nothing it
+     * points at is touched.
+     */
+    private fun deleteTree(dir: File, base: File): DeletedCounts {
+        var files = 0
+        var dirs = 0
+        var bytes = 0L
+        val children = dir.listFiles()?.toList().orEmpty()
+        for (child in children) {
+            // A SYMLINK is deleted as a link and never walked: following one
+            // would delete the contents of the place it points at, which may
+            // be outside the base this delete was allowed into.
+            val isLink = java.nio.file.Files.isSymbolicLink(child.toPath())
+            val canonical = try {
+                child.canonicalFile
+            } catch (e: Exception) {
+                null
+            }
+            val insideBase = canonical != null && inside(base, canonical)
+            if (child.isDirectory && insideBase && !isLink) {
+                val sub = deleteTree(canonical!!, base)
+                files += sub.files
+                dirs += sub.dirs
+                bytes += sub.bytes
+            } else {
+                if (child.isFile && insideBase && !isLink) bytes += child.length()
+            }
+            val wasDir = child.isDirectory
+            if (child.delete()) {
+                // A link is an entry, not a folder: nothing inside it went.
+                if (wasDir && !isLink) dirs++ else files++
+            }
+        }
+        return DeletedCounts(files, dirs, bytes)
+    }
 
     /** A short version for the prompt: a few paths, or the plain line. */
     fun summary(): Summary {

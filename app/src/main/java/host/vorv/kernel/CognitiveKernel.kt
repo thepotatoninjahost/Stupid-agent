@@ -331,9 +331,18 @@ class CognitiveKernel(
             eventSink.logEpisode("task_started", prompt.take(200), "{\"id\":\"$taskId\"}")
         }
 
-        val toolSpecs = tools.map { t ->
+        // The roster the model is offered. A tool whose per-task budget is
+        // used up is WITHDRAWN from this list for the rest of the task: the
+        // old code kept advertising a tool that could not run, so the model
+        // kept calling it and the task died with "budget already used up"
+        // instead of doing the work with another tool.
+        var toolSpecs = tools.map { t ->
             Llm.ToolSpec(name = t.name, description = t.description, parameters = t.schema())
         }
+        // Tools whose per-task budget is gone, and the round in which the
+        // model was told. They are withdrawn from [toolSpecs] so the model is
+        // never invited to call them again.
+        val withdrawnTools = mutableMapOf<String, Int>()
 
         val messages = mutableListOf<Llm.Message>()
         messages.add(Llm.Message("system", buildSystemPrompt(workspaceUri)))
@@ -890,21 +899,62 @@ class CognitiveKernel(
                                 }
                                 ToolExecutor.Kind.RATE_LIMITED -> {
                                     messages.add(outcome.toolMessage)
-                                    exhaustedCalls++
-                                    if (exhaustedCalls >= MAX_EXHAUSTED_CALLS) {
-                                        val asked = "I stopped because I kept calling tools whose budget for " +
-                                            "this task was already used up ($exhaustedCalls calls in a row). " +
-                                            "Nothing was executed for those calls. I may be stuck. Do you want " +
-                                            "me to continue, or should I try a different way?"
-                                        _trace.emit(TraceStep.Done(asked.take(200), iterations))
-                                        eventSink.logEpisode(
-                                            "task_completed", "stuck on exhausted tools",
-                                            "{\"iterations\":$iterations,\"taskId\":\"$taskId\"}",
-                                        )
-                                        return KernelApi.TaskResult(
-                                            false, asked, iterations, toolCitations, toolCallCount,
-                                            error = "stuck_exhausted",
-                                        )
+                                    val spent = outcome.toolName
+                                    val withdrawnAt = withdrawnTools[spent]
+                                    // Only a call the model COULD have known was
+                                    // hopeless counts as stuck. Several calls in
+                                    // the SAME reply all arrive before the model
+                                    // has seen the note, so they are not blamed
+                                    // on the model.
+                                    val knownGone = withdrawnAt != null && withdrawnAt < iterations
+                                    if (knownGone) {
+                                        // The model was TOLD this tool is gone and
+                                        // called it anyway. That is stuck, not work.
+                                        exhaustedCalls++
+                                        if (exhaustedCalls >= MAX_EXHAUSTED_CALLS) {
+                                            val asked = "I stopped because I kept calling '$spent' after I " +
+                                                "told you its budget for this task was already used up " +
+                                                "($exhaustedCalls calls in a row). Nothing was executed for " +
+                                                "those calls. Do you want me to continue with the other tools, " +
+                                                "or should I try a different way?"
+                                            _trace.emit(TraceStep.Done(asked.take(200), iterations))
+                                            eventSink.logEpisode(
+                                                "task_completed", "stuck on exhausted tools",
+                                                "{\"iterations\":$iterations,\"tool\":\"$spent\",\"taskId\":\"$taskId\"}",
+                                            )
+                                            return KernelApi.TaskResult(
+                                                false, asked, iterations, toolCitations, toolCallCount,
+                                                error = "stuck_exhausted",
+                                            )
+                                        }
+                                    } else {
+                                        // First time this tool's budget is gone:
+                                        // WITHDRAW it from the roster the model is
+                                        // offered and say so plainly. The old code
+                                        // left it advertised, so the model kept
+                                        // calling a tool that could not run and
+                                        // the task died with nothing done.
+                                        if (withdrawnAt == null) {
+                                            withdrawnTools[spent] = iterations
+                                            toolSpecs = toolSpecs.filterNot { it.name == spent }
+                                            messages.add(Llm.Message("user", buildString {
+                                                appendLine("NOTE: the tool '$spent' has used up its budget for " +
+                                                    "this task, so it was removed from the tools you can call " +
+                                                    "and it will not run again. Nothing was executed for that call.")
+                                                appendLine("Do the rest of the job with the other tools. If the job " +
+                                                    "really needs '$spent', say what you still need and stop.")
+                                            }))
+                                            _trace.emit(
+                                                TraceStep.Error(
+                                                    "'$spent' ran out of its per-task budget — withdrawn from the " +
+                                                        "roster for this task",
+                                                )
+                                            )
+                                        }
+                                        // else: another call in the SAME reply, before the
+                                        // model could have seen the note. It was
+                                        // already withdrawn and told about; nothing
+                                        // more to say.
                                     }
                                     continue
                                 }
@@ -1303,7 +1353,7 @@ class CognitiveKernel(
     private fun citationFamily(toolName: String): String? = when (toolName) {
         "memory_write", "memory_recall" -> "memory"
         "web_search", "web_fetch", "browser_automate" -> "web"
-        "file_list", "file_read", "file_write", "crash_logs" -> "file"
+        "file_list", "file_read", "file_write", "file_delete", "crash_logs" -> "file"
         "shell", "js_exec", "python_exec" -> "exec"
         else -> null
     }

@@ -198,5 +198,105 @@ internal suspend fun computerWriteResult(
     }
 }
 
+/**
+ * The delete on Vorv's own computer.
+ *
+ * A change to the computer is a change to the owner's app: it carries the
+ * model's five plain lines through the same consent bridge as a write, and
+ * the answer says exactly what was removed — a deleted path that no longer
+ * exists must not be reported as still there.
+ */
+internal suspend fun computerDeleteResult(
+    appContext: Context,
+    input: JsonObject,
+    ctx: ToolContext,
+    t0: Long,
+): ToolResult = withContext(Dispatchers.IO) {
+    val files = filesFor(appContext)
+    val asked = input.get("path")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+    if (asked.isEmpty()) {
+        return@withContext ToolResult(
+            ok = false, output = "",
+            error = "missing path — name the file or folder to delete",
+            durationMs = System.currentTimeMillis() - t0,
+        )
+    }
+    val path = asked
+    files.note()?.let { note ->
+        return@withContext ToolResult(
+            ok = false, output = "",
+            error = "${files.label(path)} — $note",
+            durationMs = System.currentTimeMillis() - t0,
+        )
+    }
+    // The owner is asked to approve deleting something that EXISTS. Asking
+    // him about a path that is not there wastes his attention.
+    if (!files.existsForDelete(path)) {
+        return@withContext ToolResult(
+            ok = false, output = "",
+            error = "Not found in Vorv's computer: $path",
+            durationMs = System.currentTimeMillis() - t0,
+        )
+    }
+    val recursive = booleanArg(input, "recursive")
+    val plan = ConsentPlan.parse(input.get(ConsentPlan.FIELD))
+        ?: return@withContext ToolResult(
+            ok = false, output = "",
+            error = noPlanText("the deletion of '$path'"),
+            durationMs = System.currentTimeMillis() - t0,
+        )
+    val decision = try {
+        ctx.askConsent(plan, "file", "file: $path (Vorv's computer)")
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        ConsentDecision.FAILED(e.message ?: e.javaClass.simpleName)
+    }
+    when (decision) {
+        ConsentDecision.ALLOWED -> Unit
+        ConsentDecision.DENIED -> return@withContext ToolResult(
+            ok = false, output = "", error = "User DENIED the deletion. Nothing was deleted.",
+            durationMs = System.currentTimeMillis() - t0,
+        )
+        ConsentDecision.NO_ANSWER -> return@withContext ToolResult(
+            ok = false, output = "", error = noAnswerText("the deletion of '$path'"),
+            durationMs = System.currentTimeMillis() - t0,
+        )
+        ConsentDecision.UNEXPLAINED -> return@withContext ToolResult(
+            ok = false, output = "", error = noPlanText("the deletion of '$path'"),
+            durationMs = System.currentTimeMillis() - t0,
+        )
+        is ConsentDecision.FAILED -> return@withContext ToolResult(
+            ok = false, output = "",
+            error = consentFailureText(decision.reason, "the deletion of '$path'"),
+            durationMs = System.currentTimeMillis() - t0,
+        )
+    }
+    when (val outcome = files.deleteOutcome(path, recursive)) {
+        is ComputerFiles.DeleteOutcome.Deleted -> ToolResult(
+            ok = true,
+            output = "${files.label(path)}\nDeleted ${outcome.files} file(s) and " +
+                "${outcome.dirs} folder(s) (${outcome.bytes} bytes).",
+            durationMs = System.currentTimeMillis() - t0,
+            citation = Citation("file", "computer:$path", "Vorv's computer: $path (deleted)"),
+        )
+        ComputerFiles.DeleteOutcome.NotFound -> ToolResult(
+            ok = false, output = "",
+            error = "Not found in Vorv's computer: $path",
+            durationMs = System.currentTimeMillis() - t0,
+        )
+        is ComputerFiles.DeleteOutcome.Refused -> ToolResult(
+            ok = false, output = "",
+            error = "Not deleted. ${outcome.reason}",
+            durationMs = System.currentTimeMillis() - t0,
+        )
+        is ComputerFiles.DeleteOutcome.Failed -> ToolResult(
+            ok = false, output = "",
+            error = "The delete failed on Vorv's computer: ${outcome.reason}",
+            durationMs = System.currentTimeMillis() - t0,
+        )
+    }
+}
+
 /** One on-device reply's worth of a computer file, same cap idea as the phone side. */
 internal const val MAX_COMPUTER_OUTPUT_CHARS = 50_000

@@ -84,6 +84,7 @@ internal fun AgentViewModel.buildToolRoster(): List<Tool> {
     patched("host.vorv.tools.FileReadTool", appContext) { FileReadTool(appContext) },
     patched("host.vorv.tools.FileWriteTool", appContext) { FileWriteTool(appContext) },
     patched("host.vorv.tools.FileListTool", appContext) { FileListTool(appContext) },
+    patched("host.vorv.tools.FileDeleteTool", appContext) { FileDeleteTool(appContext) },
     patched("host.vorv.tools.CrashLogsTool", appContext) { CrashLogsTool(appContext) },
     python,
     patched("host.vorv.tools.WebSearchTool", searchBrowser, searchPage) {

@@ -45,6 +45,7 @@ fun ToolsScreen(state: AgentState) {
         "file_read" to "Read a file from granted workspace (SAF, 50KB cap)",
         "file_write" to "Write/overwrite a file in workspace (SAF, 1MB cap)",
         "file_list" to "Recursive list of workspace files (SAF)",
+        "file_delete" to "Delete a file or folder from the workspace (SAF) or Vorv's own computer; a folder needs recursive=true, and your plan and approval come first",
         "crash_logs" to "Read the agent's own crash evidence: Java crash reports, watchdog detections, boot traces",
         "python_exec" to "Hardened Python 3.11 sandbox: audit hooks, import whitelist, no file/network",
         "web_search" to "Search through Vorv's own browser using your search page (no key); read a result with web_fetch",
