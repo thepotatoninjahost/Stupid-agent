@@ -170,41 +170,57 @@ and the real WebView's JavaScript behaviour have not been exercised on the
 owner's hardware.
 
 **The published APK, downloaded and checked here.** The release tag
-`ci-latest` was moved to this commit and the artifact was pulled back down
-from GitHub and checked, so what is published is what was built.
+`ci-latest` is moved to the head of `main` and the artifact was pulled
+back down from GitHub and checked, so what is published is what was
+built. The build is not byte-reproducible (the APK zip carries build
+timestamps), so the hash below is the hash of the APK that is published
+*now*, and each publish is checked on its own terms.
 
-- CI runs, both green, on commit `f94291b0`:
-  - "Build Vorv APK" — run `52791817081` — **success**
-  - "Push on main" — run `52791816103` — **success**
-- Release `ci-latest`, target commit `f94291b0bc0bbe46b983aa2ff824d9f672a0a002`,
-  assets `app-debug.apk` and `build-facts.txt`.
-- The APK was downloaded from the release asset API
-  (`GET /repositories/1439258421/releases/assets/972830253`,
-  `Accept: application/octet-stream`) and hashed here:
+The documentation commit `7c8df765` republished `ci-latest`; its APK
+was downloaded from the release asset API
+(`GET /repositories/1439258421/releases/assets/972894077`,
+`Accept: application/octet-stream`) and hashed here:
 
-  ```text
-  bytes:  282522075
-  sha256: d9723b682219ed0a40ba429926560e9abc357163b9ddfaf217f369b838357aaf
-  ```
+```text
+bytes:  282522075
+sha256: 02b0a716a9b4dc2cc3fa166c77d7898fdb3148426ae129e81c8461e07c43125e
+```
 
-  The size is exactly the size `build-facts.txt` published, and the
-  SHA-256 is exactly the SHA-256 `build-facts.txt` published.
-- Its manifest, read with `aapt2 dump badging`:
+The size is exactly the size `build-facts.txt` published, and the
+SHA-256 is exactly the SHA-256 `build-facts.txt` published
+(`build-facts.txt`, asset `972894074`, says the same `bytes` and the
+same `sha256`). The earlier publish from the code commit `f94291b0`
+was checked the same way and also matched its own facts file
+(`282522075` bytes,
+`d9723b682219ed0a40ba429926560e9abc357163b9ddfaf217f369b838357aaf`).
 
-  ```text
-  package: name='host.vorv' versionCode='138' versionName='0.9.91-beta'
-  ```
+The manifest of the published APK, read with `aapt2 dump badging`:
 
-  So the published build carries the version this worklog claims.
-- Its signature, read with `apksigner verify --print-certs`:
+```text
+package: name='host.vorv' versionCode='138' versionName='0.9.91-beta'
+```
 
-  ```text
-  V2 Signer: certificate SHA-256 digest: e28f673fd5aefabc531c78f9bcdff56e06a7b8d2fc0d1c8f29f6723a9be4464f
-  ```
+So the published build carries the version this worklog claims.
 
-  which is the `cert-sha256` in `app/vorv-debug.pin`, and the pin's
-  `version-code=138` matches the manifest. The APK can therefore update
-  the installed app in place rather than forcing an uninstall.
+Its signature, read with `apksigner verify --print-certs`:
+
+```text
+V2 Signer: certificate SHA-256 digest: e28f673fd5aefabc531c78f9bcdff56e06a7b8d2fc0d1c8f29f6723a9be4464f
+```
+
+which is the `cert-sha256` in `app/vorv-debug.pin`, and the pin's
+`version-code=138` matches the manifest. The APK can therefore update
+the installed app in place rather than forcing an uninstall.
+
+**The CI runs on the published commit.** On `7c8df765`:
+
+- "Build Vorv APK" — run `52794871605` — **success**
+- "Push on main" — run `52794870894` — **success**
+
+and on the code commit `f94291b0`:
+
+- "Build Vorv APK" — run `52791817081` — **success**
+- "Push on main" — run `52791816103` — **success**
 
 ## 2026-12-30 (2) — the provider's own window, the model's one correction, and a failure reason that is not "null" (0.9.90-beta, code 137)
 
