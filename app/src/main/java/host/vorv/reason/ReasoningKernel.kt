@@ -68,6 +68,15 @@ class ReasoningKernel(
                 logEpisode("reasoning_error", "flat memory sync failed: ${e.message ?: e.javaClass.simpleName}")
             }
         }
+        // 0.9.91: an action request must never be ANSWERED or STOPPED by the
+        // controller. The controller works from proof in the belief store, and
+        // a request to DO something ("delete the wifi scanner", "install the
+        // wifi scanner") is not a question the store can settle. Answering it
+        // — or stopping it as "contradictory" — left the owner's work undone
+        // with nothing run and no model ever asked. Such a request now falls
+        // through to the full model/tool kernel. A controller that calls a
+        // TOOL directly is still allowed: that does the work.
+        val actionRequest = host.vorv.kernel.CognitiveKernel.looksLikeActionRequest(prompt)
         val action = try {
             core.decide(goal, core.workingMemory, Controller.Budget())
         } catch (e: CancellationException) {
@@ -79,37 +88,41 @@ class ReasoningKernel(
 
         when (action) {
             is Controller.Action.Answer -> {
-                // The citation must point at what a reader can open: the flat
-                // memory row the evidence came from, not the internal evidence
-                // id.
-                val refs = core.citationRefsOf(action.derivation.evidenceIds).take(8)
-                val citations = refs.map {
-                    Citation("memory", it, "reasoning proof")
+                if (!actionRequest) {
+                    // The citation must point at what a reader can open: the flat
+                    // memory row the evidence came from, not the internal evidence
+                    // id.
+                    val refs = core.citationRefsOf(action.derivation.evidenceIds).take(8)
+                    val citations = refs.map {
+                        Citation("memory", it, "reasoning proof")
+                    }
+                    logEpisode(
+                        "reasoning_answer",
+                        "Answered from proof: ${action.term.key} confidence ${Controller.format(action.confidence)}",
+                        """{"taskId":"$taskId","confidence":${action.confidence}}""",
+                    )
+                    return KernelApi.TaskResult(
+                        ok = true,
+                        answer = action.text,
+                        iterations = 1,
+                        citations = citations,
+                        toolCalls = 0,
+                    )
                 }
-                logEpisode(
-                    "reasoning_answer",
-                    "Answered from proof: ${action.term.key} confidence ${Controller.format(action.confidence)}",
-                    """{"taskId":"$taskId","confidence":${action.confidence}}""",
-                )
-                return KernelApi.TaskResult(
-                    ok = true,
-                    answer = action.text,
-                    iterations = 1,
-                    citations = citations,
-                    toolCalls = 0,
-                )
             }
 
             is Controller.Action.Stop -> {
-                logEpisode("reasoning_stop", action.reason)
-                return KernelApi.TaskResult(
-                    ok = false,
-                    answer = "Stopped: ${action.reason}",
-                    iterations = 1,
-                    citations = emptyList(),
-                    toolCalls = 0,
-                    error = action.reason,
-                )
+                if (!actionRequest) {
+                    logEpisode("reasoning_stop", action.reason)
+                    return KernelApi.TaskResult(
+                        ok = false,
+                        answer = "Stopped: ${action.reason}",
+                        iterations = 1,
+                        citations = emptyList(),
+                        toolCalls = 0,
+                        error = action.reason,
+                    )
+                }
             }
 
             is Controller.Action.CallTool -> {

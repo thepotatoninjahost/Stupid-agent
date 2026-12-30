@@ -86,6 +86,19 @@ class CognitiveKernel(
         /** 0.9.51: the same exact call failing this many times anywhere in a task. */
         const val MAX_FAILED_SIGNATURE = 3
 
+        /**
+         * 0.9.91: how many times a TOOL may be refused — unknown, its budget
+         * spent, its arguments invalid — with CHANGED arguments before the
+         * task is called stuck.
+         *
+         * A refusal the model does not react to is stuck. The identical-call
+         * breaker owns the case where it repeats the very same call; this
+         * counter owns the case where it changes the input every time, so
+         * every call looks new to the per-signature count but the refusal is
+         * always the same one.
+         */
+        const val MAX_REJECTED_TOOL_CALLS = 3
+
         /** Consecutive timed-out model requests before the task stops and asks. */
         const val MAX_CALL_TIMEOUTS = 3
 
@@ -454,7 +467,11 @@ class CognitiveKernel(
         // one argument, or alternated two tools, reset the counter forever.
         // These count the same exact call failing anywhere in the task, and
         // calls to a tool whose per-task budget is already used up.
-        val failedSignatureCounts = HashMap<String, Int>()
+        // 0.9.91: the ledger also counts calls that could not RUN at all
+        // (unknown tool, invalid arguments, spent budget) — the old map saw
+        // only calls that ran and failed, so a model repeating a rejected
+        // call forever was never caught.
+        val callLedger = CallLedger()
         var exhaustedCalls = 0
         var lastProgressRound = 0
         var lastProgressAt = startedAt
@@ -915,7 +932,18 @@ class CognitiveKernel(
                         }
 
                         var anyToolExecuted = false
-                        for (tc in resp.toolCalls) {
+                        // 0.9.91: true when a call in THIS reply was refused
+                        // (unknown tool, invalid arguments, spent budget) for
+                        // the same reason so often that the model is stuck.
+                        var rejectedStuck = false
+                        // 0.9.91: notes for the model are held until every tool
+                        // result of this reply has been added. A note placed
+                        // BETWEEN two tool results breaks the order every
+                        // [OI]-compatible server expects: the assistant
+                        // message's tool calls must be answered, one tool
+                        // message each, before the next user turn.
+                        val roundNotes = mutableListOf<Llm.Message>()
+                        for ((tcIndex, tc) in resp.toolCalls.withIndex()) {
                             // The exact call, name plus arguments: the
                             // fingerprint used to tell "the same call again"
                             // from "the same call with a changed input".
@@ -937,15 +965,10 @@ class CognitiveKernel(
                                     // it was told to stop repeating, in a LATER
                                     // round — so it saw the correction and
                                     // ignored it. The task is stuck and stops.
-                                    val asked = repeatBreaker.stopMessage(tc.name)
-                                    _trace.emit(TraceStep.Done(asked.take(200), iterations))
-                                    eventSink.logEpisode(
-                                        "task_completed", "stuck repeating '${tc.name}'",
-                                        "{\"iterations\":$iterations,\"tool\":\"${tc.name}\",\"taskId\":\"$taskId\"}",
-                                    )
-                                    return KernelApi.TaskResult(
-                                        false, asked, iterations, toolCitations, toolCallCount,
-                                        error = "stuck_repeating",
+                                    val asked = repeatBreaker.stopMessage(tc.name, verdict.cycling)
+                                    return stoppedTask(
+                                        asked, "stuck_repeating", taskId, iterations, toolCallCount, toolCitations,
+                                        logReason = "stuck repeating '${tc.name}'",
                                     )
                                 }
                                 is RepeatBreaker.Verdict.Correct -> {
@@ -973,10 +996,30 @@ class CognitiveKernel(
                                     // the correction from the owner of the app
                                     // (the user turn) follows it.
                                     messages.add(
-                                        refusedToolMessage(tc.id, repeatBreaker.refusalMessage(verdict.times)),
+                                        refusedToolMessage(
+                                            tc.id, repeatBreaker.refusalMessage(verdict.times, verdict.cycling),
+                                        ),
                                     )
+                                    // 0.9.91: EVERY tool call of this reply needs
+                                    // an answer, not only the first one. The old
+                                    // code broke out of the loop here, so the
+                                    // remaining calls of the SAME assistant
+                                    // message were left unanswered — and a
+                                    // provider refuses a request whose
+                                    // assistant message carries tool calls
+                                    // without their tool results.
+                                    for (rest in resp.toolCalls.drop(tcIndex + 1)) {
+                                        messages.add(
+                                            refusedToolMessage(
+                                                rest.id, repeatBreaker.refusalMessage(verdict.times, verdict.cycling),
+                                            ),
+                                        )
+                                    }
                                     messages.add(
-                                        Llm.Message("user", repeatBreaker.correctionMessage(tc.name, verdict.times)),
+                                        Llm.Message(
+                                            "user",
+                                            repeatBreaker.correctionMessage(tc.name, verdict.times, verdict.cycling),
+                                        ),
                                     )
                                     eventSink.logEpisode(
                                         "repeat_corrective", "told the model to stop repeating '${tc.name}'",
@@ -984,8 +1027,13 @@ class CognitiveKernel(
                                     )
                                     _trace.emit(
                                         TraceStep.Error(
-                                            "Called '${tc.name}' with the same input ${verdict.times} times " +
-                                                "in a row — told the model to change its approach",
+                                            if (verdict.cycling) {
+                                                "Called '${tc.name}' in a repeating cycle — told the model to " +
+                                                    "change its approach"
+                                            } else {
+                                                "Called '${tc.name}' with the same input ${verdict.times} times " +
+                                                    "in a row — told the model to change its approach"
+                                            },
                                         ),
                                     )
                                     // The rest of THIS reply's calls are not
@@ -1011,6 +1059,15 @@ class CognitiveKernel(
                             when (outcome.kind) {
                                 ToolExecutor.Kind.UNKNOWN_TOOL -> {
                                     messages.add(outcome.toolMessage)
+                                    // 0.9.91: counted by TOOL NAME, and only
+                                    // when the model CHANGED its arguments: a
+                                    // tool that does not exist cannot be fixed by
+                                    // changing its arguments, so a model that
+                                    // asks for it over and over with new
+                                    // arguments is stuck. The identical repeat
+                                    // belongs to the repeat breaker, which
+                                    // gives the model one correction first.
+                                    rejectedStuck = callLedger.rejected(tc.name, signature) || rejectedStuck
                                     continue
                                 }
                                 ToolExecutor.Kind.RATE_LIMITED -> {
@@ -1033,14 +1090,9 @@ class CognitiveKernel(
                                                 "($exhaustedCalls calls in a row). Nothing was executed for " +
                                                 "those calls. I may be stuck. Do you want me to continue with " +
                                                 "the other tools, or should I try a different way?"
-                                            _trace.emit(TraceStep.Done(asked.take(200), iterations))
-                                            eventSink.logEpisode(
-                                                "task_completed", "stuck on exhausted tools",
-                                                "{\"iterations\":$iterations,\"tool\":\"$spent\",\"taskId\":\"$taskId\"}",
-                                            )
-                                            return KernelApi.TaskResult(
-                                                false, asked, iterations, toolCitations, toolCallCount,
-                                                error = "stuck_exhausted",
+                                            return stoppedTask(
+                                                asked, "stuck_exhausted", taskId, iterations, toolCallCount, toolCitations,
+                                                logReason = "stuck on exhausted tools",
                                             )
                                         }
                                     } else {
@@ -1053,7 +1105,11 @@ class CognitiveKernel(
                                         if (withdrawnAt == null) {
                                             withdrawnTools[spent] = iterations
                                             toolSpecs = toolSpecs.filterNot { it.name == spent }
-                                            messages.add(Llm.Message("user", buildString {
+                                            // 0.9.91: the note is HELD until every tool
+                                            // result of this reply has been added. A note
+                                            // between two tool results breaks the order
+                                            // every [OI]-compatible server expects.
+                                            roundNotes.add(Llm.Message("user", buildString {
                                                 appendLine("NOTE: Rate limit reached for '$spent': it has used up its " +
                                                     "budget for this task, so it was removed from the tools you can " +
                                                     "call and it will not run again. Nothing was executed for that call.")
@@ -1078,14 +1134,9 @@ class CognitiveKernel(
                                                     "in a row). Nothing was executed for those calls. I may be stuck. " +
                                                     "Do you want me to continue with the other tools, or should I try a " +
                                                     "different way?"
-                                                _trace.emit(TraceStep.Done(asked.take(200), iterations))
-                                                eventSink.logEpisode(
-                                                    "task_completed", "stuck on exhausted tools",
-                                                    "{\"iterations\":$iterations,\"tool\":\"$spent\",\"taskId\":\"$taskId\"}",
-                                                )
-                                                return KernelApi.TaskResult(
-                                                    false, asked, iterations, toolCitations, toolCallCount,
-                                                    error = "stuck_exhausted",
+                                                return stoppedTask(
+                                                    asked, "stuck_exhausted", taskId, iterations, toolCallCount, toolCitations,
+                                                    logReason = "stuck on exhausted tools",
                                                 )
                                             }
                                         }
@@ -1094,10 +1145,15 @@ class CognitiveKernel(
                                         // already withdrawn and told about; nothing
                                         // more to say.
                                     }
+                                    // 0.9.91: a call that could not run at all
+                                    // counts towards the stuck ledger too. The tool's
+                                    // budget is spent, so this is counted by NAME.
+                                    rejectedStuck = callLedger.rejected(tc.name, signature) || rejectedStuck
                                     continue
                                 }
                                 ToolExecutor.Kind.INVALID_ARGUMENTS -> {
                                     messages.add(outcome.toolMessage)
+                                    rejectedStuck = callLedger.rejected(tc.name, signature) || rejectedStuck
                                     continue
                                 }
                                 ToolExecutor.Kind.EXECUTED -> Unit
@@ -1147,24 +1203,41 @@ class CognitiveKernel(
                             // stuck even when other calls sit between them. The
                             // old consecutive-only counter let an alternating
                             // model spin forever.
-                            if (result.error != null) {
-                                val failures = (failedSignatureCounts[signature] ?: 0) + 1
-                                failedSignatureCounts[signature] = failures
+                            if (result.error != null && !outcome.ownerRefused) {
+                                val failures = callLedger.count(signature) + 1
+                                callLedger.failed(signature)
                                 if (failures >= MAX_FAILED_SIGNATURE) {
                                     val asked = "I stopped because '${tc.name}' failed $failures times " +
                                         "with the same input. Last error: ${result.error}. I may be " +
                                         "stuck. Do you want me to continue, or should I try a different way?"
-                                    _trace.emit(TraceStep.Done(asked.take(200), iterations))
-                                    eventSink.logEpisode(
-                                        "task_completed", "stuck repeating a failed call",
-                                        "{\"iterations\":$iterations,\"tool\":\"${tc.name}\",\"taskId\":\"$taskId\"}",
-                                    )
-                                    return KernelApi.TaskResult(
-                                        false, asked, iterations, toolCitations, toolCallCount,
-                                        error = "stuck_failed_call",
+                                    return stoppedTask(
+                                        asked, "stuck_failed_call", taskId, iterations, toolCallCount, toolCitations,
+                                        logReason = "stuck repeating a failed call",
                                     )
                                 }
                             }
+                        }
+
+                        // 0.9.91: the notes for the model come AFTER every
+                        // tool result of this reply, never between them.
+                        messages.addAll(roundNotes)
+
+                        // 0.9.91: a call that keeps being REFUSED (unknown
+                        // tool, invalid arguments, spent budget) is stuck as
+                        // surely as a call that keeps FAILING. The old code
+                        // only counted calls that ran, so a model that asked
+                        // for the same impossible thing again and again ran
+                        // until the iteration cap.
+                        if (rejectedStuck) {
+                            val asked = "I stopped because the same tool call was refused " +
+                                "$MAX_FAILED_SIGNATURE times with the same input (unknown tool, invalid " +
+                                "arguments, or a tool whose budget was already used up). Nothing was " +
+                                "executed for those calls. Do you want me to continue, or should I try a " +
+                                "different way?"
+                            return stoppedTask(
+                                asked, "stuck_rejected_call", taskId, iterations, toolCallCount, toolCitations,
+                                logReason = "stuck repeating a refused call",
+                            )
                         }
 
                         // 0.9.48: if every call in this reply was rejected
@@ -1184,14 +1257,9 @@ class CognitiveKernel(
                                     "that could not run (unknown tool, invalid arguments, or rate limit). " +
                                     "Nothing was executed for those steps. Do you want me to continue, " +
                                     "or should I try a different way?"
-                                _trace.emit(TraceStep.Done(asked.take(200), iterations))
-                                eventSink.logEpisode(
-                                    "task_completed", "stuck unproductive tool calls",
-                                    "{\"iterations\":$iterations,\"taskId\":\"$taskId\"}",
-                                )
-                                return KernelApi.TaskResult(
-                                    false, asked, iterations, toolCitations, toolCallCount,
-                                    error = "stuck_unproductive",
+                                return stoppedTask(
+                                    asked, "stuck_unproductive", taskId, iterations, toolCallCount, toolCitations,
+                                    logReason = "stuck unproductive tool calls",
                                 )
                             }
                         } else {
@@ -1265,9 +1333,13 @@ class CognitiveKernel(
             // pressed during a stream. It lives in a small helper now.
             recordStopAndRethrow(taskId, iterations, e)
         } catch (e: Exception) {
-            _trace.emit(TraceStep.Error("Kernel exception: ${e.message}"))
-            eventSink.logEpisode("error", e.message ?: "unknown", "{\"taskId\":\"$taskId\"}")
-            return KernelApi.TaskResult(false, "Error: ${e.message}", iterations, toolCitations, toolCallCount, error = e.message)
+            // 0.9.91: `e.message` is null for plenty of exceptions, so the
+            // owner saw "Error: null" — no cause at all. The exception TYPE
+            // is named instead, so the sentence always says something.
+            val why = host.vorv.tools.FailureReason.of(e)
+            _trace.emit(TraceStep.Error("Kernel exception: $why"))
+            eventSink.logEpisode("error", why, "{\"taskId\":\"$taskId\"}")
+            return KernelApi.TaskResult(false, "Error: $why", iterations, toolCitations, toolCallCount, error = why)
         } catch (e: Throwable) {
             // 0.9.51: an Error used to escape the kernel entirely, so the
             // ViewModel's Exception handler never ran and the task row stayed
@@ -1510,11 +1582,40 @@ class CognitiveKernel(
             " …[cut at $max chars: ${clean.length - max} of ${clean.length} omitted]"
     }
 
+    /**
+     * The one way this kernel stops a task that is stuck, so every stop says
+     * the same thing and says WHY.
+     *
+     * It lives here, outside [run], because that method is already at the
+     * JVM's 64 KB method-size limit.
+     */
+    private suspend fun stoppedTask(
+        asked: String,
+        error: String,
+        taskId: String,
+        iterations: Int,
+        toolCallCount: Int,
+        toolCitations: List<Citation>,
+        logReason: String = asked,
+    ): KernelApi.TaskResult {
+        _trace.emit(TraceStep.Done(asked.take(200), iterations))
+        eventSink.logEpisode(
+            "task_completed", logReason.take(200),
+            "{\"iterations\":$iterations,\"taskId\":\"$taskId\"}",
+        )
+        return KernelApi.TaskResult(false, asked, iterations, toolCitations, toolCallCount, error = error)
+    }
+
     /** Deterministic failures that an identical retry cannot fix. */
     private fun isDeterministicModelFailure(e: Throwable): Boolean = when (e) {
         is LlmHttpException -> e.code in 400..499 && e.code != 408 && e.code != 429
         is NonRetryableLlmException, is ModelReplyException, is IllegalArgumentException,
-        is AllProvidersRestingException, is ProviderChainExhaustedException -> true
+        is AllProvidersRestingException -> true
+        // 0.9.91: an exhausted chain is only deterministic when EVERY door
+        // failed for a reason that cannot pass. A chain that ran out of time,
+        // ran into a 429 or a 5xx deserves one more try — the old code threw
+        // the whole pool away after one round of weather.
+        is ProviderChainExhaustedException -> e.deterministic
         else -> false
     }
 

@@ -425,7 +425,12 @@ class CloudLlm(
     override val contextTokenBudget: Int
         get() = contextWindow
             ?: host.vorv.llm.provider.ModelWindows.windowFor(model)
-            ?: Llm.DEFAULT_CONTEXT_TOKEN_BUDGET
+            // 0.9.91: the flat 100 000 was a guess for every model whose
+            // window nobody has documented. It is too big for a 32k model
+            // (the request is refused and the task dies) and too small for a
+            // 256k one. The conservative documented fallback is used until the
+            // real window is known.
+            ?: host.vorv.llm.provider.ModelWindows.UNKNOWN_MODEL_WINDOW
 
     // H-5: whatever client a caller injects, a prompt is never re-sent to a
     // redirect target — so the policy is applied to the instance we use.
@@ -450,56 +455,38 @@ class CloudLlm(
                 throw IllegalArgumentException(it)
             }
 
-            fun buildBody(withTools: Boolean): String = JsonObject().apply {
-                addProperty("model", model)
-                addProperty("temperature", 0.4)
-                addProperty("max_tokens", replyTokens)
-                add("messages", com.google.gson.JsonArray().apply {
-                    messages.forEach { m ->
-                        add(JsonObject().apply {
-                            addProperty("role", m.role)
-                            addProperty("content", m.content)
-                            if (m.toolCalls.isNotEmpty()) {
-                                add("tool_calls", com.google.gson.JsonArray().apply {
-                                    m.toolCalls.forEach { tc ->
-                                        add(JsonObject().apply {
-                                            addProperty("id", tc.id)
-                                            addProperty("type", "function")
-                                            add("function", JsonObject().apply {
-                                                addProperty("name", tc.name)
-                                                addProperty("arguments", tc.arguments)
-                                            })
-                                        })
-                                    }
-                                })
-                            }
-                            m.toolCallId?.let { addProperty("tool_call_id", it) }
-                        })
-                    }
-                })
-                if (withTools && tools.isNotEmpty()) {
-                    add("tools", com.google.gson.JsonArray().apply {
-                        tools.forEach { spec ->
-                            add(JsonObject().apply {
-                                addProperty("type", "function")
-                                add("function", JsonObject().apply {
-                                    addProperty("name", spec.name)
-                                    addProperty("description", spec.description)
-                                    add("parameters", spec.parameters)
-                                })
-                            })
-                        }
-                    })
-                    nvidiaToolKwargs(model)?.let { add("chat_template_kwargs", it) }
-                }
-            }.toString()
+            fun buildBody(withTools: Boolean, stripToolConversation: Boolean = false): String =
+                ChatRequestBody.build(
+                    model = model,
+                    messages = messages,
+                    tools = tools,
+                    replyTokens = replyTokens,
+                    withTools = withTools,
+                    toolKwargs = nvidiaToolKwargs(model),
+                    stripToolConversation = stripToolConversation,
+                )
 
             val bodyWithTools = buildBody(true)
+            // The plain body KEEPS the tool conversation. A provider that was
+            // never offered a tool schema can still read the earlier rounds,
+            // and the work — the tool call and the result that answered it —
+            // must survive the trip to the next door.
             val bodyNoTools = buildBody(false)
+            // The stripped body is for the fallback only: a provider that
+            // REFUSED the tool schemas cannot be shown a tool call either.
+            val bodyPlain = buildBody(false, stripToolConversation = true)
             // 0.9.18 — a provider (or a gateway in front of one) that rejects
             // tool schemas with 400 must still be usable: retry once as a plain
-            // chat, and remember it for the rest of the task.
+            // chat. That plain body drops the tool schemas AND the tool
+            // conversation (see ChatRequestBody), because a plain chat request
+            // that still carries assistant tool calls and their tool results
+            // is not a request a plain-chat provider can answer.
+            // 0.9.91: this choice lasts for THIS call only — the next step
+            // asks again with tools, so a provider that refuses tool schemas
+            // is not permanently demoted.
             var includeTools = tools.isNotEmpty()
+            // True only after a provider refused the tool schemas.
+            var stripToolConversation = false
 
             var lastErr: String? = null
             var lastCode = 0
@@ -511,7 +498,11 @@ class CloudLlm(
                 val remaining = deadline - System.currentTimeMillis()
                 if (remaining <= 0) break
                 try {
-                    val payload = if (includeTools) bodyWithTools else bodyNoTools
+                    val payload = when {
+                        includeTools -> bodyWithTools
+                        stripToolConversation -> bodyPlain
+                        else -> bodyNoTools
+                    }
                     val req = host.vorv.llm.provider.BrainHttp
                         .applyAuth(Request.Builder().url(url), provider, apiKey)
                         .addHeader("Accept-Language", "en-US,en")
@@ -577,6 +568,9 @@ class CloudLlm(
                                 // a broken key and not a busy provider — it is an
                                 // incompatibility one retry can settle.
                                 includeTools = false
+                                // This provider cannot take a tool call at
+                                // all, so the retry must not show it one.
+                                stripToolConversation = true
                                 lastCode = res.code
                                 lastErr = "provider refused tool calling (HTTP 400); asking without tools"
                                 return@use
@@ -746,7 +740,11 @@ class CloudLlm(
                     // tell the model to split the work instead of stopping.
                     throw e
                 } catch (e: Exception) {
-                    lastErr = e.message
+                    // 0.9.91: `e.message` is null for plenty of exceptions, so
+                    // the final sentence used to read "LLM call failed after 4
+                    // attempts: null" — which names no cause at all. The
+                    // exception TYPE is named instead.
+                    lastErr = host.vorv.tools.FailureReason.of(e)
                     if (attempt < maxAttempts - 1) {
                         delay(backoffMs * (1L shl attempt))
                     }
@@ -777,54 +775,23 @@ class CloudLlm(
             throw IllegalArgumentException(it)
         }
 
-        fun buildBody(withTools: Boolean): String = JsonObject().apply {
-            addProperty("model", model)
-            addProperty("temperature", 0.4)
-            addProperty("max_tokens", replyTokens)
-            addProperty("stream", true)
-            add("messages", com.google.gson.JsonArray().apply {
-                messages.forEach { m ->
-                    add(JsonObject().apply {
-                        addProperty("role", m.role)
-                        addProperty("content", m.content)
-                        if (m.toolCalls.isNotEmpty()) {
-                            add("tool_calls", com.google.gson.JsonArray().apply {
-                                m.toolCalls.forEach { tc ->
-                                    add(JsonObject().apply {
-                                        addProperty("id", tc.id)
-                                        addProperty("type", "function")
-                                        add("function", JsonObject().apply {
-                                            addProperty("name", tc.name)
-                                            addProperty("arguments", tc.arguments)
-                                        })
-                                    })
-                                }
-                            })
-                        }
-                        m.toolCallId?.let { addProperty("tool_call_id", it) }
-                    })
-                }
-            })
-            if (withTools && tools.isNotEmpty()) {
-                add("tools", com.google.gson.JsonArray().apply {
-                    tools.forEach { spec ->
-                        add(JsonObject().apply {
-                            addProperty("type", "function")
-                            add("function", JsonObject().apply {
-                                addProperty("name", spec.name)
-                                addProperty("description", spec.description)
-                                add("parameters", spec.parameters)
-                            })
-                        })
-                    }
-                })
-                nvidiaToolKwargs(model)?.let { add("chat_template_kwargs", it) }
-            }
-        }.toString()
+        fun buildBody(withTools: Boolean, stripToolConversation: Boolean = false): String =
+            ChatRequestBody.build(
+                model = model,
+                messages = messages,
+                tools = tools,
+                replyTokens = replyTokens,
+                withTools = withTools,
+                stream = true,
+                toolKwargs = nvidiaToolKwargs(model),
+                stripToolConversation = stripToolConversation,
+            )
 
         val bodyWithTools = buildBody(true)
         val bodyNoTools = buildBody(false)
+        val bodyPlain = buildBody(false, stripToolConversation = true)
         var includeTools = tools.isNotEmpty()
+        var stripToolConversation = false
         val url = ProviderRegistry.chatCompletionsUrl(baseUrl)
         val deadline = System.currentTimeMillis() + requestBudgetMs
         var lastErr: String? = null
@@ -847,7 +814,11 @@ class CloudLlm(
                 }
             }
             try {
-                val payload = if (includeTools) bodyWithTools else bodyNoTools
+                val payload = when {
+                    includeTools -> bodyWithTools
+                    stripToolConversation -> bodyPlain
+                    else -> bodyNoTools
+                }
                 val req = host.vorv.llm.provider.BrainHttp
                     .applyAuth(Request.Builder().url(url), provider, apiKey)
                     .addHeader("Accept-Language", "en-US,en")
@@ -910,6 +881,7 @@ class CloudLlm(
                                         !b.contains("degraded") && !b.contains("cannot be invoked")
                                     ) {
                                         includeTools = false
+                                        stripToolConversation = true
                                         lastCode = res.code
                                         lastErr = "provider refused tool calling (HTTP 400); asking without tools"
                                         null
@@ -985,7 +957,9 @@ class CloudLlm(
                 // A closed socket on STOP arrives as IOException: never turn
                 // user cancellation into a retry or a final error sentence.
                 currentCoroutineContext().ensureActive()
-                lastErr = e.message ?: e.javaClass.simpleName
+                // 0.9.91: the type is named when the exception has no message,
+                // so the failure sentence never ends in ": null".
+                lastErr = host.vorv.tools.FailureReason.of(e)
                 if (attempt < maxAttempts - 1) {
                     resetLiveIfPartial(streamedThisAttempt)
                     streamedThisAttempt = false

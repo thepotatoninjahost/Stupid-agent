@@ -61,7 +61,16 @@ class FileDeleteTool(private val appContext: Context) : Tool {
             add("place", placeProperty())
             add(ConsentPlan.FIELD, ConsentPlan.schema())
         })
-        add("required", com.google.gson.JsonArray().apply { add("path") })
+        // 0.9.91: the plan is REQUIRED here, exactly as it is for every other
+        // risky action (shell, linux_run, self_update, build_app, schedule…).
+        // A delete without a plan was refused at run time, but the SCHEMA
+        // said the plan was optional — so the model was invited to send a
+        // delete with no plan, and the call was wasted. The schema now says
+        // what the tool actually needs.
+        add("required", com.google.gson.JsonArray().apply {
+            add("path")
+            add(ConsentPlan.FIELD)
+        })
     }
 
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.IO) {
@@ -232,6 +241,40 @@ internal fun booleanArg(input: JsonObject, key: String): Boolean =
 internal data class RemovedCounts(val files: Int, val dirs: Int, val ok: Boolean, val error: String? = null)
 
 /**
+ * The bounds one recursive delete works within.
+ *
+ * 0.9.91: the walk had no bounds at all, so a folder with a very deep tree
+ * (or a very large one) kept the tool running until the kernel's own wall
+ * ended it — and the owner was then told the delete "timed out", not what
+ * had really happened. The walk now stops at a stated depth and a stated
+ * number of entries, and says so.
+ */
+internal class DeleteBudget(
+    val maxDepth: Int = 64,
+    val maxEntries: Int = 20_000,
+) {
+    var entries: Int = 0
+        private set
+
+    /** True when one more entry may be removed. */
+    fun take(): Boolean {
+        entries++
+        return entries <= maxEntries
+    }
+
+    /** The sentence for a breach, or null when nothing was broken. */
+    fun breachReason(depth: Int): String? = when {
+        depth > maxDepth ->
+            "the folder is nested deeper than $maxDepth levels, so the delete stopped there — " +
+                "delete the inner folders first"
+        entries > maxEntries ->
+            "the folder holds more than $maxEntries entries, so the delete stopped there — " +
+                "delete it in smaller pieces"
+        else -> null
+    }
+}
+
+/**
  * Remove a SAF document, and its children when it is a folder.
  *
  * Children are removed BEFORE their parent: a provider refuses to delete a
@@ -239,13 +282,27 @@ internal data class RemovedCounts(val files: Int, val dirs: Int, val ok: Boolean
  * The counts are what was really removed, and `ok` is false when anything
  * was left behind.
  */
-internal fun deleteTree(target: DocumentFile, recursive: Boolean): RemovedCounts {
+internal fun deleteTree(target: DocumentFile, recursive: Boolean): RemovedCounts =
+    deleteTree(target, recursive, depth = 0, budget = DeleteBudget())
+
+internal fun deleteTree(
+    target: DocumentFile,
+    recursive: Boolean,
+    depth: Int,
+    budget: DeleteBudget,
+): RemovedCounts {
     var files = 0
     var dirs = 0
+    if (depth > budget.maxDepth) {
+        return RemovedCounts(files, dirs, false, budget.breachReason(depth))
+    }
+    if (!budget.take()) {
+        return RemovedCounts(files, dirs, false, budget.breachReason(depth))
+    }
     if (target.isDirectory && recursive) {
         val children = target.listFiles()
         for (child in children) {
-            val childCounts = deleteTree(child, recursive)
+            val childCounts = deleteTree(child, recursive, depth + 1, budget)
             if (!childCounts.ok) {
                 return RemovedCounts(files, dirs, false, childCounts.error)
             }

@@ -4,6 +4,10 @@ import okhttp3.Dns
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.UnknownHostException
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * Egress guard for every network-capable tool (audit: SSRF/local-network
@@ -14,6 +18,16 @@ import java.net.UnknownHostException
  * at localhost services, router admin panels, or cloud metadata endpoints.
  */
 object NetworkGuard {
+
+    /**
+     * How long a DNS lookup may take before it is called a failure.
+     *
+     * 0.9.91: the lookup used to have no deadline of its own, so a broken
+     * resolver could hold a tool for minutes — longer than the tool's own
+     * wall, and the wall could not even be reached, because the call was
+     * still inside the lookup.
+     */
+    private const val DNS_DEADLINE_MS = 10_000L
 
     /** Hostnames never allowed, regardless of what they resolve to. */
     private val BLOCKED_HOSTS = setOf(
@@ -110,7 +124,7 @@ object NetworkGuard {
             }
             return listOf(literal)
         }
-        val addrs = Dns.SYSTEM.lookup(host)
+        val addrs = lookupWithDeadline(host)
         val bad = addrs.firstOrNull { isBlockedAddress(it) }
         if (bad != null) {
             throw UnknownHostException(
@@ -161,5 +175,69 @@ object NetworkGuard {
      */
     object PublicDns : Dns {
         override fun lookup(hostname: String): List<InetAddress> = resolveChecked(hostname)
+    }
+
+    /**
+     * The DNS lookup, with a deadline of its own.
+     *
+     * 0.9.91: `Dns.SYSTEM.lookup` blocks for as long as the resolver takes,
+     * and the resolver can take minutes on a broken network. Nothing bounded
+     * it: the socket timeout did not cover it, and the tool's own wall could
+     * not be reached because the call was still inside the lookup. The
+     * lookup now runs on its own thread with a stated deadline, and a lookup
+     * that does not answer in time is a plain, honest failure.
+     *
+     * The result is NOT cached: the addresses vetted here are the addresses
+     * OkHttp connects to, and a cached answer would let the connection use a
+     * different address than the one that was checked.
+     */
+    private fun lookupWithDeadline(host: String): List<InetAddress> =
+        boundedLookup(host, DNS_DEADLINE_MS) { Dns.SYSTEM.lookup(it) }
+
+}
+
+/**
+ * Run a lookup on its own thread and give up after [deadlineMs].
+ *
+ * A resolver that never answers used to hold the tool for as long as it
+ * liked: the socket timeout did not cover the lookup, and the tool's own
+ * wall could not be reached because the call was still inside it. A lookup
+ * that does not answer in time is now a plain, honest failure.
+ *
+ * The result is NOT cached: the addresses vetted here are the addresses
+ * OkHttp connects to, and a cached answer would let the connection use a
+ * different address than the one that was checked.
+ */
+internal fun boundedLookup(
+    host: String,
+    deadlineMs: Long,
+    lookup: (String) -> List<InetAddress>,
+): List<InetAddress> {
+    val executor = Executors.newCachedThreadPool { runnable ->
+        Thread(runnable, "vorv-dns").apply { isDaemon = true }
+    }
+    try {
+        val future = executor.submit<List<InetAddress>> { lookup(host) }
+        return try {
+            future.get(deadlineMs, TimeUnit.MILLISECONDS)
+        } catch (e: TimeoutException) {
+            future.cancel(true)
+            throw UnknownHostException(
+                "Vorv network guard: the lookup of '$host' did not answer within ${deadlineMs}ms"
+            )
+        } catch (e: ExecutionException) {
+            val cause = e.cause
+            if (cause is UnknownHostException) throw cause
+            throw UnknownHostException(
+                "Vorv network guard: the lookup of '$host' failed: " +
+                    (cause?.message ?: cause?.javaClass?.simpleName ?: "unknown cause")
+            )
+        } catch (e: InterruptedException) {
+            future.cancel(true)
+            Thread.currentThread().interrupt()
+            throw UnknownHostException("Vorv network guard: the lookup of '$host' was interrupted")
+        }
+    } finally {
+        executor.shutdownNow()
     }
 }

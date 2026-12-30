@@ -51,6 +51,22 @@ import kotlin.coroutines.resume
  *  - A blocked navigation fails the tool call with an honest error.
  */
 /**
+ * 0.9.91: a JavaScript result that never arrives is NOT the string "null".
+ *
+ * [android.webkit.WebView.evaluateJavascript] hands back the string "null"
+ * when the script really returned null, and a Kotlin null when the script
+ * could not run at all (the page is not loaded, the script threw, the WebView
+ * is gone). Turning both into the string "null" made a broken page look like
+ * an empty answer, and the model carried on with a fact it never got. A
+ * missing result is a real failure with a reason.
+ */
+internal fun jsResultOrFail(result: String?): String =
+    result ?: throw IllegalStateException(
+        "the page's JavaScript returned no result — the script did not run " +
+            "(the page may not be loaded, or the script threw)",
+    )
+
+/**
  * A-12: an explicit JSON null is a missing argument, not a crash. `get()`
  * returns JsonNull for `"action": null`, and JsonNull.asString throws.
  */
@@ -97,7 +113,22 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
 
     /** The single guarded client — installed once, never replaced. */
     private val guardClient: GuardedWebViewClient by lazy {
-        GuardedWebViewClient(::checkAllowed, ::noteBlocked, proxyClient)
+        GuardedWebViewClient(::checkAllowed, ::noteBlocked, proxyClient, ::notePageError)
+    }
+
+    /**
+     * 0.9.91: the reason the LAST page failed, if it did.
+     *
+     * The guarded client reports it; the actions read it. Without it, a page
+     * that never loaded produced an empty extraction that looked like a real
+     * (empty) page, and the model carried on with a fact it never got.
+     */
+    @Volatile
+    private var lastPageError: String? = null
+
+    /** Records why the page failed, so the next action can say so. */
+    private fun notePageError(reason: String) {
+        lastPageError = reason
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -222,6 +253,18 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
                 durationMs = System.currentTimeMillis() - t0)
 
         try {
+            // 0.9.91: an action on a page that failed to load is refused with
+            // the reason. The old code extracted an empty body and reported it
+            // as the page's text.
+            if (action.lowercase() != "load") {
+                lastPageError?.let { why ->
+                    return@withContext ToolResult(
+                        ok = false, output = "",
+                        error = "the page did not load: $why — load the page again before using it",
+                        durationMs = System.currentTimeMillis() - t0,
+                    )
+                }
+            }
             val output: String = when (action.lowercase()) {
                 "load" -> {
                     val url = browserArg(input, "url")
@@ -243,12 +286,20 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
                     }
                     val wv = obtainWebView()
                     lastBlockReason = null
+                    lastPageError = null
                     loadPage(wv, url)
                     // H-3: a redirect or JS navigation during the load may have
                     // been blocked by the guard client — surface it honestly.
                     lastBlockReason?.let { blocked ->
                         return@withContext ToolResult(ok = false, output = "",
                             error = "navigation blocked: $blocked",
+                            durationMs = System.currentTimeMillis() - t0)
+                    }
+                    // 0.9.91: a page that failed to load must not look like a
+                    // page that loaded and said nothing.
+                    lastPageError?.let { why ->
+                        return@withContext ToolResult(ok = false, output = "",
+                            error = "$url did not load: $why",
                             durationMs = System.currentTimeMillis() - t0)
                     }
                     "Loaded $url. Page title: ${wv.title ?: "(none)"}"
@@ -365,11 +416,28 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
         }
     }
 
-    /** Suspend until JS evaluation returns. 15s timeout. */
+    /**
+     * Suspend until JS evaluation returns. 15s timeout.
+     *
+     * 0.9.91: a JavaScript result that never arrives is NOT the string
+     * "null". [android.webkit.WebView.evaluateJavascript] hands back the
+     * string "null" when the script really returned null, and a Kotlin null
+     * when the script could not run at all (the page is not loaded, the script
+     * threw, the WebView is gone). The old code turned both into the string
+     * "null", so a broken page looked like an empty answer and the model
+     * carried on with a fact it never got. A missing result is now a real
+     * failure with a reason.
+     */
     private suspend fun evalJs(wv: WebView, js: String): String = withTimeout(15_000) {
         suspendCancellableCoroutine { cont ->
             wv.evaluateJavascript(js) { result ->
-                if (cont.isActive) cont.resume(result ?: "null")
+                if (cont.isActive) {
+                    try {
+                        cont.resume(jsResultOrFail(result))
+                    } catch (e: IllegalStateException) {
+                        cont.resumeWith(Result.failure(e))
+                    }
+                }
             }
             cont.invokeOnCancellation { /* evaluateJavascript has no cancel; timeout leaves it inert */ }
         }

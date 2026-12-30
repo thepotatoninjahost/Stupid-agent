@@ -39,6 +39,14 @@ class ToolExecutor(
         val outputFilePath: String? = null,
         val durationMs: Long = 0L,
         val error: String? = null,
+        /**
+         * 0.9.91: true when the OWNER decided this call, not the tool.
+         *
+         * A refused delete, a dialog nobody answered and an action Vorv could
+         * not explain are not the model's failure, and counting them as one
+         * made the kernel blame the model for the owner's own answer.
+         */
+        val ownerRefused: Boolean = false,
     ) {
         val executed: Boolean get() = kind == Kind.EXECUTED
     }
@@ -114,37 +122,102 @@ class ToolExecutor(
         rateCounts[tool.name] = used + 1
         emit(TraceStep.ToolStart(iteration, tool.name, args))
 
+        // 0.9.91: the consent bridge is WRAPPED, so the executor knows what the
+        // owner decided without every tool having to say so. The owner's own
+        // answer is not the model's failure.
+        var consentOutcome: host.vorv.agent.ConsentDecision? = null
+        val wrappedDecidePlan: (suspend (host.vorv.agent.ConsentRequest) -> host.vorv.agent.ConsentDecision)? =
+            decidePlan?.let { bridge ->
+                { request ->
+                    bridge(request).also { consentOutcome = it }
+                }
+            }
+        val wrappedDecide: (suspend (String) -> host.vorv.agent.ConsentDecision)? =
+            decide?.let { bridge ->
+                { message ->
+                    bridge(message).also { consentOutcome = it }
+                }
+            }
+        val wrappedConfirm: (suspend (String) -> Boolean)? =
+            confirm?.let { bridge ->
+                { message ->
+                    bridge(message).also { allowed ->
+                        consentOutcome = if (allowed) {
+                            host.vorv.agent.ConsentDecision.ALLOWED
+                        } else {
+                            host.vorv.agent.ConsentDecision.DENIED
+                        }
+                    }
+                }
+            }
+
         val tCtx = ToolContext(
             taskId = taskId,
             iteration = iteration,
             workspaceUri = workspaceUri,
-            confirm = confirm,
-            decide = decide,
-            decidePlan = decidePlan,
+            confirm = wrappedConfirm,
+            decide = wrappedDecide,
+            decidePlan = wrappedDecidePlan,
         )
         val t0 = System.currentTimeMillis()
+        // 0.9.91: a tool that waits for the owner must not be cut off by the
+        // SAME wall that ends the consent dialog. Both used to be 60 s, and
+        // the tool's timeout fired first — so the owner saw "timed out after
+        // 60000ms" instead of the honest "nobody answered the dialog". When a
+        // consent bridge is present, the tool's budget gets the consent window
+        // plus a margin.
+        val budgetMs = budgetMsFor(
+            toolTimeoutMs = tool.timeoutMs,
+            hasConsentBridge = wrappedDecidePlan != null || wrappedDecide != null || wrappedConfirm != null,
+        )
         val result = try {
-            withTimeoutOrNull(tool.timeoutMs) { tool.run(args, tCtx) }
+            withTimeoutOrNull(budgetMs) { tool.run(args, tCtx) }
                 ?: ToolResult(
                     ok = false,
                     output = "",
                     stderr = "",
-                    error = "Tool '${tool.name}' timed out after ${tool.timeoutMs}ms " +
+                    error = "Tool '${tool.name}' timed out after ${budgetMs}ms " +
                         "(kernel-enforced wall-clock budget).",
                     durationMs = System.currentTimeMillis() - t0,
                 )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            // 0.9.91: a tool that ran out of time INSIDE its own run() (the
+            // browser's 15 s JavaScript wait, a slow socket) must not cancel
+            // the whole task. A TimeoutCancellationException is a
+            // CancellationException, so it used to reach the kernel's
+            // "the owner pressed STOP" handler — and the task was reported as
+            // stopped by the owner when nobody stopped it. A timeout is now
+            // an honest tool failure with its own reason.
             ToolResult(
                 ok = false,
                 output = "",
                 stderr = "",
-                error = e.message,
+                error = "Tool '${tool.name}' timed out: ${e.message ?: "it ran out of time"}",
+                durationMs = System.currentTimeMillis() - t0,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // 0.9.91: `e.message` is null for plenty of exceptions, so the
+            // tool result used to say "error: null" — the worst possible
+            // failure report. The exception's own message is kept when it has
+            // one, and its TYPE stands in when it does not.
+            ToolResult(
+                ok = false,
+                output = "",
+                stderr = "",
+                error = host.vorv.tools.FailureReason.detail(e),
                 durationMs = System.currentTimeMillis() - t0,
             )
         }
         val actualMs = System.currentTimeMillis() - t0
+        val ownerRefused = when (consentOutcome) {
+            host.vorv.agent.ConsentDecision.DENIED,
+            host.vorv.agent.ConsentDecision.NO_ANSWER,
+            host.vorv.agent.ConsentDecision.UNEXPLAINED,
+            -> true
+            else -> false
+        }
 
         val (preview, outputFilePath) = persistFullOutput(
             taskId, iteration, tool.name, result.output, callIndex,
@@ -215,6 +288,7 @@ class ToolExecutor(
             outputFilePath = outputFilePath,
             durationMs = actualMs,
             error = result.error,
+            ownerRefused = ownerRefused,
         )
     }
 
@@ -253,6 +327,37 @@ class ToolExecutor(
         const val OUTPUT_PREVIEW_CHARS = 2000
         const val LLM_VISIBLE_TOOL_OUTPUT_CHARS = 2000
         const val STDERR_VISIBLE_CHARS = 500
+
+        /**
+         * How long a consent dialog may stay open, and the margin the tool's
+         * own budget gets on top of it.
+         *
+         * The consent gate answers with "nobody answered" after its own
+         * window. A tool whose wall is the SAME length is cut off by the
+         * kernel first, and the owner is told the tool timed out — which is
+         * not what happened. The tool's budget is therefore always longer
+         * than the dialog's.
+         */
+        const val CONSENT_WINDOW_MS = 60_000L
+        const val CONSENT_MARGIN_MS = 15_000L
+
+        /**
+         * The wall-clock budget one tool call gets.
+         *
+         * A tool that waits for the owner must not be cut off by the SAME
+         * wall that ends the consent dialog. Both used to be 60 s, and the
+         * tool's timeout fired first — so the owner saw "timed out after
+         * 60000ms" instead of the honest "nobody answered the dialog".
+         *
+         * With a consent bridge present the tool's budget is therefore
+         * always longer than the dialog's window.
+         */
+        internal fun budgetMsFor(toolTimeoutMs: Long, hasConsentBridge: Boolean): Long =
+            if (hasConsentBridge) {
+                maxOf(toolTimeoutMs, CONSENT_WINDOW_MS + CONSENT_MARGIN_MS)
+            } else {
+                toolTimeoutMs
+            }
 
         internal fun parseToolArguments(raw: String): com.google.gson.JsonElement? = try {
             val element = JsonParser.parseString(raw)

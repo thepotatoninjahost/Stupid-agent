@@ -28,6 +28,15 @@ open class GuardedWebViewClient(
     private val allow: (Uri) -> Boolean,
     private val onBlocked: (String) -> Unit,
     private val client: OkHttpClient,
+    /**
+     * 0.9.91: called with a plain reason when the page itself failed — a
+     * network error, an HTTP error status, or a refused certificate.
+     *
+     * Before this, a page that failed to load was invisible: the tool
+     * extracted an empty body and reported it as the page's text, and the
+     * model carried on with a fact the page never gave.
+     */
+    private val onPageError: ((String) -> Unit)? = null,
 ) : WebViewClient() {
 
     override fun shouldOverrideUrlLoading(
@@ -38,6 +47,49 @@ open class GuardedWebViewClient(
         if (allow(url)) return false
         onBlocked(url.toString())
         return true
+    }
+
+    /** The main frame failed to load: the reason is reported, not swallowed. */
+    override fun onReceivedError(
+        view: WebView?,
+        request: WebResourceRequest?,
+        error: android.webkit.WebResourceError?,
+    ) {
+        super.onReceivedError(view, request, error)
+        if (request?.isForMainFrame != true) return
+        val code = error?.errorCode
+        val description = error?.description?.toString()
+        onPageError?.invoke(
+            "the page did not load" +
+                (description?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "") +
+                (code?.let { " (error $it)" } ?: ""),
+        )
+    }
+
+    /** The server answered, but with an error status. */
+    override fun onReceivedHttpError(
+        view: WebView?,
+        request: WebResourceRequest?,
+        errorResponse: WebResourceResponse?,
+    ) {
+        super.onReceivedHttpError(view, request, errorResponse)
+        if (request?.isForMainFrame != true) return
+        val status = errorResponse?.statusCode
+        val reason = errorResponse?.reasonPhrase
+        onPageError?.invoke(
+            "the server answered HTTP ${status ?: "?"}" +
+                (reason?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""),
+        )
+    }
+
+    /** The certificate was refused: the load is cancelled, and the reason is reported. */
+    override fun onReceivedSslError(
+        view: WebView?,
+        handler: android.webkit.SslErrorHandler?,
+        error: android.net.http.SslError?,
+    ) {
+        handler?.cancel()
+        onPageError?.invoke("the page's certificate was refused: ${error?.primaryError ?: "unknown"}")
     }
 
     /**

@@ -354,7 +354,13 @@ class ComputerFiles(
         var bytes = 0L
         return try {
             if (target.isDirectory) {
-                val walk = deleteTree(target, base)
+                val budget = DeleteBudget()
+                val walk = deleteTree(target, base, depth = 0, budget = budget)
+                // 0.9.91: a bounded walk that stopped early is reported as the
+                // failure it is, not as a successful delete of the folder.
+                budget.breach?.let { why ->
+                    return DeleteOutcome.Failed(why)
+                }
                 files += walk.files
                 dirs += walk.dirs
                 bytes += walk.bytes
@@ -385,13 +391,41 @@ class ComputerFiles(
      * once it is empty. A child whose canonical path is outside [base] is a
      * symlink pointing away: the link itself is removed, but nothing it
      * points at is touched.
+     *
+     * 0.9.91: the walk is BOUNDED. It used to have no depth limit and no
+     * entry limit, so a very deep or very large folder kept the delete
+     * running until the kernel's wall ended it and the owner was told the
+     * delete "timed out" — which is not what happened. The walk now stops at
+     * a stated depth and a stated number of entries and says so.
      */
-    private fun deleteTree(dir: File, base: File): DeletedCounts {
+    private fun deleteTree(dir: File, base: File): DeletedCounts =
+        deleteTree(dir, base, depth = 0, budget = DeleteBudget())
+
+    private fun deleteTree(dir: File, base: File, depth: Int, budget: DeleteBudget): DeletedCounts {
         var files = 0
         var dirs = 0
         var bytes = 0L
+        if (depth > budget.maxDepth) {
+            budget.breach = "the folder is nested deeper than ${budget.maxDepth} levels, so the " +
+                "delete stopped there — delete the inner folders first"
+            return DeletedCounts(files, dirs, bytes)
+        }
+        if (!budget.take()) {
+            budget.breach = "the folder holds more than ${budget.maxEntries} entries, so the delete " +
+                "stopped there — delete it in smaller pieces"
+            return DeletedCounts(files, dirs, bytes)
+        }
         val children = dir.listFiles()?.toList().orEmpty()
         for (child in children) {
+            // 0.9.91: EVERY entry counts against the budget, not only the
+            // folders. The old code counted a folder when it entered it, so a
+            // folder holding 200 000 FILES counted as one entry and the bound
+            // never came near — the very case the bound exists for.
+            if (!budget.take()) {
+                budget.breach = "the folder holds more than ${budget.maxEntries} entries, so the delete " +
+                    "stopped there — delete it in smaller pieces"
+                return DeletedCounts(files, dirs, bytes)
+            }
             // A SYMLINK is deleted as a link and never walked: following one
             // would delete the contents of the place it points at, which may
             // be outside the base this delete was allowed into.
@@ -403,10 +437,11 @@ class ComputerFiles(
             }
             val insideBase = canonical != null && inside(base, canonical)
             if (child.isDirectory && insideBase && !isLink) {
-                val sub = deleteTree(canonical!!, base)
+                val sub = deleteTree(canonical!!, base, depth + 1, budget)
                 files += sub.files
                 dirs += sub.dirs
                 bytes += sub.bytes
+                if (budget.breach != null) return DeletedCounts(files, dirs, bytes)
             } else {
                 if (child.isFile && insideBase && !isLink) bytes += child.length()
             }
@@ -417,6 +452,24 @@ class ComputerFiles(
             }
         }
         return DeletedCounts(files, dirs, bytes)
+    }
+
+    /** The bounds one recursive delete works within. */
+    private class DeleteBudget(
+        val maxDepth: Int = 64,
+        val maxEntries: Int = 20_000,
+    ) {
+        var entries: Int = 0
+            private set
+
+        /** Why the walk stopped, or null when it did not. */
+        var breach: String? = null
+
+        /** True when one more entry may be removed. */
+        fun take(): Boolean {
+            entries++
+            return entries <= maxEntries
+        }
     }
 
     /** A short version for the prompt: a few paths, or the plain line. */

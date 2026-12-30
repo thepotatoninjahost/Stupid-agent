@@ -279,8 +279,14 @@ class ProviderRouter(
             ) else prev.copy(
                 health = Health.BROKEN_KEY,
                 detail = "this provider refused the key (HTTP $code)",
-                // Out of the way until he saves a new key — never retried.
-                until = now + FOREVER_MS,
+                // 0.9.91: the old rest was 100 YEARS, so one 401 — or one
+                // 403 from a gateway that was briefly unhappy — took the door
+                // out of the pool for the rest of the owner's life. The key
+                // can be fixed on the provider's side (re-enabled, plan
+                // changed, an IP allowlist widened), and the owner can always
+                // clear it at once by saving a new key. So the door rests for
+                // a bounded re-probe interval and is asked again after it.
+                until = now + KEY_REPROBE_MS,
                 losses = prev.losses + 1,
                 code = code,
             )
@@ -354,7 +360,18 @@ class ProviderRouter(
 
     private companion object {
         const val DAY_MS = 24 * 60 * 60_000L
-        /** Long enough to mean "until he saves a new key" without overflowing. */
-        const val FOREVER_MS = 100L * 365 * DAY_MS
+        /**
+         * How long a door that refused its key stays out of the way before it
+         * is asked once more.
+         *
+         * The [OI] error guide is explicit that a 401 means the credential
+         * itself is wrong ("Ensure the correct API key and requesting
+         * organization are being used"), but the SAME status also arrives
+         * when the key belongs to another organization, when an IP allowlist
+         * changed, or when a gateway in front of the provider refuses it for
+         * a moment. A 100-year rest turned every one of those into a dead
+         * door for good.
+         */
+        const val KEY_REPROBE_MS = 30L * 60_000L
     }
 }

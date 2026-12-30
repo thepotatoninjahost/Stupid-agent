@@ -1,3 +1,174 @@
+## 2026-12-30 (3) — a delete that counts, a page that failed saying so, a lookup with a deadline, and an order that is not a question (0.9.91-beta, code 138)
+
+**What this release is.** Seven confirmed paths where Vorv did the wrong
+thing or said the wrong thing, each found by reading the code top to bottom
+and each pinned by a test that fails on the old behaviour.
+
+**1. The recursive delete on Vorv's own computer had a bound that did not
+count files.** `ComputerFiles.deleteTree` called `DeleteBudget.take()` only
+when it ENTERED a directory, so a folder holding 20 050 *files* counted as
+one entry and the 20 000-entry bound never came near — the very case the
+bound exists for. The test built that folder on disk and the delete
+reported success. Now every entry counts, and the breach is reported as the
+failure it is instead of a delete.
+
+**2. The recursive delete on the phone side (SAF) had no bounds at all.**
+`FileDeleteTool.deleteTree` walked a tree with no depth limit and no entry
+limit. `DeleteBudget` now bounds it at 64 levels and 20 000 entries, and a
+breach names the bound and what to do about it.
+
+**3. The `file_delete` schema did not ask for the plan it refuses without.**
+The tool refuses a delete with no consent plan, but the schema required
+only `path`, so the model was invited to send a call the tool was going to
+throw away. The schema now requires the plan, exactly as every other risky
+action does.
+
+**4. A page that failed to load looked like a page that said nothing.**
+`GuardedWebViewClient` reported network, HTTP and certificate failures to
+nobody, so `browser_automate` extracted an empty body and reported it as
+the page's text; the model then wrote a fact the page had never given it.
+The client now reports each failure with a reason, and the tool refuses an
+action on a page that did not load.
+
+**5. A JavaScript result that never arrived was the string "null".**
+`WebView.evaluateJavascript` hands back the string `"null"` when the script
+really returned null and a Kotlin null when the script could not run at all
+(page not loaded, script threw, WebView gone). Both became the string
+`"null"`, so a broken page looked like an empty answer. A missing result is
+now a real failure with a reason.
+
+**6. The DNS lookup had no deadline of its own.** `Dns.SYSTEM.lookup`
+blocks for as long as the resolver takes, and a resolver on a broken
+network can take minutes. Nothing bounded it: the socket timeout does not
+cover the lookup, and the tool's own wall cannot be reached because the
+call is still inside the lookup — so the owner was told the tool "timed
+out", which is not what happened. The lookup now runs on its own thread
+with a stated deadline (10 s) and a lookup that does not answer in time is
+a plain, honest failure. The answer is not cached: the addresses vetted
+here are the addresses OkHttp connects to.
+
+**7. A request to DO something was answered by the controller.** The
+controller works from proof in the belief store, and "delete the wifi
+scanner" is not a question the store can settle. Answering it — or
+stopping it as "contradictory" — left the owner's work undone with nothing
+run and no model ever asked. Such a request now falls through to the full
+model/tool kernel. A controller that calls a TOOL directly is still
+allowed: that does the work.
+
+**Also in this release.**
+
+- **The repeat breaker catches alternating cycles.** `A,B,A,B` used to
+  produce three corrections; it now produces one, and the stop verdict is
+  sticky so the original reason survives.
+- **Every tool call of a corrected reply is answered**, and the rate-limit
+  note is placed after every tool result of that reply, so the model sees
+  the note last.
+- **A tool exception without a message names its type** instead of
+  reporting the string "null".
+- **A tool that runs out of time inside its own run() is a tool failure**,
+  not "the owner pressed STOP" — a `TimeoutCancellationException` is a
+  `CancellationException`, so it used to reach the owner's STOP handler.
+- **The owner's own refusal is recorded as the owner's answer**, so the
+  kernel does not blame the model for it.
+- **A tool that waits for the owner is not cut off by the dialog's own
+  wall.** Both used to be 60 s and the tool's timeout fired first, so the
+  owner saw "timed out after 60000ms" instead of "nobody answered the
+  dialog".
+- **The provider chain's backstop is later than the engine's own
+  deadline**, a malformed HTTP 200 falls over to the next door, a door that
+  refused its key is asked again after its rest, and a provider that
+  refuses the tool schemas is not shown a tool call.
+- **Ordinary provider failover keeps the tool conversation**; only an
+  explicit HTTP 400 refusal of the tool schemas strips it.
+
+**Research, before and after.**
+
+- `https://developer.android.com/reference/android/webkit/WebViewClient` —
+  "onReceivedHttpError … HTTP errors have status codes >= 400. This
+  callback will be called for any resource (iframe, image, etc.), not just
+  for the main page." That is why the guard checks
+  `request.isForMainFrame` before reporting, and why a failed image is not
+  a failed page.
+- The same page for `onReceivedError`: "the new version will be called for
+  any resource (iframe, image, etc.), not just for the main page. Thus, it
+  is recommended to perform minimum required work in this callback." The
+  implementation does the minimum: it formats a reason and hands it on.
+- The same page for `onReceivedSslError`: "the host application should
+  always call `SslErrorHandler#cancel()` and never proceed past errors."
+  The guard cancels and reports.
+- `https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/with-timeout.html`
+  — "If the block execution times out, it is cancelled with a
+  TimeoutCancellationException", and "TimeoutCancellationException is not
+  considered an error". That is exactly why the executor now catches
+  `TimeoutCancellationException` as its OWN case before the general
+  `CancellationException`: otherwise the owner's STOP handler would claim
+  a timeout nobody caused.
+- `https://github.com/square/okhttp/blob/master/okhttp/src/commonJvmAndroid/kotlin/okhttp3/Dns.kt`
+  — `Dns.SYSTEM` "is the current process's host DNS service", and
+  `lookup` "Returns the IP addresses of `hostname`" with no timeout of
+  its own. Nothing in OkHttp bounds a system lookup, so the deadline has to
+  be ours; and because the guard vets the addresses it returns and OkHttp
+  connects to them, the answer must not be cached.
+- The `square.github.io/okhttp` Dns pages (5.x and 5.5.1) both returned
+  **404**; the upstream source above was read instead.
+
+**Every new test was proved to fail on the old behaviour.** Each production
+file was mutated back to its old logic and the test run:
+
+```text
+FileDeleteBoundAndSchema091Test > a SAF tree deeper than the bound stops and says so FAILED
+FileDeleteBoundAndSchema091Test > a SAF folder with more entries than the bound stops and says so FAILED
+FileDeleteBoundAndSchema091Test > the schema requires the consent plan because the tool refuses without one FAILED
+7 tests completed, 3 failed
+
+BrowserJsResult091Test > a missing result is a failure with a reason FAILED
+NetworkGuardDeadline091Test > a lookup that never answers fails with an honest reason FAILED
+8 tests completed, 2 failed
+
+ToolConsentBudget091Test > a tool with a consent bridge is given more than the dialog's window FAILED
+ReasoningActionFallthrough091Test > a message that also orders something is not answered by the controller FAILED
+GuardedWebViewClientPageError091Test > an HTTP error on the main frame is reported with its status FAILED
+9 tests completed, 3 failed
+```
+
+The computer-side delete bounds were proved the same way, in a detached
+worktree at HEAD:
+
+```text
+ComputerFilesDeleteBoundsTest > a folder with more entries than the bound stops and says so FAILED
+ComputerFilesDeleteBoundsTest > a tree deeper than the bound stops and says so FAILED
+3 tests completed, 2 failed
+```
+
+and the earlier kernel-level proofs, in the same worktree:
+
+```text
+KernelLoopAndOrder091Test > every tool call of the corrected reply is answered FAILED
+KernelLoopAndOrder091Test > a note for the model comes after every tool result of the reply FAILED
+KernelLoopAndOrder091Test > a model that goes round in circles is corrected once and then stopped FAILED
+3 tests completed, 3 failed
+```
+
+**What was run, and what came back.**
+
+- `./gradlew :app:testDebugUnitTest` — **2 123 tests, 0 failures, 2
+  skipped** (the one run that reported
+  `SilentFailureGuardTest > no new silently swallowed failures FAILED` was
+  fixed: a `runCatching` had been added to `BrowserAutomateTool`, and that
+  file's pinned baseline only goes down, so the catch was written out
+  again by hand rather than raising the number).
+- `./gradlew :app:assembleRelease` — **BUILD SUCCESSFUL**, R8 included.
+  The first attempt at `-Xmx2200m` died with "Gradle build daemon
+  disappeared unexpectedly"; the build was rerun at `-Xmx2000m` and
+  succeeded. A debug build would not have caught an R8 problem, so the
+  release build is the one that counts.
+
+**Not verified here.** The unit suite proves the rules, not the phone:
+only the owner can run the Galaxy S25. The 20 000-entry delete bound, the
+64-level depth bound, the 10 s DNS deadline, the refused-certificate path
+and the real WebView's JavaScript behaviour have not been exercised on the
+owner's hardware.
+
 ## 2026-12-30 (2) — the provider's own window, the model's one correction, and a failure reason that is not "null" (0.9.90-beta, code 137)
 
 **The field failures, as they happened.** Three tasks failed on the phone with

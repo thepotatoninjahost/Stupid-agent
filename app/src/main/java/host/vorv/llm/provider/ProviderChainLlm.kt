@@ -140,9 +140,16 @@ class ProviderChainLlm(
 
     /** The doors worth asking NOW: the pool order minus the ones that refused
      * their key and the ones that are resting. This is read on every step,
-     * because a door can close halfway through a task. */
+     * because a door can close halfway through a task.
+     *
+     * 0.9.91: a door that refused its key is skipped while it is RESTING, not
+     * forever. The router now gives that door a bounded re-probe interval, so
+     * a key that was fixed on the provider's side (or a 403 from a gateway
+     * that was briefly unhappy) comes back on its own. Saving a new key
+     * still clears it at once.
+     */
     internal fun routesForThisStep(): List<Route> =
-        ordered.filter { !router.isResting(it.providerId) && !router.keyRefused(it.providerId) }
+        ordered.filter { !router.isResting(it.providerId) }
             .mapNotNull { liveRoute(it) }
 
     /**
@@ -156,7 +163,12 @@ class ProviderChainLlm(
             val windows = ordered.flatMap { route ->
                 (listOf(route.modelId) + route.alternateModels).mapNotNull { route.windowOf(it) }
             }
-            return windows.maxOrNull() ?: Llm.DEFAULT_CONTEXT_TOKEN_BUDGET
+            // 0.9.91: when NO door has a known window, the old flat 100 000
+            // was a guess that was wrong for most models — a request sized for
+            // 100k tokens is refused by a 32k model and the task dies at
+            // iteration 1. The conservative documented fallback is used
+            // instead: the request fits what the app actually knows.
+            return windows.maxOrNull() ?: ModelWindows.UNKNOWN_MODEL_WINDOW
         }
 
     /**
@@ -229,6 +241,18 @@ class ProviderChainLlm(
         // too long. Then the chain's own "no provider could answer" sentence
         // is the right one, because the request is not the only problem.
         var otherFailure = false
+        // 0.9.91: how many doors answered HTTP 200 with a reply we cannot
+        // use (not JSON, no choices, no assistant message). Such a door is
+        // ALIVE — the address works and the key works — so another door may
+        // still answer, and if none does the real cause must survive instead
+        // of a generic "no provider could answer".
+        var malformedFailures = 0
+        var malformedCause: Throwable? = null
+        // 0.9.91: a failure that can pass (a timeout, a transport error, a
+        // 429, a 5xx). When every door failed for a reason that can pass, the
+        // whole step is worth retrying; when they all failed for a reason
+        // that cannot pass, an identical retry is pointless.
+        var sawTransient = false
         // Order 10: when a real keyless fallback is in the pool, a degraded
         // chosen model must reach that other door before this chain silently
         // settles for another model on the same provider. Keyed-only chains
@@ -277,6 +301,7 @@ class ProviderChainLlm(
                     if (response == null) {
                         router.record(route.providerId, null, "no answer within ${perRouteBudgetMs / 1000}s", timedOut = true)
                         otherFailure = true
+                        sawTransient = true
                         failures += "${attemptRoute.label}: did not answer in time"
                         if (emittedThisRoute) {
                             lastFailure = failures.joinToString("; ")
@@ -308,6 +333,7 @@ class ProviderChainLlm(
                     currentCoroutineContext().ensureActive()
                     router.record(route.providerId, null, e.message ?: "it did not answer in time", timedOut = true)
                     otherFailure = true
+                    sawTransient = true
                     failures += "${attemptRoute.label}: did not answer in time"
                     if (emittedThisRoute) {
                         lastFailure = failures.joinToString("; ")
@@ -316,17 +342,32 @@ class ProviderChainLlm(
                     continue
                 } catch (e: host.vorv.llm.NonRetryableLlmException) {
                     // The door answered HTTP 200 and sent a reply we cannot use
-                    // (malformed JSON, cut-off stream). The address is alive: do
-                    // not put it to rest and do not wrap away the real error.
+                    // (malformed JSON, cut-off stream). The address is alive:
+                    // do not put it to rest and do not wrap away the real
+                    // error. But the door is also not the last word — another
+                    // door may answer this same request, so the chain moves on
+                    // and keeps the cause for the case where none does.
                     router.record(route.providerId, 200)
+                    malformedFailures++
+                    malformedCause = e
                     lastFailure = "${attemptRoute.label}: ${e.message}"
                     otherFailure = true
-                    throw e
+                    failures += "${attemptRoute.label}: ${e.message}"
+                    if (emittedThisRoute) {
+                        throw e
+                    }
+                    continue
                 } catch (e: host.vorv.llm.ModelReplyException) {
                     router.record(route.providerId, 200)
+                    malformedFailures++
+                    malformedCause = e
                     lastFailure = "${attemptRoute.label}: ${e.message}"
                     otherFailure = true
-                    throw e
+                    failures += "${attemptRoute.label}: ${e.message}"
+                    if (emittedThisRoute) {
+                        throw e
+                    }
+                    continue
                 } catch (e: host.vorv.llm.ContextWindowExceededException) {
                     // 0.9.90: the door answered and the key worked — the
                     // REQUEST was larger than this model's window, and the
@@ -361,6 +402,10 @@ class ProviderChainLlm(
                     }
                     lastCode = e.code
                     otherFailure = true
+                    // 429 and 5xx are the provider's own weather: they pass.
+                    if (e.code == 429 || e.code in 500..599 || e.code == 408 || e.code == 425) {
+                        sawTransient = true
+                    }
                     if (emittedThisRoute) {
                         lastFailure = "${attemptRoute.label}: ${e.message} (after partial text)"
                         throw e
@@ -379,6 +424,7 @@ class ProviderChainLlm(
                 } catch (e: Exception) {
                     router.record(route.providerId, null, e.message ?: "")
                     otherFailure = true
+                    sawTransient = true
                     failures += "${attemptRoute.label}: ${e.message ?: e.javaClass.simpleName}"
                     if (emittedThisRoute) {
                         lastFailure = failures.joinToString("; ")
@@ -405,12 +451,20 @@ class ProviderChainLlm(
         // it is waiting for a used-up one to be free again.
         val waiting = ordered.filter { router.isResting(it.providerId) || router.keyRefused(it.providerId) }
         val resting = if (waiting.isEmpty()) "" else " Resting: ${restingDetail(waiting)}."
+        // 0.9.91: when EVERY door answered HTTP 200 with a reply Vorv could
+        // not use, the real cause is the honest answer — a generic "no
+        // provider could answer" would throw away the only thing that was
+        // actually said by the provider. The cause is rethrown as itself.
+        if (malformedFailures > 0 && malformedFailures == failures.size && malformedCause != null) {
+            throw malformedCause!!
+        }
         throw ProviderChainExhaustedException(
             "No provider could answer just now${
                 lastCode?.let { " (last status HTTP $it)" } ?: ""
             }: $detail.$resting " +
                 "Every door was asked once, and each one's reason is named above. The work so far " +
                 "is kept in the Tasks list — send the same message again to carry on.",
+            deterministic = !sawTransient,
         )
     }
 
@@ -456,18 +510,23 @@ class ProviderChainLlm(
 
     companion object {
         /**
-         * One door's share of a step: as long as the engine's own request
-         * budget, never shorter.
+         * One door's share of a step: the engine's own request budget PLUS a
+         * margin, never the same number.
          *
          * The old 45 s cut preempted CloudLlm's own 150 s deadline and the
          * kernel's 240 s wall. A real reasoning model (a 550B model writing a
          * whole Kotlin file in one 8,192-token reply) can take more than 45 s.
          * The chain cancelled a working reply, put the only keyed door (NVIDIA)
          * to rest for 60 s, and threw — which ended the task on iteration 1.
-         * The engine already owns its request deadline; this wrap is only the
-         * backstop for an engine without one, so it must not cut first.
+         *
+         * The margin matters as much as the length: when the wrap and the
+         * engine carry the SAME deadline, the wrap fires first, the engine's
+         * own "it did not answer in time" never arrives, and the door is
+         * rested for a reply that was still being written. The backstop must
+         * therefore be strictly LATER than the engine deadline, so the engine
+         * reports its own timeout and the chain can say why.
          */
-        const val DEFAULT_PER_ROUTE_BUDGET_MS = CloudLlm.REQUEST_BUDGET_MS
+        const val DEFAULT_PER_ROUTE_BUDGET_MS = CloudLlm.REQUEST_BUDGET_MS + 30_000L
 
         /**
          * The chosen provider's own address and model, then every other door
@@ -517,5 +576,14 @@ class AllProvidersRestingException(message: String) : RuntimeException(message)
 /**
  * Every keyed door was tried in this step and each failed for its own reason.
  * Typed so the kernel does not retry the whole pool three more times.
+ *
+ * [deterministic] says whether an identical retry could possibly work. A
+ * refusal that can pass (a timeout, a 429, a 5xx, a dead address) is NOT
+ * deterministic: the kernel must retry, because the next attempt really can
+ * answer. A refusal that cannot pass (a bad key, no credit, a retired model)
+ * is deterministic, and retrying it only burns time and quota.
  */
-class ProviderChainExhaustedException(message: String) : RuntimeException(message)
+class ProviderChainExhaustedException(
+    message: String,
+    val deterministic: Boolean = true,
+) : RuntimeException(message)

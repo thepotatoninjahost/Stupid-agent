@@ -30,6 +30,21 @@ object FailureReason {
     }
 
     /**
+     * The exception's own message, or the exception's TYPE when it has none.
+     *
+     * This is the form a TOOL's own failure carries, because the message the
+     * tool wrote is what the owner and the model need to read; the type is
+     * only there to stand in for the message when there is none. `e.message`
+     * alone used to be stored raw, so an exception without a message became
+     * the string "null" — the worst possible failure report.
+     */
+    fun detail(e: Throwable): String {
+        val message = e.message?.trim().orEmpty()
+        if (message.isNotEmpty()) return message
+        return e.javaClass.simpleName.ifBlank { "Failure" }
+    }
+
+    /**
      * The full failure sentence for a tool: "<tool> failed: <reason>".
      *
      * The tool name is given by the caller so the sentence says WHICH tool
