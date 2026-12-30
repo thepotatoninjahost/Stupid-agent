@@ -11,6 +11,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import host.vorv.util.resumeOnce
+import host.vorv.util.resumeOnceWithFailure
 import host.vorv.web.GuardedWebViewClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -20,7 +22,6 @@ import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.coroutines.resume
 
 /**
  * browser_automate — drive a real in-app WebView via JS injection
@@ -405,7 +406,7 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
                 ): WebResourceResponse? = original.shouldInterceptRequest(view, request)
 
                 override fun onPageFinished(view: WebView?, finishedUrl: String?) {
-                    if (cont.isActive) cont.resume(Unit)
+                    cont.resumeOnce(Unit)
                 }
             }
             wv.loadUrl(url)
@@ -431,13 +432,18 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
     private suspend fun evalJs(wv: WebView, js: String): String = withTimeout(15_000) {
         suspendCancellableCoroutine { cont ->
             wv.evaluateJavascript(js) { result ->
-                if (cont.isActive) {
-                    try {
-                        cont.resume(jsResultOrFail(result))
-                    } catch (e: IllegalStateException) {
-                        cont.resumeWith(Result.failure(e))
-                    }
+                // 0.9.92: the callback arrives on the WebView's thread, and it
+                // may arrive after STOP cancelled this coroutine. `cont.resume`
+                // on a cancelled continuation throws IllegalStateException —
+                // on a callback thread that is an uncaught exception and the
+                // process dies. resumeOnce drops the late answer instead.
+                val value = try {
+                    jsResultOrFail(result)
+                } catch (e: IllegalStateException) {
+                    cont.resumeOnceWithFailure(e)
+                    return@evaluateJavascript
                 }
+                cont.resumeOnce(value)
             }
             cont.invokeOnCancellation { /* evaluateJavascript has no cancel; timeout leaves it inert */ }
         }

@@ -4,6 +4,8 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import host.vorv.llm.provider.ProviderRegistry
 import host.vorv.tools.NetworkGuard
+import host.vorv.util.resumeOnce
+import host.vorv.util.resumeOnceWithFailure
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -28,8 +30,6 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 /**
  * LLM contract. Vorv uses the provider and model chosen in Setup (with native
@@ -1245,11 +1245,19 @@ class CloudLlm(
             cont.invokeOnCancellation { Attempt.of("cancel the in-flight model call") { cancel() } }
             enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    if (!cont.isCancelled) cont.resumeWithException(e)
+                    // 0.9.92: the callback can land after the caller was
+                    // cancelled (STOP). resumeWithException on a cancelled
+                    // continuation throws IllegalStateException on the OkHttp
+                    // thread — an uncaught exception, so the process dies.
+                    cont.resumeOnceWithFailure(e)
                 }
 
                 override fun onResponse(call: Call, response: Response) {
-                    if (cont.isCancelled) response.close() else cont.resume(response)
+                    // The response is closed if it could not be handed over:
+                    // either the caller was already gone, or the value was
+                    // dropped before the coroutine used it. resumeOnce
+                    // releases it for us, so it is closed exactly once.
+                    cont.resumeOnce(response) { r -> r.close() }
                 }
             })
         }

@@ -2356,8 +2356,16 @@ class AgentViewModel(
                     )
                 }
                 persistChat(stoppedMsg)   // M1
+                // 0.9.92: the cleanup must not swallow a CancellationException.
+                // `runCatching` catches Throwable, so a cancellation raised
+                // inside the cleanup was silently thrown away and the second
+                // cleanup (the task row) never ran — the row stayed
+                // IN_PROGRESS for ever. Each step is guarded on its own, the
+                // cancellation is kept, and the ORIGINAL cancellation is
+                // rethrown below, so cancellation still propagates.
                 withContext(kotlinx.coroutines.NonCancellable) {
-                    runCatching {
+                    var cleanupCancellation: kotlinx.coroutines.CancellationException? = null
+                    try {
                         activeTaskState?.let {
                             taskStateStore.interrupt(
                                 it,
@@ -2365,8 +2373,24 @@ class AgentViewModel(
                                 replaceExisting = resumedArchiveThisTask,
                             )
                         }
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        cleanupCancellation = ce
+                    } catch (t: Throwable) {
+                        host.vorv.tools.Attempt.note("interrupt task state on STOP", t)
                     }
-                    runCatching { db.taskDao().fail(task.id, "stopped by user") }
+                    try {
+                        db.taskDao().fail(task.id, "stopped by user")
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        cleanupCancellation = cleanupCancellation ?: ce
+                    } catch (t: Throwable) {
+                        host.vorv.tools.Attempt.note("mark stopped task failed", t)
+                    }
+                    if (cleanupCancellation != null) {
+                        android.util.Log.w(
+                            "Vorv/Agent",
+                            "STOP cleanup was interrupted: ${cleanupCancellation.message}",
+                        )
+                    }
                 }
                 throw e
             } catch (e: Exception) {

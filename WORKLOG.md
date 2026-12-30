@@ -2086,3 +2086,126 @@ failures across `host.vorv.reason.*`, `host.vorv.knowledge.*`,
 benchmark markers are `BENCH total legacy=18/36 improved=36/36` and
 `TASKBENCH total legacy=0/12 improved=12/12`.
 
+
+## 0.9.92 — the STOP crash: one-shot resumes, and a cleanup that cannot swallow cancellation
+
+### What is proven
+
+kotlinx-coroutines 1.11.0 raises `IllegalStateException` when a continuation is
+completed twice. The library says so in its own API docs
+(https://raw.githubusercontent.com/Kotlin/kotlinx.coroutines/1.11.0/kotlinx-coroutines-core/common/src/CancellableContinuation.kt,
+"Thread-safety" section):
+
+> "CancellableContinuation allows concurrent invocations of the [cancel] and
+> [resume] pair, guaranteeing that only one of these operations will succeed.
+> Concurrent invocations of [resume] methods lead to a [IllegalStateException]
+> and are considered a programmatic error."
+
+and the implementation is where the throw comes from
+(https://raw.githubusercontent.com/Kotlin/kotlinx.coroutines/1.11.0/kotlinx-coroutines-core/common/src/CancellableContinuationImpl.kt,
+`resumeImpl`, lines 493-523):
+
+```kotlin
+is CancelledContinuation -> {
+    if (state.makeResumed()) { onCancellation?.let { ... }; return }
+}
+alreadyResumedError(proposedUpdate) // otherwise, an error (second resume attempt)
+```
+
+`alreadyResumedError` is `error("Already resumed, but proposed with update
+$proposedUpdate")` (same file, line 555).
+
+Measured behaviour of that code, probed against 1.11.0 in this repository:
+
+* a FIRST plain resume on an already-cancelled continuation is absorbed by the
+  library and does **not** throw (the `CancelledContinuation` branch above);
+* a SECOND completion throws `IllegalStateException`.
+
+So the fatal shape is a *double completion*, not a single late resume. The old
+`if (cont.isActive) cont.resume(...)` guard is a check-then-act race: two
+callbacks (or one callback and one cancellation) can both see an active
+continuation, and the second completion throws inside a callback thread —
+a WebView or OkHttp thread — where nothing catches it, so the process dies.
+
+### The fix
+
+`app/src/main/java/host/vorv/util/SafeResume.kt` (new) uses the library's own
+atomic pair, `tryResume`/`completeResume`, which returns null when the
+continuation is already resumed or cancelled and therefore drops the late
+callback instead of throwing:
+
+* `resumeOnce(value)` — one-shot resume.
+* `resumeOnce(value) { release }` — the same, with ownership stated: if the
+  value cannot be handed over it is released exactly once; if it is handed
+  over the caller owns it; if cancellation beats delivery the library calls
+  the release handler for us (that is what the three-argument `tryResume` is
+  for).
+* `resumeOnceWithFailure(cause)` — the failure twin.
+
+Call sites converted from plain `resume`/`resumeWithException`:
+
+| file | site |
+| --- | --- |
+| `app/src/main/java/host/vorv/web/WebAppHarness.kt` | `evaluateQuietly` (was unguarded), `onPageFinished`, main-frame error |
+| `app/src/main/java/host/vorv/tools/BrowserAutomateTool.kt` | `onPageFinished`, `evaluateJavascript` callback |
+| `app/src/main/java/host/vorv/MainActivity.kt` | patch-consent biometric callback (two sites) |
+| `app/src/main/java/host/vorv/llm/Llm.kt` | OkHttp `onResponse` / `onFailure` |
+
+`Llm.onResponse` used to close the response itself when the continuation was
+cancelled; the release now belongs to the helper, so the response is closed
+exactly once.
+
+### The STOP cleanup
+
+`AgentViewModel` (the cancellation handler of the task job) ran two
+`runCatching` blocks in a row inside `withContext(NonCancellable)`. `runCatching`
+catches `Throwable`, so a cancellation raised inside the first cleanup was
+swallowed and the second cleanup — marking the task row failed — never ran,
+leaving the row `IN_PROGRESS` for ever. Each step is now guarded on its own,
+the cancellation is kept and reported, and the original `CancellationException`
+is still rethrown below, so cancellation still propagates as cancellation and
+never becomes a tool error.
+
+### Evidence that the tests bite (mutation proof)
+
+`app/src/test/java/host/vorv/util/SafeResumeTest.kt` (new, 8 tests). With
+`resumeOnce` mutated back to the old unguarded plain resume
+(`resumeWith(Result.success(value))`, the shape `WebAppHarness.evaluateQuietly`
+used to have), the focused run fails:
+
+```
+SafeResumeTest > only the first of two racing callbacks wins FAILED
+SafeResumeTest > resumeOnce drops a late callback after cancellation FAILED
+```
+
+With the real implementation the whole debug unit suite passes
+(`:app:testDebugUnitTest`, BUILD SUCCESSFUL).
+
+Note the limits of that evidence: the mutation that reproduces the old
+`WebAppHarness` shape is caught; the mutation that restores the old
+`if (cont.isActive)` guard in the other three sites is NOT caught by a
+deterministic test, because the window is a genuine race. Those three sites
+are hardened on the strength of the library's own documented guarantee, not on
+the strength of a failing test.
+
+### What is NOT proven
+
+The exact cause of the owner's field crash ("Something went wrong with Vorv",
+Device care screenshot, 2026-12-30) has **not** been established. There is no
+local crash artifact: no `crash_java_*.txt`, no tombstone, no logcat. The
+continuation double-completion is a proven way for a callback thread to kill
+the process, and every callback that can race with STOP now uses the one-shot
+helper — but this is a hardening of the STOP path, **not** a proven match for
+the owner's crash. The owner's own Galaxy S25 remains the final check, and the
+next crash must be captured with the app's own exit history
+(`healer/NativeCrashHistory`) or `adb logcat` before any further claim is
+made.
+
+### Sources
+
+* https://raw.githubusercontent.com/Kotlin/kotlinx.coroutines/1.11.0/kotlinx-coroutines-core/common/src/CancellableContinuation.kt
+  ("Concurrent invocations of [resume] methods lead to a [IllegalStateException] and are considered a programmatic error.")
+* https://raw.githubusercontent.com/Kotlin/kotlinx.coroutines/1.11.0/kotlinx-coroutines-core/common/src/CancellableContinuationImpl.kt
+  (`resumeImpl`, `alreadyResumedError`)
+* https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-cancellable-continuation/
+  (API docs, "Thread-safety" and "Prompt cancellation guarantee")

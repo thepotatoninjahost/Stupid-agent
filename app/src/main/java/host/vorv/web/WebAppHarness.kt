@@ -13,6 +13,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import host.vorv.tools.NetworkGuard
+import host.vorv.util.resumeOnce
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -24,7 +25,6 @@ import java.io.FileOutputStream
 import java.util.Collections
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.coroutines.resume
 
 /**
  * Opens a built app inside Vorv, the way a user would, and exercises it.
@@ -115,7 +115,7 @@ class WebAppHarness(private val context: Context) {
                     client = guardedClient,
                 ) {
                     override fun onPageFinished(v: WebView?, u: String?) {
-                        if (loaded.compareAndSet(false, true)) cont.resume(true)
+                        if (loaded.compareAndSet(false, true)) cont.resumeOnce(true)
                     }
 
                     override fun shouldOverrideUrlLoading(v: WebView?, r: WebResourceRequest?): Boolean {
@@ -129,7 +129,7 @@ class WebAppHarness(private val context: Context) {
                     ) {
                         if (r?.isForMainFrame == true) {
                             errors += "main frame failed to load: ${e?.description ?: "unknown"}"
-                            if (loaded.compareAndSet(false, true)) cont.resume(false)
+                            if (loaded.compareAndSet(false, true)) cont.resumeOnce(false)
                         }
                     }
                 }
@@ -171,9 +171,19 @@ class WebAppHarness(private val context: Context) {
         })()
     """.trimIndent()
 
+    /**
+     * 0.9.92: a late callback must not crash the app.
+     *
+     * The value comes back on the WebView's own thread, long after the
+     * harness coroutine may have been cancelled (the owner pressed STOP, or
+     * the 20 s timeout fired). Resuming a cancelled continuation is a double
+     * completion: kotlinx.coroutines throws IllegalStateException, and on
+     * that callback thread nothing catches it — the process dies. [resumeOnce]
+     * drops the late answer instead.
+     */
     private suspend fun evaluateQuietly(view: WebView, js: String): String? =
         suspendCancellableCoroutine { cont ->
-            view.evaluateJavascript(js) { value -> cont.resume(value) }
+            view.evaluateJavascript(js) { value -> cont.resumeOnce(value) }
         }
 
     @SuppressLint("SetJavaScriptEnabled")

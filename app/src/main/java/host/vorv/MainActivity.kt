@@ -66,6 +66,7 @@ import host.vorv.watchdog.PatchApprovalBroker
 import host.vorv.watchdog.PatchConsent
 import host.vorv.ui.VorvApp
 import host.vorv.ui.theme.VorvTheme
+import host.vorv.util.resumeOnce
 import host.vorv.watchdog.PatchRegistry
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -73,7 +74,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.resume
 
 class MainActivity : ComponentActivity() {
 
@@ -525,7 +525,7 @@ class MainActivity : ComponentActivity() {
             kotlinx.coroutines.suspendCancellableCoroutine { cont ->
                 val signature = PatchConsent.newSignature(this@MainActivity)
                 if (signature == null) {
-                    if (cont.isActive) cont.resume(null)
+                    cont.resumeOnce(null)
                     return@suspendCancellableCoroutine
                 }
                 val executor = ContextCompat.getMainExecutor(this@MainActivity)
@@ -558,11 +558,15 @@ class MainActivity : ComponentActivity() {
                             // The patch text is what gets signed, so the
                             // approval means this patch and no other.
                             val token = sig?.let { PatchConsent.encode(it, statement) }
-                            if (cont.isActive) cont.resume(token)
+                            // 0.9.92: the biometric callback can land after the
+                            // coroutine was cancelled; resumeOnce drops it
+                            // instead of throwing IllegalStateException on the
+                            // main thread.
+                            cont.resumeOnce(token)
                         }
 
                         override fun onAuthenticationError(code: Int, message: CharSequence) {
-                            if (cont.isActive) cont.resume(null)
+                            cont.resumeOnce(null)
                         }
                     },
                 )
