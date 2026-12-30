@@ -212,6 +212,24 @@ was downloaded from this machine, its SHA-256 recomputed to the same value,
 and `aapt dump badging` on it reads `versionCode='137'
 versionName='0.9.90-beta'`.
 
+**The artifact on the release right now.** The HEAD commit is `f97ac3ab`; CI
+run `52748533212` ("Build Vorv APK") and `52748532367` ("Push on main") both
+**success**, and `ci-latest` was republished from it. Its `build-facts.txt`
+reads `versionCode: 137`, `versionName: 0.9.90-beta`, `package: host.vorv`,
+`bytes: 282506177`, `sha256:
+27c6cb56a43acffcdab4c445452ae8b7bad8aa7d34a5e7f18a72b086e4390fa5`. The APK
+was downloaded from this machine, its SHA-256 recomputed to the same value, and
+`aapt dump badging` on it reads `versionCode='137' versionName='0.9.90-beta'`.
+(The APK bytes are the same size as the previous build and the hash differs:
+the debug APK is signed per build, so its bytes are not reproducible. The
+version code and name are what the updater reads, and both are right.)
+
+**The final check on this machine, after the last source change.** The whole
+suite was rerun from scratch (`--rerun-tasks`): **2 068 tests, 0 failures, 2
+skipped** across 375 result files. `:app:assembleRelease --rerun-tasks`
+(including R8) is BUILD SUCCESSFUL, and the release APK's manifest reads
+`versionCode='137' versionName='0.9.90-beta'`.
+
 **Not verified here.** The unit suite proves the rules, not the phone: only
 the owner can run the Galaxy S25. The provider's real window for a model that
 is not in the provider's own model list is still unknown to the app, and the
