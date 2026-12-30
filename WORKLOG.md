@@ -212,6 +212,62 @@ which is the `cert-sha256` in `app/vorv-debug.pin`, and the pin's
 `version-code=138` matches the manifest. The APK can therefore update
 the installed app in place rather than forcing an uninstall.
 
+**The research behind the checks above**, so the claims are not taken on
+trust:
+
+- https://developer.android.com/google/play/app-updates — "In order for
+  an update to be accepted by the Android platform, the following
+  conditions must be met: The application ID of the update must be the
+  same as the installed app. The signing certificate of the update must
+  be the same as the signing certificate of the installed app… The
+  version code of the update must be higher or equal to the version code
+  of the installed app." That is why the package name, the certificate
+  fingerprint and the versionCode are all three checked against the
+  pin, and why a mismatch is a failed build rather than a failed
+  install.
+- https://developer.android.com/studio/publish/app-signing — "When the
+  system is installing an update to an app, it compares the
+  certificate(s) in the new version with those in the existing version.
+  The system allows the update if the certificates match." Same
+  conclusion, from the signing page.
+- https://source.android.com/docs/security/features/apksigning — "During
+  validation, v2+ scheme treats the APK file as a blob and performs
+  signature checking across the entire file. Any modification to the APK,
+  including ZIP metadata modifications, invalidates the APK signature."
+  This is why the APK is not byte-reproducible between two publishes
+  (the zip carries build timestamps), why each publish is hashed on its
+  own, and why a hash mismatch would mean a different file rather than
+  a different build of the same file.
+- https://docs.github.com/en/rest/releases/assets — "To download the
+  asset's binary content… set the Accept header of the request to
+  application/octet-stream. The API will either redirect the client to
+  the location, or stream it directly if possible. API clients should
+  handle both a 200 or 302 response." That is the call made here, and
+  the asset schema's `digest` field is what GitHub itself reports for
+  the published bytes:
+  - `app-debug.apk` — `sha256:a38815984930bfa47d07eed1d402c24a31dab66d1e1887a7444d21a68513c1fe`
+  - `build-facts.txt` — `sha256:e4b03337108b65ed315b7df50bf7001f22d4f15d6c790b835b7725701e246a1a`
+  Both match the digests computed here from the downloaded bytes.
+- https://docs.github.com/en/rest/releases/releases — `GET
+  /repos/{owner}/{repo}/releases/tags/{tag}` is the documented route
+  the in-app updater uses.
+
+**What could not be confirmed here, plainly.** The in-app updater's
+own route, `GET /repos/thepotningtonjahost/Stupid-agent/releases/tags/ci-latest`,
+answered **404** from this build machine, while `GET /repositories/1439258421/releases/tags/ci-latest`
+(the same repository by its numeric id) answered **200** with the same
+release, and `GET /repos/torvalds/linux` answered **200** with the same
+token. The plain owner/repo route also 404s for this repository's
+owner on `GET /users/...`, while `GET /user/250809342` (the documented
+id form) answers **200** for the same account. That pattern is a
+property of this sandbox's egress, not a property of the repository —
+GitHub reports the repository as `public`, `archived: false`,
+`disabled: false`, and the git remote pushes to it successfully. So:
+the updater's route is **unverified from here**, and the owner checking
+"is there a new build?" on the phone is still the real test of it.
+Nothing in this release changes the updater's routes, so this is
+recorded, not fixed.
+
 **The CI runs on the published commit.** On `7c8df765`:
 
 - "Build Vorv APK" — run `52794871605` — **success**
