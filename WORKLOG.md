@@ -2209,3 +2209,51 @@ made.
   (`resumeImpl`, `alreadyResumedError`)
 * https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-cancellable-continuation/
   (API docs, "Thread-safety" and "Prompt cancellation guarantee")
+
+### The release of 0.9.92, and one CI failure worth recording
+
+The first push of 0.9.92 failed CI, and the reason was mine: `versionCode`
+moved to 139 in `app/build.gradle.kts` but `app/vorv-debug.pin` still said
+138. The pin is exact on purpose ("The version pin is exact, not a floor, so
+it cannot go stale: no build can ship without this file changing in the same
+commit"), so `UpdateKeyTest` failed with
+
+```
+versionCode 139 does not match the pinned 138 in app/vorv-debug.pin.
+expected:<138> but was:<139>
+```
+
+and the build job's gate ("every installable APK must update the installed
+app") failed for the same reason. The pin moved to 139 in the same commit as
+the build, and the second CI run was green:
+
+* `Push on main` — success (run 52862955074)
+* `Build Vorv APK` — success (run 52862956204)
+
+Published artifact, checked from the release itself and not from the build
+log:
+
+* `ci-latest` carries `app-debug.apk` and `build-facts.txt`
+* `build-facts.txt`: `versionCode: 139`, `versionName: 0.9.92-beta`,
+  `package: host.vorv`,
+  `sha256: 78e35706b7f9132902e835ac7f21a1333f2ee7e8e042845677ddc6cdab813939`
+* the downloaded `app-debug.apk` hashes to the same sha256, and
+  `aapt2 dump badging` on the downloaded file reports
+  `package: name='host.vorv' versionCode='139' versionName='0.9.92-beta'`
+* the downloaded APK contains the new file
+  `assets/source/host/vorv/util/SafeResume.kt`, so the shipped build is the
+  build with the fix in it.
+
+Local checks run before the push:
+
+* `:app:testDebugUnitTest` — BUILD SUCCESSFUL (full debug unit suite)
+* `:app:assembleRelease` — BUILD SUCCESSFUL, `minifyReleaseWithR8` ran, so
+  the R8 failure mode noted in AGENTS.md was exercised, not skipped
+* the mutation proof above (the old plain resume fails two of the new tests)
+
+### Still outstanding
+
+The owner's Galaxy S25 has not run this build. The crash after STOP is
+hardened, not proven fixed on the device; the next occurrence must be read
+from the app's own exit history (`healer/NativeCrashHistory`) or `adb logcat`
+before any claim is made that this release fixed it.
