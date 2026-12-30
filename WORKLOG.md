@@ -201,6 +201,17 @@ and `aapt dump badging` on it reads `versionCode='137'
 versionName='0.9.90-beta'`. So the artifact on the release is the build this
 commit describes.
 
+**The final published artifact.** A later commit (`b1f29aab`) recorded this
+entry in `WORKLOG.md`, and CI republished `ci-latest` from it: run
+`52740883249` ("Build Vorv APK") and `52740881704` ("Push on main") both
+**success**; the release notes read "Vorv 0.9.90-beta (code 137). … commit
+b1f29aabd86eced8c05417cd52e305d4990ed6a6". Its `build-facts.txt` reads
+`versionCode: 137`, `versionName: 0.9.90-beta`, `bytes: 282506177`, `sha256:
+660e4bf3fb42ec6fb947ca963ba544f357075d75e25096f920383d8fcdaec62f`. The APK
+was downloaded from this machine, its SHA-256 recomputed to the same value,
+and `aapt dump badging` on it reads `versionCode='137'
+versionName='0.9.90-beta'`.
+
 **Not verified here.** The unit suite proves the rules, not the phone: only
 the owner can run the Galaxy S25. The provider's real window for a model that
 is not in the provider's own model list is still unknown to the app, and the
