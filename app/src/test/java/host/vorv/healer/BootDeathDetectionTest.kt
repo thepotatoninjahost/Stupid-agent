@@ -77,7 +77,7 @@ class BootDeathDetectionTest {
             "the line must say nothing proves a crash: ${plan.line}",
             plan.line!!.contains("nothing says it crashed"),
         )
-        assertNull("no crash facts for an ordinary end", plan.facts)
+        assertNull("no crash facts for an ordinary end", plan.facts?.takeIf { it.hasSomethingToReport })
     }
 
     @Test

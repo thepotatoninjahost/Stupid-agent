@@ -45,9 +45,10 @@ object BootDeathDetection {
         prevBootStart: Long?,
         previousBootFinished: Boolean,
     ): Plan {
-        val death = runCatching {
-            DeathEvidence.ofExit(ctx, prevBootStart)
-        }.getOrNull()
+        val death = host.vorv.tools.Attempt.orDefault(
+            "read the previous session's death evidence",
+            null,
+        ) { DeathEvidence.ofExit(ctx, prevBootStart) }
         val crashed = death?.crashed == true
         val line = when {
             crashed -> death?.detail
@@ -57,11 +58,24 @@ object BootDeathDetection {
                     (death?.detail ?: "no evidence found")
             else -> null
         }
+        val evidenceFacts = CrashBootNotice.factsFor(death)
         return Plan(
             crashed = crashed,
             verdict = death,
             line = line,
-            facts = CrashBootNotice.factsFor(death),
+            // An unfinished boot with nothing saying it crashed is still worth
+            // a sentence on the task row: it names the one fact that IS
+            // known. It is not a crash fact, so it never becomes a chat
+            // notice and never goes into the model's prompt.
+            facts = evidenceFacts ?: if (!previousBootFinished && line != null) {
+                CrashFacts(
+                    previousSessionCrashed = false,
+                    previousSessionEndedAbnormally = false,
+                    detail = line,
+                )
+            } else {
+                null
+            },
         )
     }
 }
