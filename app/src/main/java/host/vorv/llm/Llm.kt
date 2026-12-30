@@ -54,21 +54,46 @@ interface Llm {
     val label: String
 
     /**
-     * Honest prompt budget (audit M-2): the number of PROMPT tokens the
-     * engine can realistically accept for THIS call. A cloud model's real
-     * window is large but finite, so the kernel still compacts history to fit
-     * this number. The default is generous and rarely triggers compaction.
+     * The model's real context window, in tokens: what the provider will
+     * accept for prompt AND reply together.
+     *
+     * This used to be a flat 100 000 for every engine, and it was wrong in
+     * two directions at once: it did not know the chosen model's window, and
+     * it counted neither the tool schemas nor the reply the request also
+     * carries. The phone showed the result: "the prompt budget was 100000
+     * tokens with 27 tools rendered" — a budget that had never counted the
+     * 27 tools.
      */
     val contextTokenBudget: Int get() = 100_000
 
     /**
      * The prompt budget for one call, given the tools that call renders.
      *
-     * Engines that render tool schemas into the prompt subtract them here;
-     * cloud engines neither render nor pay for them and keep the flat
-     * [contextTokenBudget].
+     * The number returned is the room for the CONVERSATION: the window minus
+     * what the request spends on something else.
+     *
+     * Every engine pays for its tool schemas — a cloud provider renders the
+     * schemas into the prompt it tokenises, so they take room from the same
+     * window — and every engine needs room for its own reply. The old
+     * comment here claimed that cloud engines "neither render nor pay for
+     * them", and that claim is what made the phone's tasks die.
+     *
+     * Engines that know their own window better (a provider that publishes
+     * its model's `context_length`, a model with a documented window)
+     * override this and subtract their own numbers.
      */
-    fun promptBudget(tools: List<ToolSpec>): Int = contextTokenBudget
+    fun promptBudget(tools: List<ToolSpec>): Int {
+        val toolsCost = PromptBudget.toolTokens(tools)
+        val room = contextTokenBudget - toolsCost - maxOutputTokens
+        return room.coerceAtLeast(MIN_PROMPT_BUDGET)
+    }
+
+    /**
+     * The smallest conversation budget an engine will accept. Below this the
+     * system prompt alone cannot fit, and the engine must say so rather than
+     * compact into nothing.
+     */
+    val MIN_PROMPT_BUDGET: Int get() = 1_024
 
     /**
      * Load whatever [promptBudget] depends on, before it is asked. A no-op for
@@ -98,6 +123,17 @@ interface Llm {
          * bubble so two attempts' fragments never appear as one answer.
          */
         const val STREAM_RESET_MARKER: String = "\u0000VORV_STREAM_RESET\u0000"
+
+        /**
+         * The window an engine uses when nothing better is known.
+         *
+         * It is a LAST resort, not a fact: an engine that knows its model's
+         * window says so. The old value (100 000) was applied to every cloud
+         * model, which was wrong for a 32k model (the request is refused and
+         * the task dies) and for a 256k model (history is compacted away for
+         * no reason).
+         */
+        const val DEFAULT_CONTEXT_TOKEN_BUDGET: Int = 100_000
     }
 
     data class Message(
@@ -163,7 +199,19 @@ fun Throwable.isPromptTooLargeError(): Boolean {
         m.contains("prompt too long") ||
         m.contains("context length exceeded") ||
         m.contains("could not take") && m.contains("prompt tokens") ||
-        m.contains("prompt is about") && m.contains("no room to answer")
+        m.contains("prompt is about") && m.contains("no room to answer") ||
+        // NVIDIA/vLLM and OpenAI wording for the same refusal. The old list
+        // did not know it, so a request that was too big for the served
+        // window came back as an ordinary HTTP error and the task died
+        // instead of being shrunk and retried.
+        m.contains("maximum context length") ||
+        m.contains("context_length_exceeded") ||
+        m.contains("exceeds the context") ||
+        m.contains("exceed the context") ||
+        m.contains("reduce the length of the messages") ||
+        m.contains("reduce the length of the prompt") ||
+        m.contains("too many tokens") ||
+        m.contains("maximum tokens")
 }
 
 /**
@@ -290,6 +338,17 @@ class CloudLlm(
      * [SMALL_OUTPUT_TOKENS].
      */
     private val replyTokens: Int = MAX_OUTPUT_TOKENS,
+    /**
+     * This model's real context window, in tokens, when the app knows it.
+     *
+     * The flat 100 000 the interface defaults to was wrong for every cloud
+     * model: too big for a model that serves 32k (the request is refused and
+     * the task dies) and too small for one that serves 256k (the app compacts
+     * history it did not need to). The window comes from the provider's own
+     * model list when it publishes one, and from the vendor's docs otherwise —
+     * see [host.vorv.llm.provider.ModelWindows].
+     */
+    private val contextWindow: Int? = null,
 ) : Llm {
 
     init {
@@ -313,6 +372,20 @@ class CloudLlm(
 
     /** The true reply ceiling for this route, so every message names it. */
     override val maxOutputTokens: Int get() = replyTokens
+
+    /**
+     * This route's real context window.
+     *
+     * The window comes from the provider's OWN model list when it publishes
+     * one (`context_length`), from the vendor's documented window for the
+     * models Vorv ships with, and only then from the flat default. A window
+     * that is too big is not a safe default: the request is refused and the
+     * task dies at iteration 1, which is exactly what the phone showed.
+     */
+    override val contextTokenBudget: Int
+        get() = contextWindow
+            ?: host.vorv.llm.provider.ModelWindows.windowFor(model)
+            ?: Llm.DEFAULT_CONTEXT_TOKEN_BUDGET
 
     // H-5: whatever client a caller injects, a prompt is never re-sent to a
     // redirect target — so the policy is applied to the instance we use.

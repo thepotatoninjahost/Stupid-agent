@@ -469,7 +469,7 @@ class CognitiveKernel(
                 // The engine reports its window only after it is loaded; ask
                 // it to load first so the budget below is measured, not hoped.
                 llm.prepare()
-                val promptBudget = llm.promptBudget(toolSpecs)
+                var promptBudget = llm.promptBudget(toolSpecs)
                 // C-2: withTimeoutOrNull only eats its OWN timeout; a user
                 // STOP still arrives as a CancellationException below.
                 callBudget = minOf(LLM_CALL_BUDGET_MS, llm.callBudgetMs)
