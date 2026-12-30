@@ -1,3 +1,113 @@
+## 2026-12-30 — Vorv says what killed the last session, and it says it in the chat, the task row and the model's own prompt
+
+**The field failure, as it happened.** Vorv crashed while a task was running.
+On the next launch the owner saw one fixed sentence on the dead task row:
+
+> "Error: Vorv stopped before this task finished; it is not running now."
+
+No cause, no evidence, no pointer. He asked "why did you crash?" and the agent
+had nothing to answer with. A crash that the app cannot describe is a crash
+the app hides — and `docs/RULES.md`'s top rule says: "Vorv is an honest app.
+Vorv does not lie or hide things."
+
+**Why it happened: a gate, not a missing signal.** The evidence was always
+there. `VorvApplication.onCreate` only looked for it when the previous boot
+trace did NOT end with `BOOT_COMPLETE` — but `BootTracer.completeOnFirstFrame()`
+writes `BOOT_COMPLETE` when the **first frame is drawn**. A crash that happened
+*later* — the only kind that matters, because that is when a task is running —
+left a boot trace that looked finished, so the evidence was **never even read**.
+Vorv could crash all night, every night, and say nothing.
+
+Second gate, same shape: `MainActivity` only called `vm.selfDiagnoseOnBoot(...)`
+when `crashLogFile != null || previousBootCrashed`, and `selfDiagnoseOnBoot`
+returns early when `BrainChoice.resolve(brainFacts(s)).usable == false`. The
+owner's screenshot is exactly that state (the on-device engine was failing), so
+the self-diagnosis never ran and the crash was swallowed.
+
+**What changed.**
+
+- **`BootDeathDetection.detect(...)`** (new, `app/src/main/java/host/vorv/healer/BootDeathDetection.kt`)
+  is the boot's one decision. It reads the evidence **unconditionally**; the boot
+  trace only adds wording and never decides.
+- **`DeathEvidence`** gained `Verdict.endedAbnormally`, so "crashed" and
+  "Android killed it" stay distinguishable (a kill is not a crash and must not
+  be called one — the owner corrected that in the other direction before), plus
+  the pure rule `decideExit(osReason, osAt, javaCrashAt, watchdogAt, osUnavailable, sessionStart)`
+  and `ofExit(ctx, prevBootStart)`.
+- **`CrashBootNotice`** (new) turns the verdict into the three sentences the
+  owner and the agent need, in one place so they cannot disagree: the task-row
+  text, the chat notice, and the short prompt section that tells the model a
+  crash happened and where the report is — and forbids inventing a stack trace.
+- **`AgentViewModel`** reads the facts through one seam (`crashFactsProvider`,
+  defaulting to `VorvApplication.bootCrashFacts`), writes the crash-aware text
+  on the task row, appends the prompt section, and has
+  `postBootCrashNotice()`: a once-per-process chat message that says out loud
+  what happened, in the app's own voice, with the pointer to `crash_logs/`.
+- **`MainActivity`** posts that notice in safe mode and after five failed
+  self-diagnosis attempts — the paths where the agent could not do the
+  diagnosis itself.
+
+**The rule, in the app's own words.** A crash is claimed only when something
+independent says so: Android's exit history names a crash reason, or a Java
+crash report was written during that session, or the watchdog detected the
+process dying. A dated record older than the session's start is rejected, so
+last week's crash file cannot prove this morning's launch. Only the **main**
+process counts (Vorv runs `:watchdog` in the same package and the watchdog is
+killed routinely — "the death of the watchdog is not the death of Vorv").
+
+**Research — before and after, with the sources.**
+
+- <https://developer.android.com/reference/android/app/ApplicationExitInfo>
+  — "Describes the information of an application process's death."; `REASON_CRASH`
+  (value 4) "Application process died because of an unhandled exception in Java
+  code."; `REASON_CRASH_NATIVE` (5) "Application process died because of a native
+  code crash."; `REASON_ANR` (6); `REASON_LOW_MEMORY` (3) "Application process
+  was killed by the system low memory killer…"; `REASON_SIGNALED` (2) "Application
+  process died due to the result of an OS signal…"; `REASON_EXIT_SELF` (1)
+  "Application process exit normally by itself…"; `REASON_MEMORY_LIMITER` —
+  "Constant Value: 17 (0x00000011)", documented as "Application process was
+  killed because it exceeded the system memory limits."; `getProcessName()` "The
+  actual process name it was running with."; `getTimestamp()` "the timestamp of
+  the process's death, in milliseconds since the epoch".
+- <https://developer.android.com/reference/android/app/ActivityManager#getHistoricalProcessExitReasons(int,%20java.lang.String,%20int)>
+  — "Return a list of `ApplicationExitInfo` records containing the reasons for
+  the most recent app deaths."; "System stores this historical information in a
+  ring buffer and only the most recent records will be returned."; the result is
+  "sorted in the order from most recent to least recent".
+- `app/build.gradle.kts`: `minSdk = 31`, `compileSdk = 37`, `targetSdk = 35` —
+  both APIs used here are API 30, so they are available on every device Vorv
+  supports.
+
+**What the research changed.** The doc's ring-buffer note is why the exit
+record is dated-compared against the session start rather than trusted blindly,
+and the "sorted from most recent to least recent" note is why the newest
+main-process record is the previous session's death. `REASON_MEMORY_LIMITER` is
+written as the literal `17` with a comment, because the constant is documented
+but not present in this `compileSdk`.
+
+**Tests, and the mutation that proves them.**
+
+| File | What it covers |
+|---|---|
+| `CrashReportingTest.kt` | the task row says it crashed and names the evidence; the prompt carries the crash section; the chat notice appears when no engine can diagnose, and does not appear when nothing happened |
+| `healer/CrashBootNoticeTest.kt` | the three sentences: crash text, kill text ("It was not a crash"), the prompt section that forbids inventing a stack trace |
+| `healer/DeathEvidenceExitTest.kt` | the pure rule: a crash reason → crashed; a kill reason → ended abnormally but not crashed; an exit older than the session start → rejected; a crash file older than the session → rejected; an unreadable history is named as unreadable |
+| `healer/DeathEvidenceOfExitTest.kt` | the watchdog's exits are filtered out; the main process's exit is not |
+| `healer/BootDeathDetectionTest.kt` | the evidence is read even when the previous boot *finished* — the gate that hid the crash |
+
+The mutation: `AgentViewModel` was reverted to the old behaviour (the fixed
+sentence, no prompt section, no chat notice) with the new tests in place.
+**19 tests completed, 3 failed** — "the row must say it crashed", "the prompt
+must say the previous session crashed", "the crash was swallowed". The new code
+was put back afterwards.
+
+**Not verified here.** The unit suite is not proof of what the owner's Galaxy
+S25 does: only he can run the app on the phone. The exit-history path depends
+on the device reporting `REASON_CRASH` for the process; where a device reports
+a kill instead, Vorv now says "Android ended it — a system kill, not a crash"
+rather than claiming a crash it cannot prove.
+
+---
 ## 2026-12-29 — Vorv can delete, and a tool that ran out of budget is taken off the table instead of being offered again
 
 **The field failure, as it happened.** The owner asked Vorv to "delete the wifi
