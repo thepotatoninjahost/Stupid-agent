@@ -169,6 +169,43 @@ only the owner can run the Galaxy S25. The 20 000-entry delete bound, the
 and the real WebView's JavaScript behaviour have not been exercised on the
 owner's hardware.
 
+**The published APK, downloaded and checked here.** The release tag
+`ci-latest` was moved to this commit and the artifact was pulled back down
+from GitHub and checked, so what is published is what was built.
+
+- CI runs, both green, on commit `f94291b0`:
+  - "Build Vorv APK" — run `52791817081` — **success**
+  - "Push on main" — run `52791816103` — **success**
+- Release `ci-latest`, target commit `f94291b0bc0bbe46b983aa2ff824d9f672a0a002`,
+  assets `app-debug.apk` and `build-facts.txt`.
+- The APK was downloaded from the release asset API
+  (`GET /repositories/1439258421/releases/assets/972830253`,
+  `Accept: application/octet-stream`) and hashed here:
+
+  ```text
+  bytes:  282522075
+  sha256: d9723b682219ed0a40ba429926560e9abc357163b9ddfaf217f369b838357aaf
+  ```
+
+  The size is exactly the size `build-facts.txt` published, and the
+  SHA-256 is exactly the SHA-256 `build-facts.txt` published.
+- Its manifest, read with `aapt2 dump badging`:
+
+  ```text
+  package: name='host.vorv' versionCode='138' versionName='0.9.91-beta'
+  ```
+
+  So the published build carries the version this worklog claims.
+- Its signature, read with `apksigner verify --print-certs`:
+
+  ```text
+  V2 Signer: certificate SHA-256 digest: e28f673fd5aefabc531c78f9bcdff56e06a7b8d2fc0d1c8f29f6723a9be4464f
+  ```
+
+  which is the `cert-sha256` in `app/vorv-debug.pin`, and the pin's
+  `version-code=138` matches the manifest. The APK can therefore update
+  the installed app in place rather than forcing an uninstall.
+
 ## 2026-12-30 (2) — the provider's own window, the model's one correction, and a failure reason that is not "null" (0.9.90-beta, code 137)
 
 **The field failures, as they happened.** Three tasks failed on the phone with
