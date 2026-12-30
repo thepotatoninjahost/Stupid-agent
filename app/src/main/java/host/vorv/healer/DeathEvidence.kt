@@ -28,6 +28,16 @@ object DeathEvidence {
         val crashed: Boolean,
         /** One line naming the evidence, or why there is none. */
         val detail: String,
+        /**
+         * True when the session ended in a way that was not a clean exit —
+         * a crash, or Android killing it. False for a normal exit (the owner
+         * closed the app) and for "no evidence at all".
+         *
+         * This is what separates "the last session ended normally" from
+         * "something happened to it", so a task row can say which without
+         * claiming a crash that never happened.
+         */
+        val endedAbnormally: Boolean = crashed,
     )
 
     /** Reasons Android gives for an exit that is genuinely a crash. */
@@ -102,13 +112,153 @@ object DeathEvidence {
         return Verdict(false, "the previous boot did not finish, but nothing says it crashed: $why")
     }
 
+    /**
+     * The evidence-only decision, with no assumption about whether the boot
+     * finished.
+     *
+     * [decide] above exists for the "previous boot did not finish" case and
+     * says so in its wording. It cannot be used for the case that actually
+     * bit the owner (2026-12-29): Vorv crashed AFTER the window was up, so
+     * the boot trace ended with BOOT_COMPLETE and the boot looked finished —
+     * and a crash that happens after the first frame was never detected at
+     * all, on any launch, however many times it happened.
+     *
+     * Android's exit history does not care when the window came up. It records
+     * the death and its reason, whatever the app was doing at the time, so it
+     * is the evidence for this decision. The wording never says the boot did
+     * not finish: that is a separate fact, and the caller adds it.
+     */
+    fun decideExit(
+        osReason: Int?,
+        osAt: Long?,
+        javaCrashAt: Long?,
+        watchdogAt: Long?,
+        /** Non-null when Android's exit history could not be read at all. */
+        osUnavailable: String? = null,
+        /**
+         * The start of the session the dated files are judged against. Null
+         * when it could not be identified, and then NO dated file is used:
+         * a crash report left on the device from last week must not be able to
+         * prove this morning's launch.
+         */
+        sessionStart: Long? = null,
+    ): Verdict {
+        fun duringSession(t: Long?): Boolean =
+            t != null && sessionStart != null && t >= sessionStart
+
+        // Android's exit history holds the last few exits of this package, so
+        // its newest record can be OLDER than the session we are asking
+        // about (Android keeps no exit record for a force-stop, and the
+        // history is capped). When the session's start is known, an exit
+        // older than it belongs to an earlier session and must not be
+        // reported as this session's death.
+        val osExitIsThisSession = when {
+            osAt == null -> false
+            sessionStart == null -> true   // cannot be placed; the newest is the best evidence there is
+            else -> osAt >= sessionStart
+        }
+        val usableOsReason = if (osExitIsThisSession) osReason else null
+
+        if (usableOsReason != null && osAt != null && isCrashReason(usableOsReason)) {
+            return Verdict(
+                crashed = true,
+                detail = "Android's exit history says ${NativeCrashHistory.reasonName(usableOsReason)}",
+                endedAbnormally = true,
+            )
+        }
+        if (duringSession(javaCrashAt)) {
+            return Verdict(
+                crashed = true,
+                detail = "a Java crash report was written during that session",
+                endedAbnormally = true,
+            )
+        }
+        if (duringSession(watchdogAt)) {
+            return Verdict(
+                crashed = true,
+                detail = "the watchdog detected this process dying",
+                endedAbnormally = true,
+            )
+        }
+        val why = when {
+            osUnavailable != null ->
+                "Android's exit history could not be read: $osUnavailable"
+            osReason != null && !osExitIsThisSession ->
+                "Android's newest exit record is from an earlier session"
+            usableOsReason != null && isKillReason(usableOsReason) ->
+                "Android ended it: ${NativeCrashHistory.reasonName(usableOsReason)} — a system kill, not a crash"
+            usableOsReason != null ->
+                "Android's exit history says ${NativeCrashHistory.reasonName(usableOsReason)} — ended, not crashed"
+            javaCrashAt != null && !duringSession(javaCrashAt) ->
+                "the newest crash report on the device is from an earlier session"
+            watchdogAt != null && !duringSession(watchdogAt) ->
+                "the newest watchdog detection on the device is from an earlier session"
+            else -> "Android kept no exit record for it"
+        }
+        // A kill by Android ended the session abnormally; a clean exit (the
+        // owner closed the app, or Android quit it politely) did not.
+        val abnormal = usableOsReason != null && isKillReason(usableOsReason)
+        return Verdict(crashed = false, detail = why, endedAbnormally = abnormal)
+    }
+
     /** Gather the evidence from this phone and decide. */
     fun of(ctx: Context, prevBootStart: Long?): Verdict {
+        val e = gather(ctx)
+        return decide(
+            prevBootStart = prevBootStart,
+            osReason = e.exits.firstOrNull { it.crashed }?.reason,
+            osAt = e.exits.firstOrNull { it.crashed }?.timestampMs,
+            javaCrashAt = e.javaCrashAt,
+            watchdogAt = e.watchdogAt,
+            osUnavailable = e.osUnavailable,
+        )
+    }
+
+    /**
+     * The same evidence, judged WITHOUT assuming the previous boot failed to
+     * finish.
+     *
+     * This is the decision the app must use for "did Vorv crash?", because
+     * BOOT_COMPLETE is written when the first frame is drawn: a crash that
+     * happens later — while a task is running, which is when it matters — left
+     * a boot trace that ended with BOOT_COMPLETE, and the old gate
+     * ("only look if the boot did not finish") never even looked. A crash
+     * after the window was up was therefore invisible on every launch.
+     */
+    fun ofExit(ctx: Context, prevBootStart: Long?): Verdict {
+        val e = gather(ctx)
+        // The newest exit of the MAIN process. This app is running right now,
+        // so the newest exit record is exactly how the previous session died:
+        // a crash reason means it crashed, a kill reason means Android ended
+        // it, and anything else means it ended without crashing. All three
+        // are worth knowing; only the first is a crash.
+        //
+        // The watchdog process's exits are filtered out (see
+        // [isMainProcess]): it is killed routinely and its death is not
+        // Vorv's death.
+        val chosen = e.exits.firstOrNull()
+        return decideExit(
+            osReason = chosen?.reason,
+            osAt = chosen?.timestampMs,
+            javaCrashAt = e.javaCrashAt,
+            watchdogAt = e.watchdogAt,
+            osUnavailable = e.osUnavailable,
+            sessionStart = prevBootStart,
+        )
+    }
+
+    /** Everything the phone can tell us about how the last session died. */
+    private data class Evidence(
+        /** Android's exit history, newest first. */
+        val exits: List<NativeCrashHistory.Exit>,
+        val javaCrashAt: Long?,
+        val watchdogAt: Long?,
+        val osUnavailable: String?,
+    )
+
+    private fun gather(ctx: Context): Evidence {
         val extDir = ctx.getExternalFilesDir(null)
-
         val osHistory = NativeCrashHistory.query(ctx)
-        val osExit = osHistory.exits.firstOrNull { it.crashed }
-
         val javaCrashAt = extDir?.let { dir ->
             File(dir, "crash_logs").listFiles()
                 ?.filter {
@@ -117,20 +267,35 @@ object DeathEvidence {
                 }
                 ?.maxOfOrNull { it.lastModified() }
         }
-
         val watchdogAt = extDir?.let { dir ->
             File(dir, "watchdog").listFiles()
                 ?.filter { it.isFile && it.name.startsWith("crash_detected") && it.name.endsWith(".txt") }
                 ?.maxOfOrNull { it.lastModified() }
         }
-
-        return decide(
-            prevBootStart = prevBootStart,
-            osReason = osExit?.reason,
-            osAt = osExit?.timestampMs,
+        return Evidence(
+            exits = osHistory.exits.filter { isMainProcess(it.processName, ctx.packageName) },
             javaCrashAt = javaCrashAt,
             watchdogAt = watchdogAt,
             osUnavailable = osHistory.failure,
         )
+    }
+
+    /**
+     * Only the main process counts.
+     *
+     * Android's exit history is per PACKAGE, and Vorv runs a second process
+     * (":watchdog") in the same package. The watchdog is killed routinely — it
+     * is supposed to die when the app is closed — and a death of the watchdog
+     * is not a death of Vorv. Counting it would put "Vorv crashed" on every
+     * ordinary launch.
+     */
+    internal fun isMainProcess(processName: String?, packageName: String): Boolean {
+        val name = processName?.trim().orEmpty()
+        // An exit with no recorded process name cannot be placed; treat it as
+        // the main process rather than throw the evidence away.
+        if (name.isEmpty()) return true
+        // A secondary process of the same package is written "pkg:process".
+        if (name.contains(':')) return false
+        return name == packageName
     }
 }

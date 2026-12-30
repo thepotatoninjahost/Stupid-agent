@@ -272,7 +272,12 @@ class MainActivity : ComponentActivity() {
                 // the fallback (safe mode / engine not configured / busy).
                 var agentHandlingCrash by remember { mutableStateOf(false) }
                 LaunchedEffect(crashLogFile, previousBootCrashed) {
-                    if (app.safeMode) return@LaunchedEffect
+                    if (app.safeMode) {
+                        // Safe mode is a crash too: the owner still has to be
+                        // told what happened, from the boot evidence.
+                        vm.postBootCrashNotice()
+                        return@LaunchedEffect
+                    }
                     if (crashLogFile == null && !previousBootCrashed) return@LaunchedEffect
                     // Engine readiness (API key / model) loads async from
                     // prefs — give the VM a few seconds before falling back
@@ -291,6 +296,12 @@ class MainActivity : ComponentActivity() {
                         }
                         kotlinx.coroutines.delay(1000)
                     }
+                    // The agent could not take the diagnosis (no working
+                    // engine, or it was busy). The crash is still reported in
+                    // the chat from the boot evidence — a silent crash was
+                    // the owner's complaint, and a dialog the owner has to
+                    // notice is not a report.
+                    vm.postBootCrashNotice()
                 }
 
                 // Safe mode screen OR normal app

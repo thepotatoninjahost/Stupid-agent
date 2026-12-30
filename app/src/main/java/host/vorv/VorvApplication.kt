@@ -92,6 +92,20 @@ class VorvApplication : Application() {
     var lastRepairSummary: String? = null
         private set
 
+    /**
+     * What is known about the previous session, in the one shape every part of
+     * the app reads: the task row that was cut short, the chat, and the
+     * model's own context. Null when the previous session ended normally and
+     * there is nothing to say.
+     *
+     * Computed once, at boot, from [host.vorv.healer.DeathEvidence] — the
+     * evidence, not the boot trace's last line, because a crash that happens
+     * after the first frame leaves BOOT_COMPLETE behind.
+     */
+    @Volatile
+    var bootCrashFacts: host.vorv.healer.CrashFacts? = null
+        private set
+
     override fun onCreate() {
         // The watchdog process must not write the MAIN process's boot trace:
         // it starts seconds later, never writes BOOT_COMPLETE, and would become
@@ -140,20 +154,43 @@ class VorvApplication : Application() {
         BootTracer.step(this, "hotpatch_load_end", "applied=${appliedPatches.size}")
 
         BootTracer.step(this, "check_previous_boot")
-        // An unfinished boot is only a crash when something independent says
-        // so (Android's exit history, a Java report, or the watchdog). The old
+        // A crash is claimed only when something independent says so
+        // (Android's exit history, a Java report, or the watchdog). The old
         // rule treated every unfinished boot as a crash, so closing the app or
         // Android reclaiming memory produced "Vorv crashed last time" on the
         // next launch — a report about a session that never crashed.
+        //
+        // The gate used to be "the previous boot did not finish". That was
+        // wrong in the direction that hurt the owner: BOOT_COMPLETE is written
+        // when the FIRST FRAME is drawn, so a crash that happened later — the
+        // only kind that matters, because that is when a task was running —
+        // left a boot trace that ended with BOOT_COMPLETE and was never even
+        // looked at. Vorv could crash all night and say nothing about it.
+        // The evidence, not the trace's last line, decides now.
         val previousBootFinished = BootTracer.previousBootCompleted(this)
-        val death = if (previousBootFinished) null
-        else runCatching { host.vorv.healer.DeathEvidence.of(this, BootTracer.previousBootStartEpoch(this)) }
-            .getOrNull()
-        lastExitCrashed = death?.crashed == true
-        lastExitVerdict = death?.detail
-        if (!previousBootFinished && lastExitCrashed) {
+        // The evidence is read UNCONDITIONALLY and decides. The gate that used
+        // to sit here ("only look if the previous boot did not finish") was
+        // the bug: BOOT_COMPLETE is written when the FIRST FRAME is drawn, so
+        // a crash that happened later — the only kind that matters, because
+        // that is when a task was running — left a boot trace that looked
+        // finished and was never even looked at. Vorv could crash all night
+        // and say nothing about it.
+        val plan = runCatching {
+            host.vorv.healer.BootDeathDetection.detect(
+                ctx = this,
+                prevBootStart = BootTracer.previousBootStartEpoch(this),
+                previousBootFinished = previousBootFinished,
+            )
+        }.getOrNull()
+        lastExitCrashed = plan?.crashed == true
+        // The verdict line is only published when there is something to say.
+        // A session that ended normally has no verdict — publishing "Android
+        // kept no exit record for it" on every ordinary launch would train the
+        // owner to ignore the line that matters.
+        lastExitVerdict = plan?.line
+        if (lastExitCrashed) {
             val count = BootTracer.incrementCrashCount(this)
-            BootTracer.step(this, "previous_boot_crashed", "count=$count evidence=${death!!.detail}")
+            BootTracer.step(this, "previous_boot_crashed", "count=$count evidence=${plan!!.verdict?.detail}")
 
             // Night session 2026-11-08 (screen recording 20:32 — "this time
             // no crash report or notification"): a native crash or process
@@ -203,7 +240,7 @@ class VorvApplication : Application() {
                 rolledBackPatches = rolledBackPatches,
             )
             lastRepairSummary = runCatching {
-                host.vorv.healer.CrashRepair.record(this, death, repair)
+                host.vorv.healer.CrashRepair.record(this, plan.verdict!!, repair)
             }.getOrDefault(repair.actions.joinToString(" "))
             BootTracer.step(
                 this,
@@ -215,9 +252,14 @@ class VorvApplication : Application() {
         } else {
             // Nothing says it crashed: say exactly that, and take any stale
             // synthesized report out of the dialog's way (the file stays).
-            BootTracer.step(this, "previous_exit_not_a_crash", death?.detail ?: "no evidence found")
+            BootTracer.step(this, "previous_exit_not_a_crash", plan?.verdict?.detail ?: "no evidence found")
             runCatching { retireSynthesizedReports() }
         }
+
+        // The facts every other part of the app reads, so the task row, the
+        // chat and the model's own context can never disagree about what
+        // happened. Null when the previous session ended normally.
+        bootCrashFacts = plan?.facts
 
         // Start the watchdog service in a separate process. It survives this
         // process's crashes and orchestrates clean restarts.

@@ -78,6 +78,16 @@ class AgentViewModel(
      * unit test plan a live Notes app through Kilo).
      */
     private val appRoutesOverride: (() -> List<host.vorv.appbuild.AppBuildModel.Route>)? = null,
+    /**
+     * What is known about the previous session — did it crash, and what does
+     * the evidence say. Tests inject this; the app reads it from
+     * [VorvApplication], which decided it at boot from the evidence.
+     *
+     * The seam exists because the crash verdict is computed before the
+     * ViewModel exists (Application.onCreate runs first), and because a
+     * ViewModel test has no VorvApplication to read it from.
+     */
+    private val crashFactsProvider: (() -> host.vorv.healer.CrashFacts?)? = null,
 ) : ViewModel() {
 
     /**
@@ -92,7 +102,7 @@ class AgentViewModel(
         engineRepository: EngineRepository,
         appContext: Context,
         webEmbedderOverride: host.vorv.knowledge.Embedder?,
-     ) : this(db, prefs, secrets, engineRepository, appContext, webEmbedderOverride, null)
+     ) : this(db, prefs, secrets, engineRepository, appContext, webEmbedderOverride, null, null)
 
     internal val reminderRegistry = ReminderRegistry(prefs)
 
@@ -294,6 +304,19 @@ class AgentViewModel(
      * startup cleanup that runs on a background thread.
      */
     private val bootStartedAt = System.currentTimeMillis()
+
+    /**
+     * What is known about the previous session: did it crash, and what does
+     * the evidence say.
+     *
+     * The app reads it from [VorvApplication], which decided at boot (in
+     * Application.onCreate, before this ViewModel exists). Tests inject it
+     * through the constructor seam instead, because a plain test
+     * Application has no crash verdict to give.
+     */
+    internal fun bootCrashFacts(): host.vorv.healer.CrashFacts? =
+        crashFactsProvider?.invoke()
+            ?: (appContext as? VorvApplication)?.bootCrashFacts
 
     /** M1: serializer for chat-message citations (persisted as JSON). */
     private val chatGson = com.google.gson.Gson()
@@ -708,7 +731,7 @@ class AgentViewModel(
             host.vorv.tools.Attempt.of("mark stale in-progress tasks failed at boot") {
                 db.taskDao().failRunningBefore(
                     bootStartedAt,
-                    "Vorv stopped before this task finished; it is not running now.",
+                    host.vorv.healer.CrashBootNotice.taskFailureText(bootCrashFacts()),
                 )
             }
             val interrupted = runCatching { taskStateStore.markBootInterrupted() }.getOrNull()
@@ -2469,7 +2492,14 @@ class AgentViewModel(
             reasoningCore.promptSection(newMessage, localEngine)
         }
         val withReasoning = if (reasoning.isBlank()) withTask else "$withTask\n\n$reasoning"
-        return "$withReasoning\n\n${projectSection(newMessage)}"
+        // The previous session's crash, so the model KNOWS it happened and
+        // where the evidence is. Without this the agent had nothing: the
+        // owner's "why did you crash?" could only be answered with a guess,
+        // because the crash was never in the prompt. The section is short and
+        // it forbids inventing a stack trace.
+        val crashSection = host.vorv.healer.CrashBootNotice.contextSection(bootCrashFacts())
+        val withCrash = if (crashSection.isNullOrBlank()) withReasoning else "$withReasoning\n\n$crashSection"
+        return "$withCrash\n\n${projectSection(newMessage)}"
     }
 
     /**
@@ -2584,6 +2614,36 @@ class AgentViewModel(
     @Volatile
     private var bootDiagnosisStarted = false
 
+    /** Once-per-process guard for [postBootCrashNotice]. */
+    @Volatile
+    private var bootCrashNoticePosted = false
+
+    /**
+     * Say the crash out loud in the chat, in the app's own voice, with the
+     * evidence and the pointer to the report.
+     *
+     * This is the path the owner hit on 2026-12-29: the engine was not usable
+     * (the on-device model was failing), so the boot self-diagnosis never ran
+     * and the crash was swallowed — the owner saw one generic sentence on the
+     * task row and nothing in the chat. When Vorv cannot do the diagnosis
+     * itself, it must at least not pretend nothing happened.
+     */
+    internal fun postBootCrashNotice(): Boolean {
+        if (bootCrashNoticePosted) return false
+        val notice = host.vorv.healer.CrashBootNotice.chatNotice(bootCrashFacts()) ?: return false
+        bootCrashNoticePosted = true
+        val message = ChatMessage(role = "assistant", content = notice, learnable = false)
+        _state.update {
+            it.copy(
+                messages = it.messages + message,
+                liveTrace = emptyList(),
+                liveStream = "",
+            )
+        }
+        persistChat(message)
+        return true
+    }
+
     /**
      * Night session 2026-11-08 (screen recording 20:32): the user's contract
      * is "when you crash, YOU read the crash report and fix it — I see the
@@ -2613,7 +2673,15 @@ class AgentViewModel(
         // #171: the same gate send() uses. A cloud key that is hard-failing
         // (401/403/404, or a retired model) cannot answer, so starting a boot
         // diagnosis on it only produces a failure report.
-        if (!BrainChoice.resolve(brainFacts(s)).usable) return false
+        //
+        // When this gate closes, nobody is left to report the crash: the
+        // owner's screenshot showed exactly that — the generic task sentence
+        // and silence in the chat. So the crash is stated in the chat here,
+        // from the boot evidence, with the pointer to crash_logs/.
+        if (!BrainChoice.resolve(brainFacts(s)).usable) {
+            postBootCrashNotice()
+            return false
+        }
         bootDiagnosisStarted = true
 
         val situation = when {
