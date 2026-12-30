@@ -92,6 +92,13 @@ class CognitiveKernel(
         /** Consecutive model errors before the task stops with a plain reason. */
         const val MAX_LLM_ERRORS = 3
 
+        /**
+         * 0.9.90: how many times the task may shrink its conversation to the
+         * window the provider named and ask again. Each retry uses a SMALLER
+         * budget, so this cannot spin: the room only ever goes down.
+         */
+        const val MAX_CONTEXT_RETRIES = 3
+
         /** First backoff between model error retries; doubles after each failure. */
         const val LLM_RETRY_BACKOFF_MS = 1_000L
 
@@ -427,8 +434,20 @@ class CognitiveKernel(
         val startedAt = System.currentTimeMillis()
         var llmRequests = 0
         var consecutiveCallTimeouts = 0
-        var lastCallSignature: String? = null
-        var identicalCalls = 0
+        // 0.9.90: the repeated-call breaker. It lives in its own file
+        // because this method is already at the JVM's 64 KB method-size
+        // limit, and the correction logic does not fit here.
+        val repeatBreaker = RepeatBreaker()
+        // True when the last reply was refused because it repeated itself.
+        // Such a round ran no tool, but it was not an unproductive round: it
+        // was the one correction the model gets.
+        var askedToChangeApproach = false
+        // 0.9.90: the conversation ceiling the provider's own words set. Null
+        // until a provider names its window; then it is the real limit and the
+        // task stays under it for the rest of the run.
+        var budgetCap: Int? = null
+        // 0.9.90: how many times the task has shrunk to fit and asked again.
+        var contextRetries = 0
         var unproductiveRounds = 0
         // 0.9.51: "why did you crash?" kept a task IN_PROGRESS because the
         // breaker only counted IDENTICAL calls in a row. A model that changed
@@ -469,7 +488,11 @@ class CognitiveKernel(
                 // The engine reports its window only after it is loaded; ask
                 // it to load first so the budget below is measured, not hoped.
                 llm.prepare()
-                var promptBudget = llm.promptBudget(toolSpecs)
+                // 0.9.90: the budget may have been cut down after the provider
+                // named its window; the cut survives the next round, so the
+                // task does not grow the conversation back over the limit.
+                var promptBudget = budgetCap?.let { minOf(llm.promptBudget(toolSpecs), it) }
+                    ?: llm.promptBudget(toolSpecs)
                 // C-2: withTimeoutOrNull only eats its OWN timeout; a user
                 // STOP still arrives as a CancellationException below.
                 callBudget = minOf(LLM_CALL_BUDGET_MS, llm.callBudgetMs)
@@ -538,6 +561,52 @@ class CognitiveKernel(
                             engineSaid
                         lastError = engineSaid
                         lastErrorDetail = honest
+                        // 0.9.90: the provider REFUSED the request and named
+                        // the window it accepts ("This model's maximum context
+                        // length is 262144 tokens. However, you requested
+                        // 300000 tokens … Please reduce the length of the
+                        // messages."). That number is the one fact that makes
+                        // the request fit, so the task shrinks the history to
+                        // it and asks again — instead of dying on iteration 1
+                        // with a flat 100000-token budget that never counted
+                        // the 27 rendered tool schemas.
+                        val providerLimit = (e as? host.vorv.llm.ContextWindowExceededException)?.limit
+                        if (providerLimit != null) {
+                            val toolTokens = host.vorv.llm.PromptBudget.toolTokens(toolSpecs)
+                            val room = providerLimit.roomForMessages(toolTokens, llm.maxOutputTokens)
+                            // How far over the window the request was, in the
+                            // provider's own words: "you requested 300000
+                            // tokens" against a window of 262144 is 37856
+                            // tokens too many, and that is exactly how much
+                            // the conversation has to lose. When the provider
+                            // named no size, the room it leaves is used
+                            // instead — the honest figure either way.
+                            val excess = (providerLimit.requestedTokens?.let {
+                                it - providerLimit.maxContextTokens
+                            } ?: 0).coerceAtLeast(0)
+                            val target = if (excess > 0) promptBudget - excess else room
+                            if (target >= llm.MIN_PROMPT_BUDGET && target < promptBudget &&
+                                contextRetries < MAX_CONTEXT_RETRIES
+                            ) {
+                                contextRetries++
+                                promptBudget = target
+                                budgetCap = target
+                                compactHistoryIfNeeded(messages, target)
+                                errorAttempts--
+                                val note = "The provider said this model's context window is " +
+                                    "${providerLimit.maxContextTokens} tokens" +
+                                    (providerLimit.requestedTokens?.let { " and the request was $it" } ?: "") +
+                                    ". The conversation was shortened to $target tokens and the request is " +
+                                    "being sent again."
+                                _trace.emit(TraceStep.Error(note))
+                                eventSink.logEpisode(
+                                    "context_shrunk", note.take(200),
+                                    "{\"iteration\":$iterations,\"window\":${providerLimit.maxContextTokens}," +
+                                        "\"budget\":$target,\"taskId\":\"$taskId\"}",
+                                )
+                                continue
+                            }
+                        }
                         // A prompt that does not fit will not fit on an identical
                         // retry. LocalLlm already fitted/shortened it and the
                         // online rescue (if any) already had its turn; stop now
@@ -847,6 +916,10 @@ class CognitiveKernel(
 
                         var anyToolExecuted = false
                         for (tc in resp.toolCalls) {
+                            // The exact call, name plus arguments: the
+                            // fingerprint used to tell "the same call again"
+                            // from "the same call with a changed input".
+                            val signature = tc.name + "\u0000" + tc.arguments
                             // 0.9.50: no per-reply tool-call cap. The owner's rule:
                             // once he accepts a plan it may take as many rounds as
                             // it needs, and Vorv never refuses or drops calls. A
@@ -858,26 +931,69 @@ class CognitiveKernel(
                             // spun forever (e.g. "why did you crash?" calling a
                             // rate-limited crash_logs over and over). Count every
                             // identical request, whether or not it dispatches.
-                            val signature = tc.name + "\u0000" + tc.arguments
-                            if (signature == lastCallSignature) {
-                                identicalCalls++
-                            } else {
-                                lastCallSignature = signature
-                                identicalCalls = 1
-                            }
-                            if (identicalCalls >= MAX_IDENTICAL_CALLS) {
-                                val asked = "I stopped because I called '${tc.name}' with the same input " +
-                                    "$identicalCalls times in a row. I may be stuck. Do you want me to " +
-                                    "continue, or should I try a different way?"
-                                _trace.emit(TraceStep.Done(asked.take(200), iterations))
-                                eventSink.logEpisode(
-                                    "task_completed", "stuck repeating '${tc.name}'",
-                                    "{\"iterations\":$iterations,\"tool\":\"${tc.name}\",\"taskId\":\"$taskId\"}",
-                                )
-                                return KernelApi.TaskResult(
-                                    false, asked, iterations, toolCitations, toolCallCount,
-                                    error = "stuck_repeating",
-                                )
+                            when (val verdict = repeatBreaker.judge(tc.name, tc.arguments, iterations)) {
+                                is RepeatBreaker.Verdict.Stop -> {
+                                    // 0.9.90: the model repeated the very call
+                                    // it was told to stop repeating, in a LATER
+                                    // round — so it saw the correction and
+                                    // ignored it. The task is stuck and stops.
+                                    val asked = repeatBreaker.stopMessage(tc.name)
+                                    _trace.emit(TraceStep.Done(asked.take(200), iterations))
+                                    eventSink.logEpisode(
+                                        "task_completed", "stuck repeating '${tc.name}'",
+                                        "{\"iterations\":$iterations,\"tool\":\"${tc.name}\",\"taskId\":\"$taskId\"}",
+                                    )
+                                    return KernelApi.TaskResult(
+                                        false, asked, iterations, toolCitations, toolCallCount,
+                                        error = "stuck_repeating",
+                                    )
+                                }
+                                is RepeatBreaker.Verdict.Correct -> {
+                                    // 0.9.90: the model gets ONE corrective
+                                    // turn before the task stops. The old code
+                                    // stopped on the spot, so a model that was
+                                    // merely stuck in a loop never learned it
+                                    // was looping — the phone showed "I stopped
+                                    // because I called 'file_read' with the same
+                                    // input 5 times in a row". The repeated call
+                                    // is NOT executed; the model is told plainly
+                                    // what it did and asked to change its input
+                                    // or its approach. If it repeats the SAME
+                                    // call in a later round, the task stops and
+                                    // asks the owner.
+                                    askedToChangeApproach = true
+                                    // The reply's tool call still needs an
+                                    // answer in the conversation: a provider
+                                    // refuses a request whose assistant message
+                                    // has a tool call with no tool result
+                                    // beside it. The tool result comes FIRST,
+                                    // right after the assistant message that
+                                    // asked for it, because that is the order
+                                    // every OpenAI-compatible server expects;
+                                    // the correction from the owner of the app
+                                    // (the user turn) follows it.
+                                    messages.add(
+                                        refusedToolMessage(tc.id, repeatBreaker.refusalMessage(verdict.times)),
+                                    )
+                                    messages.add(
+                                        Llm.Message("user", repeatBreaker.correctionMessage(tc.name, verdict.times)),
+                                    )
+                                    eventSink.logEpisode(
+                                        "repeat_corrective", "told the model to stop repeating '${tc.name}'",
+                                        "{\"iteration\":$iterations,\"tool\":\"${tc.name}\",\"taskId\":\"$taskId\"}",
+                                    )
+                                    _trace.emit(
+                                        TraceStep.Error(
+                                            "Called '${tc.name}' with the same input ${verdict.times} times " +
+                                                "in a row — told the model to change its approach",
+                                        ),
+                                    )
+                                    // The rest of THIS reply's calls are not
+                                    // executed either: the model is out of
+                                    // step, and it must be answered first.
+                                    break
+                                }
+                                RepeatBreaker.Verdict.Run -> Unit
                             }
 
                             val outcome = toolExecutor.execute(
@@ -1055,7 +1171,13 @@ class CognitiveKernel(
                         // (unknown, invalid arguments, rate limit or malformed),
                         // nothing ran. Stop after a few such replies instead of
                         // letting the loop grow iterations forever.
-                        if (!anyToolExecuted) {
+                        // 0.9.90: a round that ended in the repeat correction
+                        // also ran no tool, but it is not an unproductive
+                        // round — it is the one correction the model gets.
+                        if (askedToChangeApproach) {
+                            askedToChangeApproach = false
+                            unproductiveRounds = 0
+                        } else if (!anyToolExecuted) {
                             unproductiveRounds++
                             if (unproductiveRounds >= MAX_UNPRODUCTIVE_ROUNDS) {
                                 val asked = "I stopped after $unproductiveRounds replies in a row asked for tools " +

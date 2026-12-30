@@ -76,6 +76,9 @@ class EngineRepository(
                         modelName = route.modelId,
                         client = cloudClient,
                         provider = host.vorv.llm.provider.ProviderRegistry.byId(route.providerId),
+                        // 0.9.90: the engine's real window, so its own budget
+                        // is the model's window and not a flat guess.
+                        contextWindow = route.windowOf(route.modelId),
                     )
                 },
             ).also { it.onFailover = onFailover }

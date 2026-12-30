@@ -324,7 +324,7 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            ToolResult(ok = false, output = "", error = "browser_automate failed: ${e.message}",
+            ToolResult(ok = false, output = "", error = host.vorv.tools.FailureReason.sentence("browser_automate", e),
                 durationMs = System.currentTimeMillis() - t0)
         }
         }

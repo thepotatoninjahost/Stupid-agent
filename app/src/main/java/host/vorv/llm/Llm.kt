@@ -187,6 +187,32 @@ class NonRetryableLlmException(message: String) : RuntimeException(message)
 class PromptTooLargeException(message: String) : RuntimeException(message)
 
 /**
+ * The provider refused the request because it did not fit the model's context
+ * window, and it NAMED the window.
+ *
+ * This is not the same failure as a malformed request: the door answered, the
+ * key worked, the model ran — the request was simply larger than the model
+ * can hold. Two things follow from that, and the old code did neither:
+ *
+ *  - the provider must NOT be rested (the door is healthy), and
+ *  - the request can be made to fit, because the provider said how big it is
+ *    allowed to be. That number is [limit].
+ *
+ * vLLM (the engine NVIDIA serves) answers such a request with the real
+ * figures: "This model's maximum context length is 262144 tokens. However, you
+ * requested 300000 tokens (40000 in the messages, 260000 in the completion).
+ * Please reduce the length of the messages."
+ */
+class ContextWindowExceededException(
+    code: Int,
+    bodyText: String,
+    val limit: ContextLimit,
+) : LlmHttpException(code, bodyText) {
+
+    override val contextLimit: ContextLimit? get() = limit
+}
+
+/**
  * True when a failure means the prompt does not fit the engine's context:
  * GenieX's "Input prompt too long", the app's own no-room refusal, or the
  * earlier wording. Used by the kernel and FallbackLlm to switch to an online
@@ -236,9 +262,23 @@ class OutputTruncatedException(message: String) : ModelReplyException(message)
  * The message keeps the historical "LLM HTTP <code>: ..." shape because
  * [FallbackLlm.isAuthError] and the episode log already read it.
  */
-class LlmHttpException(val code: Int, private val bodyText: String) :
+open class LlmHttpException(val code: Int, private val bodyText: String) :
     RuntimeException("LLM HTTP $code: $bodyText") {
     val overloaded: Boolean get() = code == 429 || code >= 500
+
+    /**
+     * The window the PROVIDER said it accepts, when it refused the request
+     * for being too long and named the number.
+     *
+     * vLLM (the engine NVIDIA serves) answers such a request with the real
+     * figures — "This model's maximum context length is 262144 tokens. However,
+     * you requested 300000 tokens … Please reduce the length of the messages."
+     * — and those figures are the only honest source of the window: the app
+     * guessed before, and a guess that is too big kills the task on iteration
+     * one. Null means the provider named no number, and the app must not
+     * invent one.
+     */
+    open val contextLimit: ContextLimit? get() = ContextLimit.parse(bodyText)
 
     /**
      * The account cannot use this model at all — no credit, no quota, overdue
@@ -540,6 +580,20 @@ class CloudLlm(
                                 lastCode = res.code
                                 lastErr = "provider refused tool calling (HTTP 400); asking without tools"
                                 return@use
+                            }
+                            // 0.9.90: the provider refused the request because
+                            // it did not fit the model's context window, and it
+                            // NAMED the window ("This model's maximum context
+                            // length is 262144 tokens. However, you requested
+                            // 300000 tokens … Please reduce the length of the
+                            // messages."). That number is the only honest
+                            // source of the window, so it is carried in a
+                            // typed failure: the kernel shrinks the request to
+                            // fit and retries, and the chain does NOT put a
+                            // healthy door to rest because one request was
+                            // too big for one model.
+                            ContextLimit.parse(responseBody)?.let { limit ->
+                                throw ContextWindowExceededException(res.code, responseBody, limit)
                             }
                             // L-5 (code review, 2026-11): every other 4xx
                             // (400 bad request, 401/403 bad key, 404 wrong
@@ -860,6 +914,15 @@ class CloudLlm(
                                         lastErr = "provider refused tool calling (HTTP 400); asking without tools"
                                         null
                                     } else {
+                                        // 0.9.90: same typed context-limit
+                                        // refusal as the non-streaming path:
+                                        // the provider named the window it
+                                        // accepts, so the request can be
+                                        // shrunk to fit instead of killing
+                                        // the task.
+                                        ContextLimit.parse(body)?.let { limit ->
+                                            throw ContextWindowExceededException(res.code, body, limit)
+                                        }
                                         throw LlmHttpException(res.code, body.take(300))
                                     }
                                 }

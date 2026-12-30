@@ -41,6 +41,9 @@ class ProviderChainLlm(
             baseUrl = route.baseUrl,
             modelName = route.modelId,
             provider = ProviderRegistry.byId(route.providerId),
+            // 0.9.90: the route's own window, so the engine's budget is the
+            // model's window rather than a flat guess.
+            contextWindow = route.windowOf(route.modelId),
         )
     },
 ) : Llm {
@@ -59,9 +62,28 @@ class ProviderChainLlm(
         val alternateModels: List<String> = emptyList(),
         /** True only for a real door that needs no key, such as Kilo's free door. */
         val keyOptional: Boolean = false,
+        /**
+         * The context window each model of this route really has, in tokens.
+         *
+         * The number comes from the provider's OWN model list when it
+         * publishes one (`context_length` in `GET /models`), and from the
+         * vendor's documented window for the models Vorv ships with. It is
+         * carried here because the chain has to make a decision the engine
+         * cannot: when a provider refuses a request for being too long for
+         * its model, the chain must know whether another model at another door
+         * has a WIDER window, or whether the request has to shrink.
+         *
+         * A model that is not in the map has an unknown window — which is
+         * not the same as a small one, and is never guessed here.
+         */
+        val contextWindows: Map<String, Int> = emptyMap(),
     ) {
         val keyless: Boolean get() =
             baseUrl.isBlank() || modelId.isBlank() || (!keyOptional && apiKey.isBlank())
+
+        /** The window of one model of this route, or null when it is unknown. */
+        fun windowOf(model: String): Int? =
+            contextWindows[model] ?: ModelWindows.windowFor(model)
     }
 
     init {
@@ -116,14 +138,26 @@ class ProviderChainLlm(
     /** The routes in the order they will be tried, for the header and the tests. */
     fun routeLabels(): List<String> = ordered.map { it.label }
 
-    /**
-     * The doors worth asking NOW: the pool order minus the ones that refused
+    /** The doors worth asking NOW: the pool order minus the ones that refused
      * their key and the ones that are resting. This is read on every step,
-     * because a door can close halfway through a task.
-     */
+     * because a door can close halfway through a task. */
     internal fun routesForThisStep(): List<Route> =
         ordered.filter { !router.isResting(it.providerId) && !router.keyRefused(it.providerId) }
             .mapNotNull { liveRoute(it) }
+
+    /**
+     * The window this chain can really use: the WIDEST window among the doors
+     * it may ask. The request is one request, so it is sized for the biggest
+     * door available — and a door with a smaller window is skipped rather
+     * than asked to hold something it cannot hold.
+     */
+    override val contextTokenBudget: Int
+        get() {
+            val windows = ordered.flatMap { route ->
+                (listOf(route.modelId) + route.alternateModels).mapNotNull { route.windowOf(it) }
+            }
+            return windows.maxOrNull() ?: Llm.DEFAULT_CONTEXT_TOKEN_BUDGET
+        }
 
     /**
      * A route with any model the router has put to rest removed. A bad model
@@ -180,6 +214,21 @@ class ProviderChainLlm(
 
         val failures = ArrayList<String>()
         var lastCode: Int? = null
+        // 0.9.90: the widest window a provider has REFUSED so far. A door
+        // that says "my model holds 262144 tokens and you sent 300000" is not
+        // broken — its model is simply too small for this request. The chain
+        // must then ask a door whose window is BIGGER, and must not put the
+        // small door to rest: it will answer the next, smaller request.
+        var refusedWindow: Int? = null
+        // The refusal itself, kept so the chain can hand the kernel the
+        // provider's OWN number (the window it accepts) instead of a generic
+        // "no provider could answer". The kernel shrinks the request to that
+        // window and asks again.
+        var contextRefusal: host.vorv.llm.ContextWindowExceededException? = null
+        // True when a door failed for a reason OTHER than the request being
+        // too long. Then the chain's own "no provider could answer" sentence
+        // is the right one, because the request is not the only problem.
+        var otherFailure = false
         // Order 10: when a real keyless fallback is in the pool, a degraded
         // chosen model must reach that other door before this chain silently
         // settles for another model on the same provider. Keyed-only chains
@@ -200,6 +249,16 @@ class ProviderChainLlm(
             if (alternatesAllowed[route] == false) continue
             for ((index, attemptRoute) in attempts.withIndex()) {
                 val primaryModel = index == 0
+                // 0.9.90: a door whose model is known to hold LESS than a
+                // window another door has already refused cannot hold this
+                // request either. It is skipped rather than asked, so the
+                // task spends its calls on doors that can actually answer.
+                val knownWindow = attemptRoute.windowOf(attemptRoute.modelId)
+                if (refusedWindow != null && knownWindow != null && knownWindow <= refusedWindow!!) {
+                    failures += "${attemptRoute.label}: its window is $knownWindow tokens, " +
+                        "which cannot hold a request another model refused"
+                    continue
+                }
                 var emittedThisRoute = false
                 val forward: suspend (String) -> Unit = { delta ->
                     if (delta.isNotEmpty()) {
@@ -217,6 +276,7 @@ class ProviderChainLlm(
                     }
                     if (response == null) {
                         router.record(route.providerId, null, "no answer within ${perRouteBudgetMs / 1000}s", timedOut = true)
+                        otherFailure = true
                         failures += "${attemptRoute.label}: did not answer in time"
                         if (emittedThisRoute) {
                             lastFailure = failures.joinToString("; ")
@@ -247,6 +307,7 @@ class ProviderChainLlm(
                     // timeout, and the next door is the right answer.
                     currentCoroutineContext().ensureActive()
                     router.record(route.providerId, null, e.message ?: "it did not answer in time", timedOut = true)
+                    otherFailure = true
                     failures += "${attemptRoute.label}: did not answer in time"
                     if (emittedThisRoute) {
                         lastFailure = failures.joinToString("; ")
@@ -259,11 +320,33 @@ class ProviderChainLlm(
                     // not put it to rest and do not wrap away the real error.
                     router.record(route.providerId, 200)
                     lastFailure = "${attemptRoute.label}: ${e.message}"
+                    otherFailure = true
                     throw e
                 } catch (e: host.vorv.llm.ModelReplyException) {
                     router.record(route.providerId, 200)
                     lastFailure = "${attemptRoute.label}: ${e.message}"
+                    otherFailure = true
                     throw e
+                } catch (e: host.vorv.llm.ContextWindowExceededException) {
+                    // 0.9.90: the door answered and the key worked — the
+                    // REQUEST was larger than this model's window, and the
+                    // provider said how large its window is. That is a fact
+                    // about the MODEL, not about the door's health, so:
+                    //  - the door is NOT put to rest (it will serve the next,
+                    //    smaller request), and
+                    //  - the chain asks a door whose window is bigger.
+                    val limit = e.limit
+                    refusedWindow = maxOf(refusedWindow ?: 0, limit.maxContextTokens)
+                    contextRefusal = e
+                    failures += "${attemptRoute.label}: the request does not fit this model's " +
+                        "context window (it accepts ${limit.maxContextTokens} tokens" +
+                        (limit.requestedTokens?.let { ", the request was $it" } ?: "") + ")"
+                    lastFailure = failures.joinToString("; ")
+                    if (emittedThisRoute) {
+                        throw e
+                    }
+                    // Keep going: the next door may have a wider window.
+                    continue
                 } catch (e: LlmHttpException) {
                     // A refusal that is about THIS model (a retired id, a
                     // "degraded function", an id the key may not use) rests the
@@ -277,6 +360,7 @@ class ProviderChainLlm(
                         router.record(route.providerId, e.code, e.message ?: "", keyless = route.keyOptional)
                     }
                     lastCode = e.code
+                    otherFailure = true
                     if (emittedThisRoute) {
                         lastFailure = "${attemptRoute.label}: ${e.message} (after partial text)"
                         throw e
@@ -294,6 +378,7 @@ class ProviderChainLlm(
                     }
                 } catch (e: Exception) {
                     router.record(route.providerId, null, e.message ?: "")
+                    otherFailure = true
                     failures += "${attemptRoute.label}: ${e.message ?: e.javaClass.simpleName}"
                     if (emittedThisRoute) {
                         lastFailure = failures.joinToString("; ")
@@ -307,6 +392,14 @@ class ProviderChainLlm(
         val detail = failures.joinToString("; ")
         lastFailure = detail
         answeredBy = null
+        // 0.9.90: when EVERY door refused for the same reason — the request is
+        // larger than the window the provider itself named — the honest thing
+        // is to hand that refusal on, typed, so the kernel can shrink the
+        // request to the provider's own number and ask again. A generic
+        // "no provider could answer" would throw the only usable fact away.
+        if (contextRefusal != null && !otherFailure) {
+            throw contextRefusal!!
+        }
         // The doors not asked because they are resting are named too: otherwise
         // the sentence reads as if Vorv ran out of providers instead of as if
         // it is waiting for a used-up one to be free again.

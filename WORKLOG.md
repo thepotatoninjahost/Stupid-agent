@@ -1,3 +1,199 @@
+## 2026-12-30 (2) — the provider's own window, the model's one correction, and a failure reason that is not "null" (0.9.90-beta, code 137)
+
+**The field failures, as they happened.** Three tasks failed on the phone with
+three sentences that each hid the cause:
+
+> "The model cannot fit this request on iteration 1: the prompt budget was
+> 100000 tokens with 27 tools rendered…"
+
+> "I stopped because I called 'file_read' with the same input 5 times in a row."
+
+> "web_search failed: browser_automate failed: null"
+
+All three are the same kind of dishonesty in different clothes: the app had a
+number of its own (100 000), a rule of its own (stop at five), and a raw
+exception message — and in each case the provider's own words, the model's own
+ability, and the real cause were thrown away.
+
+**1. The prompt budget never counted the tools, and the model was never asked.**
+
+`Llm.contextTokenBudget` was a flat `100_000` for every cloud model, and
+`promptBudget(tools)` returned it unchanged. The tool schemas are rendered into
+the request the provider tokenises, so they take room from the same window —
+the phone's own message said "100000 tokens with 27 tools rendered" and then
+the request was refused. The chosen model's published `context_length` was
+parsed by `ModelCatalog` and then ignored.
+
+Now:
+
+- **`PromptBudget`** (new) charges the tool schemas, the message text and the
+  tool-call arguments against the budget, at the same conservative
+  chars ≈ 4 per token the kernel's compaction already uses.
+- **`ModelWindows`** (new) knows the window of the models Vorv ships with:
+  Nemotron 3 Ultra 262 144 (the served default, not the 1 M maximum), the
+  3.5 Lightning and Bolt and Super 49B 131 072 each, and a deliberately small
+  32 768 for a model nobody knows. An unknown model is left unknown, never
+  guessed.
+- **`ContextLimit`** (new) reads the provider's OWN sentence. vLLM (the engine
+  NVIDIA serves) answers a too-long request with the real figures, and the
+  app now parses them instead of guessing: the window it accepts, and the size
+  the request had.
+- **`ContextWindowExceededException`** carries that limit out of the HTTP
+  path, in the normal and the streaming request alike.
+- **`ProviderChainLlm`** treats it as what it is — a fact about the MODEL, not
+  about the door's health: the door is not put to rest, a door whose model is
+  known to be no wider than the one that just refused is skipped rather than
+  asked, and if every door refused for the same reason the typed refusal is
+  handed on so the kernel can shrink the request to the provider's own
+  number.
+- **`CognitiveKernel`** does that shrinking: it compacts the conversation by
+  exactly how far over the window the request was (in the provider's words),
+  asks again, and keeps the reduced ceiling for the rest of the run. Three
+  retries at most, and each one is smaller, so it cannot spin.
+
+**2. A model that repeats itself is never told it is looping.**
+
+"I stopped because I called 'file_read' with the same input 5 times in a row"
+was an honest report of a stuck model and a dead end at the same time: the
+model had no chance to do something else. The rule is now:
+
+- the SAME call repeated five times in a row is **not executed**; the model is
+  told, plainly, what it did and asked to change its input or its approach,
+  and the task carries on;
+- if it repeats THAT call in a later round — so it has seen the correction and
+  ignored it — the task stops and asks the owner.
+
+The correction is a real turn in the conversation: the refused tool call is
+still answered (a provider refuses a request whose assistant message has a
+tool call with no result beside it), and the correction follows it.
+
+**3. A failure reason that says nothing is not a reason.**
+
+`browser_automate failed: null` came from interpolating `e.message` raw, and
+`e.message` is null for plenty of exceptions. **`FailureReason`** (new) always
+names the exception TYPE and uses the message only when there is one, so a
+reason can never end in a bare `: null`. `web_search`, both `web_fetch` sites
+and `browser_automate` all go through it.
+
+**Research — before and after, with the sources.**
+
+- <https://docs.api.nvidia.com/nim/reference/nvidia-nemotron-3-ultra-550b-a55b>
+  — "**Context Length:** Defaults to 256k above. To use up to 1M, set
+  `VLLM_ALLOW_LONG_MAX_MODEL_LEN=1` and `--max-model-len 1048576`." The page
+  also shows the served deployment itself carrying `--max-model-len 262144`.
+  That is why `ModelWindows` uses 262 144 and not 1 000 000: 1 M is the
+  model's ceiling, not the window the provider serves by default.
+- <https://raw.githubusercontent.com/vllm-project/vllm/v0.9.2/vllm/entrypoints/openai/serving_engine.py>
+  — the exact refusal: "This model's maximum context length is {max_model_len}
+  tokens. However, you requested {max_tokens + token_num} tokens ({token_num}
+  in the messages, {max_tokens} in the completion). Please reduce the length of
+  the messages or completion." and, with no completion requested, "This
+  model's maximum context length is {max_model_len} tokens. However, you
+  requested {token_num} tokens in the messages, Please reduce the length of the
+  messages."
+- <https://raw.githubusercontent.com/vllm-project/vllm/v0.11.0/vllm/entrypoints/openai/serving_engine.py>
+  — the newer wording: "'max_tokens' or 'max_completion_tokens' is too large:
+  {max_tokens}. This model's maximum context length is {max_model_len} tokens
+  and your request has {token_num} input tokens". The parser reads this shape
+  too.
+- The same file: `create_error_response(self, message: str, err_type: str =
+  "BadRequestError", status_code: HTTPStatus = HTTPStatus.BAD_REQUEST)` — the
+  refusal is an HTTP 400, so the app must detect it by its WORDS, not by its
+  status code: every other 400 means something else.
+- <https://docs.vllm.ai/en/latest/serving/online_serving/> and
+  <https://docs.vllm.ai/en/latest/serving/openai_compatible_server/> — the
+  Chat Completions API at `/v1/chat/completions`, and the prompt-truncation
+  options the app could use instead of refusing.
+- <https://raw.githubusercontent.com/vllm-project/vllm/v0.9.2/vllm/entrypoints/chat_utils.py>
+  — a `role="tool"` message keeps its `tool_call_id`; that is why the refused
+  call is answered before the correction, so the conversation stays well-formed
+  for the provider.
+- <https://learn.microsoft.com/en-us/azure/ai-services/openai/how-to/function-calling>
+  — the same order in the official function-calling example: the assistant
+  message with `tool_calls` is appended, then
+  `{"tool_call_id": tool_call.id, "role": "tool", "name": ..., "content": ...}`
+  for each call.
+
+**What the research changed.** The NVIDIA serving note is why 256 144 is the
+number in the code and 1 000 000 is not. The vLLM source is why the app reads
+the window out of the refusal instead of guessing one, and why the refusal is
+recognised by its wording (both the v0.9 and the v0.11 sentence) rather than
+by its HTTP status. The `tool_call_id` rule is why the refused tool call is
+answered before the correction turn is added.
+
+**Dead or unreadable sources, and what that leaves unverified.** The current
+`main` branch of vLLM could not be read: the raw paths
+`vllm/entrypoints/openai/serving_engine.py` on `main` returned 404, and the
+GitHub code-search API was rate-limited. The tagged releases v0.9.2, v0.10.0
+and v0.11.0 were readable and are what the parser was written against. So the
+wording of the newest vLLM is not verified from source; the parser matches
+both wordings read from the tags, and the app falls back to a plain "the
+request does not fit" refusal if a future wording is unrecognised — which
+means the task shrinks to the app's own estimate rather than to the provider's
+number, which is worse but not a lie.
+
+**Tests, and the mutations that prove them.**
+
+| File | What it covers |
+|---|---|
+| `llm/ContextLimitTest.kt` | the vLLM refusal is read for its window and its size; the newer wording is read; a body that names no window gives no window; the room left for messages counts the tools, the reply and a margin |
+| `llm/PromptBudgetTest.kt` | the tools of a request are charged against the budget; 27 tools cost far more than one; the message text and the tool-call arguments are charged |
+| `llm/provider/ModelWindowsTest.kt` | the Nemotron Ultra window is the served default, not the maximum; the small Nemotron models are 128k; an unknown model is unknown, not guessed |
+| `llm/provider/ProviderChainContextTest.kt` | a model that is too small is a detour, not the end of the task; the door is not put to rest and is not even recorded as failed; a door whose model cannot hold the request is skipped, not asked; when every door refuses for size the typed refusal is handed on; the chain's budget is the widest window it may ask |
+| `kernel/ContextWindowAndRepeatTest.kt` | a refusal that names the window is answered with a shorter request; the provider's own numbers are used, not a guess; a model that repeats itself is corrected once and the task carries on; the correction is a plain message to the model and the refused call is answered |
+| `tools/FailureReasonTest.kt` | an exception with no message still names its type; a null pointer is named, not printed as null; the tool sentence names the tool and the reason; the web tools do not interpolate a raw exception message |
+
+The mutations, one at a time, each reverted afterwards:
+
+| Mutation | What failed |
+|---|---|
+| `PromptBudget.toolTokens` returns 0 | "the tools of a request are charged against the budget" |
+| `ContextLimit.parse` always returns null | 3 of 5 in `ContextLimitTest` |
+| `ModelWindows.windowFor` always returns null | 2 of 4 in `ModelWindowsTest` |
+| `FailureReason` prints `null` for a missing message | 3 of 4 in `FailureReasonTest` |
+| the kernel's context-shrink branch disabled | 2 of 4 in `ContextWindowAndRepeatTest` |
+| the repeat breaker's correction turned into a stop | 2 of 4 in `ContextWindowAndRepeatTest` |
+| the chain records a 400 against the door that refused for size | "a door that refused for size is healthy and is not put to rest" |
+| the chain's rethrow of the typed refusal replaced by a plain HTTP error | "when every door refuses for size the typed refusal is handed on" |
+
+**Two existing tests changed, and why.**
+
+- `TaskLoopFaultTest` — "repeated unknown tool calls stop and ask instead of
+  spinning" allowed at most 5 rounds. The model now gets one correction round
+  before the task stops, so the breaker fires on the 6th; the bound moved to
+  6, with the reason written into the test. The task still stops far short of
+  the 8 scripted rounds.
+- `UpdateKeyTest` — the pinned `version-code` in `app/vorv-debug.pin` was 136
+  while the build shipped 137, and the test that checks the pin against the
+  build caught it. The pin is now 137. (This is the exact miss recorded in
+  `AGENTS.md`: the name moved and the code did not.)
+
+**What was run, and what came back.**
+
+- `./gradlew :app:compileDebugKotlin` — first attempt failed on
+  `ProviderChainLlm.kt:159` (`maxOrNull` applied to `List<List<Int>>`), fixed
+  by flattening the list of windows; second attempt failed with
+  `MethodTooLargeException: Method too large:
+  host.vorv.kernel/CognitiveKernel.run(...)` — the inline repeated-call
+  correction pushed the method past the JVM's 64 KB limit, which is why
+  `RepeatBreaker` is its own file. Third attempt: BUILD SUCCESSFUL.
+- `./gradlew :app:testDebugUnitTest` — **2 067 tests, 0 failures, 2 skipped**
+  across 375 result files.
+- `./gradlew :app:assembleRelease` — BUILD SUCCESSFUL (R8 included; a debug
+  build would not have caught the `commons-compress` problem `AGENTS.md`
+  records).
+- The release APK's manifest: `package: name='host.vorv' versionCode='137'
+  versionName='0.9.90-beta'`.
+
+**Not verified here.** The unit suite proves the rules, not the phone: only
+the owner can run the Galaxy S25. The provider's real window for a model that
+is not in the provider's own model list is still unknown to the app, and the
+app says so by using the small fallback rather than pretending. The 256 144
+figure is NVIDIA's served default as documented, not a measurement of the
+owner's account's deployment; where the provider's own `GET /models` publishes
+a `context_length`, that number wins, because it is a fact about the model.
+
+---
 ## 2026-12-30 — Vorv says what killed the last session, and it says it in the chat, the task row and the model's own prompt
 
 **The field failure, as it happened.** Vorv crashed while a task was running.

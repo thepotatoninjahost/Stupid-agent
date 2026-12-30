@@ -103,7 +103,7 @@ class WebSearchTool(
             throw e
         } catch (e: Exception) {
             return@withContext ToolResult(
-                ok = false, output = "", error = "web_search failed: ${e.message}",
+                ok = false, output = "", error = host.vorv.tools.FailureReason.sentence("web_search", e),
                 durationMs = System.currentTimeMillis() - t0,
             )
         }
@@ -406,10 +406,10 @@ class WebFetchTool(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: IOException) {
-            ToolResult(ok = false, output = "", error = "web_fetch failed: ${e.message}",
+            ToolResult(ok = false, output = "", error = host.vorv.tools.FailureReason.sentence("web_fetch", e),
                 durationMs = System.currentTimeMillis() - t0)
         } catch (e: Exception) {
-            ToolResult(ok = false, output = "", error = "web_fetch failed: ${e.message}",
+            ToolResult(ok = false, output = "", error = host.vorv.tools.FailureReason.sentence("web_fetch", e),
                 durationMs = System.currentTimeMillis() - t0)
         }
     }

@@ -67,7 +67,11 @@ class TaskLoopFaultTest {
         assertFalse("the kernel must not finish as if the task succeeded", result.ok)
         assertEquals("stuck_repeating", result.error)
         assertTrue("it must ask the owner: ${result.answer}", result.answer.contains("Do you want me to continue"))
-        assertTrue("it must stop at the breaker, not run all 8 rounds: ${result.iterations}", result.iterations <= 5)
+        // 0.9.90: the model gets ONE correction round before the task stops
+        // (it is told it is looping and asked to change its approach), so the
+        // breaker now fires on the 6th round instead of the 5th. It must
+        // still stop far short of the 8 scripted rounds.
+        assertTrue("it must stop at the breaker, not run all 8 rounds: ${result.iterations}", result.iterations <= 6)
     }
 
     @Test

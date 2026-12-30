@@ -164,6 +164,21 @@ object ProviderPool {
                 .filter { it != model }
                 .take(MAX_ALTERNATES)
                 .toList()
+            // 0.9.90: the window each candidate model really has. The
+            // provider's own model list says it (`context_length`), and the
+            // vendor's documented window covers the models Vorv ships with.
+            // The chain needs it to know which door can hold a request another
+            // door refused for being too long.
+            val windowsByModel: Map<String, Int> = buildMap {
+                (catalogFor(p.id).orEmpty()).forEach { entry ->
+                    val known = entry.contextLength?.takeIf { it > 0 }?.toInt()
+                    if (known != null && entry.id.isNotBlank()) put(entry.id.trim(), known)
+                }
+                (listOf(model) + alternates).forEach { id ->
+                    val documented = ModelWindows.windowFor(id)
+                    if (documented != null) putIfAbsent(id, documented)
+                }
+            }
             ProviderChainLlm.Route(
                 providerId = p.id,
                 label = "${p.label} · $model",
@@ -172,6 +187,7 @@ object ProviderPool {
                 modelId = model,
                 alternateModels = alternates,
                 keyOptional = !p.needsKey,
+                contextWindows = windowsByModel,
             )
         }
     }
@@ -243,6 +259,18 @@ object ProviderPool {
                     modelId = model,
                     alternateModels = alternates,
                     keyOptional = true,
+                    contextWindows = buildMap {
+                        putAll(
+                            catalog?.cached(p.id)?.takeIf { it.error == null }?.entries.orEmpty()
+                                .mapNotNull { e ->
+                                    val known = e.contextLength?.takeIf { it > 0 }?.toInt()
+                                    if (known != null && e.id.isNotBlank()) e.id.trim() to known else null
+                                },
+                        )
+                        (listOf(model) + alternates).forEach { id ->
+                            ModelWindows.windowFor(id)?.let { putIfAbsent(id, it) }
+                        }
+                    },
                 )
             }
         return prioritized + keyless
