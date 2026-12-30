@@ -185,6 +185,22 @@ The mutations, one at a time, each reverted afterwards:
 - The release APK's manifest: `package: name='host.vorv' versionCode='137'
   versionName='0.9.90-beta'`.
 
+**What was published, and what was checked from here.** Commit `93625f6d` is
+on `main`. CI run `52736722106` ("Build Vorv APK") and `52736720646` ("Push on
+main") both completed **success**. The `ci-latest` release
+(<https://github.com/thepotatoninjahost/Stupid-agent/releases/tag/ci-latest>)
+was republished by CI at commit `93625f6d`; its notes read "Vorv 0.9.90-beta
+(code 137)." and `GET /repos/thepotatoninjahost/Stupid-agent/git/ref/tags/ci-latest`
+returns a commit object at `93625f6da9bf0e3028c6336d7450d15623825eb6`.
+
+Its `build-facts.txt` reads `versionCode: 137`, `versionName: 0.9.90-beta`,
+`package: host.vorv`, `bytes: 282506213`, `sha256:
+9460102ad3f8cc88dd110ab26ac40ef360e35fb68dbb1c689f02a92e8f7f20a8`. The APK
+was downloaded from this machine and its SHA-256 recomputed to the same value,
+and `aapt dump badging` on it reads `versionCode='137'
+versionName='0.9.90-beta'`. So the artifact on the release is the build this
+commit describes.
+
 **Not verified here.** The unit suite proves the rules, not the phone: only
 the owner can run the Galaxy S25. The provider's real window for a model that
 is not in the provider's own model list is still unknown to the app, and the
