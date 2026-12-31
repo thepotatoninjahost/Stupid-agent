@@ -2626,8 +2626,12 @@ Version: `versionCode = 141`, `versionName = "0.9.94-beta"`,
 
 CI for `afd72ad5`: `52965373204` (Push on main — the CodeQL analysis that
 failed on 0.9.93) and `52965373498` (Build Vorv APK) both completed
-successfully. The `ci-latest` release carries `app-debug.apk` (282571807
-bytes) and `build-facts.txt` (151 bytes), both uploaded 2026-12-31T12:49Z.
+successfully.
+
+`ci-latest` is replaced by every run on `main`, so its bytes move each time
+the tree changes. The checks below were run against the asset published by
+the last run (`f9af6db3`, uploaded 2026-12-31T13:01Z):
+`app-debug.apk` (282571771 bytes) and `build-facts.txt` (151 bytes).
 
 `build-facts.txt`, verbatim:
 
@@ -2635,14 +2639,14 @@ bytes) and `build-facts.txt` (151 bytes), both uploaded 2026-12-31T12:49Z.
 versionCode: 141
 versionName: 0.9.94-beta
 package: host.vorv
-bytes: 282571807
-sha256: 68a3011d1d298091924a5a8a0d08de5a89922fc0ed7071bfe8809b080dad4d7a
+bytes: 282571771
+sha256: db86ad79655f5cb73c71821bfe47776d295c4070e4ab38367bc3684dd89d2d00
 ```
 
 Checks run against the downloaded bytes:
 
 * `sha256sum` of the downloaded `app-debug.apk` →
-  `68a3011d1d298091924a5a8a0d08de5a89922fc0ed7071bfe8809b080dad4d7a` —
+  `db86ad79655f5cb73c71821bfe47776d295c4070e4ab38367bc3684dd89d2d00` —
   matches `build-facts.txt` exactly.
 * `aapt2 dump badging` → `package: name='host.vorv' versionCode='141'
   versionName='0.9.94-beta'` — the published APK really is 0.9.94/141.
