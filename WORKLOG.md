@@ -2622,6 +2622,44 @@ All three were restored.
 Version: `versionCode = 141`, `versionName = "0.9.94-beta"`,
 `app/vorv-debug.pin` `version-code=141`, moved in the same commit.
 
+### Published artifact, verified after the release
+
+CI for `afd72ad5`: `52965373204` (Push on main — the CodeQL analysis that
+failed on 0.9.93) and `52965373498` (Build Vorv APK) both completed
+successfully. The `ci-latest` release carries `app-debug.apk` (282571807
+bytes) and `build-facts.txt` (151 bytes), both uploaded 2026-12-31T12:49Z.
+
+`build-facts.txt`, verbatim:
+
+```
+versionCode: 141
+versionName: 0.9.94-beta
+package: host.vorv
+bytes: 282571807
+sha256: 68a3011d1d298091924a5a8a0d08de5a89922fc0ed7071bfe8809b080dad4d7a
+```
+
+Checks run against the downloaded bytes:
+
+* `sha256sum` of the downloaded `app-debug.apk` →
+  `68a3011d1d298091924a5a8a0d08de5a89922fc0ed7071bfe8809b080dad4d7a` —
+  matches `build-facts.txt` exactly.
+* `aapt2 dump badging` → `package: name='host.vorv' versionCode='141'
+  versionName='0.9.94-beta'` — the published APK really is 0.9.94/141.
+* The packaged source mirror carries the 0.9.93 fixes:
+  `assets/source/host/vorv/tools/ShellTool.kt` line 245 —
+  `const val MAX_TIMEOUT_MS = 240_000L`.
+* The published payload is the new proot: the `lib/arm64-v8a/libforge-proot.so`
+  inside the downloaded APK has sha256
+  `00f316a50440d2bcb51fabca6b1bae4f641515d9214bf9ab4e046c6458b35832`, the
+  same bytes as the tree this machine fetched and patched from
+  `proot_5.1.107.107_aarch64.deb`.
+
+That last check is the one that matters for this release: the build job's
+cache key is the manifest's hash, so changing the pin invalidated the cache
+and CI had to fetch the payload from scratch. It did, and the bytes it
+shipped are the ones the new pin names.
+
 ### Still outstanding
 
 The owner's Galaxy S25 has not run 0.9.93 or 0.9.94. The proot change is a
