@@ -104,6 +104,13 @@ jobs:
       - name: Payload runpath self-test
         run: python3 tools/forge/test_fix_proot_deps.py
 
+      # A-260: a pinned Termux package can be rotated away upstream, and on
+      # 2026-12-31 proot 5.1.107.106 was removed from the pool, so every
+      # clean checkout failed to fetch the computer. The mirror list must
+      # really cover several hosts. No network needed.
+      - name: Payload mirror-list self-test
+        run: python3 tools/forge/test_mirrors.py
+
       # A-252: the pinned-jar fetch must verify bytes and copy them. The
       # download branch is file://, so this needs no network.
       - name: Maven fetch self-test

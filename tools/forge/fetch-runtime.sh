@@ -15,6 +15,9 @@ jni="$root/app/src/main/jniLibs/arm64-v8a"
 jvm="$root/app/src/main/assets/forge/jvm"
 tools="$root/app/src/main/assets/forge/tools"
 
+# shellcheck source=tools/forge/mirrors.sh
+. "$here/mirrors.sh"
+
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 [ -n "$sdk" ] || { echo "set ANDROID_HOME to an Android SDK that has platforms/android-37 and build-tools/37.0.0" >&2; exit 1; }
 
@@ -35,23 +38,21 @@ while IFS=$'\t' read -r name url sha prefix f dest; do
   if [ ! -f "$deb" ] || [ "$(sha256sum "$deb" | cut -d' ' -f1)" != "$sha" ]; then
     echo "fetching $name"
     # A pinned URL on a third-party mirror can be rotated at any time (Termux
-    # replaced openjdk-17 17.0.21-2 with 17.0.21.1 and every build 404ed). The
-    # hash, not the host, is the authority: try the canonical mirror, then the
-    # Cloudflare mirror, and fail loudly naming the package.
-    alt="${url/packages.termux.dev/packages-cf.termux.dev}"
+    # replaced openjdk-17 17.0.21-2 with 17.0.21.1 and every build 404ed, and
+    # on 2026-12-31 it removed proot 5.1.107.106 from the seed mirror
+    # outright). The hash, not the host, is the authority: try every mirror
+    # that carries this pool and fail loudly naming the package.
     ok=0
-    if curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 -o "$deb.part" "$url" \
-        && [ "$(sha256sum "$deb.part" | cut -d' ' -f1)" = "$sha" ]; then
-      ok=1
-    elif [ "$alt" != "$url" ]; then
-      # A-250: a rotated file that still answers 200 must reach the alternate
-      # too; the hash, not the host, is the authority.
-      echo "  $url did not match the pin; trying $alt" >&2
-      if curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 -o "$deb.part" "$alt" \
+    while IFS= read -r cand; do
+      if [ "$cand" != "$url" ]; then
+        echo "  $url did not match the pin; trying $cand" >&2
+      fi
+      if curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 -o "$deb.part" "$cand" \
           && [ "$(sha256sum "$deb.part" | cut -d' ' -f1)" = "$sha" ]; then
         ok=1
+        break
       fi
-    fi
+    done < <(mirror_candidates "$url")
     if [ "$ok" != 1 ]; then
       got="$(sha256sum "$deb.part" | cut -d' ' -f1)"
       echo "REFUSED: $name has sha256 $got, manifest says $sha" >&2

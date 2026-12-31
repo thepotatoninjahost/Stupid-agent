@@ -2474,3 +2474,158 @@ Checks run against the downloaded bytes:
 The owner's Galaxy S25 has not run 0.9.93. These are deterministic,
 source-proven defects that are fixed in code; they are not yet proven on the
 phone. The earlier STOP crash (0.9.92) is likewise hardened, not proven.
+
+---
+
+## 0.9.94 — the payload pin that upstream rotated away (code 141)
+
+### What broke
+
+The `Push on main` CodeQL workflow for the 0.9.93 release commit went red.
+The `Build Vorv APK` workflow stayed green, which is what made this worth
+reading rather than waving through: it had a warm payload cache, while
+CodeQL's `Autobuild` step starts from a clean checkout and fetches the
+computer from scratch.
+
+The failing job was `Analyze (java-kotlin)`, step 5 `Autobuild`:
+
+```
+Execution failed for task ':app:provisionPayload'
+curl: (22) The requested URL returned error: 404
+  https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.106_aarch64.deb
+    did not match the pin; trying
+    https://packages-cf.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.106_aarch64.deb
+curl: (22) The requested URL returned error: 404
+payload fetch attempt 1 failed
+```
+
+Four attempts, all of them. The build failed with
+`Spawned process exited abnormally (code 1)`.
+
+### Why
+
+Upstream Termux rotated the package. The apt index of the seed mirror now
+publishes a different version:
+
+```
+$ curl -s https://packages.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages.gz \
+    | gzip -dc | grep -A5 '^Package: proot$'
+Package: proot
+Installed-Size: 412
+Maintainer: Michal Bednarski @michalbednarski
+Architecture: aarch64
+Version: 5.1.107.107
+Depends: libandroid-shmem, libtalloc
+```
+
+The old file is gone from the seed pool entirely — the directory listing of
+`pool/main/p/proot/` on both `packages.termux.dev` and
+`packages-cf.termux.dev` shows only `proot_5.1.107.107_aarch64.deb` now.
+Three community mirrors (freedif, AG DSN, ICM) answer 404 for the old file
+as well. The Cloudflare endpoint still served `5.1.107.106` for a while, but
+not in the CI run, which is why the second mirror was not enough either.
+
+This is the same class of failure the manifest already documents for
+`openjdk-17` (Termux replaced 17.0.21-2 with 17.0.21.1 and every build
+404ed), and the fix is the same in kind: the hash is the authority, the host
+is only where the bytes are looked for.
+
+### The fix
+
+`tools/forge/runtime-manifest.json` — the proot pin moved to the version the
+apt index publishes:
+
+```
+url:    https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.107_aarch64.deb
+sha256: 5436ecca1fa271ec1dfb8e48dd5df9bd2a6eba4e29c7f5066a07bddc7906beb3
+```
+
+The sha256 is not taken on trust from the index alone: the file was
+downloaded and hashed locally.
+
+```
+$ curl -fsSL -o proot107.deb https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.107_aarch64.deb
+$ sha256sum proot107.deb
+5436ecca1fa271ec1dfb8e48dd5df9bd2a6eba4e29c7f5066a07bddc7906beb3  proot107.deb
+```
+
+The new package keeps the same shape the manifest takes from it
+(`bin/proot`, `libexec/proot/loader`, `libexec/proot/loader32`), still
+honours `PROOT_LOADER` (`strings` finds it twice), and still links
+`libtalloc.so.2` — so `rename-needed.py` and `fix-proot-deps.py` do the same
+work on it as on the old build.
+
+`tools/forge/mirrors.sh` (new) — one list of repositories that carry the
+same pool, tried in order with the manifest's sha256 as the authority:
+
+```
+https://packages.termux.dev/apt/termux-main
+https://packages-cf.termux.dev/apt/termux-main
+https://mirror.freedif.org/termux/termux-main
+https://ftp.agdsn.de/termux/termux-main
+https://ftp.icm.edu.pl/pub/Linux/dist/termux/termux-main
+```
+
+Sources, checked on 2026-12-31:
+
+* `https://github.com/termux/termux-packages/wiki/Mirrors` — "There is a
+  primary package server (seed) and number or mirrors, which replicate the
+  content from it to reduce load and provide a some level of redundancy."
+  The same page lists each mirror's `sources.list` entry, which is where the
+  five paths above come from.
+* `https://packages.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages.gz`
+  — the index that publishes `proot` 5.1.107.107 and its sha256.
+
+`tools/forge/fetch-linux.sh` and `tools/forge/fetch-runtime.sh` now ask that
+list for candidates instead of trying the seed plus one Cloudflare URL. A
+mirror that serves different bytes is rejected by the same hash check, so
+adding mirrors cannot weaken the pin.
+
+### Tests
+
+* `RuntimeManifestProotTest` (new) — the proot pin is the version the apt
+  index publishes, with that published sha256, and the `take` map names the
+  three files the package carries.
+* `tools/forge/test_mirrors.py` (new, wired into CI as a self-test next to
+  the other `tools/forge` self-tests) — a pinned Termux URL expands to at
+  least three distinct hosts with the seed first; every candidate keeps the
+  pinned pool path; a Debian URL expands to the Debian mirrors; an unknown
+  host is left alone; and both fetchers source `mirrors.sh` and call
+  `mirror_candidates`.
+
+Mutations, each applied alone and each shown to fail the test that claims
+the fix:
+
+1. Shrink the mirror list back to the seed plus Cloudflare —
+   `a pinned Termux URL must be tried on more than one host` fails.
+2. Make `fetch-linux.sh` ignore the mirror list (`echo "$url"` instead of
+   `mirror_candidates "$url"`) — `both fetchers use the mirror list` fails.
+3. Put the old proot 106 URL and its old sha256 back in the manifest —
+   `proot pin is the current Termux package with its published sha256`
+   fails.
+
+All three were restored.
+
+### Checks run locally
+
+* `python3 tools/forge/test_mirrors.py` — 6 tests, OK.
+* `python3 tools/forge/test_fix_proot_deps.py` — OK.
+* `python3 tools/forge/test_fetch_maven.py` — OK.
+* `bash tools/forge/fetch-linux.sh` — fetched the new proot and libtalloc,
+  rewrote the NEEDED entry and the runpaths, and printed
+  `linux system payload ready`.
+* `./gradlew :app:testDebugUnitTest --rerun-tasks` — BUILD SUCCESSFUL, full
+  debug unit suite.
+* `./gradlew :app:assembleRelease` — BUILD SUCCESSFUL, `minifyReleaseWithR8`
+  ran, so the R8 failure mode in AGENTS.md was exercised and not skipped.
+
+Version: `versionCode = 141`, `versionName = "0.9.94-beta"`,
+`app/vorv-debug.pin` `version-code=141`, moved in the same commit.
+
+### Still outstanding
+
+The owner's Galaxy S25 has not run 0.9.93 or 0.9.94. The proot change is a
+binary the phone has never run, so the computer inside 0.9.94 is unproven on
+the device even though its package, hash, shape and `PROOT_LOADER` support
+are all checked here.
+

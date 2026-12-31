@@ -15,6 +15,9 @@ cache="${FORGE_CACHE:-/tmp/forge-runtime}"
 jni="$root/app/src/main/jniLibs/arm64-v8a"
 assetdir="$root/app/src/main/assets/forge/linux"
 
+# shellcheck source=tools/forge/mirrors.sh
+. "$here/mirrors.sh"
+
 mkdir -p "$cache" "$jni" "$assetdir"
 
 verify() { # file expected
@@ -27,22 +30,22 @@ verify() { # file expected
 }
 
 fetch() { # url dest sha
-  local url="$1" dest="$2" sha="$3"
+  local url="$1" dest="$2" sha="$3" cand ok=0
   if [ ! -f "$dest" ] || [ "$(sha256sum "$dest" | cut -d' ' -f1)" != "$sha" ]; then
-    alt="${url/packages.termux.dev/packages-cf.termux.dev}"
     ok=0
-    if curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 -o "$dest.part" "$url" \
-        && [ "$(sha256sum "$dest.part" | cut -d' ' -f1)" = "$sha" ]; then
-      ok=1
-    elif [ "$alt" != "$url" ]; then
-      # A-250: a rotated file that still answers 200 is the case here, not a
-      # failed connection; try the alternate and verify it too.
-      echo "  $url did not match the pin; trying $alt" >&2
-      if curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 -o "$dest.part" "$alt" \
+    # A-250: a pinned URL can be rotated away at any time. The hash, not the
+    # host, is the authority: try every mirror that carries this pool and
+    # accept the first one whose bytes match the pin.
+    while IFS= read -r cand; do
+      if [ "$cand" != "$url" ]; then
+        echo "  $url did not match the pin; trying $cand" >&2
+      fi
+      if curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 -o "$dest.part" "$cand" \
           && [ "$(sha256sum "$dest.part" | cut -d' ' -f1)" = "$sha" ]; then
         ok=1
+        break
       fi
-    fi
+    done < <(mirror_candidates "$url")
     if [ "$ok" != 1 ]; then
       verify "$dest.part" "$sha"   # names the file and both hashes, then exits
       exit 1
