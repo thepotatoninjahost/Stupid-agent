@@ -2630,10 +2630,10 @@ successfully.
 
 `ci-latest` is replaced by every run on `main`, so its bytes move each time
 the tree changes and a sha256 read from it is only true for the run that
-published it. The figures below are from the run for `c5c82f86` (uploaded
-2026-12-31T13:14Z): `app-debug.apk` (282571807 bytes) and `build-facts.txt`
-(151 bytes). The stable facts are the version and the payload hash; the
-APK's own sha256 moves with each rebuild.
+published it. The checks below were run against the asset published by the
+run for `cb1f0f69` (uploaded 2026-12-31T13:34Z): `app-debug.apk`
+(282571771 bytes) and `build-facts.txt` (151 bytes). The stable facts are the
+version and the payload hash; the APK's own sha256 moves with each rebuild.
 
 `build-facts.txt`, verbatim:
 
@@ -2641,14 +2641,14 @@ APK's own sha256 moves with each rebuild.
 versionCode: 141
 versionName: 0.9.94-beta
 package: host.vorv
-bytes: 282571807
-sha256: 82370bb66f820591f49917a3dc095e296a448c5ce860aed034d000a8c94c2b43
+bytes: 282571771
+sha256: 922dd64ee07bddaddfb43f11c519018db0c71fcc71d78def4e97f4df84d38721
 ```
 
 Checks run against the downloaded bytes:
 
 * `sha256sum` of the downloaded `app-debug.apk` →
-  `82370bb66f820591f49917a3dc095e296a448c5ce860aed034d000a8c94c2b43` —
+  `922dd64ee07bddaddfb43f11c519018db0c71fcc71d78def4e97f4df84d38721` —
   matches `build-facts.txt` exactly.
 * `aapt2 dump badging` → `package: name='host.vorv' versionCode='141'
   versionName='0.9.94-beta'` — the published APK really is 0.9.94/141.
