@@ -29,7 +29,7 @@ class PatchRegistryTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
 
     @Test
-    fun `the dispatch surface is exactly the 21 dispatchable classes`() {
+    fun `the dispatch surface is exactly the 30 dispatchable classes`() {
         // Night session 2026-11-08: 18 → 19 — crash_logs joined the patchable
         // surface (the agent's eyes on its own crash evidence).
         // 2026-11-28: 19 → 20 — self_update joined it (the tool that changes
@@ -38,7 +38,9 @@ class PatchRegistryTest {
         // 2026-12-29: 20 → 21 — file_delete joined it, beside the other three
         // file tools: it changes the owner's files, so a broken build of it
         // must be repairable by the same pipeline they use.
-        assertEquals(21, PatchRegistry.DISPATCH_BASES.size)
+        // 2026-12-31: 21 → 30 — the nine tools that were built directly in
+        // ToolRoster and could therefore never run a patch.
+        assertEquals(30, PatchRegistry.DISPATCH_BASES.size)
         assertTrue(PatchRegistry.isPatchableClass("host.vorv.tools.ShellTool"))
         assertTrue(PatchRegistry.isPatchableClass("host.vorv.tools.SelfFixTool"))
         assertTrue(PatchRegistry.isPatchableClass("host.vorv.tools.SelfUpdateTool"))
@@ -46,6 +48,37 @@ class PatchRegistryTest {
         assertTrue(PatchRegistry.isPatchableClass("host.vorv.tools.FileDeleteTool"))
         assertTrue(PatchRegistry.isPatchableClass("host.vorv.kernel.CognitiveKernel"))
         assertTrue(PatchRegistry.isPatchableClass("host.vorv.healer.HealingAgent"))
+    }
+
+    /**
+     * 0.9.93: the nine tools that were constructed directly in the roster.
+     *
+     * A patch for any of them could never run while the app built its own
+     * copy of the class, so "self_fix cannot patch that class" was true of
+     * exactly the tools the owner finds broken. Each one is now on the
+     * surface.
+     */
+    @Test
+    fun `the nine directly-built tools are on the patchable surface`() {
+        val nine = listOf(
+            "host.vorv.tools.ComputerTool",
+            "host.vorv.tools.BuildAppTool",
+            "host.vorv.tools.LinuxRunTool",
+            "host.vorv.tools.NativeTestTool",
+            "host.vorv.tools.WebTestTool",
+            "host.vorv.tools.MemoryWebTool",
+            "host.vorv.tools.BeliefAssertTool",
+            "host.vorv.tools.BeliefQueryTool",
+            "host.vorv.tools.BeliefRetractTool",
+        )
+        for (fqcn in nine) {
+            assertTrue("$fqcn must be patchable", PatchRegistry.isPatchableClass(fqcn))
+            assertEquals(
+                "$fqcn must dispatch as a Tool",
+                host.vorv.tools.Tool::class.java,
+                PatchRegistry.dispatchBaseFor(fqcn),
+            )
+        }
     }
 
     // A-213 moved to ToolRosterPatchTest: it BUILDS the production roster,

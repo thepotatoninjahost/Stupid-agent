@@ -38,6 +38,14 @@ object PatchRegistry {
      * The honest patchable surface: FQCN → dispatch interface. A patch may
      * only override a class in this table, because only construction sites
      * that dispatch through these interfaces will ever RUN a patch.
+     *
+     * 0.9.93: nine more agent tools joined the surface. They were built
+     * directly in the roster, so a patch for one of them could never run —
+     * and they are exactly the tools the owner finds broken: the computer
+     * runner, the app builder, the Linux runner, the native tester, the web
+     * tester, the memory web and the three belief tools. "self_fix cannot
+     * patch that class" was true of all nine and false of the twenty that
+     * surrounded them.
      */
     val DISPATCH_BASES: Map<String, Class<*>> = mapOf(
         // ---- agent tools (dispatch as Tool) ----
@@ -60,6 +68,17 @@ object PatchRegistry {
         "host.vorv.tools.BrowserAutomateTool" to host.vorv.tools.Tool::class.java,
         "host.vorv.tools.SelfFixTool" to host.vorv.tools.Tool::class.java,
         "host.vorv.tools.SelfUpdateTool" to host.vorv.tools.Tool::class.java,
+        // 0.9.93: the nine that were built directly and so could never be
+        // repaired. Each one is now built through PatchRegistry.create.
+        "host.vorv.tools.ComputerTool" to host.vorv.tools.Tool::class.java,
+        "host.vorv.tools.BuildAppTool" to host.vorv.tools.Tool::class.java,
+        "host.vorv.tools.LinuxRunTool" to host.vorv.tools.Tool::class.java,
+        "host.vorv.tools.NativeTestTool" to host.vorv.tools.Tool::class.java,
+        "host.vorv.tools.WebTestTool" to host.vorv.tools.Tool::class.java,
+        "host.vorv.tools.MemoryWebTool" to host.vorv.tools.Tool::class.java,
+        "host.vorv.tools.BeliefAssertTool" to host.vorv.tools.Tool::class.java,
+        "host.vorv.tools.BeliefQueryTool" to host.vorv.tools.Tool::class.java,
+        "host.vorv.tools.BeliefRetractTool" to host.vorv.tools.Tool::class.java,
         // ---- kernel (dispatch as KernelApi) ----
         "host.vorv.kernel.CognitiveKernel" to host.vorv.kernel.KernelApi::class.java,
         // ---- healer (dispatch as HealerApi) ----

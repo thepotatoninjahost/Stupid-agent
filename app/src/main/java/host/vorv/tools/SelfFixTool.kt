@@ -98,8 +98,19 @@ class SelfFixTool(
      */
     override val timeoutMs: Long get() = 10 * 60_000L
 
-    /** A confused model must not spam heal attempts. */
-    override val maxCallsPerTask: Int get() = 2
+    /**
+     * 0.9.93: the budget was 2.
+     *
+     * A repair is a compile-and-verify cycle: a patch that does not compile
+     * is refused and has to be written again, and a plan of three classes can
+     * fail on the second one. Two attempts per task meant that one bad compile
+     * ended the repair with the tool withdrawn from the roster — the model was
+     * told the budget was spent and could not try the obvious next thing. The
+     * kernel already stops a model that keeps calling a spent tool
+     * (MAX_EXHAUSTED_CALLS), so this cap only has to leave room for a repair
+     * to be retried.
+     */
+    override val maxCallsPerTask: Int get() = 4
 
     override fun schema(): JsonObject = JsonObject().apply {
         addProperty("type", "object")

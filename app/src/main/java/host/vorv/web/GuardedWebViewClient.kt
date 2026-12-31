@@ -172,7 +172,16 @@ open class GuardedWebViewClient(
             // A-10: never hand an allowed http(s) request back to the WebView.
             // Returning null makes the WebView fetch it itself with the system
             // resolver - the exact TOCTOU this client exists to close.
-            refusal(502, "Proxy failed", "proxy failed; the request was not forwarded")
+            // 0.9.93: name the cause. "proxy failed; the request was not
+            // forwarded" alone is unactionable: it cannot be told apart from
+            // a DNS refusal, a TLS failure or a read timeout, so nobody can
+            // tell what to fix.
+            android.util.Log.w("Vorv/GuardedWebView", "proxy failure for $url", e)
+            refusal(
+                502, "Proxy failed",
+                "proxy failed; the request was not forwarded: " +
+                    "${e.javaClass.simpleName}: ${e.message ?: "no message"}",
+            )
         }
     }
 

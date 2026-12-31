@@ -15,6 +15,7 @@ import host.vorv.util.resumeOnce
 import host.vorv.util.resumeOnceWithFailure
 import host.vorv.web.GuardedWebViewClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
@@ -354,7 +355,20 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
                             durationMs = System.currentTimeMillis() - t0,
                         )
                     }
-                    capWithMarker(extracted, MAX_OUTPUT_CHARS)
+                    // 0.9.93: a page that renders its content after the load
+                    // event (React, GitHub) extracts as an empty string. Wait
+                    // for the DOM instead of reporting "no content" for a page
+                    // that has content.
+                    val settled = if (extracted.isBlank()) awaitText(wv, js) else extracted
+                    if (settled.isBlank()) {
+                        return@withContext ToolResult(
+                            ok = false, output = "",
+                            error = "The page loaded but produced no readable text at ${wv.title ?: "the page"}. " +
+                                "It may need scrolling, a login, or JavaScript that did not run.",
+                            durationMs = System.currentTimeMillis() - t0,
+                        )
+                    }
+                    capWithMarker(settled, MAX_OUTPUT_CHARS)
                 }
                 "run" -> {
                     val js = browserArg(input, "js")
@@ -391,24 +405,7 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
     private suspend fun loadPage(wv: WebView, url: String) = withTimeout(30_000) {
         try {
         suspendCancellableCoroutine { cont ->
-            // A-13: the guard is installed once and never replaced. The
-            // temporary completion hook delegates the two guard callbacks,
-            // and is restored to guardClient in the finally below so a future
-            // guard callback (SSL error, safe browsing, ...) is not lost.
-            val original = guardClient
-            wv.webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(
-                    view: WebView?, request: WebResourceRequest?,
-                ): Boolean = original.shouldOverrideUrlLoading(view, request)
-
-                override fun shouldInterceptRequest(
-                    view: WebView?, request: WebResourceRequest?,
-                ): WebResourceResponse? = original.shouldInterceptRequest(view, request)
-
-                override fun onPageFinished(view: WebView?, finishedUrl: String?) {
-                    cont.resumeOnce(Unit)
-                }
-            }
+            wv.webViewClient = completionClient(guardClient) { cont.resumeOnce(Unit) }
             wv.loadUrl(url)
             cont.invokeOnCancellation { wv.stopLoading() }
         }
@@ -449,6 +446,95 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
         }
     }
 
+    /**
+     * The temporary completion client layered over the guard.
+     *
+     * A-13: the guard is installed once and never replaced. This hook only
+     * watches for the load to finish and delegates every other callback, so a
+     * future guard callback (SSL error, safe browsing, ...) is not lost.
+     *
+     * 0.9.93: the error callbacks are delegated too. Without them a page the
+     * proxy refused with a 502 "loaded" successfully, and the extraction then
+     * returned the refusal text as if it were the page's content.
+     */
+    internal fun completionClient(
+        original: GuardedWebViewClient,
+        onFinished: () -> Unit,
+    ): WebViewClient = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(
+            view: WebView?, request: WebResourceRequest?,
+        ): Boolean = original.shouldOverrideUrlLoading(view, request)
+
+        override fun shouldInterceptRequest(
+            view: WebView?, request: WebResourceRequest?,
+        ): WebResourceResponse? = original.shouldInterceptRequest(view, request)
+
+        override fun onPageFinished(view: WebView?, finishedUrl: String?) {
+            onFinished()
+        }
+
+        override fun onReceivedError(
+            view: WebView?,
+            request: WebResourceRequest?,
+            error: android.webkit.WebResourceError?,
+        ) {
+            original.onReceivedError(view, request, error)
+        }
+
+        @Suppress("DEPRECATION")
+        override fun onReceivedError(
+            view: WebView?,
+            errorCode: Int,
+            description: String?,
+            failingUrl: String?,
+        ) {
+            original.onReceivedError(view, errorCode, description, failingUrl)
+        }
+
+        override fun onReceivedHttpError(
+            view: WebView?,
+            request: WebResourceRequest?,
+            errorResponse: WebResourceResponse?,
+        ) {
+            original.onReceivedHttpError(view, request, errorResponse)
+        }
+
+        override fun onReceivedSslError(
+            view: WebView?,
+            handler: android.webkit.SslErrorHandler?,
+            error: android.net.http.SslError?,
+        ) {
+            original.onReceivedSslError(view, handler, error)
+        }
+    }
+
+    /**
+     * 0.9.93: retry the extraction for a few seconds while the page renders.
+     *
+     * `onPageFinished` fires when the load event fires, which on a React
+     * page (GitHub among them) is before the text is in the DOM. The first
+     * extraction is then empty and the tool reported "the page has no
+     * content". This polls the same script until it returns something.
+     */
+    private suspend fun awaitText(wv: WebView, js: String): String =
+        awaitText { evalJs(wv, js) }
+
+    /**
+     * The polling itself, separated from the WebView so it can be tested.
+     *
+     * The first extraction is often empty because the page has not rendered
+     * yet; the text arrives a moment later. This polls until the extraction
+     * says something, and gives up honestly when it never does.
+     */
+    internal suspend fun awaitText(extract: suspend () -> String): String {
+        repeat(DOM_WAIT_ATTEMPTS) {
+            delay(DOM_WAIT_INTERVAL_MS)
+            val again = Attempt.of("reading the page text") { extract() } ?: return@repeat
+            if (again.isNotBlank()) return again
+        }
+        return ""
+    }
+
     /** Release the WebView. Called from ViewModel.onCleared(). */
     fun destroy() {
         mainHandler.post {
@@ -464,12 +550,16 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
         }
     }
 
-    private companion object {
+    internal companion object {
         /**
          * M-2 (code review, 2026-11): 6 000 before, same number now — but
          * [capWithMarker] appends the honest truncation marker instead of
          * silently cutting the extraction.
          */
         const val MAX_OUTPUT_CHARS = 6_000
+
+        /** 0.9.93: how long to wait for a page to render its text. */
+        const val DOM_WAIT_ATTEMPTS = 6
+        const val DOM_WAIT_INTERVAL_MS = 500L
     }
 }

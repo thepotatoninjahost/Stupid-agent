@@ -58,8 +58,17 @@ class SelfUpdateTool(
     /** A download of a ~125 MB APK plus a build can legitimately take this long. */
     override val timeoutMs: Long get() = 25 * 60_000L
 
-    /** One change per task: this is the expensive, whole-app route. */
-    override val maxCallsPerTask: Int get() = 3
+    /**
+     * 0.9.93: the budget was 3, and the tool's OWN workflow needs five calls
+     * to finish one update: status, read_source, push, check, install. A
+     * budget of 3 therefore made the workflow impossible to complete in one
+     * task — the third call was the last, and `install` (which is the whole
+     * point) never ran. The cap exists to stop a confused model from looping,
+     * and the kernel already stops a model that keeps calling a spent tool
+     * (MAX_EXHAUSTED_CALLS), so the budget only has to be wide enough for the
+     * job to finish.
+     */
+    override val maxCallsPerTask: Int get() = 8
 
     override fun schema(): JsonObject = JsonObject().apply {
         addProperty("type", "object")

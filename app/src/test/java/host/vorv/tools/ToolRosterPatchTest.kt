@@ -100,6 +100,32 @@ class ToolRosterPatchTest {
         )
     }
 
+    /**
+     * 0.9.93: the nine tools that used to be constructed directly.
+     *
+     * A patch for one of them could never run, so "self_fix cannot patch that
+     * class" was true of exactly the tools the owner finds broken. This
+     * registers a patch for one of them and proves the roster dispatches it.
+     */
+    @Test
+    fun `a patch for one of the nine directly-built tools is dispatched`() {
+        PatchRegistry.resetForTest()
+        val fqcn = "host.vorv.tools.LinuxRunTool"
+        val compiled = JavacFixture.compile(fqcn, LINUX_RUN_PATCH_SOURCE)
+        PatchRegistry.registerLoader(
+            UrlShadowLoader(compiled.urls, javaClass.classLoader, setOf(fqcn)),
+            listOf(fqcn),
+        )
+
+        val tool = vm.buildToolRoster().first { it.javaClass.name == fqcn }
+
+        assertEquals(
+            "linux_run must be built through PatchRegistry, or a patch of it never runs",
+            "linux_run-patched",
+            tool.name,
+        )
+    }
+
     private class SandboxContext(base: Context, private val root: File) : ContextWrapper(base) {
         override fun getApplicationContext(): Context = this
         override fun getFilesDir(): File = dir("files")
@@ -121,6 +147,26 @@ class ToolRosterPatchTest {
             public class NotifyTool implements Tool {
                 public NotifyTool(Object ignored) {}
                 @Override public String getName() { return "notify-roster-patched"; }
+                @Override public String getDescription() { return "patched fixture"; }
+                @Override public JsonObject schema() { return new JsonObject(); }
+                @Override public long getTimeoutMs() { return 70000L; }
+                @Override public int getMaxCallsPerTask() { return 10; }
+                @Override public Object run(
+                    JsonObject input, ToolContext ctx,
+                    Continuation<? super ToolResult> continuation) {
+                    return null;
+                }
+            }
+        """.trimIndent()
+
+        val LINUX_RUN_PATCH_SOURCE = """
+            package host.vorv.tools;
+            import com.google.gson.JsonObject;
+            import kotlin.coroutines.Continuation;
+
+            public class LinuxRunTool implements Tool {
+                public LinuxRunTool(GuestShell guest) {}
+                @Override public String getName() { return "linux_run-patched"; }
                 @Override public String getDescription() { return "patched fixture"; }
                 @Override public JsonObject schema() { return new JsonObject(); }
                 @Override public long getTimeoutMs() { return 70000L; }

@@ -64,6 +64,12 @@ internal fun AgentViewModel.buildToolRoster(): List<Tool> {
     val meaning = host.vorv.knowledge.MemoryMeaningIndex(db, embeddings)
     val meaningOn: suspend () -> Boolean = { prefs.meaningRecall.first() }
     val webMeaning = knowledgeWebMeaning
+    // 0.9.93: the nine tools that used to be constructed directly. A patch for
+    // any of them could never run while the app built its own copy. The
+    // `now` clocks are passed explicitly because the reflective constructor
+    // cannot apply Kotlin default arguments: the parameter would arrive as
+    // null and the constructor's own null check would throw.
+    val now: () -> Long = { System.currentTimeMillis() }
     return listOf(
     patched("host.vorv.tools.MemoryWriteTool", db, meaning, meaningOn, webMeaning) {
         MemoryWriteTool(db, meaning, meaningOn, webMeaning)
@@ -71,16 +77,26 @@ internal fun AgentViewModel.buildToolRoster(): List<Tool> {
     patched("host.vorv.tools.MemoryRecallTool", db, meaning, meaningOn) {
         MemoryRecallTool(db, meaning, meaningOn)
     },
-    BeliefAssertTool(reasoningCore),
-    BeliefQueryTool(reasoningCore, flatMemorySynchronizer),
-    BeliefRetractTool(reasoningCore),
-    MemoryWebTool(db.knowledgeGraphDao(), webMeaning),
+    patched("host.vorv.tools.BeliefAssertTool", reasoningCore, now) {
+        BeliefAssertTool(reasoningCore, now)
+    },
+    patched("host.vorv.tools.BeliefQueryTool", reasoningCore, flatMemorySynchronizer, now) {
+        BeliefQueryTool(reasoningCore, flatMemorySynchronizer, now)
+    },
+    patched("host.vorv.tools.BeliefRetractTool", reasoningCore, now) {
+        BeliefRetractTool(reasoningCore, now)
+    },
+    patched("host.vorv.tools.MemoryWebTool", db.knowledgeGraphDao(), webMeaning) {
+        MemoryWebTool(db.knowledgeGraphDao(), webMeaning)
+    },
     patched("host.vorv.tools.JsExecTool") { JsExecTool() },
-    ComputerTool(appContext, python),
-    WebTestTool(appContext),
-    BuildAppTool(appContext),
-    LinuxRunTool(linuxSystem),
-    NativeTestTool(appContext),
+    patched("host.vorv.tools.ComputerTool", appContext, python) {
+        ComputerTool(appContext, python)
+    },
+    patched("host.vorv.tools.WebTestTool", appContext) { WebTestTool(appContext) },
+    patched("host.vorv.tools.BuildAppTool", appContext) { BuildAppTool(appContext) },
+    patched("host.vorv.tools.LinuxRunTool", linuxSystem) { LinuxRunTool(linuxSystem) },
+    patched("host.vorv.tools.NativeTestTool", appContext) { NativeTestTool(appContext) },
     patched("host.vorv.tools.FileReadTool", appContext) { FileReadTool(appContext) },
     patched("host.vorv.tools.FileWriteTool", appContext) { FileWriteTool(appContext) },
     patched("host.vorv.tools.FileListTool", appContext) { FileListTool(appContext) },

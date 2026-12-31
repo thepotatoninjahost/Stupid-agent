@@ -63,8 +63,9 @@ class ShellTool(
             })
             add("timeout_ms", JsonObject().apply {
                 addProperty("type", "integer")
-                addProperty("description", "Optional per-command timeout in milliseconds, 1000-120000; " +
-                    "default 60000. Builds and package installs can legitimately need more — say so " +
+                addProperty("description", "Optional per-command timeout in milliseconds, 1000-240000; " +
+                    "default 60000 (240000 for package installs, which need minutes). " +
+                    "Builds and package installs can legitimately need more — say so " +
                     "with a higher value instead of letting the command die at the default.")
             })
             // The owner reads these five lines before he allows the command.
@@ -84,7 +85,22 @@ class ShellTool(
 
         // A previous command that never returned at all means the guest itself is
         // wedged; retrying cannot fix that, so stop instead of burning the budget.
-        SessionGrants.shellBlockedReason?.let { reason -> return@withContext fail(blockedShellMessage(reason)) }
+        //
+        // 0.9.93: before giving up, PROVE the guest is still wedged. The wall
+        // was armed because one kill did not take, but the guest starts a fresh
+        // proot for every command — so the next command can well answer, and
+        // the old code made the owner reboot the phone for a wall that a
+        // single probe lifts. A blocked guest now gets one short probe; if it
+        // answers, the wall is lifted and the real command runs.
+        SessionGrants.shellBlockedReason?.let { reason ->
+            val recovered = probeGuest(guest)
+            if (!recovered) {
+                return@withContext fail(blockedShellMessage(reason))
+            }
+            // The guest answered: the wall is stale. Lift it, so the status
+            // line and the prompt tell the truth from here on.
+            SessionGrants.markShellVerified()
+        }
 
         // #74: a build with no Linux system can never run the command, so the
         // owner must not be asked to approve one first. Test availability
@@ -100,12 +116,20 @@ class ShellTool(
         // A-26: a non-numeric timeout_ms used to throw NumberFormatException
         // out of run(). A bad value now means "use the default".
         val requestedMs = input.get("timeout_ms")?.takeIf { !it.isJsonNull }
-        val parsedMs = try {
-            requestedMs?.asInt
-        } catch (e: RuntimeException) {
-            null
-        }
-        val timeoutMs = (parsedMs ?: 60_000).coerceIn(1_000, 120_000)
+            ?.let { raw ->
+                try {
+                    raw.asLong
+                } catch (e: RuntimeException) {
+                    null
+                }
+            }
+        // 0.9.93: a package install legitimately needs minutes, and the old
+        // 60 s default killed `apt-get install` mid-transaction — which is
+        // exactly what wedged the guest. A package-management command gets
+        // the full budget unless the caller asked for something else.
+        val wantsPackageManager = PACKAGE_COMMANDS.any { command.contains(it, ignoreCase = true) }
+        val defaultMs = if (wantsPackageManager) MAX_TIMEOUT_MS else DEFAULT_TIMEOUT_MS
+        val timeoutMs = (requestedMs ?: defaultMs).coerceIn(1_000, MAX_TIMEOUT_MS)
 
         if (SessionGrants.shellAllCommands) {
             SessionGrants.auditAutoRun(command)
@@ -207,19 +231,68 @@ class ShellTool(
 
         const val MAX_OUTPUT_CHARS = 100_000
 
-        /** The wall when the guest never returns at all. Names the one real fix. */
+        /** 0.9.93: the default budget for an ordinary command. */
+        const val DEFAULT_TIMEOUT_MS = 60_000L
+
+        /**
+         * 0.9.93: the ceiling, raised from 120 s.
+         *
+         * A package install on a phone under proot is slow — `apt-get install`
+         * for a JDK took longer than two minutes — and the old ceiling killed
+         * it halfway, leaving dpkg half-configured. The tool's own budget is
+         * 300 s, so 240 s leaves room for the consent window.
+         */
+        const val MAX_TIMEOUT_MS = 240_000L
+
+        /**
+         * 0.9.93: commands that manage packages get the full budget by
+         * default. They are the ones that are killed by a too-short timeout,
+         * and a killed `apt-get install` leaves the guest's package database
+         * locked.
+         */
+        val PACKAGE_COMMANDS = listOf("apt-get", "apt ", "dpkg", "pip install", "npm install")
+
+        /** 0.9.93: the probe's own budget — short, so it cannot hang the task. */
+        const val PROBE_TIMEOUT_MS = 20_000L
+
+        /**
+         * 0.9.93: one short probe to find out whether the guest really is
+         * wedged, before telling the owner to reboot the phone.
+         *
+         * The guest starts a fresh proot for every command, so a guest whose
+         * last kill did not take can still answer now. The probe is the
+         * cheapest possible command and it is bounded, so it cannot hang the
+         * task.
+         */
+        internal suspend fun probeGuest(guest: GuestShell): Boolean = try {
+            val answer = guest.run("true", PROBE_TIMEOUT_MS, emptyList(), "/root")
+            answer.exitCode == 0 && !answer.timedOut
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
+        }
+
+        /**
+         * The wall when the guest never returns at all.
+         *
+         * 0.9.93: this is only reached AFTER a recovery probe has failed, so
+         * the message says so — the guest was asked whether it is alive and
+         * did not answer.
+         */
         internal fun blockedShellMessage(reason: String): String =
-            "Shell is disabled for the rest of this session ($reason). The Linux system stopped " +
-                "answering, and retrying the same call cannot fix that. Do NOT call shell again. " +
-                "Tell the user to reboot the phone (or force-stop and reopen Vorv) — the guest is " +
-                "recreated on the next command, which re-enables shell automatically."
+            "Shell is disabled for the rest of this session ($reason). A recovery probe was sent " +
+                "to the Linux guest and it did not answer either, so the guest really is wedged " +
+                "and retrying cannot fix that. Do NOT call shell again. Tell the user to reboot " +
+                "the phone (or force-stop and reopen Vorv) — the guest is recreated on the next " +
+                "command, which re-enables shell automatically."
 
         /** Honest timeout: what is known, what is not, and the lever. */
         internal fun timeoutMessage(timeoutMs: Long): String =
             "The command was stopped after ${timeoutMs / 1000}s and produced no final result. " +
                 "It may have finished its work before being stopped — that is UNKNOWN, so do not " +
                 "claim it succeeded or failed. If it legitimately needs longer (builds, package " +
-                "installs), retry with timeout_ms=120000, or split it into smaller steps."
+                "installs), retry with timeout_ms=${MAX_TIMEOUT_MS}, or split it into smaller steps."
 
         // #83: CappedRead/readCapped used to live here and nothing called them;
         // the real cap already lives in LinuxSystem.drainCapped (the stream is

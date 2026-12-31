@@ -62,6 +62,12 @@ class ComputerTool(
                 addProperty("type", "integer")
                 addProperty("description", "Optional budget, default 10000, max 60000.")
             })
+            // 0.9.93: kind=python runs through python_exec, which asks the
+            // owner for permission and needs the plan with it. The plan was
+            // dropped on the way, so every first python run was refused with
+            // "the permission request carried no plan" — however good the
+            // plan the model had written.
+            add(host.vorv.agent.ConsentPlan.FIELD, host.vorv.agent.ConsentPlan.schema())
         })
         add("required", JsonArray().apply { add("kind"); add("code") })
     }
@@ -82,7 +88,7 @@ class ComputerTool(
 
             when (kind) {
                 "js" -> runJs(code, budget, started)
-                "python" -> runPython(code, ctx, budget, started)
+                "python" -> runPython(code, ctx, budget, started, input)
                 else -> fail("unknown kind '$kind' — use js or python")
             }
         }
@@ -121,16 +127,33 @@ class ComputerTool(
         ctx: ToolContext,
         budget: Long,
         started: Long,
+        input: JsonObject,
     ): ToolResult {
         val ready = ComputerProbe.capabilities(appContext).firstOrNull { it.id == "python" }
         if (ready?.ready != true) return fail(ready?.detail ?: "python is not available on this device")
-        val delegated = JsonObject().apply {
-            addProperty("code", code)
-            addProperty("timeout_ms", budget)
-        }
-        val result = python.run(delegated, ctx)
+        val result = python.run(pythonRequest(code, budget, input), ctx)
         return result.copy(durationMs = System.currentTimeMillis() - started)
     }
+
+    /**
+     * 0.9.93: the request handed to `python_exec`.
+     *
+     * It must carry the plan the model wrote. `python_exec` asks the owner for
+     * permission using that plan, and the old code built a fresh object with
+     * only `code` and `timeout_ms`, so the request always arrived with no plan
+     * and was refused with "the permission request carried no plan" however
+     * good the plan had been.
+     *
+     * An incomplete plan is NOT copied: `python_exec` must still refuse, so
+     * the failure stays fail-closed.
+     */
+    internal fun pythonRequest(code: String, budget: Long, input: JsonObject): JsonObject =
+        JsonObject().apply {
+            addProperty("code", code)
+            addProperty("timeout_ms", budget)
+            val plan = host.vorv.agent.ConsentPlan.parse(input.get(host.vorv.agent.ConsentPlan.FIELD))
+            if (plan != null) add(host.vorv.agent.ConsentPlan.FIELD, plan.toJson())
+        }
 
     private fun fail(message: String) = ToolResult(
         ok = false,

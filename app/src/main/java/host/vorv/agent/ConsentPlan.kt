@@ -37,6 +37,22 @@ data class ConsentPlan(
         "How I will prove it worked: ${proof.trim()}",
     ).joinToString("\n")
 
+    /**
+     * The plan as JSON, in the shape [parse] reads back.
+     *
+     * 0.9.93: a tool that delegates to another consent-gated tool has to hand
+     * the plan over, not rebuild it. computer_run used to build a fresh
+     * object with only `code` and `timeout_ms`, so python_exec asked the owner
+     * for permission with no plan and refused the run.
+     */
+    fun toJson(): JsonObject = JsonObject().apply {
+        addProperty(WHAT, what)
+        addProperty(WHY, why)
+        addProperty(TOUCHES, touches)
+        addProperty(CAN_GO_WRONG, canGoWrong)
+        addProperty(PROOF, proof)
+    }
+
     companion object {
         const val FIELD = "plan"
         const val WHAT = "what"

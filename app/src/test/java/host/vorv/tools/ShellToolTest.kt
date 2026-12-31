@@ -94,10 +94,13 @@ class ShellToolTest {
         assertTrue(r.error!!.contains("Nothing ran"))
         assertTrue(SessionGrants.shellBlocked)
         assertEquals("the failure must be the wall's reason", true, SessionGrants.shellBlockedReason!!.contains("proot died"))
-        // And the NEXT call fails fast without touching the guest again.
+        // And the NEXT call probes once (0.9.93) before failing fast, because
+        // the guest starts a fresh proot per command and may well answer now.
         val again = ShellTool(guest, context).run(input(), ctx(confirm = { true }))
         assertFalse(again.ok)
-        assertEquals(1, guest.calls.size)
+        assertTrue(again.error!!.contains("disabled for the rest of this session"))
+        assertEquals("one probe and no further command", 2, guest.calls.size)
+        assertEquals("the probe", "true", guest.calls.last().first)
     }
 
     @Test
@@ -265,17 +268,59 @@ class ShellToolTest {
 
         val high = input("pwd").apply { addProperty("timeout_ms", 999_999) }
         ShellTool(guest, context).run(high, ctx(confirm = { true }))
-        assertEquals("a 999 s request is capped at 120 s", 120_000L, guest.lastTimeoutMs)
+        assertEquals("a 999 s request is capped at 240 s", 240_000L, guest.lastTimeoutMs)
+    }
+
+    /**
+     * 0.9.93: a package install needs minutes. The old 60 s default killed
+     * `apt-get install` mid-transaction, which is what wedged the guest.
+     */
+    @Test
+    fun `a package install gets the long default budget`() = runBlocking {
+        val guest = FakeGuest()
+        ShellTool(guest, context).run(input("apt-get install -y openjdk-17-jdk-headless"), ctx(confirm = { true }))
+        assertEquals(240_000L, guest.lastTimeoutMs)
     }
 
     @Test
-    fun `a wedged guest is not retried`() = runBlocking {
+    fun `an ordinary command keeps the short default budget`() = runBlocking {
         val guest = FakeGuest()
+        ShellTool(guest, context).run(input("ls -la"), ctx(confirm = { true }))
+        assertEquals(60_000L, guest.lastTimeoutMs)
+    }
+
+    @Test
+    fun `an explicit timeout still wins over the package default`() = runBlocking {
+        val guest = FakeGuest()
+        val asked = input("apt-get install -y git").apply { addProperty("timeout_ms", 90_000) }
+        ShellTool(guest, context).run(asked, ctx(confirm = { true }))
+        assertEquals(90_000L, guest.lastTimeoutMs)
+    }
+
+    /**
+     * 0.9.93: the wall was armed by one kill that did not take, but the guest
+     * starts a fresh proot for every command, so it can well answer now. A
+     * blocked guest is probed once, and a guest that answers clears the wall.
+     */
+    @Test
+    fun `a blocked guest is probed and the wall is lifted when it answers`() = runBlocking {
+        val guest = FakeGuest()
+        SessionGrants.blockShell("no answer")
+        val r = ShellTool(guest, context).run(input(), ctx(confirm = { true }))
+        assertTrue("the command must run after a successful probe: ${r.error}", r.ok)
+        assertEquals("the probe runs first", listOf("true", "apk --version"), guest.calls.map { it.first })
+        assertFalse("the stale wall must be lifted", SessionGrants.shellBlocked)
+    }
+
+    @Test
+    fun `a blocked guest that does not answer stays blocked`() = runBlocking {
+        val guest = FakeGuest(result = LinuxSystem.Shell(-1, "", "no answer", true))
         SessionGrants.blockShell("no answer")
         val r = ShellTool(guest, context).run(input(), ctx(confirm = { true }))
         assertFalse(r.ok)
         assertTrue(r.error!!.contains("disabled for the rest of this session"))
-        assertTrue(guest.calls.isEmpty())
+        assertTrue("only the probe may have run", guest.calls.map { it.first } == listOf("true"))
+        assertTrue("the wall must stay", SessionGrants.shellBlocked)
     }
 
     @Test

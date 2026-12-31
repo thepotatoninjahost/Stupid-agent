@@ -326,9 +326,16 @@ class WebFetchTool(
     override suspend fun run(input: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
         // A-7: an explicit JSON null must read as a missing url, not crash.
-        val url = input.get("url")?.takeIf { !it.isJsonNull }?.asString
+        val rawUrl = input.get("url")?.takeIf { !it.isJsonNull }?.asString
             ?: return@withContext ToolResult(ok = false, output = "", error = "missing url",
                 durationMs = System.currentTimeMillis() - t0)
+
+        // 0.9.93: a model often hands over a URL with a stray space or a
+        // trailing slash. GitHub's raw CDN answers 404 for a path that does
+        // not exist, and a trailing slash is exactly that — the same file
+        // without the slash returns 200. Normalising here is the difference
+        // between "that file does not exist" and "GitHub is broken".
+        val url = normaliseUrl(rawUrl)
 
         val scheme = url.substringBefore("://").lowercase()
         if (scheme != "http" && scheme != "https") {
@@ -371,8 +378,54 @@ class WebFetchTool(
             }
             response.use { res ->
                 if (!res.isSuccessful) {
+                    // 0.9.93: name the URL. A bare "HTTP 404" cannot be told
+                    // apart from "wrong path" or "wrong host", and the model
+                    // then blames the site instead of retrying.
+                    val failed = res.request.url.toString()
+                    val fallback = if (res.code == 404) githubRawFallback(failed) else null
+                    if (fallback != null) {
+                        // The fallback is a second try, not a second policy: the
+                        // same host checks and the same caps apply. Every failure
+                        // here is written down — a swallowed one would look like
+                        // "GitHub has no such file".
+                        val alt = try {
+                            Request.Builder().url(fallback).build()
+                        } catch (e: Exception) {
+                            Attempt.note("building the GitHub raw fallback request for $fallback", e)
+                            null
+                        }
+                        if (alt != null) {
+                            val altRes = try {
+                                executeChecked(alt)
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Attempt.note("fetching the GitHub raw fallback $fallback", e)
+                                null
+                            }
+                            if (altRes != null && altRes.isSuccessful) {
+                                altRes.use { good ->
+                                    val altType = good.header("Content-Type")?.lowercase() ?: ""
+                                    if (altType.isBlank() || isTextual(altType)) {
+                                        val altRaw = readCapped(good.body?.byteStream(), MAX_BYTES)
+                                        val altIsHtml = altType.contains("html") ||
+                                            (altType.isBlank() && altRaw.trimStart().startsWith("<"))
+                                        val altClean = if (altIsHtml) htmlToText(altRaw) else altRaw
+                                        return@withContext ToolResult(
+                                            ok = true,
+                                            output = capWithMarker(altClean, MAX_OUTPUT_CHARS),
+                                            durationMs = System.currentTimeMillis() - t0,
+                                            citation = Citation("web", good.request.url.toString(), "url"),
+                                        )
+                                    }
+                                }
+                            } else {
+                                altRes?.close()
+                            }
+                        }
+                    }
                     return@withContext ToolResult(ok = false, output = "",
-                        error = "HTTP ${res.code}",
+                        error = "HTTP ${res.code} for $failed",
                         durationMs = System.currentTimeMillis() - t0)
                 }
                 // Precheck declared size before buffering anything.
@@ -414,11 +467,61 @@ class WebFetchTool(
         }
     }
 
+    /**
+     * 0.9.93: `raw.githubusercontent.com` answers 404 for a path it does not
+     * have, while the same file under `github.com/<owner>/<repo>/raw/<ref>/<path>`
+     * is served by a different route. When the raw host 404s, try the other
+     * route once before reporting failure. Verified: the github.com route
+     * answers 302 to the raw host and the raw host then answers 200.
+     *
+     * Returns null when the URL is not a raw GitHub URL, so the caller only
+     * retries for that one host.
+     */
+    internal fun githubRawFallback(failed: String): String? {
+        val parsed = failed.toHttpUrlOrNull() ?: return null
+        if (parsed.host != "raw.githubusercontent.com") return null
+        val segments = parsed.pathSegments.filter { it.isNotEmpty() }
+        if (segments.size < 4) return null
+        val (owner, repo, ref) = segments
+        val path = segments.drop(3).joinToString("/")
+        return "https://github.com/$owner/$repo/raw/$ref/$path"
+    }
+
     private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .dns(NetworkGuard.PublicDns)
+        // 0.9.93: the app vets every address itself (NetworkGuard). A system
+        // proxy or VPN would answer on the app's behalf, below that check,
+        // and can answer with its own 404 for a URL that is perfectly valid.
+        // Pin the transport so the only egress policy is ours.
+        .proxy(java.net.Proxy.NO_PROXY)
         .build()
+
+    /**
+     * 0.9.93: strip a stray space and a trailing slash from a URL.
+     *
+     * The trailing slash is the one mutation that reliably 404s on GitHub's
+     * raw CDN: `.../CancellableContinuation.kt` is 200 and
+     * `.../CancellableContinuation.kt/` is 404. A URL that is only the
+     * origin keeps its slash.
+     */
+    internal fun normaliseUrl(raw: String): String {
+        val trimmed = raw.trim()
+        val schemeEnd = trimmed.indexOf("://")
+        if (schemeEnd < 0) return trimmed
+        val rest = trimmed.substring(schemeEnd + 3)
+        val slash = rest.indexOf('/')
+        if (slash < 0) return trimmed
+        val authority = rest.substring(0, slash)
+        var path = rest.substring(slash)
+        // Keep the query/fragment: only the path is de-slashed.
+        val cut = path.indexOfAny(charArrayOf('?', '#'))
+        val query = if (cut >= 0) path.substring(cut) else ""
+        if (cut >= 0) path = path.substring(0, cut)
+        while (path.length > 1 && path.endsWith("/")) path = path.dropLast(1)
+        return trimmed.substring(0, schemeEnd + 3) + authority + path + query
+    }
 
     /**
      * #158: check the host of THIS request before opening a socket, then make

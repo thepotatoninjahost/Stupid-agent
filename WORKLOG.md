@@ -2257,3 +2257,174 @@ The owner's Galaxy S25 has not run this build. The crash after STOP is
 hardened, not proven fixed on the device; the next occurrence must be read
 from the app's own exit history (`healer/NativeCrashHistory`) or `adb logcat`
 before any claim is made that this release fixed it.
+
+---
+
+## 0.9.93 — the six tool failures that stopped Vorv repairing itself (code 140)
+
+Every item below is a defect proven from the source, not from a field report.
+Each was changed, given a test, and the test was shown to FAIL against the old
+behaviour (the mutation proof is listed per item). The Galaxy S25 has still
+not run this build: see "Still outstanding" at the end.
+
+### 1. `computer_run` kind=python dropped the plan, so every Python run was refused
+
+`ComputerTool.runPython` built a fresh JSON object for the delegated
+`python_exec` call with only two members:
+
+```kotlin
+addProperty("code", code)
+addProperty("timeout_ms", budget)
+```
+
+`python_exec` is consent-gated and reads the plan the model wrote
+(`host.vorv.agent.ConsentPlan.parse`). The plan was never copied, so the
+permission request always arrived with no plan and was refused with
+"the permission request carried no plan" — however good the plan had been.
+
+Fix: `ConsentPlan.toJson()` (new, `agent/ConsentPlan.kt`), the plan is
+published in the `computer_run` schema, and the delegated request now carries
+it. An incomplete plan is still NOT carried, so the refusal stays fail-closed.
+
+Test: `ComputerRunPlanTest` (5 cases). Mutation: removing the
+`add(plan.toJson())` line fails
+`the delegated python request carries the whole plan`.
+
+### 2. Nine tools could never be patched
+
+`PatchRegistry.DISPATCH_BASES` listed 21 classes. The nine below were
+constructed directly in `ToolRoster.kt`, so the app built its own copy of the
+class and a patch for it could never run — and they are exactly the tools the
+owner finds broken:
+
+`ComputerTool`, `BuildAppTool`, `LinuxRunTool`, `NativeTestTool`,
+`WebTestTool`, `MemoryWebTool`, `BeliefAssertTool`, `BeliefQueryTool`,
+`BeliefRetractTool`.
+
+Fix: all nine are on the dispatch surface (now 30 entries) and all nine are
+built through `AgentViewModel.patched(...)`. The `now` clocks of the belief
+tools are passed explicitly, because the reflective constructor cannot apply
+Kotlin default arguments — the parameter would arrive as null and the
+constructor's own null check would throw.
+
+Tests: `PatchRegistryTest` (30 entries, and each of the nine pinned by name),
+`ToolRosterPatchTest` (a real patch of `linux_run` is dispatched by the real
+roster). Mutations: building `LinuxRunTool` directly again fails the roster
+test; removing one `DISPATCH_BASES` entry fails three tests.
+
+### 3. `self_fix` had 2 calls per task; `self_update` had 3
+
+A repair is a compile-and-verify cycle: a patch that does not compile is
+refused and has to be written again. `self_update`'s OWN documented workflow
+is five calls — status, read_source, push, check, install — so a budget of 3
+made `install`, the whole point of the tool, impossible to run in one task.
+
+Fix: `self_fix` 2 → 4, `self_update` 3 → 8. The cap exists to stop a
+confused model from looping, and the kernel already stops a model that keeps
+calling a spent tool (`MAX_EXHAUSTED_CALLS = 3`), so the budget only has to be
+wide enough for the job to finish.
+
+Test: `RepairBudgetTest`. Mutation: restoring 2 and 3 fails both cases.
+
+### 4. `shell` killed long package installs and walled off a recoverable guest
+
+Two defects:
+
+* the default per-command timeout was 60 s and the ceiling 120 s. A package
+  install on a phone under proot is slow, and `apt-get install` killed
+  halfway is exactly what leaves dpkg half-configured and the guest wedged.
+  Fix: package-management commands get 240 s by default (`apt-get`, `apt `,
+  `dpkg`, `pip install`, `npm install`); the ceiling rose from 120 s to 240 s;
+  every other command keeps 60 s.
+* a failed kill armed a session-wide "shell disabled" wall with no reliable
+  recovery — the old message told the owner to reboot the phone. But the guest
+  starts a FRESH proot for every command, so a guest whose last kill did not
+  take can well answer now. Fix: a blocked guest gets ONE bounded probe
+  (`true`, 20 s); if it answers, the wall is lifted with
+  `SessionGrants.markShellVerified()` and the command runs. If the probe
+  fails, the wall stands and the message now says the probe was tried.
+
+Tests: `ShellToolTest` (package budget, explicit timeout wins, probe lifts
+the wall, probe failure keeps it, and the existing wall test updated).
+Mutations: reverting the package default fails one test; removing the probe
+fails three.
+
+### 5. `web_fetch` 404ed on a valid URL and hid which URL failed
+
+* The URL was used as handed over. A trailing slash on a GitHub raw path is a
+  reliable 404. Measured live from this machine, 2026-12-31:
+
+  ```
+  200  https://raw.githubusercontent.com/Kotlin/kotlinx.coroutines/1.11.0/kotlinx-coroutines-core/common/src/CancellableContinuation.kt
+  404  https://raw.githubusercontent.com/Kotlin/kotlinx.coroutines/1.11.0/kotlinx-coroutines-core/common/src/CancellableContinuation.kt/
+  ```
+
+  Fix: `normaliseUrl` trims whitespace and strips trailing path slashes,
+  keeping the query and the fragment and keeping an origin-only slash.
+* The error said only "HTTP 404". A bare status cannot be told apart from a
+  wrong path or a wrong host, so the model blamed the site. Fix: the failing
+  URL is in the message.
+* A 404 on `raw.githubusercontent.com` now tries the other GitHub raw route once
+  (`https://github.com/<owner>/<repo>/raw/<ref>/<path>`), which is verified to
+  answer 302 → 200. Every failure in that fallback is logged through
+  `Attempt`, never swallowed.
+* OkHttp defaults to the system proxy selector. Vorv vets every address
+  itself (`NetworkGuard`), so a system proxy or VPN answering below that check
+  was a second, unchecked egress policy. Fix: the production client pins
+  `.proxy(java.net.Proxy.NO_PROXY)`. OkHttp's own source says the same:
+  "This takes precedence over proxySelector... To disable proxy use
+  completely, call `proxy(Proxy.NO_PROXY)`"
+  (https://raw.githubusercontent.com/square/okhttp/master/okhttp/src/commonJvmAndroid/kotlin/okhttp3/okhttp3/OkHttpClient.kt,
+  `fun proxy(proxy: Proxy?)`).
+
+Tests: `WebFetchToolTest` (10 new cases). Mutation: using the raw URL
+instead of the normalised one fails
+`the request is made with the normalised url`.
+
+### 6. `browser_automate` reported failures as content
+
+* The proxy's exception was reduced to "proxy failed; the request was not
+  forwarded", so a DNS refusal, a TLS failure and a read timeout were
+  indistinguishable. Fix: the exception type and message are in the refusal
+  body and the failure is logged.
+* The temporary client installed during a page load delegated only
+  `shouldOverrideUrlLoading` and `shouldInterceptRequest`. The guard's error
+  callbacks were dropped, so a page the proxy refused with a 502 "loaded"
+  successfully and its refusal body was then extracted as if it were the
+  page's content. Fix: `onReceivedError` (both forms), `onReceivedHttpError`
+  and `onReceivedSslError` are forwarded to the guard. The Android docs are
+  explicit that these are the callbacks that report a failure
+  (https://developer.android.com/reference/android/webkit/WebViewClient,
+  "onReceivedHttpError ... Notify the host application that an HTTP error has
+  been received from the server while loading a resource").
+* `onPageFinished` fires when the load event fires, which on a React page
+  (GitHub among them) is before the text is in the DOM; the extraction was
+  then empty and the tool said "the page has no content" for a page that had
+  content. The Android docs say the same about the callback:
+  "Receiving an `onPageFinished()` callback does not guarantee that the next
+  frame drawn by WebView will reflect the state of the DOM at this point"
+  (same page). Fix: an empty extraction is retried for up to 3 s
+  (6 attempts × 500 ms), and when it never produces text the tool says so
+  honestly instead of reporting an empty page.
+
+Tests: `BrowserFailureHonestyTest` (the cause survives, the error callbacks
+are forwarded, the load still finishes), `BrowserDomSettleTest` (late text is
+picked up, a page that never renders gives up honestly). Mutations: dropping
+the `onReceivedHttpError` forwarding fails one test; reducing the retry to one
+attempt fails two; dropping the exception cause fails one.
+
+### Local checks, before the push
+
+* `:app:testDebugUnitTest` — BUILD SUCCESSFUL, full debug unit suite
+  (`--rerun-tasks`, 2026-12-31).
+* `:app:assembleRelease` — BUILD SUCCESSFUL, `minifyReleaseWithR8` ran, so the
+  R8 failure mode noted in AGENTS.md was exercised and not skipped.
+* Ten mutations were applied one at a time and each was shown to fail the
+  test that claims the fix; all ten were restored and the full suite re-ran
+  green afterwards.
+
+### Still outstanding
+
+The owner's Galaxy S25 has not run 0.9.93. These are deterministic,
+source-proven defects that are fixed in code; they are not yet proven on the
+phone. The earlier STOP crash (0.9.92) is likewise hardened, not proven.

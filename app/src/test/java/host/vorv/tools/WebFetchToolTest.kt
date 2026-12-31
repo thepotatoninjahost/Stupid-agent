@@ -58,6 +58,96 @@ class WebFetchToolTest {
         assertTrue(r.error!!.contains("404"))
     }
 
+    /**
+     * 0.9.93: a bare "HTTP 404" cannot be told apart from a wrong path or a
+     * wrong host, so the model blames the site instead of retrying. The failing
+     * URL must be named.
+     */
+    @Test fun `http error names the failing url`() {
+        server.enqueue(MockResponse().setResponseCode(404))
+        val url = server.url("/missing").toString()
+        val r = fetch(url)
+        assertFalse(r.ok)
+        assertTrue(
+            "the error must name the URL that failed: ${r.error}",
+            r.error!!.contains("/missing"),
+        )
+    }
+
+    // -------------------------------------- 0.9.93: URL normalisation
+
+    @Test fun `a trailing slash is removed from the path`() {
+        assertEquals(
+            "https://raw.githubusercontent.com/o/r/main/File.kt",
+            tool.normaliseUrl("https://raw.githubusercontent.com/o/r/main/File.kt/"),
+        )
+    }
+
+    @Test fun `several trailing slashes are removed`() {
+        assertEquals(
+            "https://example.com/a/b",
+            tool.normaliseUrl("https://example.com/a/b///"),
+        )
+    }
+
+    @Test fun `surrounding whitespace is trimmed`() {
+        assertEquals(
+            "https://example.com/a",
+            tool.normaliseUrl("  https://example.com/a  "),
+        )
+    }
+
+    @Test fun `an origin-only url keeps its slash`() {
+        assertEquals("https://example.com/", tool.normaliseUrl("https://example.com/"))
+    }
+
+    @Test fun `a url with no path is untouched`() {
+        assertEquals("https://example.com", tool.normaliseUrl("https://example.com"))
+    }
+
+    @Test fun `the query string is preserved`() {
+        assertEquals(
+            "https://example.com/a?x=1&y=2",
+            tool.normaliseUrl("https://example.com/a/?x=1&y=2"),
+        )
+    }
+
+    @Test fun `the fragment is preserved`() {
+        assertEquals(
+            "https://example.com/a#frag",
+            tool.normaliseUrl("https://example.com/a/#frag"),
+        )
+    }
+
+    /**
+     * 0.9.93: the normalisation must actually reach the request, not just be a
+     * helper. A trailing slash on a raw GitHub path is a reliable 404.
+     */
+    @Test fun `the request is made with the normalised url`() {
+        server.enqueue(MockResponse().setBody("<html><body>ok</body></html>")
+            .setHeader("Content-Type", "text/html"))
+        val r = fetch(server.url("/page/").toString())
+        assertTrue(r.ok)
+        assertEquals("/page", server.takeRequest().path)
+    }
+
+    // ---------------------------------- 0.9.93: GitHub raw fallback
+
+    @Test fun `a raw github url has a github-com fallback`() {
+        assertEquals(
+            "https://github.com/o/r/raw/main/dir/File.kt",
+            tool.githubRawFallback("https://raw.githubusercontent.com/o/r/main/dir/File.kt"),
+        )
+    }
+
+    @Test fun `a non-github url has no fallback`() {
+        assertEquals(null, tool.githubRawFallback("https://example.com/a/b"))
+    }
+
+    @Test fun `a raw github url without a path has no fallback`() {
+        assertEquals(null, tool.githubRawFallback("https://raw.githubusercontent.com/o"))
+    }
+
     @Test fun `binary content type is refused`() {
         server.enqueue(MockResponse().setBody("PK\u0003\u0004binary")
             .setHeader("Content-Type", "application/octet-stream"))
