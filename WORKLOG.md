@@ -2423,6 +2423,52 @@ attempt fails two; dropping the exception cause fails one.
   test that claims the fix; all ten were restored and the full suite re-ran
   green afterwards.
 
+### Published artifact, verified after the release
+
+CI for `e90551b4`: `52956170616` (Push on main) and `52956170846` (Build
+Vorv APK) both completed successfully. The `ci-latest` release carries
+`app-debug.apk` (282569135 bytes) and `build-facts.txt` (151 bytes).
+
+The browser download URL returned `Not Found` under a plain `curl -L`, so the
+assets were fetched through the asset API with the `Accept:
+application/octet-stream` header:
+
+```
+https://api.github.com/repositories/1439258421/releases/assets/977705531  (app-debug.apk)
+https://api.github.com/repositories/1439258421/releases/assets/977705532  (build-facts.txt)
+```
+
+`build-facts.txt`, verbatim:
+
+```
+versionCode: 140
+versionName: 0.9.93-beta
+package: host.vorv
+bytes: 282569135
+sha256: e786eb2a68dad56f582b25506bcd0feb362dc0766cb415821244bb2570450b30
+```
+
+Checks run against the downloaded bytes:
+
+* `sha256sum /tmp/app-debug.apk` →
+  `e786eb2a68dad56f582b25506bcd0feb362dc0766cb415821244bb2570450b30` — matches
+  `build-facts.txt` exactly.
+* `aapt2 dump badging` → `package: name='host.vorv' versionCode='140'
+  versionName='0.9.93-beta'` — the published APK really is 0.9.93/140.
+* The packaged source mirror carries the fixes, so the APK is not a stale
+  build:
+  * `assets/source/host/vorv/tools/WebTools.kt` line 498 —
+    `.proxy(java.net.Proxy.NO_PROXY)`.
+  * `assets/source/host/vorv/tools/ShellTool.kt` line 245 —
+    `const val MAX_TIMEOUT_MS = 240_000L`, with the 240 s package-install
+    default in the published tool description.
+  * `assets/source/host/vorv/tools/ComputerTool.kt` lines 154-155 — the
+    delegated Python request now carries `ConsentPlan.FIELD` and
+    `plan.toJson()`.
+  * `assets/source/host/vorv/watchdog/PatchRegistry.kt` lines 73-79 —
+    `ComputerTool`, `LinuxRunTool` and `BeliefAssertTool` are in the dispatch
+    bases.
+
 ### Still outstanding
 
 The owner's Galaxy S25 has not run 0.9.93. These are deterministic,
