@@ -2629,9 +2629,11 @@ failed on 0.9.93) and `52965373498` (Build Vorv APK) both completed
 successfully.
 
 `ci-latest` is replaced by every run on `main`, so its bytes move each time
-the tree changes. The checks below were run against the asset published by
-the last run (`f9af6db3`, uploaded 2026-12-31T13:01Z):
-`app-debug.apk` (282571771 bytes) and `build-facts.txt` (151 bytes).
+the tree changes and a sha256 read from it is only true for the run that
+published it. The figures below are from the run for `c5c82f86` (uploaded
+2026-12-31T13:14Z): `app-debug.apk` (282571807 bytes) and `build-facts.txt`
+(151 bytes). The stable facts are the version and the payload hash; the
+APK's own sha256 moves with each rebuild.
 
 `build-facts.txt`, verbatim:
 
@@ -2639,14 +2641,14 @@ the last run (`f9af6db3`, uploaded 2026-12-31T13:01Z):
 versionCode: 141
 versionName: 0.9.94-beta
 package: host.vorv
-bytes: 282571771
-sha256: db86ad79655f5cb73c71821bfe47776d295c4070e4ab38367bc3684dd89d2d00
+bytes: 282571807
+sha256: 82370bb66f820591f49917a3dc095e296a448c5ce860aed034d000a8c94c2b43
 ```
 
 Checks run against the downloaded bytes:
 
 * `sha256sum` of the downloaded `app-debug.apk` →
-  `db86ad79655f5cb73c71821bfe47776d295c4070e4ab38367bc3684dd89d2d00` —
+  `82370bb66f820591f49917a3dc095e296a448c5ce860aed034d000a8c94c2b43` —
   matches `build-facts.txt` exactly.
 * `aapt2 dump badging` → `package: name='host.vorv' versionCode='141'
   versionName='0.9.94-beta'` — the published APK really is 0.9.94/141.
@@ -2657,7 +2659,8 @@ Checks run against the downloaded bytes:
   inside the downloaded APK has sha256
   `00f316a50440d2bcb51fabca6b1bae4f641515d9214bf9ab4e046c6458b35832`, the
   same bytes as the tree this machine fetched and patched from
-  `proot_5.1.107.107_aarch64.deb`.
+  `proot_5.1.107.107_aarch64.deb`. That hash is stable across every rebuild,
+  because the payload is pinned.
 
 That last check is the one that matters for this release: the build job's
 cache key is the manifest's hash, so changing the pin invalidated the cache
