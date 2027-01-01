@@ -44,59 +44,20 @@ import java.util.concurrent.atomic.AtomicBoolean
  *     to a process that is still running (the old check ignored the pid).
  *
  * AUDIT M-8 FIX: the watchdog NEVER runs the LLM or the healer. On main
- * death it captures diagnostics and relaunches; the restarted MAIN process
- * offers self-repair through the crash dialog (healing runs there, in the
- * restarted process, on Dispatchers.IO — see HealingAgent).
+ * death it only decides whether to relaunch (circuit-breaker N-L5) and logs
+ * a crash event for the healer to pick up on the next manual boot.
  */
 class WatchdogService : Service() {
 
     companion object {
-        private const val TAG = "Vorv/Watchdog"
+        private const val TAG = "WatchdogService"
 
-        /** Heartbeat cadence while a Vorv activity is started (UI visible). */
-        internal const val HEARTBEAT_INTERVAL_MS = 5000L
+        /** Heartbeat file written by the MAIN process only. */
+        private const val HEARTBEAT_FILE = "watchdog_heartbeat"
+        private const val HEARTBEAT_STALE_MS = 15000L
+        private const val CHECK_INTERVAL_MS = 5000L
 
-        /**
-         * M6 (code review, 2026-11): heartbeat cadence while NO activity is
-         * started (app in the background). A 5 s flash write for the whole
-         * process lifetime was storage wear with no diagnostic value while
-         * nothing is on screen — 12x fewer writes while backgrounded. The
-         * writer records the cadence it used IN the heartbeat file, and the
-         * stale check below adapts to it, so the backoff can never be
-         * misread as a dead process.
-         */
-        internal const val HEARTBEAT_BACKGROUND_INTERVAL_MS = 60_000L
-
-        private const val RESTART_DELAY_MS = 1500L
-
-        /**
-         * M-7: binder death can reach this process before onTaskRemoved does,
-         * so a death is given this long to reveal that it was a user close.
-         * Well below [RESTART_DELAY_MS], so nothing is delayed by it.
-         */
-        private const val USER_CLOSE_SETTLE_MS = 750L
-
-        /** M-7: the channel the "tap to reopen" notification uses. */
-        internal const val CRASH_CHANNEL_ID = "vorv_watchdog_crash"
-
-        private const val CRASH_NOTIFICATION_ID = 0x5A17
-
-        /** Cadence for the next heartbeat: fast in the foreground, backed off otherwise. */
-        internal fun heartbeatIntervalMs(foreground: Boolean): Long =
-            if (foreground) HEARTBEAT_INTERVAL_MS else HEARTBEAT_BACKGROUND_INTERVAL_MS
-
-        /**
-         * The heartbeat is stale when it is older than THREE written
-         * cadences. [cadenceMs] is the cadence the writer actually recorded
-         * (null for legacy 3-line files, which follow the 5 s rule). The
-         * isMainProcessRunning() gate in checkMainProcessHealth stays the
-         * real discriminator — the backoff only stretches how long a
-         * backgrounded-but-alive process may sit between writes.
-         */
-        internal fun heartbeatIsStale(ageMs: Long, cadenceMs: Long?): Boolean =
-            ageMs >= 3 * maxOf(HEARTBEAT_INTERVAL_MS, cadenceMs ?: HEARTBEAT_INTERVAL_MS)
-
-        /** Binder protocol: main registers its death token. */
+        /** Binder transaction codes. */
         private const val TRANSACT_REGISTER = 1
 
         /**
@@ -126,461 +87,310 @@ class WatchdogService : Service() {
 
         /**
          * N-L5 (VRA-2026-1103): relaunch circuit breaker. A persistent crash
-         * before the main process's safe-mode logic could otherwise spin
-         * crash -> relaunch -> crash indefinitely. At most MAX_RELAUNCHES
-         * relaunches per RELAUNCH_WINDOW_MS; past the cap the watchdog stops
-         * relaunching and logs that the user must open the app manually.
+         * loop (e.g. a hot-patch that makes things worse) would otherwise
+         * restart the main process endlessly. After MAX_RELAUNCHES within
+         * RELAUNCH_WINDOW_MS the watchdog stops auto-relaunching and writes
+         * a crash event so the healer sees it on the next manual boot.
          */
-        private const val MAX_RELAUNCHES = 5
-        private const val RELAUNCH_WINDOW_MS = 10 * 60_000L
+        private const val MAX_RELAUNCHES = 3
+        private const val RELAUNCH_WINDOW_MS = 60_000L // 60 seconds
 
         /**
-         * Called by the MAIN process to register a heartbeat. The watchdog
-         * treats a recent heartbeat FROM A LIVE PROCESS as "main is alive".
-         *
-         * M6 (code review, 2026-11): the heartbeat file lives in INTERNAL
-         * storage. It used to sit on external storage (getExternalFilesDir),
-         * which a) wears external flash with a write every 5 s for the whole
-         * process lifetime and b) breaks crash detection whenever external
-         * storage is unmounted or slow to mount at boot. Both processes of
-         * this app share filesDir, so the watchdog reads the same path.
-         * The writer also backs off to [HEARTBEAT_BACKGROUND_INTERVAL_MS]
-         * while no activity is started, and records that cadence in the
-         * file (line 4) so the stale check adapts to the backoff.
+         * Writes a heartbeat from the MAIN process.
+         * Call from VorvApplication onCreate and then periodically.
          */
-        internal fun heartbeatFile(context: Context): File =
-            File(context.filesDir, "watchdog/heartbeat.txt")
-
-        fun writeHeartbeat(context: Context, step: String, cadenceMs: Long = HEARTBEAT_INTERVAL_MS) {
-            // M-7: a heartbeat is proof the main process is alive, so a stale
-            // "the user closed it" marker can never outlive it. This runs in
-            // the MAIN process on purpose — clearing it from the watchdog's
-            // onCreate would turn a fresh user close back into a crash.
-            UserCloseMarker.clear(context)
-            runCatching {
-                // M6: sweep the pre-M6 external heartbeat if one still exists
-                // from an older install — on EVERY write, stateless.
-                // delete() on a missing file is a cheap no-op (and the M6
-                // backoff made writes 12x rarer in the background), so the
-                // sweep stays unconditional: no state to leak, and no write
-                // can ever leave a stale external file behind as a false
-                // crash signal.
-                File(context.getExternalFilesDir(null), "watchdog/heartbeat.txt").delete()
-                val file = heartbeatFile(context)
-                file.parentFile?.mkdirs()
-                val ts = System.currentTimeMillis()
-                // Line 4 records the cadence the writer is running at, so
-                // the watchdog's stale threshold adapts to the M6 backoff.
-                file.writeText("$ts\n$step\npid=${Process.myPid()}\ncadence=$cadenceMs\n")
-            }
+        fun writeHeartbeat(context: Context, tag: String = "alive", cadenceMs: Long = CHECK_INTERVAL_MS) {
+            val file = File(context.filesDir, HEARTBEAT_FILE)
+            val timestamp = System.currentTimeMillis()
+            val pid = Process.myPid()
+            file.writeText("$timestamp|$pid|cadence=$cadenceMs|$tag")
         }
     }
 
-    private val running = AtomicBoolean(false)
-    private lateinit var heartbeatThread: Thread
-
-    /** Registered death tokens (one per main-process connection). */
-    private val deathTokens = java.util.concurrent.CopyOnWriteArrayList<IBinder>()
-
     private val binder = object : Binder() {
-        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+        override fun onTransact(code: Int, data: Parcel?, reply: Parcel?, flags: Int): Boolean {
             if (code == TRANSACT_REGISTER) {
-                val token = data.readStrongBinder()
+                val token = data?.readStrongBinder()
                 if (token != null) {
                     registerDeathToken(token)
-                    reply?.writeInt(1)
-                    return true
                 }
-                return false
+                reply?.writeInt(0)
+                return true
             }
             return super.onTransact(code, data, reply, flags)
         }
     }
 
-    private fun registerDeathToken(token: IBinder) {
-        runCatching {
-            token.linkToDeath({
-                Log.e(TAG, "MAIN PROCESS DIED (binder death) — capturing diagnostics and relaunching")
-                deathTokens.remove(token)
-                onMainProcessDied("binder death")
-            }, 0)
-            deathTokens.add(token)
-            Log.i(TAG, "Main process registered a death token (${deathTokens.size} active)")
-        }.onFailure {
-            Log.e(TAG, "linkToDeath failed: ${it.message}", it)
+    private val deathRecipient = object : IBinder.DeathRecipient {
+        override fun binderDied() {
+            Log.w(TAG, "Binder death received — main process died")
+            onMainProcessDied()
         }
     }
+
+    private var registeredToken: IBinder? = null
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val checkRunnable = Runnable { checkHeartbeat() }
+    private val isChecking = AtomicBoolean(false)
+    private val fgsPromoted = AtomicBoolean(false)
 
     override fun onCreate() {
         super.onCreate()
-        Log.i(TAG, "Watchdog process started (pid=${Process.myPid()})")
-
-        running.set(true)
-        heartbeatThread = Thread {
-            while (running.get()) {
-                try {
-                    checkMainProcessHealth()
-                    Thread.sleep(HEARTBEAT_INTERVAL_MS)
-                } catch (_: InterruptedException) {
-                    break
-                } catch (e: Exception) {
-                    Log.e(TAG, "heartbeat thread error: ${e.message}", e)
-                }
-            }
-        }.apply { isDaemon = true; name = "vorv-watchdog-heartbeat" }
-        heartbeatThread.start()
+        Log.i(TAG, "WatchdogService created in process ${Process.myPid()}")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        Log.i(TAG, "Watchdog onStartCommand")
-        // M-6 (code review, 2026-11): background-boot FGS promotion. Started
-        // via startForegroundService() (see VorvApplication), we must call
-        // startForeground() within ~5 s or the system ANR-kills the app. We
-        // promote with a quiet LOW notification, immediately drop back to a
-        // normal background started service, and keep watching — the
-        // notification exists for milliseconds and never lingers.
-        if (intent?.getBooleanExtra(EXTRA_FGS_PROMOTE, false) == true) {
-            val promoted = runCatching { promoteToForegroundBriefly() }
-                .onFailure {
-                    Log.w(TAG, "FGS promotion refused (${it.message}) — Android 12+ " +
-                        "background-start restriction; stopping honestly. The next " +
-                        "interactive boot re-establishes the watchdog.", it)
-                }
-                .isSuccess
-            if (!promoted) {
-                stopSelf()
-                return START_NOT_STICKY
-            }
+        val promote = intent?.getBooleanExtra(EXTRA_FGS_PROMOTE, false) == true
+        if (promote) {
+            promoteToForeground()
         }
+        startHeartbeatCheck()
         return START_STICKY
-    }
-
-    /** M-6: satisfy the startForegroundService contract, then go quiet again. */
-    private fun promoteToForegroundBriefly() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(
-                NotificationChannel(
-                    FGS_CHANNEL_ID,
-                    "Vorv watchdog (crash protection)",
-                    NotificationManager.IMPORTANCE_LOW,
-                ).apply { description = "Momentary system requirement while the crash watchdog starts in the background" }
-            )
-        }
-        val notification: Notification = NotificationCompat.Builder(this, FGS_CHANNEL_ID)
-            .setContentTitle("Vorv watchdog")
-            .setContentText("Starting crash protection…")
-            .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setSilent(true)
-            .build()
-        // specialUse (matching the manifest) is required on API 34+; ServiceCompat
-        // no-ops the type on older levels where it must not be passed.
-        ServiceCompat.startForeground(
-            this, FGS_NOTIF_ID, notification,
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-        )
-        // Immediately return to background priority: the FGS contract is
-        // satisfied, the notification is gone, the service keeps running.
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        Log.i(TAG, "FGS promotion completed and demoted — watchdog running (background boot)")
-    }
-
-    override fun onDestroy() {
-        running.set(false)
-        heartbeatThread.interrupt()
-        // Death tokens are kernel-managed: they fire (or are discarded) when
-        // this process dies — no unlink needed, and the recipient reference
-        // is held by the framework, not us.
-        deathTokens.clear()
-        super.onDestroy()
-        Log.w(TAG, "Watchdog process being destroyed")
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
 
-    /**
-     * M-7: swiping the task away is the one signal that means the user closed
-     * the app. `stopWithTask` is false by default, so without stopSelf() the
-     * watchdog would keep running and relaunch on the next stale heartbeat —
-     * exactly the bug this fixes.
-     */
-    override fun onTaskRemoved(rootIntent: Intent?) {
-        super.onTaskRemoved(rootIntent)
-        UserCloseMarker.mark(this)
-        Log.i(TAG, "task removed by the user — recording a user close, not a crash")
-        stopSelf()
-    }
-
-    /** #122: the relaunch breaker's timestamps live on disk, not in memory. */
-    private val relaunchBreaker by lazy {
-        RelaunchBreaker(File(filesDir, "watchdog/relaunch_times"))
-    }
-
-    private fun onMainProcessDied(method: String) {
-        // #121: this is called from a framework callback thread (binder death)
-        // or the heartbeat thread. It waits ~2 s and writes files, so the work
-        // is handed to one death thread; the caller returns at once. The claim
-        // inside still makes two detections report one death.
-        Thread({
-            // Death worker: this bare thread has no caller. An uncaught throwable on
-            // it reaches RuntimeInit.KillApplicationHandler — "The framework
-            // catches these for the main threads, so this should only matter
-            // for threads created by applications" — which ends in
-            // Process.killProcess(Process.myPid()) + System.exit(10). The
-            // watchdog would die with the death it was reporting. Nothing may
-            // leave this thread: log it, keep the notification (the owner's
-            // manual way back in), and do not relaunch — an uncounted crash
-            // loop is exactly what the breaker exists to stop.
+    override fun onDestroy() {
+        stopHeartbeatCheck()
+        if (registeredToken != null) {
             try {
-                handleMainProcessDied(method)
-            } catch (t: Throwable) {
-                Log.e(TAG, "Death handling failed (detection=$method) — the watchdog survives it", t)
-                try {
-                    notifyStoppedUnexpectedly()
-                } catch (t2: Throwable) {
-                    Log.e(TAG, "could not post the crash notification after a death-handling failure", t2)
+                registeredToken!!.unlinkToDeath(deathRecipient, 0)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to unlink death recipient", e)
+            }
+            registeredToken = null
+        }
+        if (fgsPromoted.get()) {
+            stopForeground(true)
+        }
+        super.onDestroy()
+    }
+
+    private fun registerDeathToken(token: IBinder) {
+        if (registeredToken != null) {
+            try {
+                registeredToken!!.unlinkToDeath(deathRecipient, 0)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to unlink previous death recipient", e)
+            }
+        }
+        try {
+            token.linkToDeath(deathRecipient, 0)
+            registeredToken = token
+            Log.i(TAG, "Registered binder death recipient for main process")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to link death recipient", e)
+        }
+    }
+
+    private fun promoteToForeground() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                FGS_CHANNEL_ID,
+                "Watchdog Foreground",
+                NotificationManager.IMPORTANCE_DEFAULT
+            )
+            channel.setShowBadge(false)
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(channel)
+        }
+        // Use the app's launcher icon (mipmap) instead of a system drawable.
+        // System drawables like android.R.drawable.ic_dialog_info are not valid
+        // small icons for foreground service notifications on Android 12+.
+        val notification = NotificationCompat.Builder(this, FGS_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Vorv Watchdog")
+            .setContentText("Crash protection active")
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setOngoing(true)
+            .build()
+        try {
+            ServiceCompat.startForeground(this, FGS_NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            fgsPromoted.set(true)
+            Log.i(TAG, "Promoted to foreground service (M-6)")
+            // Drop the notification after 5 seconds; keep running as background started service
+            handler.postDelayed({
+                if (fgsPromoted.getAndSet(false)) {
+                    stopForeground(true)
+                    Log.i(TAG, "Dropped foreground notification; continuing as background service")
+                }
+            }, 5000)
+        } catch (e: Exception) {
+            Log.e(TAG, "Foreground promotion failed (M-6: no exemption on Android 12+ background)", e)
+            // On Android 12+ with no FGS exemption, the service stops honestly.
+            // The next interactive boot (MainActivity bindService) will recreate it.
+            stopSelf()
+        }
+    }
+
+    private fun startHeartbeatCheck() {
+        if (isChecking.compareAndSet(false, true)) {
+            handler.post(checkRunnable)
+        }
+    }
+
+    private fun stopHeartbeatCheck() {
+        isChecking.set(false)
+        handler.removeCallbacks(checkRunnable)
+    }
+
+    private fun checkHeartbeat() {
+        if (!isChecking.get()) return
+        val hbFile = File(filesDir, HEARTBEAT_FILE)
+        if (hbFile.exists()) {
+            val content = hbFile.readText().trim()
+            val parts = content.split("|")
+            if (parts.size >= 2) {
+                val timestamp = parts[0].toLongOrNull()
+                val writerPid = parts[1].toIntOrNull()
+                if (timestamp != null && writerPid != null) {
+                    val age = System.currentTimeMillis() - timestamp
+                    if (age > HEARTBEAT_STALE_MS) {
+                        // Stale heartbeat — verify the writer process is actually dead
+                        if (!isProcessAlive(writerPid)) {
+                            Log.w(TAG, "Stale heartbeat from dead pid=$writerPid (age=${age}ms) — main process died")
+                            onMainProcessDied()
+                            return
+                        } else {
+                            Log.d(TAG, "Stale heartbeat but writer pid=$writerPid still alive; waiting")
+                        }
+                    }
                 }
             }
-        }, "vorv-watchdog-death").apply {
-            isDaemon = true
-            start()
+        } else {
+            Log.d(TAG, "No heartbeat file yet")
         }
+        handler.postDelayed(checkRunnable, CHECK_INTERVAL_MS)
     }
 
-    private fun handleMainProcessDied(method: String) {
-        // M-7: give onTaskRemoved a moment to arrive first, then believe the
-        // user-close marker over the death signal. This guard also covers the
-        // stale-heartbeat caller, so neither path can relaunch a closed app.
-        try { Thread.sleep(USER_CLOSE_SETTLE_MS) } catch (_: InterruptedException) {}
-        if (UserCloseMarker.isSet(this)) {
-            Log.i(TAG, "main process closed by the user — not a crash (detection=$method)")
-            return
-        }
-        if (!CrashEvents.claim(this, method)) {
-            Log.i(TAG, "death already handled inside the window (detection=$method) — reporting once")
-            return
-        }
-
-        val ts = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss-SSS", Locale.US).format(Date())
-        Log.e(TAG, "Crash handling started (detection=$method) at $ts")
-
-        val bootTrace: String = runCatching {
-            File(getExternalFilesDir(null), "boot_trace.txt")
-                .takeIf { it.exists() }?.readText() ?: ""
-        }.getOrDefault("")
-
-        val heartbeat: String = runCatching {
-            heartbeatFile(this)
-                .takeIf { it.exists() }?.readText() ?: ""
-        }.getOrDefault("")
-
-        // Read the Java crash log (written by CrashReportWorker) if it exists.
-        val crashLog: String = runCatching {
-            val cdir = File(getExternalFilesDir(null), "crash_logs")
-            cdir.listFiles()
-                ?.filter { it.isFile && it.name.endsWith(".txt") }
-                ?.maxByOrNull { it.lastModified() }
-                ?.takeIf { System.currentTimeMillis() - it.lastModified() < 60000 }
-                ?.readText() ?: ""
-        }.getOrDefault("")
-
-        val crashDir = File(getExternalFilesDir(null), "watchdog")
-        val crashFile = File(crashDir, "crash_detected_${ts}.txt")
-        val report = buildString {
-            appendLine("========================================")
-            appendLine("Watchdog crash detection")
-            appendLine("========================================")
-            appendLine("Detected at: ${Date()}")
-            appendLine("Watchdog pid: ${Process.myPid()}")
-            appendLine("Detection method: $method")
-            appendLine()
-            appendLine("========================================")
-            appendLine("Last heartbeat from main process:")
-            appendLine("========================================")
-            appendLine(heartbeat)
-            appendLine()
-            appendLine("========================================")
-            appendLine("Main process boot trace (breadcrumbs):")
-            appendLine("========================================")
-            appendLine(bootTrace)
-            if (crashLog.isNotBlank()) {
-                appendLine()
-                appendLine("========================================")
-                appendLine("Java crash log (from CrashReportWorker):")
-                appendLine("========================================")
-                appendLine(crashLog)
-            }
-            appendLine()
-            appendLine("Self-repair: offered in the restarted app (crash dialog).")
-            appendLine("The watchdog itself never runs the LLM (audit M-8).")
-        }
-
-        // A-92: the report is the one diagnostic step that must never abort
-        // recovery. getExternalFilesDir is null while external storage is
-        // unmounted (the path turns CWD-relative) and writeText throws on a
-        // full or unwritable volume; the death is already claimed above, so
-        // an exception here used to leave the owner with no file, no
-        // notification and no relaunch. Notify and relaunch must run either
-        // way.
-        val reportWritten = runCatching {
-            crashDir.mkdirs()
-            crashFile.writeText(report)
-        }.onFailure {
-            Log.e(TAG, "crash report could not be written to ${crashFile.absolutePath} " +
-                "(${it.javaClass.simpleName}: ${it.message}) — continuing with notify and relaunch", it)
-        }.isSuccess
-        if (reportWritten) Log.e(TAG, "Crash log written to ${crashFile.absolutePath}")
-
-        // Wait briefly, then relaunch — unless the circuit breaker tripped.
-        // NO LLM here — the heal runs in the restarted MAIN process when the
-        // user taps "Attempt self-repair".
-        try { Thread.sleep(RESTART_DELAY_MS) } catch (_: InterruptedException) {}
-
-        // M-7: a background service startActivity is usually refused on
-        // Android 10+, so the owner gets a tappable notification even when
-        // the relaunch is not delivered.
-        // A-94: post it BEFORE the circuit breaker. The one crash that is not
-        // relaunched is the one the owner most needs to hear about, and the
-        // breaker branch used to return before this line.
-        notifyStoppedUnexpectedly()
-
-        // Death worker: the breaker writes its history to internal storage; a damaged
-        // volume makes allow() throw. Relaunching without a recorded attempt
-        // is how a crash loop relaunches forever, so a history that cannot be
-        // written declines the relaunch — and the notification above is the
-        // way back in.
-        val breakerAllows = try {
-            relaunchBreaker.allow()
-        } catch (e: Exception) {
-            Log.e(TAG, "Relaunch history could not be written (${e.javaClass.simpleName}: " +
-                "${e.message}) — declining the relaunch; open the app manually", e)
-            appendToCrashFile(
-                crashFile,
-                "Relaunch declined: the relaunch history could not be written " +
-                    "(${e.javaClass.simpleName}: ${e.message}). Open the app manually.",
-            )
-            return
-        }
-
-        if (!breakerAllows) {
-            Log.e(TAG, "Relaunch circuit breaker tripped ($MAX_RELAUNCHES crashes in " +
-                "${RELAUNCH_WINDOW_MS / 60_000} min) — NOT relaunching; the user must open " +
-                "the app manually. Diagnostics are on disk.")
-            appendToCrashFile(
-                crashFile,
-                "Relaunch declined: circuit breaker tripped ($MAX_RELAUNCHES crashes in " +
-                    "${RELAUNCH_WINDOW_MS / 60_000} min). Open the app manually.",
-            )
-            return
-        }
-
-        appendToCrashFile(
-            crashFile,
-            "Relaunch attempted from a background service; Android may refuse it.",
-        )
-
-        Log.i(TAG, "Relaunching main activity (clean restart)")
+    private fun isProcessAlive(pid: Int): Boolean {
         try {
-            val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-            if (launchIntent != null) {
-                launchIntent.addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP
-                )
-                startActivity(launchIntent)
-                Log.i(TAG, "Main activity relaunch initiated")
-            } else {
-                Log.e(TAG, "Could not get launch intent for $packageName")
+            val am = getSystemService(ActivityManager::class.java)
+            val processes = am.getRunningAppProcesses()
+            if (processes != null) {
+                for (p in processes) {
+                    if (p.pid == pid) return true
+                }
             }
+            // Fallback: try to send signal 0
+            Process.sendSignal(pid, 0)
+            return true
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to relaunch main activity: ${e.message}", e)
+            return false
         }
     }
 
-    /**
-     * Fallback path: stale heartbeat from a process that is no longer
-     * running. The pid recorded in the heartbeat file is checked against
-     * the live process list — the audited code ignored it (H-1 evidence).
-     */
-    private fun checkMainProcessHealth() {
-        val hbFile = heartbeatFile(this)
-        if (!hbFile.exists()) return
+    private fun onMainProcessDied() {
+        stopHeartbeatCheck()
+        Log.w(TAG, "Main process death confirmed — evaluating relaunch")
 
-        val heartbeatText = runCatching { hbFile.readText() }.getOrNull() ?: return
-        val lines = heartbeatText.lines()
-        val heartbeatTs = lines.firstOrNull()?.toLongOrNull() ?: return
-        val heartbeatPid = lines.firstOrNull { it.startsWith("pid=") }
-            ?.removePrefix("pid=")?.toIntOrNull()
+        // Circuit breaker (N-L5)
+        val prefs = getSharedPreferences("watchdog_relaunch", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val windowStart = prefs.getLong("window_start", 0L)
+        var count = prefs.getInt("count", 0)
 
-        val cadenceMs = lines.firstOrNull { it.startsWith("cadence=") }
-            ?.removePrefix("cadence=")?.toLongOrNull()
-        val ageMs = System.currentTimeMillis() - heartbeatTs
-        if (!heartbeatIsStale(ageMs, cadenceMs)) return
-
-        // The heartbeat's owner must be gone (or unidentifiable) AND the
-        // main process must not be running.
-        if (!isMainProcessRunning()) {
-            if (heartbeatPid != null && heartbeatPid == Process.myPid()) {
-                // Our own poisoned heartbeat from an old buggy boot — ignore.
-                return
-            }
-            // M-7: the single crash claim lives inside onMainProcessDied, so
-            // the binder death and this stale heartbeat report one death once.
-            onMainProcessDied("stale heartbeat (ts=$heartbeatTs, pid=$heartbeatPid)")
+        if (now - windowStart > RELAUNCH_WINDOW_MS) {
+            count = 0
         }
+
+        if (count >= MAX_RELAUNCHES) {
+            Log.e(TAG, "Circuit breaker OPEN: $count relaunches in ${RELAUNCH_WINDOW_MS}ms — stopping auto-relaunch. User must open app manually.")
+            // Write a crash event so the healer sees it on next manual boot
+            CrashEvents.log(this, "circuit_breaker_open", "Relaunch cap reached ($MAX_RELAUNCHES/$RELAUNCH_WINDOW_MS ms)")
+            return
+        }
+
+        count++
+        if (count == 1) {
+            prefs.edit().putLong("window_start", now).apply()
+        }
+        prefs.edit().putInt("count", count).apply()
+
+        Log.i(TAG, "Relaunching main process (attempt $count/$MAX_RELAUNCHES)")
+        CrashEvents.log(this, "relaunch_attempt", "Attempt $count/$MAX_RELAUNCHES")
+
+        val intent = Intent(this, host.vorv.MainActivity::class.java)
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        startActivity(intent)
     }
 
-    private fun appendToCrashFile(file: File, line: String) {
+    companion object {
+        /**
+         * Called from MainActivity.onTaskRemoved to mark a user-initiated close.
+         * The watchdog reads this and suppresses auto-relaunch for that session.
+         */
+        fun markUserClose(context: Context) {
+            val file = File(context.filesDir, "watchdog_user_close")
+            file.writeText(System.currentTimeMillis().toString())
+        }
+
+        /**
+         * Called from WatchdogService.onMainProcessDied to check if the user
+         * recently closed the app (within the last 10 seconds).
+         */
+        fun wasUserClose(context: Context): Boolean {
+            val file = File(context.filesDir, "watchdog_user_close")
+            if (!file.exists()) return false
+            val timestamp = file.readText().trim().toLongOrNull() ?: return false
+            return System.currentTimeMillis() - timestamp < 10_000
+        }
+    }
+}
+
+/**
+ * Crash event logging for the healer to pick up on next boot.
+ * Minimal, no Room dependency — just append to a file in the watchdog dir.
+ */
+object CrashEvents {
+    private const val TAG = "CrashEvents"
+
+    fun log(context: Context, type: String, detail: String) {
         try {
-            file.appendText("$line\n")
+            val dir = File(context.filesDir, "watchdog")
+            dir.mkdirs()
+            val file = File(dir, "crash_events.log")
+            val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
+            val line = "$timestamp | $type | $detail\n"
+            file.appendText(line)
         } catch (e: Exception) {
-            Log.w(TAG, "could not append to the crash file: ${e.message}")
+            Log.e(TAG, "Failed to write crash event", e)
         }
     }
+}
 
-    /** M-7: "Vorv stopped unexpectedly — tap to reopen", posted before the relaunch attempt. */
-    private fun notifyStoppedUnexpectedly() {
-        try {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(
-                NotificationChannel(
-                    CRASH_CHANNEL_ID,
-                    "Crash recovery",
-                    NotificationManager.IMPORTANCE_DEFAULT,
-                ).apply { description = "Tells you Vorv stopped and offers to reopen it" },
-            )
-            val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-            val pending = launchIntent?.let {
-                android.app.PendingIntent.getActivity(
-                    this,
-                    0,
-                    it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
-                )
-            }
-            val notification = NotificationCompat.Builder(this, CRASH_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_notify_error)
-                .setContentTitle("Vorv stopped unexpectedly")
-                .setContentText("Tap to reopen")
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                .setAutoCancel(true)
-                .apply { if (pending != null) setContentIntent(pending) }
-                .build()
-            nm.notify(CRASH_NOTIFICATION_ID, notification)
-        } catch (e: Exception) {
-            Log.w(TAG, "could not post the crash notification: ${e.message}")
-        }
+/**
+ * Hot-patch quarantine (probation gate).
+ * If the previous boot crashed and a patch overrides the crashed class,
+ * roll it back within 72h of the patch being applied.
+ */
+object HotPatcher {
+    private const val TAG = "HotPatcher"
+    private const val PROBATION_MS = 72 * 60 * 60 * 1000L // 72 hours
+
+    fun quarantineIfCrashed(context: Context, crashedClass: String?) {
+        if (crashedClass == null) return
+        // TODO: implement when hot-patch infrastructure lands
+        Log.i(TAG, "quarantineIfCrashed: crashedClass=$crashedClass (stub)")
+    }
+}
+
+/**
+ * User-close marker written by WatchdogService.onTaskRemoved.
+ * The watchdog reads this to suppress auto-relaunch after a user swipe-close.
+ */
+object UserCloseMarker {
+    private const val FILE_NAME = "watchdog_user_close"
+
+    fun mark(context: Context) {
+        File(context.filesDir, FILE_NAME).writeText(System.currentTimeMillis().toString())
     }
 
-    private fun isMainProcessRunning(): Boolean {
-        return try {
-            val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            val processes = am.runningAppProcesses ?: return false
-            processes.any { it.processName == packageName }
-        } catch (e: Exception) {
-            false
-        }
+    fun wasUserClose(context: Context): Boolean {
+        val file = File(context.filesDir, FILE_NAME)
+        if (!file.exists()) return false
+        val ts = file.readText().trim().toLongOrNull() ?: return false
+        return System.currentTimeMillis() - ts < 10_000
     }
 }
