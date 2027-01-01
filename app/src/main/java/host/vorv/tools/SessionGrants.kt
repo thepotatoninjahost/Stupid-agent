@@ -160,11 +160,14 @@ object SessionGrants {
      */
     fun statusLine(): String = when {
         shellBlockedReasonFlag != null ->
-            "Linux shell: BLOCKED — a dispatched command never came back; the guest " +
-                "is wedged or its root filesystem is missing. Do NOT call the shell " +
-                "tool again this session — it will fail instantly. Explain the fix to " +
-                "the user and wait; it re-enables after Setup → Linux system → " +
-                "RECHECK and TEST pass."
+            "Linux shell: BLOCKED — a dispatched command never came back, so the guest " +
+                "may be wedged. The next shell or linux_run call sends one short probe " +
+                "first: if the guest answers, the command runs normally and the block is " +
+                "lifted; only if the probe also fails is the shell really unusable. " +
+                "So DO call the shell tool when you need it — do not tell the user it is " +
+                "broken before the probe has been tried. If the probe fails too, the " +
+                "tool says so and names the fix (reboot the phone, or force-stop and " +
+                "reopen Vorv)."
         shellVerified && shellAllCommands ->
             "Linux shell: VERIFIED this session (a real command round-tripped). " +
                 "The user granted ALL shell commands for this session — run them " +

@@ -46,7 +46,13 @@ class ShellTool(
             "but private, loopback and cloud-metadata addresses are refused with a 403 naming the " +
             "reason, and raw sockets, UDP and tools that ignore proxy settings are not covered."
 
-    override val timeoutMs: Long get() = 300_000L
+    /**
+     * The tool's own budget: 30 s above the command ceiling, so a command is
+     * stopped by the guest's own timeout (which reports honestly) rather than
+     * by the kernel (which reports a bare timeout). 0.9.95 raised this from
+     * 300 s together with [MAX_TIMEOUT_MS].
+     */
+    override val timeoutMs: Long get() = MAX_TIMEOUT_MS + 30_000L
     override val maxCallsPerTask: Int get() = 10
 
     override fun schema() = JsonObject().apply {
@@ -63,8 +69,8 @@ class ShellTool(
             })
             add("timeout_ms", JsonObject().apply {
                 addProperty("type", "integer")
-                addProperty("description", "Optional per-command timeout in milliseconds, 1000-240000; " +
-                    "default 60000 (240000 for package installs, which need minutes). " +
+                addProperty("description", "Optional per-command timeout in milliseconds, 1000-600000; " +
+                    "default 60000 (600000 for package installs and builds, which need minutes). " +
                     "Builds and package installs can legitimately need more — say so " +
                     "with a higher value instead of letting the command die at the default.")
             })
@@ -82,6 +88,20 @@ class ShellTool(
 
         val command = input.get("command")?.takeIf { !it.isJsonNull }?.asString
             ?: return@withContext fail("missing command")
+
+        // #74: a build with no Linux system can never run the command, so the
+        // owner must not be asked to approve one first. Test availability
+        // BEFORE the consent dialog (and before the session grant's audit) —
+        // and before the recovery probe, because a guest that is not packaged
+        // at all cannot answer a probe either, and calling that "wedged"
+        // would be a lie.
+        if (!guest.isAvailable()) {
+            return@withContext fail(
+                "This build carries no Linux system, so there is nothing to run the command on. " +
+                    "Install a build packaged with tools/forge/fetch-linux.sh — do not claim the " +
+                    "command ran.",
+            )
+        }
 
         // A previous command that never returned at all means the guest itself is
         // wedged; retrying cannot fix that, so stop instead of burning the budget.
@@ -102,17 +122,6 @@ class ShellTool(
             SessionGrants.markShellVerified()
         }
 
-        // #74: a build with no Linux system can never run the command, so the
-        // owner must not be asked to approve one first. Test availability
-        // BEFORE the consent dialog (and before the session grant's audit).
-        if (!guest.isAvailable()) {
-            return@withContext fail(
-                "This build carries no Linux system, so there is nothing to run the command on. " +
-                    "Install a build packaged with tools/forge/fetch-linux.sh — do not claim the " +
-                    "command ran.",
-            )
-        }
-
         // A-26: a non-numeric timeout_ms used to throw NumberFormatException
         // out of run(). A bad value now means "use the default".
         val requestedMs = input.get("timeout_ms")?.takeIf { !it.isJsonNull }
@@ -124,11 +133,17 @@ class ShellTool(
                 }
             }
         // 0.9.93: a package install legitimately needs minutes, and the old
-        // 60 s default killed `apt-get install` mid-transaction — which is
+        // 60 s default killed `apt-get install` mid-transaction — which was
         // exactly what wedged the guest. A package-management command gets
         // the full budget unless the caller asked for something else.
-        val wantsPackageManager = PACKAGE_COMMANDS.any { command.contains(it, ignoreCase = true) }
-        val defaultMs = if (wantsPackageManager) MAX_TIMEOUT_MS else DEFAULT_TIMEOUT_MS
+        //
+        // 0.9.95: a BUILD needs the same treatment, and more. The owner's
+        // screenshot showed a Gradle build inside Vorv's own computer being
+        // cut off and the Linux system left "disabled". A build that is
+        // killed halfway is worse than one that never started, so a build
+        // command gets the full ceiling by default too.
+        val wantsLongBudget = LONG_COMMANDS.any { command.contains(it, ignoreCase = true) }
+        val defaultMs = if (wantsLongBudget) MAX_TIMEOUT_MS else DEFAULT_TIMEOUT_MS
         val timeoutMs = (requestedMs ?: defaultMs).coerceIn(1_000, MAX_TIMEOUT_MS)
 
         if (SessionGrants.shellAllCommands) {
@@ -235,14 +250,17 @@ class ShellTool(
         const val DEFAULT_TIMEOUT_MS = 60_000L
 
         /**
-         * 0.9.93: the ceiling, raised from 120 s.
+         * 0.9.95: the ceiling, raised from 240 s.
          *
          * A package install on a phone under proot is slow — `apt-get install`
          * for a JDK took longer than two minutes — and the old ceiling killed
-         * it halfway, leaving dpkg half-configured. The tool's own budget is
-         * 300 s, so 240 s leaves room for the consent window.
+         * it halfway, leaving dpkg half-configured. A full Gradle build takes
+         * longer still, and killing it halfway is exactly what left the owner
+         * with a "wedged" Linux system. The tool's own budget is 30 s above the
+         * ceiling, so the command is stopped by the guest's own timeout — which
+         * reports honestly — and not by the kernel.
          */
-        const val MAX_TIMEOUT_MS = 240_000L
+        const val MAX_TIMEOUT_MS = 600_000L
 
         /**
          * 0.9.93: commands that manage packages get the full budget by
@@ -251,6 +269,18 @@ class ShellTool(
          * locked.
          */
         val PACKAGE_COMMANDS = listOf("apt-get", "apt ", "dpkg", "pip install", "npm install")
+
+        /**
+         * 0.9.95: the commands that get the full ceiling by default —
+         * package management AND builds.
+         *
+         * A build that is cut off halfway leaves a half-written tree and
+         * makes the next attempt fight with the leftovers, so the build must
+         * either get the time it needs or never have been started.
+         */
+        val LONG_COMMANDS = PACKAGE_COMMANDS + listOf(
+            "gradlew", "gradle", "mvn", "make", "cmake", "ninja", "cargo", "go build",
+        )
 
         /** 0.9.93: the probe's own budget — short, so it cannot hang the task. */
         const val PROBE_TIMEOUT_MS = 20_000L
@@ -287,12 +317,19 @@ class ShellTool(
                 "the phone (or force-stop and reopen Vorv) — the guest is recreated on the next " +
                 "command, which re-enables shell automatically."
 
-        /** Honest timeout: what is known, what is not, and the lever. */
-        internal fun timeoutMessage(timeoutMs: Long): String =
+        /**
+         * Honest timeout: what is known, what is not, and the lever.
+         *
+         * [maxTimeoutMs] is the ceiling of the tool that asks, because the
+         * advice has to name a number that tool will actually honour: `shell`
+         * allows [MAX_TIMEOUT_MS], `linux_run` allows
+         * [LinuxRunTool.MAX_TIMEOUT_MS].
+         */
+        internal fun timeoutMessage(timeoutMs: Long, maxTimeoutMs: Long = MAX_TIMEOUT_MS): String =
             "The command was stopped after ${timeoutMs / 1000}s and produced no final result. " +
                 "It may have finished its work before being stopped — that is UNKNOWN, so do not " +
                 "claim it succeeded or failed. If it legitimately needs longer (builds, package " +
-                "installs), retry with timeout_ms=${MAX_TIMEOUT_MS}, or split it into smaller steps."
+                "installs), retry with timeout_ms=${maxTimeoutMs}, or split it into smaller steps."
 
         // #83: CappedRead/readCapped used to live here and nothing called them;
         // the real cap already lives in LinuxSystem.drainCapped (the stream is

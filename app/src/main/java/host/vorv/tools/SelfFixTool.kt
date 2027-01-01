@@ -90,13 +90,26 @@ class SelfFixTool(
             "(tools/forge/fetch-runtime.sh)."
 
     /**
-     * Model load + 3 attempts (LLM + on-device compile) + verification — 10 min.
+     * The tool's own budget: long enough for the whole plan to finish.
      *
-     * #194: this used to equal the local task's 15-minute timeout, so the kernel
-     * killed the task first and the tool's own limit could never report a
-     * failure. Staying below the task budget lets the tool answer.
+     * The healer runs up to [host.vorv.healer.HealingAgent]'s 40-minute total
+     * budget (three model+compile+verify attempts, each compile alone allowed
+     * ten minutes) and, when it runs out, answers honestly that the heal was
+     * aborted. This tool's old 10-minute wall was SHORTER than that budget, so
+     * the kernel killed the call long before the healer could report anything
+     * — the owner saw "Tool 'self_fix' timed out after 600000ms" instead of
+     * the healer's own words, and every attempt that needed two compiles was
+     * killed mid-way.
+     *
+     * A plan may hold up to [MAX_PLAN_STEPS] steps and each step is one full
+     * heal, so the budget covers all of them plus a margin for the plan
+     * dialog: 3 × 40 min + 5 min.
+     *
+     * docs/RULES.md: "If i accept a plan then it should be able to take as
+     * many rounds as it needs." A repair has no 5- or 15-minute wall; only
+     * the owner's STOP ends it.
      */
-    override val timeoutMs: Long get() = 10 * 60_000L
+    override val timeoutMs: Long get() = MAX_PLAN_STEPS * 40 * 60_000L + 5 * 60_000L
 
     /**
      * 0.9.93: the budget was 2.
@@ -205,15 +218,18 @@ class SelfFixTool(
             )
         }
 
-        // Workspace first (cheapest check): the compile round-trips through it.
+        // 0.9.95: NO workspace is needed any more. The compile runs entirely in
+        // app-private storage — [host.vorv.forge.ForgeRuntime] and
+        // [host.vorv.forge.ForgePaths] put the source, the classes and the dex
+        // under the app's own files directory, so the healer needs no shell,
+        // no Termux and no user-granted folder. The old refusal ("no workspace
+        // granted") blocked a capability the healer already had: the owner
+        // could only self-repair after granting a folder that the repair never
+        // touched. The parameter is still passed down (the interface has it),
+        // but it is empty now and nothing reads it.
         val workspaceUri = ctx.workspaceUri?.takeIf { it.isNotBlank() }
             ?: prefs?.workspaceUri?.first().orEmpty().takeIf { it.isNotBlank() }
-            ?: return ToolResult(
-                ok = false, output = "", durationMs = elapsed(t0),
-                error = "No workspace granted. The on-device compile round-trips through " +
-                    "the workspace folder — open the Files tab and grant one on primary " +
-                    "local storage, then retry.",
-            )
+            ?: ""
 
         // Same honest prerequisites as the crash-dialog flow.
         val app = appContext as? VorvApplication
@@ -353,23 +369,20 @@ class SelfFixTool(
                     ),
                     workspaceUri,
                 ) { proposal ->
-                    // The plan was approved, but the device still signs this
-                    // exact patch: an in-app "yes" is app code and can be
-                    // skipped, so it is not a token the healer accepts.
-                    if (ctx.askConsent(
-                            plan = ownerPlan,
-                            rawLabel = "the exact patch",
-                            rawDetail = approvalMessage(proposal),
-                        ) != host.vorv.agent.ConsentDecision.ALLOWED
-                    ) {
-                        null
-                    } else {
-                        host.vorv.watchdog.PatchApprovalBroker.request(
-                            host.vorv.watchdog.PatchConsent.statement(
-                                proposal.patchId, proposal.targetClass, proposal.sha256,
-                            )
+                    // 0.9.95: ONE approval, not two. The owner already approved
+                    // the whole plan above — the plan names every class that
+                    // changes and what changes in it, and the healer refuses any
+                    // repair outside those classes (allowedTargets), so a
+                    // second "approve this exact patch" dialog asked about
+                    // something the owner had already been shown and accepted.
+                    // The device's OWN signature prompt is untouched: that is
+                    // the security gate, it is the system's biometric/PIN
+                    // prompt, and it is still required for every patch.
+                    host.vorv.watchdog.PatchApprovalBroker.request(
+                        host.vorv.watchdog.PatchConsent.statement(
+                            proposal.patchId, proposal.targetClass, proposal.sha256,
                         )
-                    }
+                    )
                 }
                 ran++
                 if (result.success) {

@@ -29,8 +29,11 @@ class LinuxRunToolTest {
     private class FakeGuest(
         private val result: LinuxSystem.Shell = LinuxSystem.Shell(0, "bash 5.2\n", null, false),
         private val explode: Exception? = null,
+        /** What the recovery probe (`true`) answers; null answers it normally. */
+        private val probe: LinuxSystem.Shell? = null,
     ) : GuestShell {
         val commands = mutableListOf<String>()
+        var lastTimeoutMs: Long = -1
 
         /** The name the pre-merge tests used; kept so both test sets read naturally. */
         val calls: List<String> get() = commands
@@ -43,7 +46,9 @@ class LinuxRunToolTest {
             workDir: String,
         ): LinuxSystem.Shell {
             commands += command
+            lastTimeoutMs = timeoutMs
             explode?.let { throw it }
+            if (command == "true") return probe ?: result
             return result
         }
     }
@@ -125,17 +130,39 @@ class LinuxRunToolTest {
     }
 
     @Test
-    fun `the dead shell breaker stops the command before asking`() = runBlocking {
+    fun `a blocked guest is probed and the wall is lifted when it answers`() = runBlocking {
         val guest = FakeGuest()
-        SessionGrants.blockShell("no root filesystem")
+        SessionGrants.blockShell("proot ignored a kill")
+        var asked = false
+
+        val result = LinuxRunTool(guest).run(
+            input("apt-get install -y gcc"),
+            ctx(confirm = { asked = true; true }),
+        )
+
+        assertTrue("the command must run after a successful probe: ${result.error}", result.ok)
+        assertEquals(
+            "the probe runs first",
+            listOf("true", "apt-get install -y gcc"),
+            guest.calls,
+        )
+        assertTrue("consent is asked after the recovery, not before", asked)
+        assertFalse("the wall is stale and must be lifted", SessionGrants.shellBlocked)
+    }
+
+    @Test
+    fun `a blocked guest that does not answer stays blocked and the command never runs`() = runBlocking {
+        val guest = FakeGuest(probe = LinuxSystem.Shell(-1, "", null, true))
+        SessionGrants.blockShell("proot ignored a kill")
         var asked = false
 
         val result = LinuxRunTool(guest).run(input(), ctx(confirm = { asked = true; true }))
 
         assertFalse(result.ok)
-        assertFalse("must not ask once the guest is wedged", asked)
-        assertTrue(guest.calls.isEmpty())
+        assertFalse("must not ask once the guest really is wedged", asked)
+        assertEquals("only the probe may have run", listOf("true"), guest.calls)
         assertTrue(result.error!!.contains("disabled for the rest of this session"))
+        assertTrue(SessionGrants.shellBlocked)
     }
 
     @Test
@@ -207,13 +234,13 @@ class LinuxRunToolTest {
     }
 
     @Test
-    fun `a dead shell is refused before any dispatch`() = runBlocking {
+    fun `a dead shell is probed before it is refused`() = runBlocking {
         SessionGrants.blockShell("proot ignored a kill")
-        val guest = FakeGuest()
+        val guest = FakeGuest(probe = LinuxSystem.Shell(-1, "", null, true))
         val r = LinuxRunTool(guest).run(input(), ctx(confirm = { true }))
         assertFalse(r.ok)
         assertTrue(r.error!!.contains("disabled for the rest of this session"))
-        assertTrue(guest.commands.isEmpty())
+        assertEquals("only the probe may have run", listOf("true"), guest.calls)
     }
 
     @Test
@@ -223,5 +250,45 @@ class LinuxRunToolTest {
         assertFalse(r.ok)
         assertTrue(r.error!!.contains("Nothing ran"))
         assertTrue(SessionGrants.shellBlocked)
+    }
+
+    /**
+     * 0.9.95: the description told the model to split long commands so each
+     * stays under a minute, while the tool allows ten minutes. The model read
+     * that and never asked for the time a real build needs.
+     */
+    @Test
+    fun `the description does not tell the model to split long commands`() {
+        val d = LinuxRunTool(FakeGuest()).description
+        assertFalse(
+            "the old advice contradicts the tool's own ten-minute ceiling: $d",
+            d.contains("split") && d.contains("under a minute"),
+        )
+        assertTrue(
+            "the description must state the real ceiling: $d",
+            d.contains(LinuxRunTool.MAX_TIMEOUT_MS.toString()),
+        )
+    }
+
+    /**
+     * 0.9.95: the owner's screenshot showed a Gradle build inside Vorv's own
+     * computer cut off by the default budget. A build command gets the whole
+     * ceiling by default.
+     */
+    @Test
+    fun `a build gets the whole ceiling by default`() = runBlocking {
+        val guest = FakeGuest()
+        LinuxRunTool(guest).run(
+            input("./gradlew assembleDebug --no-daemon"),
+            ctx(confirm = { true }),
+        )
+        assertEquals(LinuxRunTool.MAX_TIMEOUT_MS, guest.lastTimeoutMs)
+    }
+
+    @Test
+    fun `an ordinary command keeps the ordinary default`() = runBlocking {
+        val guest = FakeGuest()
+        LinuxRunTool(guest).run(input("uname -a"), ctx(confirm = { true }))
+        assertEquals(180_000L, guest.lastTimeoutMs)
     }
 }

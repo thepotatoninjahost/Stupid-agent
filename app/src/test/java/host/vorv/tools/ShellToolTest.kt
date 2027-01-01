@@ -268,7 +268,7 @@ class ShellToolTest {
 
         val high = input("pwd").apply { addProperty("timeout_ms", 999_999) }
         ShellTool(guest, context).run(high, ctx(confirm = { true }))
-        assertEquals("a 999 s request is capped at 240 s", 240_000L, guest.lastTimeoutMs)
+        assertEquals("a 999 s request is capped at 600 s", 600_000L, guest.lastTimeoutMs)
     }
 
     /**
@@ -279,7 +279,20 @@ class ShellToolTest {
     fun `a package install gets the long default budget`() = runBlocking {
         val guest = FakeGuest()
         ShellTool(guest, context).run(input("apt-get install -y openjdk-17-jdk-headless"), ctx(confirm = { true }))
-        assertEquals(240_000L, guest.lastTimeoutMs)
+        assertEquals(600_000L, guest.lastTimeoutMs)
+    }
+
+    /**
+     * 0.9.95: the owner's screenshot showed a Gradle build inside Vorv's own
+     * computer cut off by the default budget, and the Linux system left
+     * "disabled". A build gets the whole ceiling by default, so it is either
+     * given the time it needs or never started.
+     */
+    @Test
+    fun `a build gets the long default budget`() = runBlocking {
+        val guest = FakeGuest()
+        ShellTool(guest, context).run(input("./gradlew assembleDebug --no-daemon"), ctx(confirm = { true }))
+        assertEquals(600_000L, guest.lastTimeoutMs)
     }
 
     @Test

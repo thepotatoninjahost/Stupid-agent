@@ -184,8 +184,125 @@ class SelfFixToolCloudTest {
     }
 
     @Test
-    fun `self-repair refuses honestly only when no model of any kind is reachable`() = runBlocking {
+    fun `the owner approves the plan once and the device still signs the patch`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val file = File(context.filesDir, "self-fix-once-${System.nanoTime()}.preferences_pb")
+            val store = PreferenceDataStoreFactory.create(scope = scope) { file }
+            val prefs = VorvPrefs(context, store)
+            prefs.setCloudProviderId("nvidia")
+            prefs.setCloudBaseUrl("https://integrate.api.nvidia.com/v1")
+            prefs.setCloudCustomModel("nvidia/nemotron-3-ultra-550b-a55b")
+            val secrets = SecretsStore(
+                context,
+                prefsOverride = context.getSharedPreferences(
+                    "self-fix-once-${System.nanoTime()}", Context.MODE_PRIVATE,
+                ),
+            )
+            secrets.setProviderKey("nvidia", "nvapi-test-key")
+
+            // The device's own signature prompt: the security gate, and the
+            // ONLY thing that may approve a patch.
+            val signed = mutableListOf<String>()
+            val broker = host.vorv.watchdog.PatchApprovalBroker.attach { statement ->
+                signed += statement
+                "device-signature"
+            }
+            try {
+                var proposals = 0
+                val fakeHealer = object : HealerApi {
+                    override suspend fun heal(
+                        crash: CrashInfo,
+                        workspaceUri: String,
+                        onConsent: suspend (PatchProposal) -> String?,
+                    ): HealResult = error("unused")
+
+                    override suspend fun modify(
+                        request: HealRequest,
+                        workspaceUri: String,
+                        onConsent: suspend (PatchProposal) -> String?,
+                    ): HealResult {
+                        proposals++
+                        val token = onConsent(
+                            PatchProposal(
+                                patchId = "plan_patch_1",
+                                targetClass = request.targetClass.orEmpty(),
+                                description = "the approved change",
+                                sha256 = "a".repeat(64),
+                                signature = "",
+                                surfaceVerified = true,
+                                attempts = 1,
+                            ),
+                        )
+                        return HealResult(
+                            success = token != null,
+                            patchId = if (token != null) "plan_patch_1" else null,
+                            targetClass = request.targetClass,
+                            attempts = 1,
+                            surfaceVerified = true,
+                        )
+                    }
+
+                    override suspend fun produceDiagnosticBundle(
+                        stackTrace: String,
+                        bootTrace: String,
+                    ): DiagnosticBundle = error("unused")
+                }
+                val fakeCloud = object : Llm {
+                    override val label = "NVIDIA build · nvidia/nemotron-3-ultra-550b-a55b"
+                    override suspend fun step(
+                        messages: List<Llm.Message>,
+                        tools: List<Llm.ToolSpec>,
+                    ): Llm.LlmResponse = error("the fake healer does not call the model")
+                }
+                val tool = SelfFixTool(
+                    appContext = context,
+                    prefs = prefs,
+                    secrets = secrets,
+                    readinessError = { null },
+                    cloudEngineFor = { fakeCloud },
+                    healerFor = { fakeHealer },
+                )
+
+                // Count the in-app consent dialogs: the plan is one dialog,
+                // and there must be NO second one for the patch itself.
+                var dialogs = 0
+                val counted = ToolContext(
+                    taskId = "t-once", iteration = 1,
+                    workspaceUri = null,
+                    decidePlan = { request ->
+                        dialogs++
+                        host.vorv.agent.ConsentDecision.ALLOWED
+                    },
+                )
+                val r = tool.run(input("NotifyTool crashes when the title is empty"), counted)
+
+                assertTrue("the repair must succeed: ${r.error}", r.ok)
+                assertEquals("the healer must have run once", 1, proposals)
+                assertEquals(
+                    "the owner approves the PLAN once — no second dialog for the patch: $dialogs",
+                    1,
+                    dialogs,
+                )
+                assertEquals(
+                    "the device must still sign the patch exactly once",
+                    1,
+                    signed.size,
+                )
+                assertTrue(
+                    "the signature statement must name the patch and its hash: ${signed.firstOrNull()}",
+                    signed.firstOrNull()?.contains("plan_patch_1") == true,
+                )
+            } finally {
+                host.vorv.watchdog.PatchApprovalBroker.detach(broker)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `self-repair refuses honestly only when no model of any kind is reachable`() = runBlocking {        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
             val file = File(context.filesDir, "self-fix-nomodel-${System.nanoTime()}.preferences_pb")
             val store = PreferenceDataStoreFactory.create(scope = scope) { file }

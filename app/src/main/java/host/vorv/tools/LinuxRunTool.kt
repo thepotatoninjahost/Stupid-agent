@@ -27,8 +27,10 @@ class LinuxRunTool(private val guest: GuestShell) : Tool {
             "Termux). 'apt-get install -y' installs packages after 'apt-get update'; there is no apk " +
             "here. The app filesystem persists between calls; files written to " +
             "~ survive. Use it to compile or run code in any language the system can install, and " +
-            "to inspect results. The user approves the exact command before it runs. Long commands " +
-            "should be split so each stays under a minute."
+            "to inspect results. The user approves the exact command before it runs. A command may " +
+            "run for up to $MAX_TIMEOUT_MS ms (ten minutes); builds and installs legitimately need " +
+            "that long, so ask for the time you need with timeout_ms rather than splitting the work " +
+            "into pieces that each die at the default."
 
     /**
      * L-11 (code review, 2026-11-20): the schema promised 600 s while this
@@ -43,7 +45,9 @@ class LinuxRunTool(private val guest: GuestShell) : Tool {
     companion object {
         /** The longest single command the schema advertises and the budget honours. */
         const val MAX_TIMEOUT_MS = 600_000L
-        private const val DEFAULT_TIMEOUT_MS = 180_000L
+
+        /** The default budget for an ordinary command. */
+        const val DEFAULT_TIMEOUT_MS = 180_000L
     }
 
     override fun schema() = JsonObject().apply {
@@ -57,7 +61,9 @@ class LinuxRunTool(private val guest: GuestShell) : Tool {
                 addProperty("type", "integer")
                 addProperty(
                     "description",
-                    "Hard limit in milliseconds (default $DEFAULT_TIMEOUT_MS, max $MAX_TIMEOUT_MS).",
+                    "Hard limit in milliseconds (default $DEFAULT_TIMEOUT_MS, max $MAX_TIMEOUT_MS). " +
+                        "Builds and package installs get $MAX_TIMEOUT_MS by default, because a " +
+                        "command that is cut off halfway leaves the tree broken.",
                 )
             })
             // The owner reads these five lines before he allows the command.
@@ -75,14 +81,11 @@ class LinuxRunTool(private val guest: GuestShell) : Tool {
             if (command.isNullOrEmpty()) {
                 return@withContext fail("command is required")
             }
-            // A previous command that never came back means the guest is wedged;
-            // retrying cannot fix that (same breaker ShellTool honours).
-            SessionGrants.shellBlockedReason?.let { reason ->
-                return@withContext fail(ShellTool.blockedShellMessage(reason))
-            }
-
             // #74: a build with no Linux system can never run the command, so
-            // check availability BEFORE the consent dialog or session grant.
+            // check availability BEFORE the consent dialog or session grant —
+            // and before the recovery probe, because a guest that is not
+            // packaged at all cannot answer a probe either, and saying
+            // "wedged" there would be a lie.
             if (!guest.isAvailable()) {
                 return@withContext fail(
                     "This build carries no Linux system, so there is nothing to run the command on. " +
@@ -90,7 +93,32 @@ class LinuxRunTool(private val guest: GuestShell) : Tool {
                 )
             }
 
-            val budget = (input.get("timeout_ms")?.asLong ?: DEFAULT_TIMEOUT_MS)
+            // A previous command that never came back means the guest MIGHT be
+            // wedged. It is not certain: the guest starts a fresh proot for
+            // every command, so a guest whose last kill did not take can still
+            // answer now. `shell` already proved this with a bounded probe
+            // (0.9.93); `linux_run` did not, so the SAME wedged guest left
+            // one tool working and the other refusing — and the owner saw
+            // "the shell is disabled" after a long build. Probe first, and
+            // only refuse when the guest really cannot answer.
+            SessionGrants.shellBlockedReason?.let { reason ->
+                val recovered = ShellTool.probeGuest(guest)
+                if (!recovered) {
+                    return@withContext fail(ShellTool.blockedShellMessage(reason))
+                }
+                // The guest answered: the wall is stale. Lift it so the status
+                // line and the prompt tell the truth from here on.
+                SessionGrants.markShellVerified()
+            }
+
+            // 0.9.95: a build needs the whole ceiling by default, exactly as in
+            // `shell`. The owner's screenshot showed a Gradle build inside
+            // Vorv's own computer cut off by the default budget; a build that
+            // is killed halfway leaves a half-written tree.
+            val wantsLongBudget =
+                ShellTool.LONG_COMMANDS.any { command.contains(it, ignoreCase = true) }
+            val budget = (input.get("timeout_ms")?.asLong
+                ?: if (wantsLongBudget) MAX_TIMEOUT_MS else DEFAULT_TIMEOUT_MS)
                 .coerceIn(1_000L, MAX_TIMEOUT_MS)
 
             // H-1: same consent discipline as `shell`, on the COMPLETE command
@@ -139,15 +167,29 @@ class LinuxRunTool(private val guest: GuestShell) : Tool {
                         "Nothing ran.",
                 )
             }
-            // "Verified" means the technical gate let a command through and it
-            // ran. A provision failure returns ok=false with timedOut=false, and
-            // marking that verified would open the gate on nothing.
-            if (shell.ok) SessionGrants.markShellVerified()
+            // A negative code means nothing ran: provisioning failed, the egress
+            // guard refused, proot was missing. That is "never ran", not
+            // "exited with code -1", and it does NOT prove the shell works.
+            if (!shell.timedOut && shell.exitCode < 0) {
+                val said = listOf(shell.output, shell.error.orEmpty())
+                    .filter { it.isNotBlank() }.joinToString("\n").trim()
+                return@withContext fail(
+                    if (said.isBlank()) {
+                        "The command never ran inside the Linux system, and the guest gave no reason."
+                    } else {
+                        "The command never ran inside the Linux system:\n$said"
+                    },
+                )
+            }
             val header = when {
                 shell.ok -> "exit 0"
                 shell.timedOut -> "TIMEOUT — stopped after ${budget}ms"
                 else -> "exit ${shell.exitCode}"
             }
+            // A command that RAN proves the guest works, even when it failed:
+            // a non-zero exit is still a real answer from a real shell. Only a
+            // command that never ran (negative code) proves nothing.
+            if (!shell.timedOut && shell.exitCode >= 0) SessionGrants.markShellVerified()
             val output = shell.output.trim()
             // Same honest cap the shell tool uses: a cut-off transcript says so.
             val shown = capWithMarker(output, 12_000)
@@ -158,7 +200,10 @@ class LinuxRunTool(private val guest: GuestShell) : Tool {
                 exitCode = if (shell.ok) 0 else shell.exitCode,
                 error = when {
                     shell.ok -> null
-                    shell.timedOut -> "command exceeded its time limit"
+                    // The process is gone — that is known. Whether the command
+                    // had already done its work is NOT, so say both things
+                    // instead of calling it a plain failure.
+                    shell.timedOut -> ShellTool.timeoutMessage(budget, MAX_TIMEOUT_MS)
                     else -> "command failed with exit ${shell.exitCode}"
                 },
                 // The guest keeps its pipes apart; the model gets the real

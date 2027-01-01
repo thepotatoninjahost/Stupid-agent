@@ -54,7 +54,7 @@ class SelfFixToolTest {
     }
 
     @Test
-    fun `no workspace is an honest actionable error`() = runBlocking {
+    fun `no workspace does not block a self-fix`() = runBlocking {
         val r = tool.run(
             JsonObject().apply {
                 addProperty("problem", "NotifyTool crashes when the title is empty")
@@ -76,7 +76,15 @@ class SelfFixToolTest {
             ctx(confirm = { true }, workspaceUri = null),
         )
         assertFalse(r.ok)
-        assertTrue(r.error!!.contains("workspace"))
+        assertTrue(
+            "the compile runs in app-private storage, so no granted folder is needed: ${r.error}",
+            !r.error!!.contains("workspace"),
+        )
+        assertTrue(
+            "it must fail on the thing that is really missing, not on a folder: ${r.error}",
+            r.error!!.contains("model") || r.error!!.contains("Model") ||
+                r.error!!.contains("provider") || r.error!!.contains("Safe mode"),
+        )
     }
 
     @Test
