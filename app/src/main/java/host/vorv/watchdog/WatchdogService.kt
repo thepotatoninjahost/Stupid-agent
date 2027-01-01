@@ -16,6 +16,7 @@ import android.os.Process
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import host.vorv.R
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -263,15 +264,15 @@ class WatchdogService : Service() {
                 NotificationChannel(
                     FGS_CHANNEL_ID,
                     "Vorv watchdog (crash protection)",
-                    NotificationManager.IMPORTANCE_LOW,
+                    NotificationManager.IMPORTANCE_DEFAULT,
                 ).apply { description = "Momentary system requirement while the crash watchdog starts in the background" }
             )
         }
         val notification: Notification = NotificationCompat.Builder(this, FGS_CHANNEL_ID)
             .setContentTitle("Vorv watchdog")
             .setContentText("Starting crash protection…")
-            .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setSilent(true)
             .build()
         // specialUse (matching the manifest) is required on API 34+; ServiceCompat
@@ -561,7 +562,7 @@ class WatchdogService : Service() {
                 )
             }
             val notification = NotificationCompat.Builder(this, CRASH_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_notify_error)
+                .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle("Vorv stopped unexpectedly")
                 .setContentText("Tap to reopen")
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
