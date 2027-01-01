@@ -2673,3 +2673,108 @@ binary the phone has never run, so the computer inside 0.9.94 is unproven on
 the device even though its package, hash, shape and `PROOT_LOADER` support
 are all checked here.
 
+## 0.9.95 — the shell that looked broken after a long build (code 142)
+
+### What broke
+
+A long Gradle build inside Vorv's own computer left the Linux system
+looking permanently dead: the session block was raised, and from then on
+`linux_run` refused every command while the owner saw "the shell is
+disabled".
+
+Three separate causes, read one after another:
+
+1. `linux_run` refused whenever `SessionGrants.shellBlockedReason` was set,
+   while `shell` probed the guest first (`ShellTool.probeGuest`) and only
+   refused when the probe also failed. `LinuxSystem` starts a fresh proot
+   for every command, so a guest whose last kill did not take can still
+   answer — the same guest left one tool working and the other refusing.
+2. The command ceiling was 240 s for `shell` and 600 s for `linux_run`, but
+   the *defaults* were 60 s and 180 s. A build was cut off by the default,
+   not by the ceiling, and a build killed halfway leaves a half-written
+   tree.
+3. `SelfFixTool` refused to run without a granted workspace, although the
+   on-device compile runs entirely in app-private storage
+   (`ForgeRuntime`/`ForgePaths`), and its own 10-minute budget was shorter
+   than one complete heal (40 min), so the kernel killed the call before
+   the healer could report its own result. The redundant in-app
+   "approve this exact patch" dialog also contradicted the promise that the
+   plan is approved once.
+
+### The fix
+
+* `linux_run` runs the same bounded probe as `shell` and only refuses when
+  the guest really cannot answer; a successful probe lifts the stale block
+  via `SessionGrants.markShellVerified()`.
+* Both tools check `guest.isAvailable()` before the probe, so a build with
+  no Linux payload says so instead of calling itself wedged.
+* Both ceilings are 600 s. Builds and package installs (`LONG_COMMANDS`)
+  get that ceiling by default; ordinary commands keep 60 s / 180 s.
+* A timeout says the command was stopped and its final result is unknown.
+  `linux_run` now tells "never ran" (negative exit code) apart from a real
+  non-zero exit, and marks the shell verified after any real exit.
+* `SessionGrants.statusLine()` tells the model to call the shell, not to
+  avoid it.
+* `SelfFixTool` no longer needs a workspace, and its budget is
+  `MAX_PLAN_STEPS * 40 min + 5 min` = 125 min.
+* The in-app exact-patch dialog is gone. The device's own signature prompt
+  (`PatchApprovalBroker`) is untouched and still mandatory for every patch.
+
+### Tests
+
+New tests in `LinuxRunToolTest`, `ShellToolTest`, `SelfFixToolTest`,
+`SelfFixTimeoutTest` and `SelfFixToolCloudTest` cover: the probe
+recovers a blocked guest; the probe failing keeps the honest refusal; a
+build gets the full ceiling by default; "never ran" is not a real exit;
+self-fix runs with no workspace granted; the plan is approved once while
+the device signature is still required.
+
+Three mutations were applied and reverted to prove the tests bite:
+replacing the probe with `false` (3 tests failed), restoring the
+exact-patch dialog (the one-approval test failed), restoring the
+no-workspace refusal (the no-workspace test failed).
+
+### Checks run locally
+
+* `./gradlew :app:testDebugUnitTest` — BUILD SUCCESSFUL, 2173 tests, 0
+  failures.
+* `./gradlew :app:assembleRelease` — BUILD SUCCESSFUL, `minifyReleaseWithR8`
+  ran.
+
+A note on the environment: two runs failed with Gradle's
+`Unknown type of test metadata` and `Index 11729 out of bounds for
+length 3`. The cause was `/tmp` filling up (13 stale 270 MB APKs from
+earlier sessions), so Robolectric could not create its temp dirs and the
+test worker died mid-stream. After deleting the stale APKs the suite ran
+clean. It was the disk, not the code.
+
+### The merge with the device's own self-change
+
+`origin/main` had two commits the device had pushed itself
+("Self-change: Fix WatchdogService notification crash"), which rewrote
+`WatchdogService.kt` into a much smaller file. That rewrite did not
+compile against the app (`DeathRecipient` unresolved, and it dropped
+`writeHeartbeat`, `heartbeatFile`, `heartbeatIntervalMs` and
+`heartbeatIsStale`, which `VorvApplication` and the heartbeat tests use).
+
+So the merge keeps the accepted, tested `WatchdogService` and applies the
+self-change's *intent* on top of it: the notification uses the app's own
+`R.mipmap.ic_launcher` instead of a system drawable, and the foreground
+channel is created with `IMPORTANCE_DEFAULT`.
+
+Version: `versionCode = 142`, `versionName = "0.9.95-beta"`,
+`app/vorv-debug.pin` `version-code=142`, moved in the same commit.
+
+### Still outstanding
+
+The push to `main` is blocked: the PAT in `/tmp/ci.sh` and `/tmp/ap2.sh`
+now returns `401 Bad credentials`, and no other GitHub credential is
+available on this machine. Until the owner supplies a working token, this
+release is not on `main`, CI has not run, and the published artifact has
+not been verified.
+
+The owner's Galaxy S25 has not run 0.9.95. The point of this release is
+exactly what the phone has to prove: a long Gradle build inside Vorv's own
+computer, followed by another shell command, with the Linux system still
+usable afterwards.
+
