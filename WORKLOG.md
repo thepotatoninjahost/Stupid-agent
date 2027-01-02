@@ -2762,6 +2762,49 @@ self-change's *intent* on top of it: the notification uses the app's own
 `R.mipmap.ic_launcher` instead of a system drawable, and the foreground
 channel is created with `IMPORTANCE_DEFAULT`.
 
+### The two red CI runs are the device's own commits
+
+The owner's screenshot of the Actions page shows runs **#575** (commit
+`4fbaf3d7`, "Self-change: Fix WatchdogService notification crash") and
+**#574** (commit `15a6c584`) both failed. That is not a mystery and it is
+not the 0.9.95 work: both runs build the tree the device pushed, and that
+tree does not compile.
+
+Reproduced here, from `origin/main` itself:
+
+```
+$ git worktree add /tmp/ci575 origin/main
+$ ./gradlew :app:compileDebugKotlin
+> Unresolved reference 'writeHeartbeat'.
+  Location: app/src/main/java/host/vorv/VorvApplication.kt:301
+BUILD FAILED
+```
+
+So the device rewrote `WatchdogService.kt` into a much smaller file and
+dropped the API the rest of the app calls
+(`writeHeartbeat`, `heartbeatFile`, `heartbeatIntervalMs`,
+`heartbeatIsStale`), and CI said so in red — twice. The 0.9.95 merge commit
+is the repair: it restores the accepted file (which compiles, and passes the
+heartbeat tests) and keeps the self-change's intent.
+
+The merged tree was checked against the same gates CI runs:
+
+* `./gradlew :app:testDebugUnitTest` — BUILD SUCCESSFUL, 2173 tests, 0
+  failures.
+* `./gradlew :app:assembleDebug :app:assembleRelease` — BUILD SUCCESSFUL,
+  R8 ran.
+* `./gradlew :app:lintDebug` — BUILD SUCCESSFUL (CI's lint gate is
+  errors-block, and this is the step that runs it).
+* The CI python self-tests, run by hand: `test_vorv_sandbox.py`,
+  `tools/bench/test_check_speed.py`,
+  `tools/forge/test_fix_proot_deps.py`, `tools/forge/test_mirrors.py`,
+  `tools/forge/test_fetch_maven.py`,
+  `tools/forge/test_verify_apk_signing.py` — all OK.
+* CI's APK gates, run by hand on the locally built debug APK:
+  `verify-apk-signing.py` → "package host.vorv, versionCode 142, signed with
+  the pinned update key e2:8f:67:3f:…"; `verify-apk-payload.py` → "payload
+  present … 30 required entries".
+
 Version: `versionCode = 142`, `versionName = "0.9.95-beta"`,
 `app/vorv-debug.pin` `version-code=142`, moved in the same commit.
 
