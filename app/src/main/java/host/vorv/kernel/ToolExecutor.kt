@@ -78,8 +78,17 @@ class ToolExecutor(
             )
         }
 
+        val parsed = parseToolArguments(request.arguments)
+        val input = parsed?.asJsonObject
+
+        // 0.9.96: a read-only call does not spend the tool's per-task budget.
+        // The budget exists to stop a model repeating a MUTATING call; a read
+        // that changed nothing was charged against it anyway, so the owner saw
+        // "self_update already called 3 times this task (max 3)" after a single
+        // read and the install that follows never ran.
+        val exempt = input != null && tool.exemptFromRateLimit(input)
         val used = rateCounts.getOrDefault(request.name, 0)
-        if (used >= tool.maxCallsPerTask) {
+        if (!exempt && used >= tool.maxCallsPerTask) {
             val errMsg = "Rate limit: '${tool.name}' already called $used times this task " +
                 "(max ${tool.maxCallsPerTask}). Stop repeating it."
             emit(TraceStep.Error(errMsg))
@@ -91,7 +100,6 @@ class ToolExecutor(
             )
         }
 
-        val parsed = parseToolArguments(request.arguments)
         if (parsed == null) {
             val got = request.arguments.trim().take(160).ifBlank { "(empty)" }
             val errMsg = "Invalid arguments for tool '${tool.name}': " +
@@ -105,8 +113,7 @@ class ToolExecutor(
                 error = errMsg,
             )
         }
-        val input = parsed.asJsonObject
-        val args = ToolCallValidator.coerce(tool, input)
+        val args = ToolCallValidator.coerce(tool, input ?: JsonObject())
         val validationError = ToolCallValidator.validate(tool, args)
         if (validationError != null) {
             emit(TraceStep.Error(validationError))
@@ -119,7 +126,9 @@ class ToolExecutor(
             )
         }
 
-        rateCounts[tool.name] = used + 1
+        if (!exempt) {
+            rateCounts[tool.name] = used + 1
+        }
         emit(TraceStep.ToolStart(iteration, tool.name, args))
 
         // 0.9.91: the consent bridge is WRAPPED, so the executor knows what the

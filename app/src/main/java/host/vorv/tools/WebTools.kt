@@ -291,6 +291,17 @@ class WebFetchTool(
      * a MockWebServer on loopback passes a permissive lambda instead.
      */
     private val checkHost: (String) -> Unit = { NetworkGuard.checkHostAllowed(it) },
+    /**
+     * The host whose 404 triggers the GitHub raw fallback. Production uses the
+     * raw CDN; a test points it at its own server so the whole fallback path
+     * can be exercised.
+     */
+    private val rawGitHubHost: String = "raw.githubusercontent.com",
+    /**
+     * Where the fallback URL is built. Production uses github.com; a test
+     * points it at its own server.
+     */
+    private val githubBase: String = "https://github.com",
 ) : Tool {
     override val name = "web_fetch"
     override val description =
@@ -389,14 +400,16 @@ class WebFetchTool(
                         // here is written down — a swallowed one would look like
                         // "GitHub has no such file".
                         val alt = try {
-                            Request.Builder().url(fallback).build()
+                            Request.Builder().url(fallback)
+                                .addHeader("User-Agent", "Vorv/${BuildConfig.VERSION_NAME} (Android; local-first agent)")
+                                .build()
                         } catch (e: Exception) {
                             Attempt.note("building the GitHub raw fallback request for $fallback", e)
                             null
                         }
                         if (alt != null) {
                             val altRes = try {
-                                executeChecked(alt)
+                                fetchFollowingRedirects(alt)
                             } catch (e: kotlinx.coroutines.CancellationException) {
                                 throw e
                             } catch (e: Exception) {
@@ -479,12 +492,12 @@ class WebFetchTool(
      */
     internal fun githubRawFallback(failed: String): String? {
         val parsed = failed.toHttpUrlOrNull() ?: return null
-        if (parsed.host != "raw.githubusercontent.com") return null
+        if (parsed.host != rawGitHubHost) return null
         val segments = parsed.pathSegments.filter { it.isNotEmpty() }
         if (segments.size < 4) return null
         val (owner, repo, ref) = segments
         val path = segments.drop(3).joinToString("/")
-        return "https://github.com/$owner/$repo/raw/$ref/$path"
+        return "$githubBase/$owner/$repo/raw/$ref/$path"
     }
 
     private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
@@ -531,6 +544,42 @@ class WebFetchTool(
     private fun executeChecked(request: Request): Response {
         checkHost(request.url.host)
         return client.newCall(request).execute()
+    }
+
+    /**
+     * Fetches [request] and follows its redirects under the SAME policy the
+     * main path uses: every hop is host-checked by [checkHost] BEFORE it is
+     * requested, and the chain is capped at [MAX_REDIRECTS].
+     *
+     * 0.9.96: the GitHub raw fallback NEEDS this. `github.com/<owner>/<repo>/raw/<ref>/<path>`
+     * answers 302 to the raw host, so the old single-hop fallback stopped at
+     * the redirect, the 302 was not "successful", and the fallback was thrown
+     * away — every raw GitHub 404 stayed a 404 and Vorv could not read source
+     * from GitHub at all.
+     */
+    private fun fetchFollowingRedirects(request: Request): Response {
+        var req = request
+        var hops = 0
+        var response = executeChecked(req)
+        while (response.isRedirect) {
+            val location = response.header("Location")
+            response.close()
+            if (location.isNullOrBlank()) {
+                throw IOException("redirect without a Location header")
+            }
+            if (hops >= MAX_REDIRECTS) {
+                throw IOException("more than $MAX_REDIRECTS redirects")
+            }
+            val next = req.url.resolve(location)
+                ?: throw IOException("unparseable redirect target: $location")
+            if (next.scheme != "http" && next.scheme != "https") {
+                throw IOException("non-http(s) redirect target: $next")
+            }
+            req = req.newBuilder().url(next).build()
+            hops++
+            response = executeChecked(req)
+        }
+        return response
     }
 
     /** Streams at most [MAX_BYTES] bytes as UTF-8 text — see the top-level

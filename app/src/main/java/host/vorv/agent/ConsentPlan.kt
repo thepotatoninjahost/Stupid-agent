@@ -59,6 +59,9 @@ data class ConsentPlan(
         const val WHY = "why"
         const val TOUCHES = "touches"
         const val CAN_GO_WRONG = "can_go_wrong"
+
+        /** The camelCase spelling of [CAN_GO_WRONG], accepted as the same line. */
+        const val CAN_GO_WRONG_CAMEL = "canGoWrong"
         const val PROOF = "proof"
 
         /** The JSON-schema fragment a consent-gated tool adds to its input. */
@@ -92,11 +95,19 @@ data class ConsentPlan(
             val obj = element?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
             fun text(key: String) =
                 obj.get(key)?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+            // 0.9.96: `can_go_wrong` is the only multi-word key in the plan, so
+            // it is the one a model gets wrong. Every other key is a single
+            // word and cannot be mis-spelled by casing; this one can, and a
+            // model that wrote `canGoWrong` had its WHOLE plan thrown away
+            // ("the permission request carried no plan") — which is what the
+            // owner saw as "plan validation failing, Python execution
+            // blocked". The camelCase spelling is accepted as the same line.
+            val canGoWrong = text(CAN_GO_WRONG).ifBlank { text(CAN_GO_WRONG_CAMEL) }
             return ConsentPlan(
                 what = text(WHAT),
                 why = text(WHY),
                 touches = text(TOUCHES),
-                canGoWrong = text(CAN_GO_WRONG),
+                canGoWrong = canGoWrong,
                 proof = text(PROOF),
             ).takeIf { it.complete }
         }

@@ -185,4 +185,15 @@ interface Tool {
 
     /** Max invocations within a single task, enforced by the kernel. */
     val maxCallsPerTask: Int get() = 20
+
+    /**
+     * 0.9.96: whether this call spends the tool's per-task budget.
+     *
+     * A READ-ONLY action changes nothing, so charging it against the budget
+     * that exists to stop a model repeating a MUTATING call was simply wrong:
+     * the owner saw "self_update already called 3 times this task (max 3)"
+     * after a single read, with the install that follows never reached.
+     * A tool whose action is safe to repeat says so here.
+     */
+    fun exemptFromRateLimit(input: JsonObject): Boolean = false
 }

@@ -11,6 +11,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import host.vorv.util.resumeOnce
 import host.vorv.util.resumeOnceWithFailure
 import host.vorv.web.GuardedWebViewClient
@@ -67,6 +68,33 @@ internal fun jsResultOrFail(result: String?): String =
         "the page's JavaScript returned no result — the script did not run " +
             "(the page may not be loaded, or the script threw)",
     )
+
+/**
+ * 0.9.96: `evaluateJavascript` hands back a JSON-ENCODED JavaScript value: a
+ * string answer arrives quoted and escaped (`"NOT_FOUND"`, `"\"\"\""`), and
+ * only `null` arrives bare.
+ *
+ * Every check in this tool must see the string itself. The old code compared
+ * the RAW JSON, so:
+ *  - `extracted == "NOT_FOUND"` could never be true (the value was
+ *    `"NOT_FOUND"` WITH quotes) — a missing selector was returned to the model
+ *    as the literal text `"NOT_FOUND"` instead of the honest error;
+ *  - `extracted.isBlank()` could never be true for an empty page (an empty
+ *    string arrives as `""`, two quote characters) — so the DOM-settle wait
+ *    was dead code and the tool answered `ok = true` with an EMPTY output.
+ *
+ * That is the owner's symptom exactly: the page loads, the extraction returns
+ * nothing, and Vorv cannot read the page it can see.
+ */
+internal fun jsString(result: String): String {
+    val trimmed = result.trim()
+    if (!trimmed.startsWith("\"")) return trimmed
+    return try {
+        JsonParser.parseString(trimmed).asString
+    } catch (e: Exception) {
+        trimmed.removeSurrounding("\"")
+    }
+}
 
 /**
  * A-12: an explicit JSON null is a missing argument, not a crash. `get()`
@@ -341,10 +369,15 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
                     val wv = obtainWebView()
                     val selector = input.get("selector")?.takeIf { !it.isJsonNull }?.asString
                     val js = if (selector.isNullOrBlank()) {
-                        "document.body.innerText"
+                        // 0.9.96: `innerText` is the RENDERED text and needs a
+                        // laid-out page; this WebView is never attached to a
+                        // window, so a client-rendered page (GitHub) had no
+                        // rendered text at all and extracted as empty.
+                        // `textContent` does not depend on layout.
+                        "(document.body.innerText||document.body.textContent||'')"
                     } else {
                         val sel = gson.toJson(selector)
-                        "(function(){var el=document.querySelector($sel);return el?el.innerText:'NOT_FOUND';})()"
+                        "(function(){var el=document.querySelector($sel);if(!el){return 'NOT_FOUND';}return el.innerText||el.textContent||'';})()"
                     }
                     // M-2 (code review, 2026-11): the cap now announces itself —
                     // a silently cut extraction reads as the COMPLETE page text.
@@ -435,7 +468,7 @@ class BrowserAutomateTool(private val appContext: Context) : Tool {
                 // on a callback thread that is an uncaught exception and the
                 // process dies. resumeOnce drops the late answer instead.
                 val value = try {
-                    jsResultOrFail(result)
+                    jsString(jsResultOrFail(result))
                 } catch (e: IllegalStateException) {
                     cont.resumeOnceWithFailure(e)
                     return@evaluateJavascript

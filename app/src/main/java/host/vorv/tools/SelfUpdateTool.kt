@@ -68,7 +68,22 @@ class SelfUpdateTool(
      * (MAX_EXHAUSTED_CALLS), so the budget only has to be wide enough for the
      * job to finish.
      */
-    override val maxCallsPerTask: Int get() = 8
+    override val maxCallsPerTask: Int get() = 12
+
+    /**
+     * 0.9.96: reading does not spend the budget; changing something does.
+     *
+     * 'status', 'read_source' and 'check' only READ — from the app, from the
+     * repository or from the build machine — and change nothing on the phone
+     * or in the repository. They were charged against the same counter as
+     * 'push' and 'install', so a model that checked the build's progress twice
+     * before installing had no calls left for the install.
+     */
+    override fun exemptFromRateLimit(input: JsonObject): Boolean {
+        val action = input.get("action")?.takeIf { !it.isJsonNull }?.asString
+            ?.trim()?.lowercase().orEmpty().ifBlank { "status" }
+        return action == "status" || action == "read_source" || action == "check"
+    }
 
     override fun schema(): JsonObject = JsonObject().apply {
         addProperty("type", "object")

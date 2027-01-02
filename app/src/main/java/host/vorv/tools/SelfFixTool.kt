@@ -146,8 +146,9 @@ class SelfFixTool(
                             addProperty("type", "string")
                             addProperty("description", "Fully-qualified class, e.g. " +
                                 "host.vorv.tools.NotifyTool. Only the dispatchable classes can " +
-                                "be patched (the agent tools, host.vorv.kernel.CognitiveKernel, " +
-                                "host.vorv.healer.HealingAgent).")
+                                "be hot-patched (the agent tools, host.vorv.kernel.CognitiveKernel, " +
+                                "host.vorv.healer.HealingAgent); any other class is changed " +
+                                "PERMANENTLY with self_update instead — use that tool for it.")
                         })
                         add("change", JsonObject().apply {
                             addProperty("type", "string")
@@ -446,6 +447,70 @@ class SelfFixTool(
     }
 
     /**
+     * The refusal for a class with no dispatch point — and the way OUT.
+     *
+     * 0.9.96: the old text said only "X cannot be patched: only the 30
+     * dispatchable classes can", which reads as "Vorv cannot fix this" — and
+     * it is not true. A class with no dispatch point cannot be hot-patched
+     * AT RUNTIME, but it can be changed permanently the way every Vorv
+     * change is made: `self_update` reads the file, pushes the complete
+     * changed file, and the build machine produces the new Vorv. So the
+     * refusal now names the file to change and the calls to make, and the
+     * model is told to use `self_update` instead of giving up.
+     */
+    internal fun selfUpdateRoute(classes: List<String>): String {
+        val named = classes.joinToString(", ")
+        val paths = classes.mapNotNull { sourcePathFor(it) }
+        val fileLines = if (paths.isEmpty()) {
+            ""
+        } else {
+            "\nThe file(s) to change:\n" + paths.joinToString("\n") { "  • $it" }
+        }
+        return "$named cannot be patched at runtime: only the ${PatchRegistry.DISPATCH_BASES.size} " +
+            "dispatchable classes can (the agent tools, host.vorv.kernel.CognitiveKernel, " +
+            "host.vorv.healer.HealingAgent), because a patch only runs where the app builds " +
+            "the class through a dispatch point.$fileLines\n\n" +
+            "That does NOT mean Vorv cannot fix this — it means the fix has to be PERMANENT. " +
+            "Use self_update instead of self_fix:\n" +
+            "  1. self_update action 'read_source' for each file above\n" +
+            "  2. write the COMPLETE changed file and self_update action 'push' (the owner " +
+            "approves it in the consent dialog)\n" +
+            "  3. self_update action 'check' with the commit push returned\n" +
+            "  4. self_update action 'install' with that same commit\n" +
+            "The build machine compiles the change and the new Vorv is installed. Nothing was " +
+            "patched and nothing was changed by this refusal."
+    }
+
+    /**
+     * The repository path of the file that declares [fqcn], when this build can
+     * find it. The shipped source mirror is the copy of the code the installed
+     * APK was compiled from, so it is the honest place to look — and the path
+     * it yields is the path `self_update` reads.
+     */
+    internal fun sourcePathFor(fqcn: String): String? {
+        val simple = fqcn.substringAfterLast('.')
+        val pkg = fqcn.substringBeforeLast('.')
+        if (pkg.isBlank()) return null
+        val pkgDir = "source/" + pkg.replace('.', '/')
+        val files = try {
+            appContext.assets.list(pkgDir)?.toList().orEmpty()
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val candidate = files.filter { it.endsWith(".kt") }
+        val direct = candidate.firstOrNull { it == "$simple.kt" }
+        val match = direct ?: candidate.firstOrNull { name ->
+            val text = try {
+                appContext.assets.open("$pkgDir/$name").bufferedReader().use { it.readText() }
+            } catch (e: Exception) {
+                null
+            } ?: return@firstOrNull false
+            Regex("(class|object|interface)\\s+$simple\\b").containsMatchIn(text)
+        } ?: return null
+        return host.vorv.selfupdate.SelfUpdate.SOURCE_ROOT + pkg.replace('.', '/') + "/" + match
+    }
+
+    /**
      * Turns the tool input into the plan's steps, or into the sentence that
      * says why it is not a usable plan. A plan with no class is refused —
      * "fix it" is not a plan the owner can approve.
@@ -484,9 +549,7 @@ class SelfFixTool(
         }
         val unknown = classes.map { it.targetClass }.filterNot { PatchRegistry.isPatchableClass(it) }
         if (unknown.isNotEmpty()) {
-            return null to "${unknown.joinToString()} cannot be patched: only the " +
-                "${PatchRegistry.DISPATCH_BASES.size} dispatchable classes can (the agent " +
-                "tools, host.vorv.kernel.CognitiveKernel, host.vorv.healer.HealingAgent)."
+            return null to selfUpdateRoute(unknown)
         }
         val duplicated = classes.groupBy { it.targetClass }.filterValues { it.size > 1 }.keys
         if (duplicated.isNotEmpty()) {
