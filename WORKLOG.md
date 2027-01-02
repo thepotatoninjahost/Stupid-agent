@@ -2969,6 +2969,13 @@ Both published APKs were checked with the same gates:
   30 required entries (>= 229 MB unpacked), kotlin compiler:
   kotlin-compiler-embeddable-2.4.21.jar".
 
+Note for anyone reading this later: the sha256 in `build-facts.txt` changes
+on every publish, because every push to `main` republishes `ci-latest` — the
+digests above are the ones that were true at the moment they were measured,
+not a permanent identity. A client must read `build-facts.txt` at fetch time
+and compare against the bytes it downloaded; it must never trust a digest
+recorded here.
+
 So the APK the phone will fetch is signed by the key the phone pins, carries
 versionCode 143, and carries the payload.
 
