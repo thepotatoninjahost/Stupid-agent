@@ -2932,6 +2932,30 @@ final result is unknown.
   `Location: https://raw.githubusercontent.com/thepotatoninjahost/Stupid-agent/main/README.md`,
   which confirms the redirect the fallback has to follow.
 
+### CI and the published artefact
+
+Pushed to `main` as `3a2c3052f3e34460c234cb609ee4360af8287034`.
+
+* "Push on main" — run 53274638506 → **success**.
+* "Build Vorv APK" — run 53274639070 → **success**, artefact
+  `Vorv-0.9.96-beta-apk` (18455748965).
+
+The published `ci-latest` release was then checked from the outside, not
+from the build that produced it:
+
+* `build-facts.txt` → versionCode 143, versionName 0.9.96-beta, package
+  host.vorv, sha256
+  `21f1af59593044ea256bd54c36b0b2253802b28341ad2481f92169284271b05f`.
+* the downloaded `app-debug.apk` hashes to exactly that sha256.
+* `tools/forge/verify-apk-signing.py` → "package host.vorv, versionCode 143,
+  signed with the pinned update key e2:8f:67:3f:…".
+* `tools/forge/verify-apk-payload.py` → "payload present in app-debug.apk:
+  30 required entries (>= 229 MB unpacked), kotlin compiler:
+  kotlin-compiler-embeddable-2.4.21.jar".
+
+So the APK the phone will fetch is signed by the key the phone pins, carries
+versionCode 143, and carries the payload.
+
 ### Still outstanding
 
 The owner's Galaxy S25 has not run 0.9.96. The point of this release is
