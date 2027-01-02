@@ -2936,17 +2936,33 @@ final result is unknown.
 
 Pushed to `main` as `3a2c3052f3e34460c234cb609ee4360af8287034`.
 
+The published `ci-latest` release was then checked from the outside, not
+from the build that produced it.
+
+Release run (source commit `3a2c3052`):
+
 * "Push on main" — run 53274638506 → **success**.
 * "Build Vorv APK" — run 53274639070 → **success**, artefact
   `Vorv-0.9.96-beta-apk` (18455748965).
-
-The published `ci-latest` release was then checked from the outside, not
-from the build that produced it:
 
 * `build-facts.txt` → versionCode 143, versionName 0.9.96-beta, package
   host.vorv, sha256
   `21f1af59593044ea256bd54c36b0b2253802b28341ad2481f92169284271b05f`.
 * the downloaded `app-debug.apk` hashes to exactly that sha256.
+
+After this WORKLOG entry was pushed (`d64b81af`) CI ran again and republished
+`ci-latest` — each push to `main` republishes the release asset, so the
+authoritative check is always the newest run:
+
+* "Push on main" — run 53277337086 → **success**.
+* "Build Vorv APK" — run 53277338369 → **success**.
+* published `build-facts.txt` → versionCode 143, versionName 0.9.96-beta,
+  package host.vorv, sha256
+  `6eeeb9a21cf990af0e65dab1bc9734324af7ba0ffafba7b59a13148a69d7277c`;
+  the downloaded `app-debug.apk` hashes to exactly that.
+
+Both published APKs were checked with the same gates:
+
 * `tools/forge/verify-apk-signing.py` → "package host.vorv, versionCode 143,
   signed with the pinned update key e2:8f:67:3f:…".
 * `tools/forge/verify-apk-payload.py` → "payload present in app-debug.apk:
